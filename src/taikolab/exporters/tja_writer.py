@@ -15,7 +15,7 @@ _COURSE_MAP: dict[DifficultyLevel, str] = {
     "ura": "Edit",
 }
 _MAX_MEASURE_TIMING_DRIFT_SEC = 0.100
-_MAX_SIMULATED_DRIFT_BEFORE_BPM_CHANGE_SEC = 0.050
+_MAX_SIMULATED_DRIFT_BEFORE_BPM_CHANGE_SEC = 0.018
 
 
 def measure_duration_sec(numerator: int, denominator: int, bpm: float) -> float:

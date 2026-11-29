@@ -11,7 +11,7 @@ from taikolab.arranger.mapper_drums import PlacedCandidate, map_drum_hits
 from taikolab.arranger.mapper_fusion import apply_guitar_fusion
 from taikolab.arranger.mapper_vocals import map_vocal_cadence, weave_hybrid_vocal_hooks
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
-from taikolab.arranger.section_builder import build_measure_plans
+from taikolab.arranger.section_builder import _find_section_override, build_measure_plans
 from taikolab.config import AppConfig
 from taikolab.schemas import (
     ChartDifficulty,
@@ -381,7 +381,24 @@ def build_course(
         TaikoNote.BIG_KAT.value: TaikoNote.BIG_DON.value,
     }
     for measure, plan in zip(measures, plans):
-        if plan.invert_colors:
+        if overrides and overrides.sections:
+            dur = max(0.05, measure.end_sec - measure.start_sec)
+            n_slots = max(1, len(measure.notes))
+            flipped = []
+            for s_idx, n in enumerate(measure.notes):
+                if n not in _color_flip:
+                    flipped.append(n)
+                    continue
+                slot_t = measure.start_sec + (s_idx / n_slots) * dur
+                ov_s = _find_section_override(slot_t, overrides)
+                if ov_s is not None:
+                    r_s = ov_s.difficulty_rules.get(effective_rule_diff) or ov_s
+                    do_inv = bool(r_s.invert_colors)
+                else:
+                    do_inv = bool(plan.invert_colors)
+                flipped.append(_color_flip[n] if do_inv else n)
+            measure.notes = flipped
+        elif plan.invert_colors:
             measure.notes = [_color_flip.get(n, n) for n in measure.notes]
 
     if overrides and overrides.note_edits:

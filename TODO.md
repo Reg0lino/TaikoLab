@@ -1,22 +1,23 @@
 # TaikoLab Development TODO
 
-## High Priority / Next Up
+## Phase 2: Pipeline Timing & Phrasing Accuracy (Current Focus)
+- [x] **2A: Section Split Precision & Solo Drum-Fill Breakthrough** (`section_builder.py`, `mapper_drums.py`, `difficulty.py`, `app.js`)
+- [ ] **2B: Fast Punk / Metal Timing Overhaul** (`tab_sync.py`, `drum_transcriber.py`, `quantizer.py`, `tja_writer.py`)
+  - Leading-edge waveform transient snap (fixes "intros on beat, body/downbeats need pulling back" late peak bias).
+  - Fix 2.0s even/odd knot bug in sliding-window drum clock + direct `drums.wav` 5ms envelope cross-correlation.
+  - Weight crash cymbals & drum-entry boundaries to stop 1-beat / half-bar periodic aliasing on 200+ BPM punk gallops (*Baptists - Bereavement*, *Slipknot - Eyeless*).
+  - Tighten `tja_writer.py` simulated drift cap (50ms -> 15ms) and fix clipped tail-bar BPM spikes (`354 BPM`).
 
-### 1. Robust Multi-Step Undo / Redo in Manual Chart Editor
-- **Problem:** The Undo button (`Ctrl+Z`) is currently unreliable for chart edits (moving, deleting, pasting, roll resizing, color flips, grid warps).
-- **Goal:** Ensure reliable, deterministic Undo/Redo supporting at least 5+ (up to 100) consecutive edit steps across all note, roll, balloon, and barline actions.
-- **Technical Notes:** Audit `saveUndoPoint()`, `restoreEditState()`, `applyOptimisticNotePatch()`, and `editSeq` response dropping in `src/taikolab/ui/static/app.js` so cleared keys and partial `rebuildChart` snapshots never fall out of sync.
+## Phase 3: Musicality, 6/8 & 3/4 Meters, and Genre Presets
+- [ ] **Upgraded Punk Triple & Double-Note Phrases (`groove_triples.py`):** Longer varied phrases (`kkk_k_kkk_k_ddd_d_dd_dd_d_kk_kk_k`, `ddd_ddd_ddd_d_d__d_ddd_d_ddd_d_d_`) alternating with groove bars.
+- [ ] **6/8 & 3/4 Time Signature Accuracy (*BYOB*, *Toxicity*, Single-Bar 3/4 Fills):**
+  - Fix `tab_sync.py` discarding `gp_hints.bar_meters` before building `TempoRegion`s.
+  - Fix `quantizer.py` boundary rounding (`+0.02s`) and add Auto Triplet / 6-8 Sub-grid (`24`-slot) detection + single-bar `3/4` fill support.
+- [ ] **Pre-Built Genre Slider Profiles & Instrument Rules (`configs/`, `wizard.py`, `mapper_fusion.py`):** Curated genre slider presets baked into Saved Profiles once timing is locked.
 
-### 2. Variable Section Speeds (`#SCROLL`) Testing & Tuning
-- **Goal:** Playtest and refine per-section relative highway speed multipliers (`0.25x–3.00x`) in the Section Customizer Matrix and Section Inspector.
-- **Details:** Verify smooth `#SCROLL` transitions in YataiDON between slower breakdowns and faster choruses, and consider exposing a quick relative speed multiplier in the bottom Section Inspector alongside the Section Matrix.
-
-### 3. Instrument / Guitar Mapping Rule Refinement
-- **Goal:** Upgrade `src/taikolab/arranger/mapper_fusion.py` and onset extraction so instrument-led sections capture unique rhythmic variations and riff syncopation rather than repetitive beat/downbeat patterns.
-
-### 4. Vocal Pipeline & Adaptive Phrasing Playtest Tuning
-- **Goal:** Test `Alternating 2-Bar`, `Alternating 4-Bar`, `Adaptive`, and `Selective Parts` across diverse rock/punk/metal songs on physical drumsticks in YataiDON.
-- **Details:** Fine-tune adaptive breath/pause detection and lead-in transitions as needed based on real playtest feel.
-
-### 5. RTX 3050 Gaming PC Deployment & GPU Validation
-- **Goal:** Clone repo onto the RTX 3050 machine, run `START_TAIKOLAB.bat` for clean `uv` + Python 3.12 + CUDA 12.6 installation, and verify `Balanced GPU (Anchor Stems)` and `Full GPU Stems (Demucs)` modes.
+## Phase 4: Simulator Features, Visualizers & Future Polish
+- [ ] **Variable Section Speeds (`#SCROLL`):** Playtest and fine-tune per-section speed multipliers in OpenTaiko / YataiDON.
+- [ ] **YataiDON Nijiiro / OpenTaiko Scene Tags:** Default scene = `Mario`, plus dropdown of all working scene tags in the Wizard pre-build.
+- [ ] **Looping BG Visualizers & `.mp4` Background Videos:**
+  - 3-4 built-in looping visualizer options + dedicated song `.mp4` attachment (`BGMOVIE:` / `MOVIEOFFSET:`) selectable in both Wizard and Editor, with optional `ffmpeg` clip chopping/looping.
+- [ ] **Robust Undo Edge Cases & Auto-Genre Detection Prompt:** Prompt user before switching slider profiles when audio/metadata API detects a genre.

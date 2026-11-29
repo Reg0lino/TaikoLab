@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
-from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time
+from taikolab.arranger.section_builder import MeasurePlan, resolve_section_context_at_time
 from taikolab.config import AppConfig
 from taikolab.schemas import OnsetEvent, SongOverrides, TaikoNote
 
@@ -27,7 +27,8 @@ def apply_guitar_fusion(
             continue
         m_idx, s_idx = loc
         plan = plans[m_idx]
-        eff_mode = resolve_follow_mode_at_time(ev.time_sec, plan, overrides)
+        mid_t = 0.5 * (slots[m_idx].start_sec + slots[m_idx].end_sec)
+        eff_mode, _, _, enable_big = resolve_section_context_at_time(ev.time_sec, plan, overrides, measure_mid_sec=mid_t)
         if eff_mode not in ("hybrid", "guitar", "vocals_guitar", "all_balanced"):
             continue
         if plan.low_energy_guitar:
@@ -41,7 +42,7 @@ def apply_guitar_fusion(
         existing = merged.get(key)
 
         if existing is not None:
-            if plan.enable_big_notes and ev.strength >= cfg.preset.big_note_threshold:
+            if enable_big and ev.strength >= cfg.preset.big_note_threshold:
                 if existing.note_type == TaikoNote.DON:
                     existing.note_type = TaikoNote.BIG_DON
                 elif existing.note_type == TaikoNote.KAT:
@@ -57,7 +58,7 @@ def apply_guitar_fusion(
             if eff_mode == "guitar":
                 beat_step = max(1, slots[m_idx].grid_size // max(1, slots[m_idx].numerator))
                 is_beat = (s_idx % beat_step) == 0
-                if plan.enable_big_notes and ev.strength >= cfg.preset.big_note_threshold and s_idx == 0:
+                if enable_big and ev.strength >= cfg.preset.big_note_threshold and s_idx == 0:
                     note = TaikoNote.BIG_DON
                 elif is_beat and not solo_toggle:
                     note = TaikoNote.DON
@@ -67,7 +68,7 @@ def apply_guitar_fusion(
             else:
                 note = (
                     TaikoNote.BIG_DON
-                    if plan.enable_big_notes and ev.strength >= cfg.preset.big_note_threshold and s_idx == 0
+                    if enable_big and ev.strength >= cfg.preset.big_note_threshold and s_idx == 0
                     else (TaikoNote.KAT if s_idx % 4 == 2 and bar_drum_count > 0 else TaikoNote.DON)
                 )
             merged[key] = PlacedCandidate(

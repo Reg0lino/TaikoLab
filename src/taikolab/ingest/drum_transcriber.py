@@ -117,4 +117,75 @@ def transcribe_drums_hybrid(
                 merged.append(dh)
 
     merged.sort(key=lambda h: h.time_sec)
-    return merged
+    return snap_drum_hits_to_leading_edge(merged, drums_path)
+
+def snap_drum_hits_to_leading_edge(
+    hits: list[DrumHit],
+    audio_path: Path,
+    max_pull_sec: float = 0.032,
+) -> list[DrumHit]:
+    """Pull ADTOF/DSP peak timestamps back to the sharp leading-edge waveform attack."""
+    if not hits or not audio_path.is_file():
+        return hits
+    try:
+        import numpy as np
+        from taikolab.ingest.stem_loader import load_mono_audio
+
+        y, sr = load_mono_audio(audio_path, target_sr=22050)
+        if len(y) < int(sr * 0.25):
+            return hits
+
+        hop = 110  # ~5ms per frame
+        win = 220  # 10ms overlapping window bridges 60-90Hz kick half-cycles
+        abs_y = np.abs(y)
+        n_frames = max(1, len(abs_y) // hop)
+        half_w = win // 2
+        env = np.array(
+            [float(np.max(abs_y[max(0, i * hop - half_w) : min(len(abs_y), i * hop + half_w)])) for i in range(n_frames)],
+            dtype=np.float32,
+        )
+        if len(env) < 4:
+            return hits
+
+        out: list[DrumHit] = []
+        max_pull_frames = max(1, int(round(max_pull_sec * sr / hop)))
+        for h in hits:
+            if h.drum_class not in ("kick", "snare", "tom", "crash"):
+                out.append(h)
+                continue
+            center_f = int(round(h.time_sec * sr / hop))
+            lo_f = max(0, center_f - max_pull_frames - 1)
+            hi_f = min(len(env) - 1, center_f + 2)
+            if hi_f <= lo_f:
+                out.append(h)
+                continue
+
+            seg = env[lo_f : hi_f + 1]
+            pk_rel = int(np.argmax(seg))
+            pk_val = float(seg[pk_rel])
+            if pk_val <= 1e-5:
+                out.append(h)
+                continue
+
+            pre_seg = seg[: max(1, pk_rel)]
+            floor_val = float(np.min(pre_seg))
+            thresh = floor_val + 0.12 * max(0.0, pk_val - floor_val)
+
+            # Find earliest point in leading ramp where envelope stays above threshold
+            attack_rel = pk_rel
+            for r in range(pk_rel, -1, -1):
+                if float(seg[r]) >= thresh:
+                    attack_rel = r
+                else:
+                    break
+
+            t_attack = ((lo_f + attack_rel) * hop) / float(sr)
+            pull = h.time_sec - t_attack
+            if 0.004 <= pull <= max_pull_sec:
+                h = h.model_copy(update={"time_sec": round(max(0.0, t_attack), 4)})
+            out.append(h)
+
+        out.sort(key=lambda item: item.time_sec)
+        return out
+    except Exception:
+        return hits

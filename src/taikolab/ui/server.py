@@ -78,9 +78,10 @@ def _imported_chart_payload(
     document: TjaDocument,
     overrides: SongOverrides,
     exported_path: str | None = None,
+    auto_heal_rolls: bool = False,
 ) -> ArrangeResponse:
     chart = apply_tja_edits(document, overrides)
-    _validate_manual_rolls(chart)
+    _validate_manual_rolls(chart, auto_heal=auto_heal_rolls)
     duration = max(
         (measure.end_sec for course in chart.courses for measure in course.measures),
         default=0.0,
@@ -440,7 +441,38 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         import_id = uuid.uuid4().hex
         imported_tja[import_id] = document
-        return {"import_id": import_id, "title": document.chart.title, "has_audio": document.audio_path is not None}
+        return {
+            "import_id": import_id,
+            "title": document.chart.title,
+            "has_audio": document.audio_path is not None,
+            "wave_matched": document.wave_matched,
+            "audio_path": str(document.audio_path) if document.audio_path else None,
+            "candidate_audio_paths": [str(p) for p in document.candidate_audio_paths],
+        }
+
+    @app.post("/api/upload-tja")
+    async def upload_tja(request: Request, filename: str = Query("chart.tja")):
+        import tempfile
+        orig_name = Path(filename).name
+        if Path(orig_name).suffix.lower() != ".tja":
+            raise HTTPException(status_code=400, detail="Choose a valid .tja file.")
+        tmp_dir = Path(tempfile.mkdtemp(prefix="taikolab_tja_"))
+        dest = tmp_dir / orig_name
+        dest.write_bytes(await request.body())
+        try:
+            document = load_tja(dest)
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        import_id = uuid.uuid4().hex
+        imported_tja[import_id] = document
+        return {
+            "import_id": import_id,
+            "title": document.chart.title,
+            "has_audio": document.audio_path is not None,
+            "wave_matched": document.wave_matched,
+            "audio_path": str(document.audio_path) if document.audio_path else None,
+            "candidate_audio_paths": [],
+        }
 
     @app.get("/api/imported/{import_id}")
     def get_imported_tja(import_id: str):
@@ -457,7 +489,7 @@ def create_app() -> FastAPI:
                 if course.balloon_counts
             },
         )
-        return _imported_chart_payload(import_id, document, overrides)
+        return _imported_chart_payload(import_id, document, overrides, auto_heal_rolls=True)
 
     @app.post("/api/imported/{import_id}/arrange")
     def arrange_imported_tja(import_id: str, overrides: SongOverrides):
@@ -467,7 +499,7 @@ def create_app() -> FastAPI:
         if overrides.song_id != import_id:
             raise HTTPException(status_code=422, detail="The edits do not match the opened TJA chart.")
         try:
-            return _imported_chart_payload(import_id, document, overrides)
+            return _imported_chart_payload(import_id, document, overrides, auto_heal_rolls=True)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -526,7 +558,7 @@ def create_app() -> FastAPI:
             shutil.copy2(src, dest)
         final_audio = dest if dest.exists() else src
         document.audio_path = final_audio
-        if not document.chart.wave_filename:
+        if not document.chart.wave_filename or not document.wave_matched:
             document.chart.wave_filename = final_audio.name
             for idx, line in enumerate(document.lines):
                 if line.strip().upper().startswith("WAVE:"):
@@ -552,7 +584,7 @@ def create_app() -> FastAPI:
         body = await request.body()
         dest.write_bytes(body)
         document.audio_path = dest
-        if not document.chart.wave_filename:
+        if not document.chart.wave_filename or not document.wave_matched:
             document.chart.wave_filename = dest.name
         return {"has_audio": True, "audio_path": str(dest), "wave_filename": dest.name}
 
@@ -855,22 +887,84 @@ def create_app() -> FastAPI:
     def get_ui_preferences():
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
-        raw = prefs.get("hit_click_offset_ms", 0.0)
         try:
-            offset_ms = float(raw)
+            offset_ms = float(prefs.get("hit_click_offset_ms", 0.0))
         except (TypeError, ValueError):
             offset_ms = 0.0
-        return {"hit_click_offset_ms": max(-250.0, min(250.0, offset_ms))}
+        try:
+            history_limit = int(prefs.get("undo_history_limit", 50))
+        except (TypeError, ValueError):
+            history_limit = 50
+        raw_scale = str(prefs.get("ui_scale", "100"))
+        scale_map = {"compact": "80", "standard": "100", "comfortable": "100", "large": "100"}
+        ui_scale = scale_map.get(raw_scale, raw_scale)
+        if ui_scale not in ("100", "80", "60"):
+            ui_scale = "100"
+        ui_theme = prefs.get("ui_theme", "midnight")
+        if ui_theme not in ("midnight", "obsidian", "crimson", "emerald"):
+            ui_theme = "midnight"
+        return {
+            "hit_click_offset_ms": max(-250.0, min(250.0, offset_ms)),
+            "undo_history_limit": max(5, min(100, history_limit)),
+            "ui_scale": ui_scale,
+            "ui_theme": ui_theme,
+        }
 
     @app.post("/api/ui-preferences")
     def save_ui_preferences_api(payload: dict):
         cfg = load_config()
-        raw = payload.get("hit_click_offset_ms", 0.0)
+        offset_ms = None
+        history_limit = None
+        ui_scale = None
+        ui_theme = None
+        if "hit_click_offset_ms" in payload:
+            try:
+                offset_ms = max(-250.0, min(250.0, float(payload["hit_click_offset_ms"])))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail="hit_click_offset_ms must be a number")
+        if "undo_history_limit" in payload:
+            try:
+                history_limit = max(5, min(100, int(payload["undo_history_limit"])))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail="undo_history_limit must be an integer")
+        if "ui_scale" in payload:
+            cand_scale = str(payload["ui_scale"])
+            if cand_scale not in ("100", "80", "60"):
+                raise HTTPException(status_code=422, detail="Invalid ui_scale (expected 100, 80, or 60)")
+            ui_scale = cand_scale
+        if "ui_theme" in payload:
+            cand_theme = str(payload["ui_theme"])
+            if cand_theme not in ("midnight", "obsidian", "crimson", "emerald"):
+                raise HTTPException(status_code=422, detail="Invalid ui_theme")
+            ui_theme = cand_theme
+        save_wizard_preferences(
+            cfg.root_dir,
+            hit_click_offset_ms=offset_ms,
+            undo_history_limit=history_limit,
+            ui_scale=ui_scale,
+            ui_theme=ui_theme,
+        )
+        return get_ui_preferences()
+
+    @app.post("/api/client-log")
+    def client_log_api(payload: dict):
+        lvl = str(payload.get("level", "info")).upper()
+        msg = str(payload.get("message", ""))
+        stk = str(payload.get("stack", ""))
+        line = f"[{datetime.now().isoformat(timespec='seconds')}] [TaikoLab UI {lvl}] {msg}"
+        print(line, flush=True)
+        if stk:
+            print(stk, flush=True)
         try:
-            offset_ms = max(-250.0, min(250.0, float(raw)))
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=422, detail="hit_click_offset_ms must be a number")
-        save_wizard_preferences(cfg.root_dir, hit_click_offset_ms=offset_ms)
-        return {"hit_click_offset_ms": offset_ms}
+            cfg = load_config()
+            log_dir = cfg.root_dir / "deployment-logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            with (log_dir / "runtime.log").open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+                if stk:
+                    fh.write(stk + "\n")
+        except Exception:
+            pass
+        return {"ok": True}
 
     return app

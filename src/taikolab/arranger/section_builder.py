@@ -58,19 +58,52 @@ def _default_mode_for_difficulty(difficulty: DifficultyLevel, cfg: AppConfig) ->
     return cfg.preset.oni_follow_mode
 
 
+def resolve_section_context_at_time(
+    time_sec: float,
+    plan: MeasurePlan,
+    overrides: SongOverrides | None,
+    measure_mid_sec: float | None = None,
+) -> tuple[FollowMode, float, float, bool]:
+    """Resolve (follow_mode, drum_sens, vocal_sens, enable_big) at exact hit timestamp."""
+    ov = _find_section_override(time_sec, overrides)
+    if ov is None:
+        return plan.follow_mode, plan.drum_sensitivity, plan.vocal_sensitivity, plan.enable_big_notes
+
+    rule = ov.difficulty_rules.get(plan.difficulty)
+    rule_obj = rule if rule is not None else ov
+    mode = rule_obj.follow_mode
+
+    # Only lock to plan.follow_mode (alternating assignment) if hit is inside the SAME section as the bar
+    mid_ov = _find_section_override(measure_mid_sec, overrides) if measure_mid_sec is not None else ov
+    same_section = (mid_ov is ov)
+    if same_section and plan.blend_style != "simultaneous":
+        eff_mode = plan.follow_mode
+    else:
+        eff_mode = mode if mode != "auto" else plan.follow_mode
+
+    return (
+        eff_mode,
+        rule_obj.drum_sensitivity,
+        rule_obj.vocal_sensitivity,
+        rule_obj.enable_big_notes,
+    )
+
+
 def resolve_follow_mode_at_time(
     time_sec: float,
     plan: MeasurePlan,
     overrides: SongOverrides | None,
 ) -> FollowMode:
     """Resolve section follow_mode at exact hit timestamp (supports mid-measure section splits & alternating phrases)."""
-    if plan.blend_style != "simultaneous":
-        return plan.follow_mode
     ov = _find_section_override(time_sec, overrides)
     if ov is None:
         return plan.follow_mode
     rule = ov.difficulty_rules.get(plan.difficulty)
-    mode = rule.follow_mode if rule is not None else ov.follow_mode
+    rule_obj = rule if rule is not None else ov
+    blend = getattr(rule_obj, "blend_style", "simultaneous")
+    if blend != "simultaneous" and plan.blend_style != "simultaneous":
+        return plan.follow_mode
+    mode = rule_obj.follow_mode
     return mode if mode != "auto" else plan.follow_mode
 
 

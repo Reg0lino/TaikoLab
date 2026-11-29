@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
-from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time
+from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time, resolve_section_context_at_time
 from taikolab.config import AppConfig
 from taikolab.schemas import DrumHit, OnsetEvent, SongOverrides, TaikoNote
 
@@ -31,13 +31,16 @@ def map_vocal_cadence(
             continue
         m_idx, s_idx = loc
         plan = plans[m_idx]
-        eff_mode = resolve_follow_mode_at_time(ev.time_sec, plan, overrides)
+        mid_t = 0.5 * (slots[m_idx].start_sec + slots[m_idx].end_sec)
+        eff_mode, _, vocal_sens, enable_big = resolve_section_context_at_time(
+            ev.time_sec, plan, overrides, measure_mid_sec=mid_t
+        )
         if eff_mode not in ("vocals", "vocals_guitar"):
             continue
         if plan.low_energy_guitar:
             continue
 
-        eff_str = min(1.0, ev.strength * plan.vocal_sensitivity)
+        eff_str = min(1.0, ev.strength * vocal_sens)
         if eff_str < cfg.preset.vocal_min_strength:
             continue
 
@@ -51,7 +54,7 @@ def map_vocal_cadence(
         if ev.pitch_hz is not None:
             last_pitch = ev.pitch_hz
 
-        if plan.enable_big_notes and eff_str >= cfg.preset.big_note_threshold:
+        if enable_big and eff_str >= cfg.preset.big_note_threshold:
             note = TaikoNote.BIG_DON if s_idx == 0 else TaikoNote.BIG_KAT
         else:
             note = TaikoNote.KAT if phrase_toggle else TaikoNote.DON

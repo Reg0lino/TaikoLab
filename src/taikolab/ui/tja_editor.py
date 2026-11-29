@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import lcm
 from pathlib import Path
 
@@ -18,9 +18,14 @@ _COURSES: dict[str, DifficultyLevel] = {
     "hard": "hard",
     "oni": "oni",
     "edit": "ura",
+    "0": "easy",
+    "1": "normal",
+    "2": "hard",
+    "3": "oni",
+    "4": "ura",
 }
 _COURSE_ORDER: tuple[DifficultyLevel, ...] = ("easy", "normal", "hard", "oni", "ura")
-_NOTE_ROW = re.compile(r"^(\s*)([0-8]*)(\s*,.*)$")
+_NOTE_ROW = re.compile(r"^(\s*)([0-9]*)(\s*,.*)$")
 _BALLOON_ROW = re.compile(r"^(\s*BALLOON\s*:\s*).*$", re.IGNORECASE)
 _OFFSET_ROW = re.compile(r"^(\s*OFFSET\s*:\s*).*$", re.IGNORECASE)
 _LEVEL_ROW = re.compile(r"^(\s*LEVEL\s*:\s*).*$", re.IGNORECASE)
@@ -43,6 +48,8 @@ class TjaDocument:
     offset_line: int | None
     first_course_line: int
     audio_path: Path | None
+    candidate_audio_paths: list[Path] = field(default_factory=list)
+    wave_matched: bool = False
 
 
 def load_tja(path: Path) -> TjaDocument:
@@ -114,13 +121,19 @@ def load_tja(path: Path) -> TjaDocument:
     scroll = 0.5
     clock = start_sec
     in_chart = False
+    pending_digits = ""
+
+    def _normalize_tja_note(ch: str) -> int:
+        val = int(ch)
+        return TaikoNote.BALLOON.value if val == 9 else val
 
     for line_index, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("//"):
+        no_comment = line.split("//", 1)[0]
+        stripped = no_comment.strip()
+        if not stripped:
             continue
 
-        header_match = re.match(r"^\s*([A-Za-z_]+)\s*:(.*)$", line)
+        header_match = re.match(r"^\s*([A-Za-z_]+)\s*:(.*)$", no_comment)
         if not in_chart and header_match:
             key = header_match.group(1).upper()
             value = header_match.group(2).strip()
@@ -135,7 +148,7 @@ def load_tja(path: Path) -> TjaDocument:
                 course_header_line = line_index
             elif key == "LEVEL" and current_diff:
                 level_lines[current_diff] = line_index
-                clean_lvl = value.split("//", 1)[0].strip().lstrip("★☆").rstrip("+").strip()
+                clean_lvl = value.strip().lstrip("★☆").rstrip("+").strip()
                 if not clean_lvl:
                     current_level = 5
                 else:
@@ -146,11 +159,10 @@ def load_tja(path: Path) -> TjaDocument:
                     current_level = max(1, min(12, parsed_lvl))
             elif key == "BALLOON" and current_diff:
                 balloon_line = line_index
-                clean_b = value.split("//", 1)[0].strip()
                 try:
                     current_balloons = [
                         max(1, min(1000, int(float(item.strip()))))
-                        for item in clean_b.split(",")
+                        for item in value.split(",")
                         if item.strip()
                     ]
                 except ValueError as exc:
@@ -163,6 +175,7 @@ def load_tja(path: Path) -> TjaDocument:
             if current_diff is None or any(c.difficulty == current_diff for c in courses):
                 raise ValueError(f"Missing or duplicate COURSE before line {line_index + 1}.")
             in_chart = True
+            pending_digits = ""
             start_line = line_index
             course_starts[current_diff] = line_index
             measures = []
@@ -191,6 +204,7 @@ def load_tja(path: Path) -> TjaDocument:
                 line_index,
             )
             in_chart = False
+            pending_digits = ""
             current_diff = None
             current_name = None
             course_header_line = None
@@ -212,23 +226,37 @@ def load_tja(path: Path) -> TjaDocument:
                     if not 1 <= numerator <= 32 or not 1 <= denominator <= 32:
                         raise ValueError
                 elif command == "SCROLL":
-                    scroll = float(value)
+                    # Support complex SCROLL like "1+0.5i" by grabbing real part
+                    real_part = re.split(r"[+-]\s*[0-9.]+i", value, maxsplit=1)[0].strip()
+                    scroll = abs(float(real_part)) if real_part else 1.0
                     if not 0.0 < scroll <= 10.0:
-                        raise ValueError
+                        scroll = max(0.05, min(10.0, scroll or 0.5))
                 elif command == "DELAY":
-                    clock += float(value)
-                    if clock < 0:
-                        raise ValueError
+                    clock = max(0.0, clock + float(value))
             except ValueError as exc:
                 raise ValueError(f"Invalid #{command} value on line {line_index + 1}.") from exc
             continue
 
-        note_match = _NOTE_ROW.match(line)
-        if not note_match:
+        if "," not in no_comment:
+            # Multi-line measure continuation (digits before comma)
+            if re.fullmatch(r"[0-9A-Za-z\s]+", no_comment):
+                digits_only = "".join(ch if ch.isdigit() else "0" for ch in stripped if ch.isdigit() or ch in "ABF")
+                pending_digits += digits_only
+                continue
             raise ValueError(f"Unsupported TJA chart data on line {line_index + 1}.")
+
+        before_comma, comma_and_after = no_comment.split(",", 1)
+        clean_before = before_comma.strip()
+        if clean_before and not re.fullmatch(r"[0-9ABF\s]+", clean_before):
+            raise ValueError(f"Unsupported TJA chart data on line {line_index + 1}.")
+
+        line_digits = "".join(ch if ch.isdigit() else "0" for ch in clean_before if ch.isdigit() or ch in "ABF")
+        combined_digits = pending_digits + line_digits
+        had_multiline = bool(pending_digits)
+        pending_digits = ""
+
         assert current_diff is not None
-        prefix, note_text, suffix = note_match.groups()
-        notes = [int(char) for char in note_text] if note_text else [0] * 16
+        notes = [_normalize_tja_note(ch) for ch in combined_digits] if combined_digits else [0] * 16
         measure_idx = len(measures)
         duration = 240.0 * numerator / (denominator * bpm)
         measure = ChartMeasure(
@@ -243,7 +271,10 @@ def load_tja(path: Path) -> TjaDocument:
         )
         measures.append(measure)
         key = (current_diff, measure_idx)
-        rows[key] = (line_index, prefix, suffix)
+        if not had_multiline:
+            lead_ws = line[: len(line) - len(line.lstrip())]
+            trailing_comment = line[len(no_comment):]
+            rows[key] = (line_index, lead_ws, "," + comma_and_after + trailing_comment)
         original_notes[key] = list(notes)
         clock += duration
 
@@ -254,23 +285,24 @@ def load_tja(path: Path) -> TjaDocument:
 
     wave_filename = header.get("WAVE", "")
     audio_path = None
+    wave_matched = False
+    audio_cands = sorted(
+        [p.resolve() for p in path.parent.iterdir() if p.is_file() and p.suffix.lower() in (".ogg", ".wav", ".mp3", ".flac")]
+    )
     if wave_filename:
         candidate = (path.parent / wave_filename).resolve()
         if candidate.is_relative_to(path.parent) and candidate.is_file():
             audio_path = candidate
+            wave_matched = True
         else:
             wave_stem = Path(wave_filename).stem.lower()
             for ext in (".ogg", ".wav", ".mp3", ".flac"):
-                alt = next((p for p in path.parent.iterdir() if p.is_file() and p.suffix.lower() == ext and p.stem.lower() == wave_stem), None)
+                alt = next((p for p in audio_cands if p.suffix.lower() == ext and p.stem.lower() == wave_stem), None)
                 if alt is not None:
-                    audio_path = alt.resolve()
+                    audio_path = alt
                     break
-    if audio_path is None:
-        audio_cands = sorted(
-            [p for p in path.parent.iterdir() if p.is_file() and p.suffix.lower() in (".ogg", ".wav", ".mp3", ".flac")]
-        )
-        if len(audio_cands) == 1:
-            audio_path = audio_cands[0].resolve()
+    if audio_path is None and len(audio_cands) == 1:
+        audio_path = audio_cands[0]
 
     chart = TaikoChart(
         title=header.get("TITLE", path.stem),
@@ -298,6 +330,8 @@ def load_tja(path: Path) -> TjaDocument:
         offset_line=offset_line,
         first_course_line=first_course_line,
         audio_path=audio_path,
+        candidate_audio_paths=audio_cands,
+        wave_matched=wave_matched,
     )
 
 

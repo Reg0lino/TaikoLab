@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import queue
 import shutil
 import subprocess
@@ -27,6 +29,7 @@ from taikolab.metadata import (
 )
 from taikolab.schemas import ChartControlSettings, DifficultyRuleOverride, SongOverrides
 from taikolab.song_setup import (
+    estimate_audio_midi_durations,
     make_song_id,
     normalize_songs_directory,
     stage_song_inputs,
@@ -40,10 +43,79 @@ _FIELD = "#0e1319"
 _FOREGROUND = "#e7edf5"
 _MUTED = "#a3b0bf"
 _ACCENT = "#54a6ff"
+
+_THEMES: dict[str, dict[str, str]] = {
+    "midnight": {
+        "label": "Midnight Blue",
+        "bg": "#11161c",
+        "surface": "#1a222c",
+        "field": "#0e1319",
+        "fg": "#e7edf5",
+        "muted": "#a3b0bf",
+        "accent": "#54a6ff",
+        "btn_active": "#273546",
+        "btn_accent": "#1c5f9e",
+        "btn_accent_active": "#2878bf",
+        "border": "#354353",
+        "scale_bg": "#334255",
+        "select_bg": "#285b87",
+    },
+    "obsidian": {
+        "label": "Obsidian Slate",
+        "bg": "#101014",
+        "surface": "#1a1a21",
+        "field": "#09090c",
+        "fg": "#f0f0f5",
+        "muted": "#9c9ca8",
+        "accent": "#9d8cff",
+        "btn_active": "#2a2a36",
+        "btn_accent": "#52449e",
+        "btn_accent_active": "#6b5ac4",
+        "border": "#363645",
+        "scale_bg": "#2c2c38",
+        "select_bg": "#483d8b",
+    },
+    "crimson": {
+        "label": "Crimson Arcade",
+        "bg": "#141012",
+        "surface": "#21191d",
+        "field": "#0d0a0c",
+        "fg": "#f5ebee",
+        "muted": "#b8a0a8",
+        "accent": "#ff5c6c",
+        "btn_active": "#36252c",
+        "btn_accent": "#9e2432",
+        "btn_accent_active": "#bf3040",
+        "border": "#4a3239",
+        "scale_bg": "#3b2830",
+        "select_bg": "#872430",
+    },
+    "emerald": {
+        "label": "Emerald Studio",
+        "bg": "#0f1513",
+        "surface": "#17221e",
+        "field": "#0a0f0d",
+        "fg": "#e8f5ef",
+        "muted": "#98b5a8",
+        "accent": "#3ddc84",
+        "btn_active": "#22362e",
+        "btn_accent": "#197543",
+        "btn_accent_active": "#229657",
+        "border": "#2d453b",
+        "scale_bg": "#243830",
+        "select_bg": "#1e6e42",
+    },
+}
+
+_SCALES: dict[str, dict[str, int | str]] = {
+    "100": {"label": "100%", "font": 10, "section_font": 11, "title": 18, "win_w": 920, "win_h": 880, "ed_w": 1480, "ed_h": 880},
+    "80": {"label": "80%", "font": 8, "section_font": 9, "title": 14, "win_w": 760, "win_h": 700, "ed_w": 1220, "ed_h": 720},
+    "60": {"label": "60%", "font": 7, "section_font": 8, "title": 12, "win_w": 640, "win_h": 560, "ed_w": 1020, "ed_h": 600},
+}
 _DEFAULT_PRESET = "taiko_auto"
 _DEFAULT_DENSITY_PERCENT = 100.0
 _DEFAULT_PHRASE_VARIATION = {"hard": 0.0, "oni": 0.0}
-_DEFAULT_FILL_ROLLS_BY_COURSE = {"easy": 1, "normal": 4, "hard": 5, "oni": 6}
+_DEFAULT_FILL_ROLLS_BY_COURSE = {"easy": 1, "normal": 3, "hard": 0, "oni": 0}
 _DEFAULT_GROOVE_TRIPLE_DENSITY_BY_COURSE = {"easy": 0.0, "normal": 15.0, "hard": 45.0, "oni": 70.0}
 _DEFAULT_GROOVE_TRIPLE_COMPLEXITY_BY_COURSE = {"normal": 15.0, "hard": 25.0, "oni": 80.0}
 _DEFAULT_GROOVE_TRIPLE_RAMP = 50.0
@@ -51,90 +123,109 @@ _DEFAULT_GROOVE_TRIPLE_MAX_BPM = 235.0
 DEV_CHART_VERSION = "v0.2"
 
 
-def _style_dark(root: tk.Tk) -> None:
+def _style_dark(
+    root: tk.Tk,
+    theme: dict[str, str] | None = None,
+    font_size: int = 10,
+    title_size: int = 18,
+    section_size: int = 11,
+) -> None:
+    t = theme or _THEMES["midnight"]
+    bg = t["bg"]
+    surface = t["surface"]
+    field = t["field"]
+    fg = t["fg"]
+    muted = t["muted"]
+    accent = t["accent"]
+    border = t["border"]
+
     style = ttk.Style(root)
     if "clam" in style.theme_names():
         style.theme_use("clam")
 
-    style.configure(".", background=_BACKGROUND, foreground=_FOREGROUND, font=("Segoe UI", 10))
-    style.configure("TFrame", background=_BACKGROUND)
-    style.configure("Surface.TFrame", background=_SURFACE)
-    style.configure("TLabel", background=_BACKGROUND, foreground=_FOREGROUND)
-    style.configure("Muted.TLabel", background=_BACKGROUND, foreground=_MUTED)
-    style.configure("Title.TLabel", font=("Segoe UI Semibold", 18), foreground=_FOREGROUND)
-    style.configure("Section.TLabel", font=("Segoe UI Semibold", 11), foreground=_ACCENT)
+    style.configure(".", background=bg, foreground=fg, font=("Segoe UI", font_size))
+    style.configure("TFrame", background=bg)
+    style.configure("Surface.TFrame", background=surface)
+    style.configure("TLabel", background=bg, foreground=fg, font=("Segoe UI", font_size))
+    style.configure("Muted.TLabel", background=bg, foreground=muted, font=("Segoe UI", max(8, font_size - 1)))
+    style.configure("Title.TLabel", font=("Segoe UI Semibold", title_size), foreground=fg, background=bg)
+    style.configure("Section.TLabel", font=("Segoe UI Semibold", section_size), foreground=accent, background=surface)
     style.configure(
         "TCheckbutton",
-        background=_SURFACE,
-        foreground=_FOREGROUND,
-        indicatorcolor=_FIELD,
+        background=surface,
+        foreground=fg,
+        indicatorcolor=field,
+        font=("Segoe UI", font_size),
     )
     style.map(
         "TCheckbutton",
-        background=[("active", _SURFACE)],
-        foreground=[("disabled", _MUTED)],
-        indicatorcolor=[("selected", _ACCENT)],
+        background=[("active", surface)],
+        foreground=[("disabled", muted)],
+        indicatorcolor=[("selected", accent)],
     )
     style.configure(
         "TButton",
-        background=_SURFACE,
-        foreground=_FOREGROUND,
-        bordercolor="#354353",
-        lightcolor=_SURFACE,
-        darkcolor=_SURFACE,
+        background=surface,
+        foreground=fg,
+        bordercolor=border,
+        lightcolor=surface,
+        darkcolor=surface,
         padding=(10, 6),
+        font=("Segoe UI", font_size),
     )
     style.map(
         "TButton",
-        background=[("active", "#273546"), ("disabled", "#202933")],
-        foreground=[("disabled", _MUTED)],
+        background=[("active", t["btn_active"]), ("disabled", bg)],
+        foreground=[("disabled", muted)],
     )
-    style.configure("Accent.TButton", background="#1c5f9e", foreground="#ffffff")
-    style.map("Accent.TButton", background=[("active", "#2878bf")])
+    style.configure("Accent.TButton", background=t["btn_accent"], foreground="#ffffff", font=("Segoe UI", font_size))
+    style.map("Accent.TButton", background=[("active", t["btn_accent_active"])])
     style.configure(
         "TEntry",
-        fieldbackground=_FIELD,
-        foreground=_FOREGROUND,
-        insertcolor=_FOREGROUND,
-        bordercolor="#354353",
-        lightcolor="#354353",
-        darkcolor="#354353",
+        fieldbackground=field,
+        foreground=fg,
+        insertcolor=fg,
+        bordercolor=border,
+        lightcolor=border,
+        darkcolor=border,
         padding=6,
+        font=("Segoe UI", font_size),
     )
     style.configure(
         "TCombobox",
-        fieldbackground=_FIELD,
-        background=_SURFACE,
-        foreground=_FOREGROUND,
-        arrowcolor=_FOREGROUND,
-        bordercolor="#354353",
-        lightcolor="#354353",
-        darkcolor="#354353",
+        fieldbackground=field,
+        background=surface,
+        foreground=fg,
+        arrowcolor=fg,
+        bordercolor=border,
+        lightcolor=border,
+        darkcolor=border,
         padding=5,
+        font=("Segoe UI", font_size),
     )
     style.map(
         "TCombobox",
-        fieldbackground=[("readonly", _FIELD), ("disabled", _SURFACE)],
-        foreground=[("readonly", _FOREGROUND), ("disabled", _MUTED)],
-        selectbackground=[("readonly", _FIELD)],
-        selectforeground=[("readonly", _FOREGROUND)],
+        fieldbackground=[("readonly", field), ("disabled", surface)],
+        foreground=[("readonly", fg), ("disabled", muted)],
+        selectbackground=[("readonly", field)],
+        selectforeground=[("readonly", fg)],
     )
     style.configure(
         "TScrollbar",
-        background=_SURFACE,
-        troughcolor=_FIELD,
-        bordercolor=_BACKGROUND,
-        arrowcolor=_FOREGROUND,
+        background=surface,
+        troughcolor=field,
+        bordercolor=bg,
+        arrowcolor=fg,
     )
     style.configure(
         "Horizontal.TProgressbar",
-        background=_ACCENT,
-        troughcolor=_FIELD,
-        bordercolor=_BACKGROUND,
+        background=accent,
+        troughcolor=field,
+        bordercolor=bg,
     )
-    root.option_add("*TCombobox*Listbox.background", _FIELD)
-    root.option_add("*TCombobox*Listbox.foreground", _FOREGROUND)
-    root.option_add("*TCombobox*Listbox.selectBackground", "#285b87")
+    root.option_add("*TCombobox*Listbox.background", field)
+    root.option_add("*TCombobox*Listbox.foreground", fg)
+    root.option_add("*TCombobox*Listbox.selectBackground", t["select_bg"])
     root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
     root.option_add("*TCombobox*Listbox.relief", "flat")
 
@@ -449,6 +540,12 @@ class TaikoWizard:
         self.append_version_tag = tk.BooleanVar(
             value=bool(preferences.get("append_version_tag", True))
         )
+        saved_suffix = str(preferences.get("title_append_text", ""))
+        self.title_append_text = tk.StringVar(value=saved_suffix)
+        if "append_version_tag" in preferences:
+            self.append_version_tag.set(bool(preferences.get("append_version_tag")))
+        else:
+            self.append_version_tag.set(True)
         self.api_key = tk.StringVar(value=get_saved_audiometa_api_key() or "")
         self.metadata_status = tk.StringVar(value="Audio tags and filename suggestions are local.")
         self.output_preview = tk.StringVar()
@@ -462,19 +559,36 @@ class TaikoWizard:
         self.editor_title_label: ttk.Label | None = None
         self._com_initialized = False
 
+        self._tk_scales: list[tk.Scale] = []
+        self._theme_key_to_label = {k: v["label"] for k, v in _THEMES.items()}
+        self._theme_label_to_key = {v["label"]: k for k, v in _THEMES.items()}
+        self._scale_key_to_label = {k: str(v["label"]) for k, v in _SCALES.items()}
+        self._scale_label_to_key = {str(v["label"]): k for k, v in _SCALES.items()}
+
+        saved_theme = str(preferences.get("ui_theme") or "midnight")
+        if saved_theme not in _THEMES:
+            saved_theme = "midnight"
+        raw_scale = str(preferences.get("ui_scale") or "100")
+        scale_map = {"compact": "80", "standard": "100", "comfortable": "100", "large": "100"}
+        saved_scale = scale_map.get(raw_scale, raw_scale)
+        if saved_scale not in _SCALES:
+            saved_scale = "100"
+
+        self.ui_theme = tk.StringVar(value=self._theme_key_to_label[saved_theme])
+        self.ui_scale = tk.StringVar(value=self._scale_key_to_label[saved_scale])
+
         root.title("TaikoLab Auto Chart Builder")
-        root.geometry("920x1040")
-        root.minsize(800, 700)
-        root.configure(background=_BACKGROUND)
-        _style_dark(root)
+        root.minsize(580, 480)
         self._build_widgets()
+        self._apply_theme_and_scale(resize_window=True)
         # Refocus Tk controls because the embedded WebView2 surface owns a native child window.
         root.bind_all("<Button-1>", self._focus_editor_control, add="+")
         root.protocol("WM_DELETE_WINDOW", self._close_app)
         self._update_output_preview()
-        self.title.trace_add("write", self._update_output_preview)
-        self.artist.trace_add("write", self._update_output_preview)
+        self.title.trace_add("write", self._on_song_identity_changed)
+        self.artist.trace_add("write", self._on_song_identity_changed)
         self.append_version_tag.trace_add("write", self._update_output_preview)
+        self.title_append_text.trace_add("write", self._update_output_preview)
         root.after(100, self._drain_events)
 
     def _build_widgets(self) -> None:
@@ -482,6 +596,7 @@ class TaikoWizard:
         container.pack(fill="both", expand=True)
         self.main_container = container
         canvas = tk.Canvas(container, background=_BACKGROUND, highlightthickness=0)
+        self.scroll_canvas = canvas
         scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scrollbar.set)
         canvas.pack(side="left", fill="both", expand=True)
@@ -520,7 +635,29 @@ class TaikoWizard:
             text="Open Manual Editor",
             command=self._open_last_editor,
         )
-        self.top_editor_button.grid(row=0, column=1, sticky="e")
+        display_bar = ttk.Frame(header_row)
+        display_bar.grid(row=0, column=1, sticky="e", padx=(0, 10))
+        ttk.Label(display_bar, text="Size", style="Muted.TLabel").pack(side="left", padx=(0, 4))
+        size_box = ttk.Combobox(
+            display_bar,
+            textvariable=self.ui_scale,
+            values=tuple(self._scale_key_to_label.values()),
+            state="readonly",
+            width=8,
+        )
+        size_box.pack(side="left", padx=(0, 8))
+        size_box.bind("<<ComboboxSelected>>", lambda _e: self._on_display_pref_changed())
+        ttk.Label(display_bar, text="Theme", style="Muted.TLabel").pack(side="left", padx=(0, 4))
+        theme_box = ttk.Combobox(
+            display_bar,
+            textvariable=self.ui_theme,
+            values=tuple(self._theme_key_to_label.values()),
+            state="readonly",
+            width=14,
+        )
+        theme_box.pack(side="left")
+        theme_box.bind("<<ComboboxSelected>>", lambda _e: self._on_display_pref_changed())
+        self.top_editor_button.grid(row=0, column=2, sticky="e")
         ToolTip(
             self.top_editor_button,
             "Open the last built chart, or open the editor now and choose an existing .tja file. "
@@ -566,11 +703,20 @@ class TaikoWizard:
             state="readonly",
             width=11,
         ).grid(row=0, column=3, sticky="e")
+        tag_row = ttk.Frame(files, style="Surface.TFrame")
+        tag_row.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         ttk.Checkbutton(
-            files,
-            text=f"Append dev version tag (--auto{DEV_CHART_VERSION}) to in-game chart title",
+            tag_row,
+            text="Append version",
             variable=self.append_version_tag,
-        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            command=self._on_append_version_toggled,
+        ).pack(side="left")
+        self.title_append_entry = ttk.Entry(tag_row, textvariable=self.title_append_text, width=16)
+        self.title_append_entry.pack(side="left", padx=(8, 6))
+        self.title_append_entry.bind("<FocusOut>", lambda _e: self._persist_title_append())
+        ttk.Button(tag_row, text="Clear Tag", command=self._clear_title_tag).pack(side="left", padx=(0, 8))
+        ttk.Label(tag_row, text="(auto-increments v1, v2, v3... or clear for final title)", style="Muted.TLabel").pack(side="left")
+        self._sync_title_tag_state()
         ttk.Checkbutton(
             files,
             text="Auto-section song on build (uses .gp section markers or audio/MIDI structure)",
@@ -926,7 +1072,7 @@ class TaikoWizard:
         ttk.Button(options, text="Choose folder…", command=self._browse_songs_folder).grid(
             row=6, column=3, pady=(10, 0)
         )
-        ttk.Button(options, text="Choose YataiDON.exe…", command=self._browse_game_executable).grid(
+        ttk.Button(options, text="Choose OpenTaiko / YataiDON.exe…", command=self._browse_game_executable).grid(
             row=7, column=1, sticky="w", pady=(8, 0)
         )
         ttk.Label(
@@ -980,8 +1126,65 @@ class TaikoWizard:
         ToolTip(
             self.build_button,
             "Analyze the selected audio and optional MIDI, generate all four courses, "
-            "and export the chart to the selected YataiDON/OpenTaiko Songs folder.",
+            "and export the chart to the selected OpenTaiko / YataiDON Songs folder.",
         )
+
+    def _active_scale_spec(self) -> dict[str, int | str]:
+        key = self._scale_label_to_key.get(self.ui_scale.get(), "100")
+        return _SCALES.get(key, _SCALES["100"])
+
+    def _active_theme_spec(self) -> dict[str, str]:
+        key = self._theme_label_to_key.get(self.ui_theme.get(), "midnight")
+        return _THEMES.get(key, _THEMES["midnight"])
+
+    def _apply_theme_and_scale(self, *, resize_window: bool = True) -> None:
+        theme = self._active_theme_spec()
+        scale = self._active_scale_spec()
+        _style_dark(
+            self.root,
+            theme=theme,
+            font_size=int(scale["font"]),
+            title_size=int(scale["title"]),
+            section_size=int(scale["section_font"]),
+        )
+        self.root.configure(background=theme["bg"])
+        if hasattr(self, "scroll_canvas"):
+            self.scroll_canvas.configure(background=theme["bg"])
+        if hasattr(self, "log"):
+            self.log.configure(
+                bg=theme["field"],
+                fg=theme["fg"],
+                insertbackground=theme["fg"],
+                selectbackground=theme["select_bg"],
+                font=("Consolas", max(8, int(scale["font"]) - 1)),
+            )
+        for sc in self._tk_scales:
+            sc.configure(
+                background=theme["scale_bg"],
+                foreground=theme["fg"],
+                troughcolor=theme["field"],
+                activebackground=theme["accent"],
+                highlightbackground=theme["border"],
+                highlightcolor=theme["accent"],
+            )
+        if resize_window and self.editor_view is None:
+            try:
+                sw = max(800, self.root.winfo_screenwidth())
+                sh = max(600, self.root.winfo_screenheight())
+                w = min(int(scale["win_w"]), max(580, sw - 40))
+                h = min(int(scale["win_h"]), max(480, sh - 80))
+                self.root.geometry(f"{w}x{h}")
+            except tk.TclError:
+                pass
+
+    def _on_display_pref_changed(self) -> None:
+        scale_key = self._scale_label_to_key.get(self.ui_scale.get(), "100")
+        theme_key = self._theme_label_to_key.get(self.ui_theme.get(), "midnight")
+        self._apply_theme_and_scale(resize_window=True)
+        try:
+            save_wizard_preferences(self.cfg.root_dir, ui_scale=scale_key, ui_theme=theme_key)
+        except (OSError, ValueError):
+            pass
 
     def _make_collapsible_section(
         self,
@@ -1049,6 +1252,9 @@ class TaikoWizard:
             borderwidth=1,
             sliderrelief="raised",
         )
+        if not hasattr(self, "_tk_scales"):
+            self._tk_scales = []
+        self._tk_scales.append(scale)
         scale.grid(row=row, column=1, sticky="ew", padx=(0, 8))
         value_label = ttk.Label(parent, style="Muted.TLabel", width=8, anchor="e")
         value_label.grid(row=row, column=2, sticky="e")
@@ -1086,6 +1292,7 @@ class TaikoWizard:
         self.last_audio_directory = str(path.parent)
         self._remember_picker_directory(audio_directory=path.parent)
         self._prefill_metadata(path)
+        self._check_audio_midi_mismatch()
 
     def _prefill_metadata(self, path: Path) -> None:
         self.suggestions = []
@@ -1125,6 +1332,7 @@ class TaikoWizard:
             self.midi_path.set(selected)
             self.last_midi_directory = str(Path(selected).parent)
             self._remember_picker_directory(midi_directory=Path(selected).parent)
+            self._check_audio_midi_mismatch()
 
     def _browse_gp(self) -> None:
         selected = filedialog.askopenfilename(
@@ -1139,6 +1347,125 @@ class TaikoWizard:
             self.gp_path.set(selected)
             self.last_gp_directory = str(Path(selected).parent)
             self._remember_picker_directory(gp_directory=Path(selected).parent)
+
+    def _sync_title_tag_state(self) -> None:
+        if hasattr(self, "title_append_entry"):
+            self.title_append_entry.configure(
+                state="normal" if self.append_version_tag.get() else "disabled"
+            )
+
+    def _on_append_version_toggled(self) -> None:
+        self._sync_title_tag_state()
+        if self.append_version_tag.get():
+            cur = self.title_append_text.get().strip()
+            if not cur or re.fullmatch(r"v\d+", cur, re.IGNORECASE):
+                self._refresh_adaptive_version()
+        self._persist_title_append()
+        self._update_output_preview()
+
+    def _clear_title_tag(self) -> None:
+        self.append_version_tag.set(False)
+        self.title_append_text.set("")
+        self._sync_title_tag_state()
+        self._persist_title_append()
+        self._update_output_preview()
+
+    def _on_song_identity_changed(self, *_args: object) -> None:
+        self._refresh_adaptive_version()
+        self._update_output_preview()
+
+    def _detect_next_version(self, base_id: str) -> int:
+        max_ver = 0
+        workspace_dir = self.cfg.song_dir(base_id).parent
+        backup_dir = workspace_dir / "_backups"
+        songs_text = self.songs_directory.get().strip() if hasattr(self, "songs_directory") else ""
+        sim_dirs: list[Path] = []
+        if songs_text:
+            sd = Path(songs_text).expanduser()
+            sim_dirs.append(sd)
+            try:
+                from taikolab.exporters.tja_writer import resolve_opentaiko_box_dir
+                box_d = resolve_opentaiko_box_dir(str(sd))
+                if box_d is not None:
+                    sim_dirs.append(box_d)
+            except Exception:
+                pass
+
+        for parent in (workspace_dir, backup_dir, *sim_dirs):
+            if not parent.is_dir():
+                continue
+            for entry in parent.iterdir():
+                if not entry.is_dir():
+                    continue
+                name = entry.name
+                if name == base_id or name.startswith(f"{base_id}_"):
+                    max_ver = max(max_ver, 1)
+                    manifest_p = entry / "build_manifest.json"
+                    if manifest_p.is_file():
+                        try:
+                            mdata = json.loads(manifest_p.read_text(encoding="utf-8"))
+                            if isinstance(mdata.get("version_num"), int):
+                                max_ver = max(max_ver, mdata["version_num"])
+                        except Exception:
+                            pass
+                elif name.startswith(f"{base_id}-"):
+                    rest = name[len(base_id) + 1 :]
+                    m = re.match(r"^v?(\d+)(?:[-_].*)?$", rest, re.IGNORECASE)
+                    if m:
+                        max_ver = max(max_ver, int(m.group(1)))
+                    else:
+                        max_ver = max(max_ver, 1)
+        return max_ver + 1
+
+    def _refresh_adaptive_version(self) -> None:
+        if not hasattr(self, "title_append_text") or not self.append_version_tag.get():
+            return
+        cur = self.title_append_text.get().strip()
+        # Preserve explicit custom tags (e.g. "[Custom]") that aren't auto vN tags
+        if cur and not re.fullmatch(r"v\d+", cur, re.IGNORECASE):
+            return
+        if not self.title.get().strip() or not self.artist.get().strip():
+            return
+        try:
+            base_id = make_song_id(self.artist.get(), self.title.get())
+        except ValueError:
+            return
+        next_ver = self._detect_next_version(base_id)
+        target_tag = f"v{next_ver}"
+        if cur != target_tag:
+            self.title_append_text.set(target_tag)
+
+    def _persist_title_append(self) -> None:
+        if hasattr(self, "title_append_text"):
+            txt = self.title_append_text.get()
+            try:
+                save_wizard_preferences(
+                    self.cfg.root_dir,
+                    title_append_text=txt,
+                    append_version_tag=bool(self.append_version_tag.get()),
+                )
+            except (OSError, ValueError):
+                pass
+
+    def _check_audio_midi_mismatch(self) -> tuple[float, float, float] | None:
+        audio_txt = self.audio_path.get().strip()
+        midi_txt = self.midi_path.get().strip()
+        if not audio_txt or not midi_txt:
+            return None
+        audio_p, midi_p = Path(audio_txt), Path(midi_txt)
+        if not audio_p.is_file() or not midi_p.is_file():
+            return None
+        a_dur, m_dur = estimate_audio_midi_durations(audio_p, midi_p)
+        if not a_dur or not m_dur:
+            return None
+        diff = abs(a_dur - m_dur)
+        pct = diff / max(1.0, a_dur)
+        if diff >= 12.0 and pct >= 0.08:
+            self.metadata_status.set(
+                f"WARNING: Audio ({int(a_dur // 60)}:{int(a_dur % 60):02d}) vs MIDI ({int(m_dur // 60)}:{int(m_dur % 60):02d}) differ by {diff:.0f}s (possible Radio Edit vs Album cut)."
+            )
+            return a_dur, m_dur, diff
+        return None
 
     @staticmethod
     def _saved_picker_directory(value: object, fallback: str | None = None) -> str:
@@ -1197,13 +1524,13 @@ class TaikoWizard:
             )
 
     def _browse_songs_folder(self) -> None:
-        selected = filedialog.askdirectory(title="Choose the YataiDON/OpenTaiko Songs folder")
+        selected = filedialog.askdirectory(title="Choose the OpenTaiko / YataiDON Songs folder")
         if selected:
             self._set_songs_directory(Path(selected))
 
     def _browse_game_executable(self) -> None:
         selected = filedialog.askopenfilename(
-            title="Choose YataiDON.exe or OpenTaiko.exe",
+            title="Choose OpenTaiko.exe or YataiDON.exe",
             filetypes=[("Windows executable", "*.exe")],
         )
         if selected:
@@ -1279,21 +1606,41 @@ class TaikoWizard:
             )
 
     @staticmethod
-    def format_chart_title(raw_title: str, append_version: bool) -> str:
+    def format_chart_title(
+        raw_title: str,
+        append_version: bool,
+        custom_suffix: str | None = None,
+    ) -> str:
+        base = raw_title.strip()
+        if custom_suffix is not None:
+            if not append_version:
+                return base
+            cleaned = custom_suffix.strip()
+            return f"{base} {cleaned}".strip() if cleaned else base
         suffix = f"--auto{DEV_CHART_VERSION}" if append_version else "-auto"
-        return f"{raw_title.strip()} {suffix}"
-
+        return f"{base} {suffix}"
     def _update_output_preview(self, *_args: object) -> None:
-        suffix = f"--auto{DEV_CHART_VERSION}" if self.append_version_tag.get() else "-auto"
+        append_on = bool(self.append_version_tag.get())
+        custom_tag = self.title_append_text.get().strip() if hasattr(self, "title_append_text") else ""
+        if append_on and not custom_tag and self.title.get().strip() and self.artist.get().strip():
+            try:
+                custom_tag = f"v{self._detect_next_version(make_song_id(self.artist.get(), self.title.get()))}"
+            except ValueError:
+                pass
+        suffix_desc = f"end in '{custom_tag}'" if (append_on and custom_tag) else "have no suffix"
         if not self.title.get().strip() or not self.artist.get().strip():
-            self.output_preview.set(f"Folder and TJA will use artist-title-auto; in-game title will end in {suffix}.")
+            self.output_preview.set(f"Folder and TJA will use artist-title-auto; in-game title will {suffix_desc}.")
             return
         try:
             song_id = make_song_id(self.artist.get(), self.title.get())
         except ValueError:
             self.output_preview.set("Enter a title and artist containing letters or numbers.")
             return
-        chart_title = self.format_chart_title(self.title.get(), self.append_version_tag.get())
+        chart_title = self.format_chart_title(
+            self.title.get(),
+            append_on,
+            custom_suffix=custom_tag if append_on else "",
+        )
         self.output_preview.set(
             f"Workspace: workspace\\{song_id}\\   |   TJA: {song_id}.tja   |   In-game title: {chart_title}"
         )
@@ -1303,24 +1650,23 @@ class TaikoWizard:
         songs_dir = Path(self.songs_directory.get()).expanduser()
         workspace_dir = self.cfg.song_dir(base_id).parent
 
-        version_slug = DEV_CHART_VERSION.replace(".", "-")
-        versioned_id = f"{base_id}-{version_slug}"
-        v_idx = 2
-        while (workspace_dir / versioned_id).exists() or (songs_dir / versioned_id).exists():
-            versioned_id = f"{base_id}-{version_slug}-{v_idx}"
-            v_idx += 1
-
-        candidates = [base_id]
-        variant = 2
-        while (workspace_dir / candidates[-1]).exists() or (songs_dir / candidates[-1]).exists():
-            candidates.append(make_song_id(self.artist.get(), self.title.get(), variant=variant))
-            variant += 1
-
-        workspace_exists = (workspace_dir / base_id).exists()
+        next_ver = self._detect_next_version(base_id)
         from taikolab.exporters.tja_writer import resolve_opentaiko_box_dir
         _box_dir = resolve_opentaiko_box_dir(str(songs_dir))
-        simulator_exists = (songs_dir / base_id).exists() or (_box_dir is not None and (_box_dir / base_id).exists())
-        if not workspace_exists and not simulator_exists:
+
+        def _exists_anywhere(sid: str) -> bool:
+            return (
+                (workspace_dir / sid).exists()
+                or (songs_dir / sid).exists()
+                or (_box_dir is not None and (_box_dir / sid).exists())
+            )
+
+        versioned_id = f"{base_id}-v{next_ver}"
+        while _exists_anywhere(versioned_id):
+            next_ver += 1
+            versioned_id = f"{base_id}-v{next_ver}"
+
+        if not _exists_anywhere(base_id):
             return base_id, False, self.append_version_tag.get()
 
         dialog = tk.Toplevel(self.root)
@@ -1332,19 +1678,22 @@ class TaikoWizard:
 
         result: dict[str, object] = {"choice": None}
         ver_var = tk.BooleanVar(value=self.append_version_tag.get())
+        cur_tag = self.title_append_text.get().strip() if hasattr(self, "title_append_text") else ""
+        if not cur_tag or re.fullmatch(r"v\d+", cur_tag, re.IGNORECASE):
+            cur_tag = f"v{next_ver}"
 
         frame = ttk.Frame(dialog, style="Surface.TFrame", padding=18)
         frame.pack(fill="both", expand=True, padx=12, pady=12)
         ttk.Label(frame, text="Chart Already Exists", style="Section.TLabel").pack(anchor="w")
         ttk.Label(
             frame,
-            text=f"'{base_id}' already exists in TaikoLab or your YataiDON Songs folder.\nChoose how to save this build:",
+            text=f"'{base_id}' already exists in TaikoLab or your OpenTaiko / YataiDON Songs folder.\nChoose how to save this build:",
             style="TLabel",
             wraplength=460,
         ).pack(anchor="w", pady=(6, 10))
         ttk.Checkbutton(
             frame,
-            text=f"Tag chart title with --auto{DEV_CHART_VERSION} (creates separate '{versioned_id}' when keeping previous)",
+            text=f"Append version ({cur_tag}) to chart title (keeps separate '{versioned_id}' when keeping previous)",
             variable=ver_var,
         ).pack(anchor="w", pady=(0, 12))
 
@@ -1354,11 +1703,16 @@ class TaikoWizard:
         def choose(mode: str | None) -> None:
             result["choice"] = mode
             self.append_version_tag.set(ver_var.get())
+            self._sync_title_tag_state()
+            if ver_var.get() and hasattr(self, "title_append_text"):
+                existing_txt = self.title_append_text.get().strip()
+                if not existing_txt or re.fullmatch(r"v\d+", existing_txt, re.IGNORECASE):
+                    self.title_append_text.set(cur_tag)
             dialog.destroy()
 
         ttk.Button(
             btn_row,
-            text="Keep Previous & Write New Version",
+            text=f"Keep Previous & Write New Version ({cur_tag})",
             style="Accent.TButton",
             command=lambda: choose("new"),
         ).pack(fill="x", pady=(0, 6))
@@ -1380,10 +1734,8 @@ class TaikoWizard:
         if choice is None:
             return None
         if choice == "new":
-            new_id = versioned_id if ver_var.get() else candidates[-1]
-            return new_id, False, ver_var.get()
+            return versioned_id, False, ver_var.get()
         return base_id, True, ver_var.get()
-
 
     def _save_slider_profile(self) -> None:
         name = self.selected_slider_profile.get().strip()
@@ -1583,7 +1935,7 @@ class TaikoWizard:
             messagebox.showerror("Song details required", "Confirm both the song title and artist.")
             return
         if not self.songs_directory.get().strip():
-            messagebox.showerror("Songs folder required", "Choose the YataiDON/OpenTaiko Songs folder.")
+            messagebox.showerror("Songs folder required", "Choose the OpenTaiko / YataiDON Songs folder.")
             return
         try:
             songs_dir = normalize_songs_directory(Path(self.songs_directory.get()))
@@ -1600,7 +1952,24 @@ class TaikoWizard:
         if selection is None:
             return
         song_id, replace_existing, use_version_tag = selection
-        title = self.format_chart_title(self.title.get(), use_version_tag)
+        mismatch = self._check_audio_midi_mismatch()
+        if mismatch is not None:
+            a_dur, m_dur, diff_s = mismatch
+            if not messagebox.askyesno(
+                "Possible song version mismatch",
+                f"Audio duration is {int(a_dur // 60)}:{int(a_dur % 60):02d}, while MIDI duration is {int(m_dur // 60)}:{int(m_dur % 60):02d} ({diff_s:.0f}s difference).\n\n"
+                "They may be different cuts (e.g. Radio Edit vs Album Version), which can prevent alignment from locking.\n\n"
+                "Continue building anyway?",
+            ):
+                return
+        custom_tag = self.title_append_text.get().strip() if hasattr(self, "title_append_text") else ""
+        if use_version_tag and not custom_tag:
+            custom_tag = f"v{self._detect_next_version(make_song_id(self.artist.get(), self.title.get()))}"
+            if hasattr(self, "title_append_text"):
+                self.title_append_text.set(custom_tag)
+        title = self.format_chart_title(self.title.get(), use_version_tag, custom_suffix=custom_tag if use_version_tag else "")
+        m_ver = re.match(r"^v(\d+)$", custom_tag, re.IGNORECASE)
+        version_num = int(m_ver.group(1)) if m_ver else self._detect_next_version(make_song_id(self.artist.get(), self.title.get()))
         artist = self.artist.get().strip()
         preset = _DEFAULT_PRESET
         metadata_source = self.metadata_source
@@ -1615,6 +1984,7 @@ class TaikoWizard:
                 chart_controls=chart_controls.model_dump(exclude_none=True),
                 use_demucs_stems=use_demucs,
                 append_version_tag=use_version_tag,
+                title_append_text=custom_tag,
                 ingest_mode=ingest_mode,
                 demucs_model=demucs_model,
             )
@@ -1644,6 +2014,7 @@ class TaikoWizard:
                 ingest_mode,
                 demucs_model,
                 gp_file,
+                version_num,
             ),
             daemon=True,
         ).start()
@@ -1664,6 +2035,7 @@ class TaikoWizard:
         ingest_mode: str = "cpu_hpss",
         demucs_model: str = "htdemucs",
         gp_source: Path | None = None,
+        version_num: int | None = None,
     ) -> None:
         song_dir = self.cfg.song_dir(song_id)
         had_workspace = song_dir.exists()
@@ -1722,6 +2094,7 @@ class TaikoWizard:
                 midi_source=midi_source,
                 gp_source=gp_source,
                 metadata_source=metadata_source,
+                version_num=version_num,
                 status="building",
             )
 
@@ -1786,6 +2159,7 @@ class TaikoWizard:
                 midi_source=midi_source,
                 gp_source=gp_source,
                 metadata_source=metadata_source,
+                version_num=version_num,
                 status="complete",
             )
             self.events.put(("complete", song_dir))
@@ -1910,8 +2284,13 @@ class TaikoWizard:
             return
 
         self.main_container.pack_forget()
-        self.root.minsize(1100, 700)
-        self.root.geometry("1600x950")
+        scale = self._active_scale_spec()
+        sw = max(1000, self.root.winfo_screenwidth())
+        sh = max(640, self.root.winfo_screenheight())
+        ed_w = min(int(scale["ed_w"]), max(960, sw - 40))
+        ed_h = min(int(scale["ed_h"]), max(620, sh - 80))
+        self.root.minsize(min(1000, ed_w), min(620, ed_h))
+        self.root.geometry(f"{ed_w}x{ed_h}")
         self.editor_view = ttk.Frame(self.root)
         self.editor_view.pack(fill="both", expand=True)
         toolbar = ttk.Frame(self.editor_view, padding=(10, 6))
@@ -1938,8 +2317,8 @@ class TaikoWizard:
             self.editor_view = None
             self.editor_title_label = None
             self.main_container.pack(fill="both", expand=True)
-            self.root.geometry("920x1040")
-            self.root.minsize(800, 700)
+            self.root.minsize(580, 480)
+            self._apply_theme_and_scale(resize_window=True)
             messagebox.showerror(
                 "Could not open Manual Editor",
                 f"{exc}\n\nConfirm that the Microsoft Edge WebView2 Runtime is installed.",
@@ -1962,21 +2341,37 @@ class TaikoWizard:
         if self.editor_server.url is None:
             messagebox.showerror("Could not open chart", "The local editor server is not running.")
             return
-        if not getattr(self.editor_server, "last_import_has_audio", True):
-            if messagebox.askyesno(
-                "Attach audio to TJA",
-                f"No audio file was found beside {path.name}.\n\nSelect the audio file (.mp3/.ogg/.wav/.flac) to play with this chart?",
-            ):
-                audio_sel = filedialog.askopenfilename(
-                    title="Choose audio file for this TJA chart",
-                    initialdir=str(path.parent),
-                    filetypes=[("Supported audio", "*.ogg *.wav *.mp3 *.flac"), ("All files", "*.*")],
-                )
-                if audio_sel:
-                    try:
-                        self.editor_server.attach_tja_audio(import_id, Path(audio_sel))
-                    except Exception as exc:
-                        messagebox.showerror("Could not attach audio", str(exc))
+        has_audio = getattr(self.editor_server, "last_import_has_audio", True)
+        wave_matched = getattr(self.editor_server, "last_import_wave_matched", has_audio)
+        candidates = list(getattr(self.editor_server, "last_import_candidates", []) or [])
+
+        if not wave_matched:
+            chosen_audio: Path | None = None
+            if candidates:
+                cand = candidates[0]
+                if messagebox.askyesno(
+                    "Use audio found in folder?",
+                    f"Found audio file '{cand.name}' in the same folder as {path.name}.\n\n"
+                    "Use this track with the chart? (Choose No to browse for another file.)",
+                ):
+                    chosen_audio = cand
+            if chosen_audio is None:
+                if candidates or messagebox.askyesno(
+                    "Attach audio to TJA",
+                    f"No matching audio file was attached to {path.name}.\n\nBrowse for the corresponding audio file (.mp3/.ogg/.wav/.flac)?",
+                ):
+                    audio_sel = filedialog.askopenfilename(
+                        title="Choose audio file for this TJA chart",
+                        initialdir=str(path.parent),
+                        filetypes=[("Supported audio", "*.ogg *.wav *.mp3 *.flac"), ("All files", "*.*")],
+                    )
+                    if audio_sel:
+                        chosen_audio = Path(audio_sel)
+            if chosen_audio is not None and (not has_audio or str(chosen_audio) != str(getattr(self.editor_server, "last_import_audio_path", ""))):
+                try:
+                    self.editor_server.attach_tja_audio(import_id, chosen_audio)
+                except Exception as exc:
+                    messagebox.showerror("Could not attach audio", str(exc))
         if self.editor_title_label is not None:
             self.editor_title_label.configure(text=f"Manual Chart Editor — {path.stem}")
         self.editor_webview.navigate(
@@ -1991,8 +2386,8 @@ class TaikoWizard:
             self.editor_view.destroy()
             self.editor_view = None
             self.editor_title_label = None
-        self.root.geometry("920x1040")
-        self.root.minsize(800, 700)
+        self.root.minsize(580, 480)
+        self._apply_theme_and_scale(resize_window=True)
         self.main_container.pack(fill="both", expand=True)
 
     def _focus_editor_control(self, event: tk.Event) -> None:

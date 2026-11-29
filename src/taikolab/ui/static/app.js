@@ -1,3 +1,23 @@
+// Forward uncaught UI/JS errors to the command window for instant debugging
+window.addEventListener("error", (ev) => {
+  const msg = `${ev.message || "JS Error"} (${ev.filename || "app.js"}:${ev.lineno || 0}:${ev.colno || 0})`;
+  console.error("[TaikoLab UI]", msg, ev.error);
+  fetch("/api/client-log", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ level: "error", message: msg, stack: ev.error?.stack || "" }),
+  }).catch(() => {});
+});
+window.addEventListener("unhandledrejection", (ev) => {
+  const msg = `Unhandled Promise Rejection: ${ev.reason?.message || ev.reason || "unknown"}`;
+  console.error("[TaikoLab UI]", msg);
+  fetch("/api/client-log", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ level: "error", message: msg, stack: ev.reason?.stack || "" }),
+  }).catch(() => {});
+});
+
 // TaikoLab Director's Console Frontend (Space Lock, Fluid Grid/Barlines, Multi-Select, Scrollbars)
 
 const NOTE_COLORS = {
@@ -55,6 +75,8 @@ let state = {
   drag: null,
   editUndo: [],
   editRedo: [],
+  maxEditHistory: 50,
+  _pendingSliderSnapshot: null,
   lastRegionKey: "",
   editSeq: 0,
   rebuildInFlight: false,
@@ -538,6 +560,14 @@ function updateSelectionUI() {
   document.getElementById("btnPasteSelection").disabled = !state.clipboard;
   document.getElementById("btnDeleteSelection").disabled = disabled;
   document.getElementById("btnClearSelection").disabled = disabled;
+  const mCopy = document.getElementById("menuCopy");
+  const mPaste = document.getElementById("menuPaste");
+  const mFlip = document.getElementById("menuFlip");
+  const mDel = document.getElementById("menuDeleteSel");
+  if (mCopy) mCopy.disabled = disabled;
+  if (mPaste) mPaste.disabled = !state.clipboard;
+  if (mFlip) mFlip.disabled = state.selectedKeys.size === 0;
+  if (mDel) mDel.disabled = disabled;
   updateBalloonControl();
   updateGridUI();
 }
@@ -707,60 +737,125 @@ function setEditorTool(value) {
   updateGridUI();
 }
 
-function cloneEditState() {
-  return JSON.parse(JSON.stringify({
-    note_edits: state.data?.overrides?.note_edits || {},
-    balloon_counts_by_course: state.data?.overrides?.balloon_counts_by_course || {},
-    barline_times: state.data?.overrides?.barline_times || [],
-    global_offset_ms: state.data?.overrides?.global_offset_ms ?? 0,
-    course_sources: state.data?.overrides?.course_sources || {},
-    disabled_courses: state.data?.overrides?.disabled_courses || [],
-    difficulty_overrides: state.data?.overrides?.difficulty_overrides || {},
-    fill_rolls_by_course: state.data?.overrides?.fill_rolls_by_course || {},
-    sections: state.data?.overrides?.sections || [],
-  }));
+function cloneEditState(actionLabel = "Edit") {
+  const diff = document.getElementById("diffSelect")?.value || "hard";
+  return {
+    label: actionLabel,
+    activeDifficulty: diff,
+    selectedKeys: [...state.selectedKeys],
+    selectedRollKeys: [...state.selectedRollKeys],
+    overrides: JSON.parse(JSON.stringify(state.data?.overrides || {})),
+    coursesSnapshot: JSON.parse(JSON.stringify(state.data?.chart?.courses || [])),
+  };
 }
 
-function saveUndoPoint() {
-  state.editUndo.push(cloneEditState());
-  if (state.editUndo.length > MAX_EDIT_HISTORY) state.editUndo.shift();
+function trimUndoHistory() {
+  const limit = Math.max(5, Math.min(100, Math.round(Number(state.maxEditHistory) || 50)));
+  while (state.editUndo.length > limit) state.editUndo.shift();
+  while (state.editRedo.length > limit) state.editRedo.shift();
+}
+
+function saveUndoPoint(actionLabel = "Edit") {
+  if (!state.data) return;
+  const diff = document.getElementById("diffSelect")?.value?.toUpperCase() || "";
+  const fullLabel = diff && !actionLabel.includes("(") ? `${actionLabel} (${diff})` : actionLabel;
+  state.editUndo.push(cloneEditState(fullLabel));
+  trimUndoHistory();
+  state.editRedo = [];
+  updateUndoButtons();
+}
+
+function pushUndoSnapshot(snapshot) {
+  if (!snapshot) return;
+  state.editUndo.push(snapshot);
+  trimUndoHistory();
   state.editRedo = [];
   updateUndoButtons();
 }
 
 function updateUndoButtons() {
-  document.getElementById("btnUndo").disabled = state.editUndo.length === 0;
-  document.getElementById("btnRedo").disabled = state.editRedo.length === 0;
+  const btnUndo = document.getElementById("btnUndo");
+  const btnRedo = document.getElementById("btnRedo");
+  const menuUndo = document.getElementById("menuUndo");
+  const menuRedo = document.getElementById("menuRedo");
+  const statusHint = document.getElementById("menuStatusHint");
+
+  const topUndo = state.editUndo.length > 0 ? state.editUndo[state.editUndo.length - 1] : null;
+  const topRedo = state.editRedo.length > 0 ? state.editRedo[state.editRedo.length - 1] : null;
+
+  if (btnUndo) {
+    btnUndo.disabled = !topUndo;
+    btnUndo.title = topUndo ? `Undo: ${topUndo.label} (Ctrl+Z)` : "Nothing to undo (Ctrl+Z)";
+  }
+  if (btnRedo) {
+    btnRedo.disabled = !topRedo;
+    btnRedo.title = topRedo ? `Redo: ${topRedo.label} (Ctrl+Y)` : "Nothing to redo (Ctrl+Y)";
+  }
+  if (menuUndo) {
+    menuUndo.disabled = !topUndo;
+    menuUndo.innerHTML = `${topUndo ? `Undo: ${topUndo.label}` : "Undo"} <span class="menu-kbd">Ctrl+Z</span>`;
+  }
+  if (menuRedo) {
+    menuRedo.disabled = !topRedo;
+    menuRedo.innerHTML = `${topRedo ? `Redo: ${topRedo.label}` : "Redo"} <span class="menu-kbd">Ctrl+Y</span>`;
+  }
+  if (statusHint) {
+    statusHint.textContent = state.data
+      ? `History: ${state.editUndo.length}/${state.maxEditHistory}${topUndo ? ` · Last: ${topUndo.label}` : ""}`
+      : "";
+  }
 }
 
 function restoreEditState(snapshot) {
-  if (!state.data) return;
-  state.data.overrides.note_edits = snapshot.note_edits || {};
-  state.data.overrides.balloon_counts_by_course = snapshot.balloon_counts_by_course || {};
-  state.data.overrides.barline_times = snapshot.barline_times || [];
-  state.data.overrides.global_offset_ms = snapshot.global_offset_ms ?? 0;
-  state.data.overrides.course_sources = snapshot.course_sources || {};
-  state.data.overrides.disabled_courses = snapshot.disabled_courses || [];
-  state.data.overrides.difficulty_overrides = snapshot.difficulty_overrides || {};
-  state.data.overrides.fill_rolls_by_course = snapshot.fill_rolls_by_course || {};
-  if (snapshot.sections) state.data.overrides.sections = snapshot.sections;
-  document.getElementById("globalOffsetInput").value = state.data.overrides.global_offset_ms;
-  clearSelection();
+  if (!state.data || !snapshot) return;
+  state.data.overrides = JSON.parse(JSON.stringify(snapshot.overrides || {}));
+  if (Array.isArray(snapshot.coursesSnapshot) && state.data.chart) {
+    state.data.chart.courses = JSON.parse(JSON.stringify(snapshot.coursesSnapshot));
+  }
+  document.getElementById("globalOffsetInput").value = state.data.overrides.global_offset_ms ?? 0;
+  if (document.getElementById("tapLatencyInput")) document.getElementById("tapLatencyInput").value = state.data.overrides.tap_latency_ms ?? (state.importId ? 0 : -20);
+  if (state.data.overrides.preset) {
+    const presetSel = document.getElementById("presetSelect");
+    if (presetSel) presetSel.value = state.data.overrides.preset;
+  }
+
+  syncCourseDropdown();
+  const diffSel = document.getElementById("diffSelect");
+  if (snapshot.activeDifficulty && [...diffSel.options].some((o) => o.value === snapshot.activeDifficulty)) {
+    diffSel.value = snapshot.activeDifficulty;
+  }
+
+  state.selectedKeys = new Set(snapshot.selectedKeys || []);
+  state.selectedRollKeys = new Set(snapshot.selectedRollKeys || []);
+  state.lastRegionKey = "";
+
+  updateTapStatusBadge();
+  renderSectionList();
+  renderRegions(true);
+  renderDiagnostics();
+  populateChartControls();
+  populateInspector();
+  updateSelectionUI();
+  updateUndoButtons();
+
   state.editSeq += 1;
   rebuildChart(false);
-  updateUndoButtons();
 }
 
 function undoEdit() {
   if (!state.data || state.editUndo.length === 0) return;
-  state.editRedo.push(cloneEditState());
-  restoreEditState(state.editUndo.pop());
+  const target = state.editUndo.pop();
+  state.editRedo.push(cloneEditState(target.label));
+  restoreEditState(target);
+  showToast(`Undid: ${target.label}`);
 }
 
 function redoEdit() {
   if (!state.data || state.editRedo.length === 0) return;
-  state.editUndo.push(cloneEditState());
-  restoreEditState(state.editRedo.pop());
+  const target = state.editRedo.pop();
+  state.editUndo.push(cloneEditState(target.label));
+  restoreEditState(target);
+  showToast(`Redid: ${target.label}`);
 }
 
 function editKey(measureIndex, numerator, denominator) {
@@ -809,6 +904,7 @@ function applyOptimisticNotePatch(patch) {
 function updateTapStatusBadge() {
   const taps = state.data?.overrides?.custom_downbeats || [];
   const badge = document.getElementById("tapStatus");
+  if (!badge) return;
   if (taps.length >= 2) {
     const durs = [];
     for (let i = 0; i < taps.length - 1; i++) {
@@ -852,6 +948,16 @@ function initWaveSurfer(audioUrl) {
         style: { fontSize: "11px", color: "#8b95a8" },
       }),
     ],
+  });
+
+  wavesurfer.on("error", (err) => {
+    const msg = `Audio waveform error: ${err?.message || err || "Failed to decode audio"}`;
+    showToast(msg);
+    fetch("/api/client-log", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ level: "error", message: msg }),
+    }).catch(() => {});
   });
 
   wavesurfer.on("ready", () => {
@@ -910,10 +1016,14 @@ function initWaveSurfer(audioUrl) {
       const idx = parseInt(region.id.replace("sec-", ""), 10);
       const secs = state.data?.overrides?.sections || [];
       if (!Number.isNaN(idx) && secs[idx]) {
+        saveUndoPoint("Resize Section");
+        const offsetDelta = state.importId ? 0.0 : (state.data.overrides.global_offset_ms || 0) / 1000.0;
+        const rawStart = Math.max(0.0, region.start - offsetDelta);
+        const rawEnd = Math.max(rawStart + 0.25, region.end - offsetDelta);
         const minStart = idx > 0 ? secs[idx - 1].start_sec + 0.25 : 0.0;
         const maxEnd = idx + 1 < secs.length ? secs[idx + 1].end_sec - 0.25 : getChartDuration();
-        let newStart = snapTimeToBarline(region.start, minStart, region.end - 0.25);
-        let newEnd = snapTimeToBarline(region.end, newStart + 0.25, maxEnd || region.end + 10);
+        let newStart = snapTimeToBarline(rawStart, minStart, rawEnd - 0.25);
+        let newEnd = snapTimeToBarline(rawEnd, newStart + 0.25, maxEnd || rawEnd + 10);
         if (idx === 0) newStart = 0.0;
         secs[idx].start_sec = Number(newStart.toFixed(3));
         secs[idx].end_sec = Number(newEnd.toFixed(3));
@@ -923,6 +1033,8 @@ function initWaveSurfer(audioUrl) {
         renderSectionList();
         renderRegions(true);
         if (idx === state.selectedSectionIdx) populateInspector();
+        state.editSeq += 1;
+        rebuildChart(false);
       }
     } else if (region.id.startsWith("tap-")) {
       const idx = parseInt(region.id.replace("tap-", ""), 10);
@@ -943,16 +1055,19 @@ function renderRegions(force = false) {
   if (!regionsPlugin || !state.data) return;
   const secs = state.data.overrides.sections || [];
   const taps = state.data.overrides.custom_downbeats || [];
-  const sig = JSON.stringify({ secs, taps });
+  const offsetDelta = state.importId ? 0.0 : (state.data.overrides.global_offset_ms || 0) / 1000.0;
+  const sig = JSON.stringify({ secs, taps, offsetDelta });
   if (!force && sig === state.lastRegionKey) return;
   state.lastRegionKey = sig;
 
   regionsPlugin.clearRegions();
   secs.forEach((sec, idx) => {
+    const rStart = idx === 0 ? 0.0 : Math.max(0.0, sec.start_sec + offsetDelta);
+    const rEnd = Math.max(rStart + 0.1, sec.end_sec + offsetDelta);
     regionsPlugin.addRegion({
       id: `sec-${idx}`,
-      start: sec.start_sec,
-      end: sec.end_sec,
+      start: rStart,
+      end: rEnd,
       color: REGION_PALETTE[idx % REGION_PALETTE.length],
       content: sec.label || `Part ${idx + 1}`,
       drag: false,
@@ -1099,6 +1214,7 @@ function carveSectionRange(startSec, endSec, label) {
 
 function splitSectionAtPlayhead() {
   if (!state.data) return;
+  saveUndoPoint("Split Section");
   const offsetDelta = state.importId ? 0.0 : (state.data.overrides.global_offset_ms || 0) / 1000.0;
   const rawT = getCurrentTimeSec() - offsetDelta;
   const secs = state.data.overrides.sections || [];
@@ -1144,6 +1260,7 @@ function createSectionFromSelection() {
   if (!indices.length) return;
   const minIdx = Math.min(...indices);
   const maxIdx = Math.max(...indices);
+  saveUndoPoint("Section from Selection");
   const barlines = getBaseBarlinesForCourse(course);
   const startSec = barlines[minIdx];
   const endSec = barlines[maxIdx + 1];
@@ -1383,7 +1500,7 @@ async function rebuildChart(exportToSim = false) {
   const sentSeq = state.editSeq;
   state.data.overrides.preset = document.getElementById("presetSelect").value;
   state.data.overrides.global_offset_ms = parseFloat(document.getElementById("globalOffsetInput").value || "0");
-  state.data.overrides.tap_latency_ms = parseFloat(document.getElementById("tapLatencyInput").value || "0");
+  state.data.overrides.tap_latency_ms = parseFloat(document.getElementById("tapLatencyInput")?.value || "0");
   const endpoint = exportToSim ? "export" : "arrange";
   const url = state.importId
     ? `/api/imported/${state.importId}/${endpoint}`
@@ -1462,7 +1579,7 @@ function recordNumpadTap() {
   setTimeout(() => flash.classList.remove("active"), 130);
   playTapTickSound();
 
-  const latSec = parseFloat(document.getElementById("tapLatencyInput").value || "0") / 1000.0;
+  const latSec = parseFloat(document.getElementById("tapLatencyInput")?.value || "0") / 1000.0;
   const t = Math.max(0.0, Number((rawT + latSec).toFixed(4)));
 
   if (state.sessionTaps.length > 0 && (t - state.sessionTaps[state.sessionTaps.length - 1]) < 0.30) {
@@ -1507,7 +1624,7 @@ async function loadSong(songId) {
   document.getElementById("btnAttachTjaAudio")?.classList.add("hidden");
   document.getElementById("songSelect").disabled = false;
   document.getElementById("presetSelect").disabled = false;
-  document.getElementById("btnExport").textContent = "Export to YataiDON";
+  document.getElementById("btnExport").textContent = "Export to OpenTaiko / YataiDON";
   state.songId = songId;
   const res = await fetch(`/api/songs/${songId}`);
   if (!res.ok) {
@@ -1527,7 +1644,7 @@ async function loadSong(songId) {
     presetSelect.value = state.data.overrides.preset || "taiko_auto";
   }
   document.getElementById("globalOffsetInput").value = state.data.overrides.global_offset_ms || 0;
-  document.getElementById("tapLatencyInput").value = state.data.overrides.tap_latency_ms ?? -20;
+  if (document.getElementById("tapLatencyInput")) document.getElementById("tapLatencyInput").value = state.data.overrides.tap_latency_ms ?? -20;
 
   const stemSel = document.getElementById("stemSelect");
   stemSel.innerHTML = "";
@@ -1588,7 +1705,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   if (laneSpeedLblTja) laneSpeedLblTja.textContent = "--";
   document.getElementById("presetSelect").value = state.data.overrides.preset;
   document.getElementById("globalOffsetInput").value = state.data.overrides.global_offset_ms || 0;
-  document.getElementById("tapLatencyInput").value = state.data.overrides.tap_latency_ms ?? 0;
+  if (document.getElementById("tapLatencyInput")) document.getElementById("tapLatencyInput").value = state.data.overrides.tap_latency_ms ?? 0;
 
   const difficultySelect = document.getElementById("diffSelect");
   const hasUra = state.data.chart.courses.some((course) => course.difficulty === "ura");
@@ -1653,10 +1770,48 @@ function persistHitClickOffset(valMs, immediate = false) {
   else _uiPrefSaveTimer = setTimeout(send, 250);
 }
 
+function persistUndoHistoryLimit(limitVal) {
+  const clamped = Math.max(5, Math.min(100, Math.round(Number(limitVal) || 50)));
+  state.maxEditHistory = clamped;
+  trimUndoHistory();
+  updateUndoButtons();
+  fetch("/api/ui-preferences", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ undo_history_limit: clamped }),
+  }).catch(() => {});
+}
+
+function applyUiScaleAndTheme(scaleKey, themeKey) {
+  const legacyMap = { compact: "80", standard: "100", comfortable: "100", large: "100" };
+  const mapped = legacyMap[String(scaleKey)] || String(scaleKey);
+  const validScales = ["100", "80", "60"];
+  const validThemes = ["midnight", "obsidian", "crimson", "emerald"];
+  const s = validScales.includes(mapped) ? mapped : "100";
+  const t = validThemes.includes(themeKey) ? themeKey : "midnight";
+  document.body.dataset.scale = s;
+  document.body.dataset.theme = t;
+  const sSel = document.getElementById("uiScaleSelect");
+  const tSel = document.getElementById("uiThemeSelect");
+  if (sSel) sSel.value = s;
+  if (tSel) tSel.value = t;
+}
+
+function persistDisplayPreference(patch) {
+  fetch("/api/ui-preferences", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  }).catch(() => {});
+}
+
 async function loadUiPreferences() {
   const inp = document.getElementById("hitClickOffsetMs");
-  if (!inp) return;
+  const histInp = document.getElementById("undoHistoryLimitInput");
   let val = 0;
+  let histLimit = 50;
+  let uiScale = "100";
+  let uiTheme = "midnight";
   try {
     const cached = localStorage.getItem("taikolab-hit-click-offset-ms");
     if (cached !== null && cached !== "") val = Math.round(Number(cached) || 0);
@@ -1668,11 +1823,111 @@ async function loadUiPreferences() {
       if (typeof data.hit_click_offset_ms === "number") {
         val = Math.round(data.hit_click_offset_ms);
       }
+      if (typeof data.undo_history_limit === "number") {
+        histLimit = Math.max(5, Math.min(100, Math.round(data.undo_history_limit)));
+      }
+      if (typeof data.ui_scale === "string") uiScale = data.ui_scale;
+      if (typeof data.ui_theme === "string") uiTheme = data.ui_theme;
     }
   } catch (_e) {}
   val = Math.max(-250, Math.min(250, val));
   state.hitClickOffsetMs = val;
-  inp.value = String(val);
+  state.maxEditHistory = histLimit;
+  if (inp) inp.value = String(val);
+  if (histInp) histInp.value = String(histLimit);
+  applyUiScaleAndTheme(uiScale, uiTheme);
+  updateUndoButtons();
+}
+
+document.getElementById("uiScaleSelect")?.addEventListener("change", (e) => {
+  const s = e.target.value;
+  applyUiScaleAndTheme(s, document.body.dataset.theme || "midnight");
+  persistDisplayPreference({ ui_scale: s });
+  showToast(`UI Scale: ${e.target.options[e.target.selectedIndex].text}`);
+});
+
+document.getElementById("uiThemeSelect")?.addEventListener("change", (e) => {
+  const t = e.target.value;
+  applyUiScaleAndTheme(document.body.dataset.scale || "100", t);
+  persistDisplayPreference({ ui_theme: t });
+  showToast(`Theme: ${e.target.options[e.target.selectedIndex].text}`);
+});
+
+// --- Top Menu Bar Wiring ---
+function closeAllMenus() {
+  document.querySelectorAll(".menu-dropdown").forEach((m) => m.classList.add("hidden"));
+  document.querySelectorAll(".menu-trigger").forEach((t) => t.classList.remove("open"));
+}
+
+document.querySelectorAll(".menu-trigger").forEach((trigger) => {
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const targetId = trigger.dataset.menu;
+    const menu = document.getElementById(targetId);
+    const wasHidden = menu.classList.contains("hidden");
+    closeAllMenus();
+    if (wasHidden) {
+      menu.classList.remove("hidden");
+      trigger.classList.add("open");
+      if (targetId === "menuFile") {
+        const mAttach = document.getElementById("menuAttachAudio");
+        if (mAttach) mAttach.classList.toggle("hidden", !state.importId);
+      }
+    }
+  });
+});
+document.querySelectorAll(".menu-settings-dropdown").forEach((d) => {
+  d.addEventListener("click", (e) => e.stopPropagation());
+});
+document.addEventListener("click", closeAllMenus);
+
+const wireMenuClick = (menuBtnId, targetBtnId, directFn = null) => {
+  const el = document.getElementById(menuBtnId);
+  if (!el) return;
+  el.addEventListener("click", () => {
+    closeAllMenus();
+    if (directFn) directFn();
+    else if (targetBtnId) document.getElementById(targetBtnId)?.click();
+  });
+};
+
+wireMenuClick("menuSaveProject", "btnSaveProject");
+wireMenuClick("menuOpenProject", "btnOpenProject");
+wireMenuClick("menuOpenTja", null, () => document.getElementById("tjaFileInput")?.click());
+wireMenuClick("menuExportChart", "btnExport");
+wireMenuClick("menuAttachAudio", "btnAttachTjaAudio");
+wireMenuClick("menuDeleteChart", "btnDeleteSong");
+wireMenuClick("menuUndo", null, undoEdit);
+wireMenuClick("menuRedo", null, redoEdit);
+wireMenuClick("menuCopy", "btnCopySelection");
+wireMenuClick("menuPaste", "btnPasteSelection");
+wireMenuClick("menuFlip", "btnFlipSelection");
+wireMenuClick("menuDeleteSel", "btnDeleteSelection");
+wireMenuClick("menuResetCourse", "btnResetEdits");
+wireMenuClick("menuToggleSliders", "btnToggleChartControls");
+wireMenuClick("menuSectionMatrix", "btnOpenSectionMatrix");
+wireMenuClick("menuZoomIn", null, () => {
+  const zoom = document.getElementById("laneZoom");
+  zoom.value = String(Math.min(Number(zoom.max), Number(zoom.value) + 40));
+});
+wireMenuClick("menuZoomOut", null, () => {
+  const zoom = document.getElementById("laneZoom");
+  zoom.value = String(Math.max(Number(zoom.min), Number(zoom.value) - 40));
+});
+wireMenuClick("menuWaveFit", "btnWaveFit");
+wireMenuClick("menuShortcuts", "btnHelp");
+
+const undoHistInput = document.getElementById("undoHistoryLimitInput");
+if (undoHistInput) {
+  undoHistInput.addEventListener("change", (e) => {
+    const clamped = Math.max(5, Math.min(100, Math.round(Number(e.target.value) || 50)));
+    e.target.value = String(clamped);
+    persistUndoHistoryLimit(clamped);
+    showToast(`Undo history limit set to ${clamped}`);
+  });
+  undoHistInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") e.currentTarget.blur();
+  });
 }
 
 const hitClickOffsetInput = document.getElementById("hitClickOffsetMs");
@@ -2304,7 +2559,7 @@ function setSingleEdit(point, code, sourceKey = null) {
     showToast("That chart position already has a note.");
     return;
   }
-  saveUndoPoint();
+  saveUndoPoint(code === 0 ? "Erase Note" : "Place Note");
   const patch = {};
   if (sourceKey && sourceKey !== point.key) {
     patch[sourceKey] = 0;
@@ -2347,7 +2602,7 @@ function setRollSpan(start, end, code, existingRoll = null) {
     return;
   }
 
-  saveUndoPoint();
+  saveUndoPoint("Edit Roll");
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
@@ -2402,7 +2657,7 @@ function setRollSpan(start, end, code, existingRoll = null) {
 
 function removeRoll(item) {
   if (!state.data || !item) return;
-  saveUndoPoint();
+  saveUndoPoint("Delete Roll");
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
@@ -2440,7 +2695,7 @@ function deleteSelection() {
     return;
   }
 
-  saveUndoPoint();
+  saveUndoPoint("Delete Selection");
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
@@ -2597,7 +2852,7 @@ function pasteSelection() {
     return;
   }
 
-  saveUndoPoint();
+  saveUndoPoint("Paste Selection");
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
@@ -2706,7 +2961,7 @@ function flipSelectionColors() {
   const selectedNotes = notes.filter((n) => state.selectedKeys.has(n.key) && swap[n.code]);
   if (selectedNotes.length === 0) return;
 
-  saveUndoPoint();
+  saveUndoPoint("Delete Selection");
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
@@ -2794,7 +3049,7 @@ function nudgeSelection(stepDelta) {
     }
   }
 
-  saveUndoPoint();
+  saveUndoPoint("Move Selection");
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
@@ -3272,16 +3527,30 @@ document.getElementById("btnToggleChartControls").addEventListener("click", (e) 
 const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
   const inp = document.getElementById(inputId);
   const lbl = document.getElementById(labelId);
+  const capturePreDrag = () => {
+    if (state.data && !state._pendingSliderSnapshot) {
+      state._pendingSliderSnapshot = cloneEditState(`Adjust ${inputId.replace("ctrl", "")}`);
+    }
+  };
+  inp.addEventListener("pointerdown", capturePreDrag);
+  inp.addEventListener("keydown", capturePreDrag);
   inp.addEventListener("input", () => {
     lbl.textContent = fmt(parseFloat(inp.value));
   });
   inp.addEventListener("change", () => {
+    if (state._pendingSliderSnapshot) {
+      pushUndoSnapshot(state._pendingSliderSnapshot);
+      state._pendingSliderSnapshot = null;
+    } else {
+      saveUndoPoint(`Adjust ${inputId.replace("ctrl", "")}`);
+    }
     applyChartControlsToOverrides();
     state.editSeq += 1;
     rebuildChart(false);
   });
   if (resetBtnId) {
     document.getElementById(resetBtnId).addEventListener("click", () => {
+      saveUndoPoint(`Reset ${inputId.replace("ctrl", "")}`);
       const val = typeof defaultVal === "function" ? defaultVal() : defaultVal;
       inp.value = String(val);
       lbl.textContent = fmt(parseFloat(inp.value));
@@ -3305,8 +3574,21 @@ if (laneSpeedInpEl && laneSpeedLblEl) {
     if (ctrlInp) ctrlInp.value = String(v);
     if (ctrlLbl) ctrlLbl.textContent = String(v);
   });
+  const captureLaneSpeed = () => {
+    if (state.data && !state._pendingSliderSnapshot) {
+      state._pendingSliderSnapshot = cloneEditState("Highway Speed");
+    }
+  };
+  laneSpeedInpEl.addEventListener("pointerdown", captureLaneSpeed);
+  laneSpeedInpEl.addEventListener("keydown", captureLaneSpeed);
   laneSpeedInpEl.addEventListener("change", () => {
     if (!state.data || state.importId) return;
+    if (state._pendingSliderSnapshot) {
+      pushUndoSnapshot(state._pendingSliderSnapshot);
+      state._pendingSliderSnapshot = null;
+    } else {
+      saveUndoPoint("Highway Speed");
+    }
     const v = parseFloat(laneSpeedInpEl.value || "101");
     const ctrlInp = document.getElementById("ctrlHighwaySpeed");
     if (ctrlInp) ctrlInp.value = String(v);
@@ -3359,6 +3641,7 @@ bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => v.toFixed(2), 0.58, "
 bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlCymbalSens");
 ["ctrlRideMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
+    saveUndoPoint("Chart Control");
     applyChartControlsToOverrides();
     state.editSeq += 1;
     rebuildChart(false);
@@ -3425,6 +3708,7 @@ document.getElementById("btnDeleteSliderProfile").addEventListener("click", asyn
 
 ["ctrlQuietBehavior", "ctrlCourseFollow"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
+    saveUndoPoint("Course Control");
     applyChartControlsToOverrides();
     state.editSeq += 1;
     rebuildChart(false);
@@ -3527,11 +3811,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (state.tapArmed && e.code === "Numpad0") {
-    e.preventDefault();
-    if (!e.repeat) recordNumpadTap();
-    return;
-  }
+
 
   const isTyping = isTextInputElement(e.target);
   const commandKey = e.ctrlKey || e.metaKey;
@@ -3655,11 +3935,12 @@ document.getElementById("editGrid").disabled = !document.getElementById("snapTog
 setEditorTool("select");
 
 // Tap Studio Buttons
-document.getElementById("btnArmTap").addEventListener("click", toggleTapArm);
+document.getElementById("btnArmTap")?.addEventListener("click", toggleTapArm);
 
-document.getElementById("btnSeedTaps").addEventListener("click", () => {
+document.getElementById("btnSeedTaps")?.addEventListener("click", () => {
   const course = getActiveCourse();
   if (!course || !course.measures.length) return;
+  saveUndoPoint("Seed Taps");
   state.data.overrides.custom_downbeats = course.measures.map((m) => ({
     time_sec: Number(m.start_sec.toFixed(4)),
     numerator: null,
@@ -3769,7 +4050,7 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
 });
 
 // Per-Bar Time Signature Switcher right at the Playhead
-document.getElementById("barMeterSelect").addEventListener("change", (e) => {
+document.getElementById("barMeterSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
   if (!val || !state.data) return;
   const [n, d] = val.split("/").map(Number);
@@ -3778,7 +4059,8 @@ document.getElementById("barMeterSelect").addEventListener("change", (e) => {
   if (!course || !course.measures.length) return;
 
   if (!state.data.overrides.custom_downbeats || state.data.overrides.custom_downbeats.length < 2) {
-    state.data.overrides.custom_downbeats = course.measures.map((m) => ({
+    saveUndoPoint("Seed Taps");
+  state.data.overrides.custom_downbeats = course.measures.map((m) => ({
       time_sec: Number(m.start_sec.toFixed(4)),
       numerator: m.numerator,
       denominator: m.denominator,
@@ -3801,7 +4083,7 @@ document.getElementById("barMeterSelect").addEventListener("change", (e) => {
   e.target.value = "";
 });
 
-document.getElementById("btnSnapTaps").addEventListener("click", async () => {
+document.getElementById("btnSnapTaps")?.addEventListener("click", async () => {
   const taps = state.data?.overrides?.custom_downbeats || [];
   if (taps.length < 2) { showToast("Record or seed at least 2 taps first"); return; }
   const res = await fetch(`/api/songs/${state.songId}/taps/snap`, {
@@ -3817,7 +4099,7 @@ document.getElementById("btnSnapTaps").addEventListener("click", async () => {
   showToast(`Magnet-snapped ${json.snapped_count}/${taps.length} taps to exact audio hits!`);
 });
 
-document.getElementById("btnStraightenTaps").addEventListener("click", async () => {
+document.getElementById("btnStraightenTaps")?.addEventListener("click", async () => {
   const taps = state.data?.overrides?.custom_downbeats || [];
   if (taps.length < 4) { showToast("Need at least 4 taps to straighten BPM"); return; }
   const res = await fetch(`/api/songs/${state.songId}/taps/straighten`, {
@@ -3833,7 +4115,7 @@ document.getElementById("btnStraightenTaps").addEventListener("click", async () 
   showToast("Straightened steady sections to flat BPM!");
 });
 
-document.getElementById("btnFillGaps").addEventListener("click", async () => {
+document.getElementById("btnFillGaps")?.addEventListener("click", async () => {
   const taps = state.data?.overrides?.custom_downbeats || [];
   if (taps.length < 3) return;
   const res = await fetch(`/api/songs/${state.songId}/taps/fill-gaps`, {
@@ -3849,8 +4131,9 @@ document.getElementById("btnFillGaps").addEventListener("click", async () => {
   showToast(`Filled ${json.added_count} skipped 2x bar gaps!`);
 });
 
-document.getElementById("btnClearTaps").addEventListener("click", () => {
+document.getElementById("btnClearTaps")?.addEventListener("click", () => {
   if (!state.data) return;
+  saveUndoPoint("Clear Taps");
   state.data.overrides.custom_downbeats = [];
   state.data.overrides.barline_times = [];
   state.sessionTaps = [];
@@ -3952,6 +4235,7 @@ document.getElementById("btnDeleteSection").addEventListener("click", () => {
     showToast("Cannot merge the first section");
     return;
   }
+  saveUndoPoint("Merge Section");
   const cur = secs[state.selectedSectionIdx];
   secs[state.selectedSectionIdx - 1].end_sec = cur.end_sec;
   secs.splice(state.selectedSectionIdx, 1);
@@ -4623,7 +4907,7 @@ document.getElementById("btnMatrixSaveAsNew").addEventListener("click", async ()
   const newId = document.getElementById("saveAsIdInput").value.trim();
   state.data.overrides.preset = document.getElementById("presetSelect").value;
   state.data.overrides.global_offset_ms = parseFloat(document.getElementById("globalOffsetInput").value || "0");
-  state.data.overrides.tap_latency_ms = parseFloat(document.getElementById("tapLatencyInput").value || "0");
+  state.data.overrides.tap_latency_ms = parseFloat(document.getElementById("tapLatencyInput")?.value || "0");
 
   const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}/save-as`, {
     method: "POST",
@@ -4666,7 +4950,7 @@ document.getElementById("btnMatrixSaveAsNew").addEventListener("click", async ()
 document.getElementById("btnDeleteSong").addEventListener("click", async () => {
   if (!state.songId || state.importId) return;
   const ok = window.confirm(
-    `Delete "${state.songId}" from TaikoLab workspace and YataiDON Songs?\n(Safety backups are kept under _backups / _TaikoLabBackups.)`
+    `Delete "${state.songId}" from TaikoLab workspace and OpenTaiko / YataiDON Songs?\n(Safety backups are kept under _backups / _TaikoLabBackups.)`
   );
   if (!ok) return;
   const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}`, { method: "DELETE" });
@@ -4679,7 +4963,7 @@ document.getElementById("btnDeleteSong").addEventListener("click", async () => {
   const sel = document.getElementById("songSelect");
   const opt = [...sel.options].find((o) => o.value === deletedId);
   if (opt) opt.remove();
-  showToast(`Deleted '${deletedId}' from workspace & YataiDON`);
+  showToast(`Deleted '${deletedId}' from workspace & OpenTaiko / YataiDON`);
   if (sel.options.length > 0) {
     await loadSong(sel.options[0].value);
   } else {
@@ -4755,7 +5039,7 @@ document.getElementById("btnExportDraftAsNew").addEventListener("click", async (
   const newId = document.getElementById("exportDraftIdInput").value.trim();
   state.data.overrides.preset = document.getElementById("presetSelect").value;
   state.data.overrides.global_offset_ms = parseFloat(document.getElementById("globalOffsetInput").value || "0");
-  state.data.overrides.tap_latency_ms = parseFloat(document.getElementById("tapLatencyInput").value || "0");
+  state.data.overrides.tap_latency_ms = parseFloat(document.getElementById("tapLatencyInput")?.value || "0");
   const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}/save-as`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -4811,5 +5095,28 @@ document.getElementById("tjaAudioFileInput").addEventListener("change", async (e
   document.getElementById("btnLoopSec").disabled = false;
   initWaveSurfer(`/api/imported/${encodeURIComponent(state.importId)}/audio?t=${Date.now()}`);
   showToast(`Attached audio: ${file.name}`);
+});
+
+document.getElementById("tjaFileInput")?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  const res = await fetch(`/api/upload-tja?filename=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: file,
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    showToast(err.detail || "Could not open TJA");
+    return;
+  }
+  const info = await res.json();
+  await loadImportedTja(info.import_id);
+  if (!info.has_audio) {
+    if (window.confirm(`"${file.name}" opened without audio. Select its audio file (.mp3/.ogg/.wav/.flac) now?`)) {
+      document.getElementById("tjaAudioFileInput")?.click();
+    }
+  }
 });
 init();

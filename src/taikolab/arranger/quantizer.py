@@ -199,9 +199,9 @@ def _build_downbeat_spans(
         else:
             prev_dur = clean_dbs[idx] - clean_dbs[idx - 1]
             rem = duration_sec - start
-            if rem < max(MIN_BAR_DURATION_SEC, prev_dur * 0.75):
+            if rem < max(MIN_BAR_DURATION_SEC, prev_dur * 0.80):
                 continue
-            end = min(duration_sec, start + max(MIN_BAR_DURATION_SEC, prev_dur))
+            end = start + max(MIN_BAR_DURATION_SEC, prev_dur) if rem >= prev_dur * 0.85 else min(duration_sec, start + max(MIN_BAR_DURATION_SEC, prev_dur))
         dur = end - start
         if dur < MIN_BAR_DURATION_SEC and not _is_valid_short_measure(start, end, regions):
             continue

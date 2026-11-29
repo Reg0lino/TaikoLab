@@ -530,6 +530,7 @@ def _select_drum_alignment_warp(
     duration_sec: float,
     dtw_knots_m: np.ndarray,
     dtw_knots_a: np.ndarray,
+    global_lag_hint: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, int, int, float | None]:
     current_matches, total_hits = _score_drum_warp(
         midi_drums,
@@ -542,14 +543,25 @@ def _select_drum_alignment_warp(
 
     ks_times = sorted(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare"))
     anchor_midi_sec = ks_times[len(ks_times) // 2]
-    anchor_audio_sec = float(np.interp(anchor_midi_sec, dtw_knots_m, dtw_knots_a))
-    affine_m, affine_a, affine_rate = _estimate_classified_drum_warp(
-        midi_drums,
-        real_drums,
-        duration_sec=duration_sec,
-        anchor_midi_sec=anchor_midi_sec,
-        anchor_audio_sec=anchor_audio_sec,
-    )
+    dtw_anchor_audio = float(np.interp(anchor_midi_sec, dtw_knots_m, dtw_knots_a))
+    candidates = [dtw_anchor_audio]
+    if global_lag_hint is not None and abs((anchor_midi_sec + global_lag_hint) - dtw_anchor_audio) >= 0.25:
+        candidates.append(anchor_midi_sec + global_lag_hint)
+
+    affine_m, affine_a, affine_rate = dtw_knots_m, dtw_knots_a, 1.0
+    best_cand_matches = -1
+    for cand_audio in candidates:
+        cm, ca, cr = _estimate_classified_drum_warp(
+            midi_drums,
+            real_drums,
+            duration_sec=duration_sec,
+            anchor_midi_sec=anchor_midi_sec,
+            anchor_audio_sec=cand_audio,
+        )
+        c_matches, _ = _score_drum_warp(midi_drums, real_drums, cm, ca)
+        if c_matches > best_cand_matches:
+            best_cand_matches = c_matches
+            affine_m, affine_a, affine_rate = cm, ca, cr
     if abs(affine_rate - 1.0) <= 0.0005:
         lag = float(np.median(affine_a - affine_m))
         const_a = affine_m + lag
@@ -561,6 +573,21 @@ def _select_drum_alignment_warp(
     affine_matches, _ = _score_drum_warp(midi_drums, real_drums, affine_m, affine_a)
     required_improvement = max(12, int(np.ceil(total_hits * 0.05)))
     if affine_matches >= current_matches + required_improvement:
+        if total_hits >= 60 and len(ks_times) >= 60:
+            # Verify affine doesn't sacrifice a specific quarter of the song (live tempo breathing)
+            q_edges = np.linspace(ks_times[0], ks_times[-1] + 0.01, 5)
+            q_wins = 0
+            for qi in range(4):
+                q_hits = [h for h in midi_drums if q_edges[qi] <= h.time_sec < q_edges[qi + 1]]
+                if len(q_hits) < 6:
+                    q_wins += 1
+                    continue
+                d_q, _ = _score_drum_warp(q_hits, real_drums, dtw_knots_m, dtw_knots_a, tolerance_sec=0.035)
+                a_q, _ = _score_drum_warp(q_hits, real_drums, affine_m, affine_a, tolerance_sec=0.035)
+                if a_q >= d_q:
+                    q_wins += 1
+            if q_wins < 3:
+                return dtw_knots_m, dtw_knots_a, current_matches, total_hits, None
         return affine_m, affine_a, affine_matches, total_hits, affine_rate
     return dtw_knots_m, dtw_knots_a, current_matches, total_hits, None
 
@@ -583,11 +610,7 @@ def _find_global_drum_offset(
     search_range_sec: float = 45.0,
     tolerance_sec: float = 0.040,
 ) -> tuple[float, int, int]:
-    """Find dominant global time lag across the search range.
-
-    Maximizes matching drum hits, then minimizes the total timing
-    residual of matched hits to resolve ambiguous periodic grooves.
-    """
+    """Find dominant global time lag, weighting Crash downbeats & Drum-entry boundaries to avoid beat aliasing."""
     m_ks = np.array(
         sorted(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare")),
         dtype=np.float64,
@@ -599,93 +622,81 @@ def _find_global_drum_offset(
     if len(m_ks) < 15 or len(r_ks) < 15:
         return 0.0, 0, len(m_ks)
 
-    def score_lag(lag: float) -> tuple[int, float]:
-        shifted = m_ks + lag
-        idx = np.searchsorted(r_ks, shifted)
+    # Build weighted anchors (Crash cymbals & Drum-entry breaks break 1-beat gallop ambiguity)
+    core_m = sorted((h for h in midi_drums if h.drum_class in ("kick", "snare", "tom", "crash")), key=lambda h: h.time_sec)
+    m_times: list[float] = []
+    m_weights: list[float] = []
+    prev_core_t = -10.0
+    for h in core_m:
+        w = 1.0
+        if h.drum_class == "crash":
+            w = 3.0
+        elif h.drum_class == "tom":
+            w = 1.15
+        if (h.time_sec - prev_core_t) >= 1.2:
+            w += 3.0  # Drum-entry Beat 1 anchor after intro/silence
+        prev_core_t = h.time_sec
+        m_times.append(h.time_sec)
+        m_weights.append(w)
 
-        d1 = np.abs(r_ks[np.minimum(idx, len(r_ks) - 1)] - shifted)
-        d0 = np.abs(r_ks[np.maximum(idx - 1, 0)] - shifted)
+    m_all = np.array(m_times, dtype=np.float64)
+    w_all = np.array(m_weights, dtype=np.float64)
+    r_all = np.array(
+        sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare", "tom", "crash")),
+        dtype=np.float64,
+    )
 
-        residuals = np.minimum(d1, d0)
-        matched = residuals <= tolerance_sec
+    def score_lag(lag: float, tol: float) -> tuple[float, int, float]:
+        sh_ks = m_ks + lag
+        idx_ks = np.searchsorted(r_ks, sh_ks)
+        d1_ks = np.abs(r_ks[np.minimum(idx_ks, len(r_ks) - 1)] - sh_ks)
+        d0_ks = np.abs(r_ks[np.maximum(idx_ks - 1, 0)] - sh_ks)
+        res_ks = np.minimum(d1_ks, d0_ks)
+        matched_ks = res_ks <= tol
+        ks_count = int(np.sum(matched_ks))
 
-        match_count = int(np.sum(matched))
-        residual_error = float(np.sum(residuals[matched]))
+        sh_all = m_all + lag
+        idx_a = np.searchsorted(r_all, sh_all)
+        d1_a = np.abs(r_all[np.minimum(idx_a, len(r_all) - 1)] - sh_all)
+        d0_a = np.abs(r_all[np.maximum(idx_a - 1, 0)] - sh_all)
+        res_a = np.minimum(d1_a, d0_a)
+        matched_a = res_a <= tol
+        # Gaussian proximity score inside tolerance so exact 0ms alignment wins over 25ms offset
+        prox = np.where(matched_a, w_all * np.exp(-0.5 * (res_a / max(0.008, tol * 0.5)) ** 2), 0.0)
+        weighted_score = float(np.sum(prox))
+        residual_err = float(np.sum(res_ks[matched_ks]))
+        return weighted_score, ks_count, residual_err
 
-        return match_count, residual_error
+    coarse_candidates: list[tuple[float, int, float, float]] = []
+    for lag in np.arange(-search_range_sec, search_range_sec + 0.025, 0.020):
+        lag_v = float(lag)
+        w_sc, ks_c, res_e = score_lag(lag_v, tolerance_sec)
+        coarse_candidates.append((w_sc, ks_c, -res_e, lag_v))
 
-    def is_better(
-        matches: int,
-        residual: float,
-        lag: float,
-        best_matches: int,
-        best_residual: float,
-        best_lag: float,
-    ) -> bool:
-        if matches > best_matches:
-            return True
+    coarse_candidates.sort(key=lambda item: (item[0], item[1], item[2], -abs(item[3])), reverse=True)
+    # Inspect top 3 distinct coarse peaks (at least 80ms apart) so a Crash Beat-1 peak beats an off-beat alias
+    top_peaks: list[float] = []
+    for _, _, _, cand_lag in coarse_candidates:
+        if all(abs(cand_lag - p) >= 0.080 for p in top_peaks):
+            top_peaks.append(cand_lag)
+            if len(top_peaks) >= 3:
+                break
 
-        if matches < best_matches:
-            return False
-
-        if residual < best_residual - 1e-9:
-            return True
-
-        if (
-            abs(residual - best_residual) <= 1e-9
-            and abs(lag) < abs(best_lag)
-        ):
-            return True
-
-        return False
-
-    # 1. Coarse search across the configured range with 20 ms steps.
+    fine_tol = min(tolerance_sec, 0.026)
+    best_tuple = (-1.0, -1, float("-inf"), 0.0)
     best_lag = 0.0
-    best_matches = -1
-    best_residual = float("inf")
+    best_matches = 0
+    for peak_lag in top_peaks:
+        for lag in np.arange(peak_lag - 0.12, peak_lag + 0.124, 0.004):
+            lag_v = float(lag)
+            w_sc, ks_c, res_e = score_lag(lag_v, fine_tol)
+            key_t = (w_sc, ks_c, -res_e, -abs(lag_v))
+            if key_t > best_tuple:
+                best_tuple = key_t
+                best_lag = lag_v
+                best_matches = ks_c
 
-    for lag in np.arange(
-        -search_range_sec,
-        search_range_sec + 0.025,
-        0.020,
-    ):
-        lag_value = float(lag)
-        matches, residual = score_lag(lag_value)
-
-        if is_better(
-            matches,
-            residual,
-            lag_value,
-            best_matches,
-            best_residual,
-            best_lag,
-        ):
-            best_matches = matches
-            best_residual = residual
-            best_lag = lag_value
-
-    # 2. Fine refinement around the coarse result with 5 ms steps.
-    fine_lag = best_lag
-    fine_matches = best_matches
-    fine_residual = best_residual
-
-    for lag in np.arange(best_lag - 0.12, best_lag + 0.125, 0.005):
-        lag_value = float(lag)
-        matches, residual = score_lag(lag_value)
-
-        if is_better(
-            matches,
-            residual,
-            lag_value,
-            fine_matches,
-            fine_residual,
-            fine_lag,
-        ):
-            fine_matches = matches
-            fine_residual = residual
-            fine_lag = lag_value
-
-    return fine_lag, fine_matches, len(m_ks)
+    return best_lag, best_matches, len(m_ks)
 
 
 def _repair_broken_dtw_regions_with_drums(
@@ -984,12 +995,85 @@ def _repair_4bar_drum_drift(
     return dense_m, dense_a, repaired
 
 
+def _refine_knots_with_drum_stem_flux(
+    knots_m: np.ndarray,
+    knots_a: np.ndarray,
+    drum_stem_path: Path,
+    midi_drums: list[DrumHit],
+    first_note_t: float,
+    last_note_t: float,
+) -> tuple[np.ndarray, int]:
+    """Cross-correlate 5ms isolated drums.wav flux against MIDI drums to lock 200+ BPM punk/metal."""
+    if not drum_stem_path.is_file() or len(midi_drums) < 12:
+        return knots_a, 0
+    try:
+        from taikolab.ingest.stem_loader import load_mono_audio
+
+        y, sr = load_mono_audio(drum_stem_path, target_sr=22050)
+        hop = 110  # 5ms frames (200 Hz)
+        if len(y) < sr * 2.0:
+            return knots_a, 0
+        fps = sr / float(hop)
+        diff = np.abs(np.diff(y, prepend=y[0]))
+        n_f = len(diff) // hop
+        if n_f < 200:
+            return knots_a, 0
+        flux = np.array([float(np.max(diff[i * hop : (i + 1) * hop])) for i in range(n_f)], dtype=np.float32)
+        flux = np.maximum(0.0, flux - np.percentile(flux, 30))
+        pk = float(np.percentile(flux, 99.5)) + 1e-6
+        flux = np.clip(flux / pk, 0.0, 1.5)
+
+        midi_core = [h for h in midi_drums if h.drum_class in ("kick", "snare", "tom", "crash")]
+        if len(midi_core) < 12:
+            return knots_a, 0
+
+        shifts_f = range(-13, 14)  # +/-65ms in 5ms steps
+        sample_lags = (knots_a - knots_m).copy()
+        refined_count = 0
+
+        for win_center in np.arange(first_note_t, last_note_t + 0.5, 1.0):
+            w0, w1 = win_center - 4.0, win_center + 4.0
+            win_hits = [h for h in midi_core if w0 <= h.time_sec < w1]
+            if len(win_hits) < 6:
+                continue
+            warped_t = np.interp([h.time_sec for h in win_hits], knots_m, knots_a)
+            weights = np.array(
+                [2.5 if h.drum_class == "crash" else (1.0 if h.drum_class in ("kick", "snare") else 0.8) for h in win_hits],
+                dtype=np.float64,
+            )
+            best_sh = 0
+            best_c = -1.0
+            scores = []
+            for sh in shifts_f:
+                f_idx = np.clip(np.round(warped_t * fps).astype(int) + sh, 0, len(flux) - 1)
+                c = float(np.sum(flux[f_idx] * weights))
+                scores.append(c)
+                if c > best_c or (abs(c - best_c) < 1e-6 and abs(sh) < abs(best_sh)):
+                    best_c = c
+                    best_sh = sh
+            mean_c = float(np.mean(scores))
+            if mean_c > 0 and best_c >= 1.30 * mean_c and best_c >= 0.18 * len(win_hits) and abs(best_sh) >= 1:
+                k_idx = int(round(np.clip(win_center, 0, len(knots_m) - 1)))
+                sample_lags[k_idx] += (best_sh / fps)
+                refined_count += 1
+
+        if refined_count:
+            g_w = np.exp(-0.5 * (np.arange(-3, 4, dtype=np.float64) / 1.8) ** 2)
+            g_w /= np.sum(g_w)
+            sm = np.convolve(np.pad(sample_lags, (3, 3), mode="edge"), g_w, mode="valid")
+            return _clamp_monotonic_knots(knots_m, knots_m + sm, min_slope=0.92, max_slope=1.09), refined_count
+        return knots_a, 0
+    except Exception:
+        return knots_a, 0
+
+
 def _align_via_synctoolbox(
     audio_path: Path,
     synth_guide: list[tuple[float, float, int, bool]],
     midi_drums: list[DrumHit],
     real_drums: list[DrumHit],
     duration_sec: float,
+    drum_stem_path: Path | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Run band-wide SyncToolbox Chroma+Onset DTW alignment, solo-drum rescue, and drum snap."""
     import librosa
@@ -1005,73 +1089,90 @@ def _align_via_synctoolbox(
     Fs = 22050
     feature_rate = 50
 
-    # Universal Album vs Radio offset pre-lock: detect if drums are shifted by > 1.2s
+    # Universal offset pre-lock: detect global lag across +/-45s before DTW
     global_lag, g_matches, g_total = _find_global_drum_offset(midi_drums, real_drums, search_range_sec=45.0)
-    pre_shift_sec = 0.0
-    if abs(global_lag) >= 1.2 and (g_matches / float(max(1, g_total))) >= 0.28:
-        pre_shift_sec = global_lag
-        print(f"[TaikoLab TabSync] Universal intro/outro offset detected: pre-shifting guide by {pre_shift_sec:+.3f}s ({g_matches}/{g_total} drum hits matched).")
-
-    y_aud, _ = librosa.load(str(audio_path), sr=Fs, mono=True)
-    shifted_guide = [(n[0] + pre_shift_sec, n[1] + pre_shift_sec, n[2], n[3]) for n in synth_guide]
-    y_mid = _synthesize_midi_guide(shifted_guide, duration_sec, fs=Fs)
-
-    def _feats(y: np.ndarray):
-        tuning = estimate_tuning(y, Fs)
-        f_pitch = audio_to_pitch_features(f_audio=y, Fs=Fs, tuning_offset=tuning, feature_rate=feature_rate)
-        f_chroma = pitch_to_chroma(f_pitch=f_pitch)
-        f_q = quantize_chroma(f_chroma=f_chroma)
-        f_cens, _ = quantized_chroma_to_CENS(f_q, 21, 5, feature_rate)
-        f_onset = audio_to_pitch_onset_features(f_audio=y, Fs=Fs, tuning_offset=tuning)
-        f_dlnco = pitch_onset_features_to_DLNCO(
-            f_peaks=f_onset,
-            feature_rate=feature_rate,
-            feature_sequence_length=f_chroma.shape[1],
-        )
-        return f_chroma, f_cens, f_dlnco
-
-    print("[TaikoLab TabSync] Running SyncToolbox Chroma+Onset DTW alignment...")
-    ch1, cens1, dl1 = _feats(y_mid)
-    ch2, cens2, dl2 = _feats(y_aud)
-    shift = compute_optimal_chroma_shift(cens1, cens2)
-    ch1 = shift_chroma_vectors(ch1, shift)
-    dl1 = shift_chroma_vectors(dl1, shift)
-
-    wp = sync_via_mrmsdtw(
-        f_chroma1=ch1,
-        f_chroma2=ch2,
-        f_onset1=dl1,
-        f_onset2=dl2,
-        input_feature_rate=feature_rate,
-        step_weights=np.array([1.5, 1.5, 2.0]),
-        threshold_rec=10**6,
-    )
-    t_mid_wp = wp[0].astype(np.float64) / float(feature_rate)
-    t_aud_wp = wp[1].astype(np.float64) / float(feature_rate)
-
+    pitched_notes = [n for n in synth_guide if not n[3]]
     first_note_t = min((n[0] for n in synth_guide), default=0.0)
     last_note_t = max((n[0] for n in synth_guide), default=duration_sec)
-
     knots_m = np.arange(0.0, last_note_t + 2.0, 1.0)
-    # Map back to unshifted MIDI timeline
-    knots_a = np.interp(knots_m + pre_shift_sec, t_mid_wp, t_aud_wp)
 
     m_ks = np.array(sorted(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
     r_ks = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
 
-    init_matches, init_total = _score_drum_warp(midi_drums, real_drums, knots_m, knots_a, tolerance_sec=0.038)
-    init_pct = (init_matches / float(init_total)) if init_total else 1.0
-    if init_pct < 0.58:
-        knots_m, knots_a, repaired_dtw_wins = _repair_broken_dtw_regions_with_drums(
-            knots_m,
-            knots_a,
-            midi_drums,
-            real_drums,
-            first_note_t,
-            last_note_t,
+    if len(pitched_notes) < 20 and len(m_ks) >= 15 and len(r_ks) >= 15:
+        print(
+            f"[TaikoLab TabSync] Drum-only MIDI detected ({len(pitched_notes)} pitched notes); "
+            f"bypassing Chroma DTW -> locking directly via drum clock (global lag {global_lag:+.3f}s, {g_matches}/{g_total} hits)."
         )
-        if repaired_dtw_wins:
-            print(f"[TaikoLab TabSync] Gross DTW repair rescued {repaired_dtw_wins} region(s) (init match was {init_pct * 100:.1f}%).")
+        anchor_m = float(m_ks[len(m_ks) // 2])
+        am, aa, rate = _estimate_classified_drum_warp(
+            midi_drums, real_drums, duration_sec=duration_sec, anchor_midi_sec=anchor_m, anchor_audio_sec=anchor_m + global_lag
+        )
+        knots_a = np.interp(knots_m, am, aa)
+        # Skip DTW/repair blocks and jump straight to intro anchor + 1s Gaussian drum clock
+        t_mid_wp = knots_m.copy()
+        t_aud_wp = knots_a.copy()
+        skip_chroma_dtw = True
+    else:
+        skip_chroma_dtw = False
+        pre_shift_sec = 0.0
+        if abs(global_lag) >= 0.20 and (g_matches / float(max(1, g_total))) >= 0.28:
+            pre_shift_sec = global_lag
+            print(f"[TaikoLab TabSync] Universal intro/outro offset detected: pre-shifting guide by {pre_shift_sec:+.3f}s ({g_matches}/{g_total} drum hits matched).")
+
+    if not skip_chroma_dtw:
+        y_aud, _ = librosa.load(str(audio_path), sr=Fs, mono=True)
+        shifted_guide = [(n[0] + pre_shift_sec, n[1] + pre_shift_sec, n[2], n[3]) for n in synth_guide]
+        y_mid = _synthesize_midi_guide(shifted_guide, duration_sec, fs=Fs)
+
+        def _feats(y: np.ndarray):
+            tuning = estimate_tuning(y, Fs)
+            f_pitch = audio_to_pitch_features(f_audio=y, Fs=Fs, tuning_offset=tuning, feature_rate=feature_rate)
+            f_chroma = pitch_to_chroma(f_pitch=f_pitch)
+            f_q = quantize_chroma(f_chroma=f_chroma)
+            f_cens, _ = quantized_chroma_to_CENS(f_q, 21, 5, feature_rate)
+            f_onset = audio_to_pitch_onset_features(f_audio=y, Fs=Fs, tuning_offset=tuning)
+            f_dlnco = pitch_onset_features_to_DLNCO(
+                f_peaks=f_onset,
+                feature_rate=feature_rate,
+                feature_sequence_length=f_chroma.shape[1],
+            )
+            return f_chroma, f_cens, f_dlnco
+
+        print("[TaikoLab TabSync] Running SyncToolbox Chroma+Onset DTW alignment...")
+        ch1, cens1, dl1 = _feats(y_mid)
+        ch2, cens2, dl2 = _feats(y_aud)
+        shift = compute_optimal_chroma_shift(cens1, cens2)
+        ch1 = shift_chroma_vectors(ch1, shift)
+        dl1 = shift_chroma_vectors(dl1, shift)
+
+        wp = sync_via_mrmsdtw(
+            f_chroma1=ch1,
+            f_chroma2=ch2,
+            f_onset1=dl1,
+            f_onset2=dl2,
+            input_feature_rate=feature_rate,
+            step_weights=np.array([1.5, 1.5, 2.0]),
+            threshold_rec=10**6,
+        )
+        t_mid_wp = wp[0].astype(np.float64) / float(feature_rate)
+        t_aud_wp = wp[1].astype(np.float64) / float(feature_rate)
+
+        knots_a = np.interp(knots_m + pre_shift_sec, t_mid_wp, t_aud_wp)
+
+        init_matches, init_total = _score_drum_warp(midi_drums, real_drums, knots_m, knots_a, tolerance_sec=0.038)
+        init_pct = (init_matches / float(init_total)) if init_total else 1.0
+        if init_pct < 0.58:
+            knots_m, knots_a, repaired_dtw_wins = _repair_broken_dtw_regions_with_drums(
+                knots_m,
+                knots_a,
+                midi_drums,
+                real_drums,
+                first_note_t,
+                last_note_t,
+            )
+            if repaired_dtw_wins:
+                print(f"[TaikoLab TabSync] Gross DTW repair rescued {repaired_dtw_wins} region(s) (init match was {init_pct * 100:.1f}%).")
 
     if len(m_ks) >= 12 and len(r_ks) >= 12:
         m_intro = m_ks[:min(18, len(m_ks))]
@@ -1114,27 +1215,29 @@ def _align_via_synctoolbox(
             elif tm > anchor_out_t:
                 knots_a[i] = tm + lag_out
 
-    # Continuous sliding-window drum transient alignment (step 2.0s, window 8.0s)
-    if len(m_ks) >= 10 and len(r_ks) >= 10:
-        nudge_grid = np.arange(-0.035, 0.036, 0.005)
+    # Continuous 1.0s sliding-window drum transient alignment (fixes even/odd knot skipping)
+    m_core = np.array(sorted(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare", "tom")), dtype=np.float64)
+    r_core = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare", "tom")), dtype=np.float64)
+    if len(m_core) >= 10 and len(r_core) >= 10:
+        nudge_grid = np.arange(-0.055, 0.056, 0.004)
         raw_lags = knots_a - knots_m
         sample_lags = raw_lags.copy()
 
-        for win_center in np.arange(first_note_t, last_note_t + 1.0, 2.0):
-            mask_m = (m_ks >= win_center - 4.0) & (m_ks < win_center + 4.0)
+        for win_center in np.arange(first_note_t, last_note_t + 1.0, 1.0):
+            mask_m = (m_core >= win_center - 4.0) & (m_core < win_center + 4.0)
             if int(np.sum(mask_m)) < 4:
                 continue
-            base_w = np.interp(m_ks[mask_m], knots_m, knots_a)
+            base_w = np.interp(m_core[mask_m], knots_m, knots_a)
             best_n, best_c = 0.0, -1
             for ng in nudge_grid:
                 sh = base_w + ng
-                idx = np.searchsorted(r_ks, sh)
-                d1 = np.abs(r_ks[np.minimum(idx, len(r_ks) - 1)] - sh)
-                d0 = np.abs(r_ks[np.maximum(idx - 1, 0)] - sh)
-                c = int(np.sum(np.minimum(d1, d0) <= 0.025))
-                if c > best_c:
+                idx = np.searchsorted(r_core, sh)
+                d1 = np.abs(r_core[np.minimum(idx, len(r_core) - 1)] - sh)
+                d0 = np.abs(r_core[np.maximum(idx - 1, 0)] - sh)
+                c = int(np.sum(np.minimum(d1, d0) <= 0.022))
+                if c > best_c or (c == best_c and abs(ng) < abs(best_n)):
                     best_c, best_n = c, float(ng)
-            if best_c / float(np.sum(mask_m)) >= 0.55 and abs(best_n) >= 0.005:
+            if best_c / float(np.sum(mask_m)) >= 0.48 and abs(best_n) >= 0.004:
                 k_idx = int(round(np.clip(win_center, 0, len(knots_m) - 1)))
                 sample_lags[k_idx] += best_n
 
@@ -1142,8 +1245,14 @@ def _align_via_synctoolbox(
         g_weights = np.exp(-0.5 * (np.arange(-4, 5, dtype=np.float64) / 2.2) ** 2)
         g_weights /= np.sum(g_weights)
         smooth_lags = np.convolve(np.pad(sample_lags, (4, 4), mode="edge"), g_weights, mode="valid")
-        # Restrict max bar-to-bar slope to [0.93, 1.08] (prevents 170-238 spikes while tracking live push/pull)
-        knots_a = _clamp_monotonic_knots(knots_m, knots_m + smooth_lags, min_slope=0.93, max_slope=1.08)
+        knots_a = _clamp_monotonic_knots(knots_m, knots_m + smooth_lags, min_slope=0.92, max_slope=1.09)
+
+        if drum_stem_path is not None and drum_stem_path.is_file():
+            knots_a, flux_cnt = _refine_knots_with_drum_stem_flux(
+                knots_m, knots_a, drum_stem_path, midi_drums, first_note_t, last_note_t
+            )
+            if flux_cnt:
+                print(f"[TaikoLab TabSync] Direct drums.wav 5ms flux lock refined {flux_cnt} 1s window(s).")
 
         final_warped = np.interp(m_ks, knots_m, knots_a)
         idx = np.searchsorted(r_ks, final_warped)
@@ -1159,6 +1268,7 @@ def _align_via_synctoolbox(
         duration_sec,
         knots_m,
         knots_a,
+        global_lag_hint=global_lag,
     )
     if affine_rate is not None:
         print(
@@ -1283,17 +1393,19 @@ def _transcribe_real_drums_for_alignment(
         return transcribe_drums_hybrid(Path(stems.drums), has_isolated_drums=True, device="cpu")
 
     # Always prepare CPU HPSS percussive detections (0 VRAM, removes distorted guitar fuzz)
+    from taikolab.ingest.drum_transcriber import snap_drum_hits_to_leading_edge
     with temporary_hpss_percussive_wav(main_audio) as hpss_wav:
         adtof_hpss = run_adtof_transcription(hpss_wav, device="cpu")
         dsp_hpss = [
             h for h in extract_dsp_drum_hits(hpss_wav)
             if h.drum_class in ("kick", "snare", "tom") and h.velocity >= 0.48
         ]
-    hpss_hits: list[DrumHit] = [h.model_copy() for h in adtof_hpss]
-    for dh in dsp_hpss:
-        if not any(ah.drum_class == dh.drum_class and abs(ah.time_sec - dh.time_sec) <= 0.038 for ah in hpss_hits):
-            hpss_hits.append(dh)
-    hpss_hits.sort(key=lambda h: h.time_sec)
+        hpss_hits: list[DrumHit] = [h.model_copy() for h in adtof_hpss]
+        for dh in dsp_hpss:
+            if not any(ah.drum_class == dh.drum_class and abs(ah.time_sec - dh.time_sec) <= 0.038 for ah in hpss_hits):
+                hpss_hits.append(dh)
+        hpss_hits.sort(key=lambda h: h.time_sec)
+        hpss_hits = snap_drum_hits_to_leading_edge(hpss_hits, hpss_wav)
 
     if effective_mode == "gpu_anchors" and duration_sec >= 15.0:
         try:
@@ -1384,7 +1496,8 @@ def import_midi_aligned(
             effective_device,
             demucs_model,
         )
-        knots_m, knots_a = _align_via_synctoolbox(main_audio, synth_guide, drums, real_drums, duration)
+        drum_stem = Path(stems.drums) if stems.drums else None
+        knots_m, knots_a = _align_via_synctoolbox(main_audio, synth_guide, drums, real_drums, duration, drum_stem_path=drum_stem)
         knots_m, knots_a, repaired_phrases = _repair_4bar_drum_drift(
             knots_m,
             knots_a,
