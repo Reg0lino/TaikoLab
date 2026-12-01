@@ -931,23 +931,28 @@ def _repair_4bar_drum_drift(
     midi_drums: list[DrumHit],
     real_drums: list[DrumHit],
     duration_sec: float,
+    min_slope: float = 0.60,
+    max_slope: float = 1.65,
+    max_iterations: int = 3,
+    target_tolerance_sec: float = 0.022,
 ) -> tuple[np.ndarray, np.ndarray, int]:
-    """Repair 4-bar phrases that sit >25ms away from real drum transients."""
-    if len(raw_bars) < 4 or len(real_drums) < 8:
+    """Iteratively converge 4-bar and 2-bar phrases to within target_tolerance_sec of drum transients."""
+    if len(raw_bars) < 2 or len(real_drums) < 8 or len(midi_drums) < 8:
         return knots_m, knots_a, 0
 
-    m_ks = np.array(
-        sorted(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare")),
-        dtype=np.float64,
-    )
-    r_ks = np.array(
-        sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")),
-        dtype=np.float64,
-    )
-    if len(m_ks) < 8 or len(r_ks) < 8:
+    m_by_cls = {
+        cls: np.array(sorted(h.time_sec for h in midi_drums if h.drum_class == cls), dtype=np.float64)
+        for cls in ("snare", "crash", "kick", "tom")
+    }
+    r_by_cls = {
+        cls: np.array(sorted(h.time_sec for h in real_drums if h.drum_class == cls), dtype=np.float64)
+        for cls in ("snare", "crash", "kick", "tom")
+    }
+    m_all = np.array(sorted(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare", "tom", "crash")), dtype=np.float64)
+    r_all = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare", "tom", "crash")), dtype=np.float64)
+    if len(m_all) < 8 or len(r_all) < 8:
         return knots_m, knots_a, 0
 
-    # Ensure 1.0s knot density so affine warps can also repair local rubato sections smoothly
     if len(knots_m) <= 4:
         dense_m = np.arange(0.0, max(duration_sec, 1.0) + 1.0, 1.0, dtype=np.float64)
         dense_a = np.interp(dense_m, knots_m, knots_a)
@@ -955,46 +960,85 @@ def _repair_4bar_drum_drift(
         dense_m = knots_m.copy()
         dense_a = knots_a.copy()
 
-    repaired = 0
-    for start_bar in range(0, len(raw_bars), 4):
-        end_bar = min(len(raw_bars) - 1, start_bar + 3)
-        m_t0 = raw_bars[start_bar][0]
-        m_t1 = raw_bars[end_bar][1]
-        chunk_m = m_ks[(m_ks >= m_t0) & (m_ks < m_t1)]
-        if len(chunk_m) < 4:
-            continue
+    total_repaired_phrases = 0
 
-        warped_chunk = np.interp(chunk_m, dense_m, dense_a)
-        idx = np.searchsorted(r_ks, warped_chunk)
-        right = r_ks[np.minimum(idx, len(r_ks) - 1)] - warped_chunk
-        left = r_ks[np.maximum(idx - 1, 0)] - warped_chunk
-        signed = np.where(np.abs(left) < np.abs(right), left, right)
-        near = signed[np.abs(signed) <= 0.14]
-        if len(near) < max(3, len(chunk_m) // 2):
-            continue
+    # Build evaluation phrases: 4-bar spans and trailing 2-bar turnaround spans
+    phrase_spans: list[tuple[int, int, float, float]] = []
+    step_bars = 4
+    for sb in range(0, len(raw_bars), step_bars):
+        eb = min(len(raw_bars) - 1, sb + step_bars - 1)
+        phrase_spans.append((sb, eb, raw_bars[sb][0], raw_bars[eb][1]))
+    if len(raw_bars) >= 2:
+        for sb in range(max(0, len(raw_bars) - 6), len(raw_bars) - 1, 2):
+            eb = min(len(raw_bars) - 1, sb + 1)
+            phrase_spans.append((sb, eb, raw_bars[sb][0], raw_bars[eb][1]))
 
-        med_err = float(np.median(near))
-        if abs(med_err) <= 0.025:
-            continue
+    for iteration in range(max_iterations):
+        corrections: list[tuple[float, float, float]] = []
 
-        consistent = int(np.sum(np.abs(near - med_err) <= 0.035))
-        if consistent < max(3, int(np.ceil(len(near) * 0.55))):
-            continue
+        for sb, eb, m_t0, m_t1 in phrase_spans:
+            chunk_m = m_all[(m_all >= m_t0) & (m_all < m_t1)]
+            if len(chunk_m) < 3:
+                continue
 
-        k_mask = (dense_m >= m_t0) & (dense_m <= m_t1)
-        if np.any(k_mask):
-            dense_a[k_mask] += med_err
-            repaired += 1
+            snare_m = m_by_cls["snare"][(m_by_cls["snare"] >= m_t0) & (m_by_cls["snare"] < m_t1)]
+            snare_r = r_by_cls["snare"]
+            use_snares = len(snare_m) >= 2 and len(snare_r) >= 2
 
-    if repaired:
-        lags = dense_a - dense_m
-        kernel = np.array([0.25, 0.50, 0.25], dtype=np.float64)
-        smooth_lags = np.convolve(np.pad(lags, (1, 1), mode="edge"), kernel, mode="valid")
-        dense_a = _clamp_monotonic_knots(dense_m, dense_m + smooth_lags)
+            warped_test = np.interp(snare_m if use_snares else chunk_m, dense_m, dense_a)
+            ref_r = snare_r if use_snares else r_all
 
-    return dense_m, dense_a, repaired
+            idx = np.searchsorted(ref_r, warped_test)
+            d1 = ref_r[np.minimum(idx, len(ref_r) - 1)] - warped_test
+            d0 = ref_r[np.maximum(idx - 1, 0)] - warped_test
+            signed = np.where(np.abs(d0) < np.abs(d1), d0, d1)
+            near = signed[np.abs(signed) <= 0.16]
 
+            if len(near) < max(2, len(warped_test) // 3):
+                warped_test = np.interp(chunk_m, dense_m, dense_a)
+                ref_r = r_all
+                idx = np.searchsorted(ref_r, warped_test)
+                d1 = ref_r[np.minimum(idx, len(ref_r) - 1)] - warped_test
+                d0 = ref_r[np.maximum(idx - 1, 0)] - warped_test
+                signed = np.where(np.abs(d0) < np.abs(d1), d0, d1)
+                near = signed[np.abs(signed) <= 0.16]
+                if len(near) < max(3, len(chunk_m) // 3):
+                    continue
 
+            med_err = float(np.median(near))
+            if abs(med_err) < target_tolerance_sec:
+                continue
+
+            consistent = int(np.sum(np.abs(near - med_err) <= 0.040))
+            if consistent < max(2, int(np.ceil(len(near) * 0.35))):
+                continue
+
+            center_m = 0.5 * (m_t0 + m_t1)
+            half_w_m = max(1.5, 0.65 * (m_t1 - m_t0))
+            corrections.append((center_m, half_w_m, med_err))
+
+        if not corrections:
+            break
+
+        pass_shift = np.zeros_like(dense_a)
+        weights_sum = np.zeros_like(dense_a)
+
+        for c_m, hw_m, shift in corrections:
+            dist = np.abs(dense_m - c_m)
+            sigma = max(0.8, hw_m * 0.60)
+            bell = np.exp(-0.5 * (dist / sigma) ** 2)
+            mask = dist <= 2.5 * sigma
+            pass_shift[mask] += shift * bell[mask]
+            weights_sum[mask] += bell[mask]
+            total_repaired_phrases += 1
+
+        active = weights_sum > 0.04
+        blended = np.zeros_like(dense_a)
+        blended[active] = pass_shift[active] / np.maximum(1.0, weights_sum[active])
+
+        dense_a = _clamp_monotonic_knots(dense_m, dense_a + blended, min_slope=min_slope, max_slope=max_slope)
+
+    return dense_m, dense_a, total_repaired_phrases
 def _refine_knots_with_drum_stem_flux(
     knots_m: np.ndarray,
     knots_a: np.ndarray,
@@ -1074,6 +1118,8 @@ def _align_via_synctoolbox(
     real_drums: list[DrumHit],
     duration_sec: float,
     drum_stem_path: Path | None = None,
+    min_slope: float = 0.92,
+    max_slope: float = 1.09,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Run band-wide SyncToolbox Chroma+Onset DTW alignment, solo-drum rescue, and drum snap."""
     import librosa
@@ -1245,7 +1291,7 @@ def _align_via_synctoolbox(
         g_weights = np.exp(-0.5 * (np.arange(-4, 5, dtype=np.float64) / 2.2) ** 2)
         g_weights /= np.sum(g_weights)
         smooth_lags = np.convolve(np.pad(sample_lags, (4, 4), mode="edge"), g_weights, mode="valid")
-        knots_a = _clamp_monotonic_knots(knots_m, knots_m + smooth_lags, min_slope=0.92, max_slope=1.09)
+        knots_a = _clamp_monotonic_knots(knots_m, knots_m + smooth_lags, min_slope=min_slope, max_slope=max_slope)
 
         if drum_stem_path is not None and drum_stem_path.is_file():
             knots_a, flux_cnt = _refine_knots_with_drum_stem_flux(
@@ -1497,7 +1543,20 @@ def import_midi_aligned(
             demucs_model,
         )
         drum_stem = Path(stems.drums) if stems.drums else None
-        knots_m, knots_a = _align_via_synctoolbox(main_audio, synth_guide, drums, real_drums, duration, drum_stem_path=drum_stem)
+        midi_bpms = [b[2] for b in bars if b[2] > 20.0]
+        if midi_bpms:
+            min_b = float(min(midi_bpms))
+            max_b = float(max(midi_bpms))
+            tempo_ratio = max_b / max(20.0, min_b)
+            allowed_max_slope = max(1.25, min(2.20, tempo_ratio * 1.15))
+            allowed_min_slope = min(0.80, max(0.45, (1.0 / tempo_ratio) * 0.85))
+        else:
+            allowed_min_slope, allowed_max_slope = 0.60, 1.65
+
+        knots_m, knots_a = _align_via_synctoolbox(
+            main_audio, synth_guide, drums, real_drums, duration,
+            drum_stem_path=drum_stem, min_slope=allowed_min_slope, max_slope=allowed_max_slope
+        )
         knots_m, knots_a, repaired_phrases = _repair_4bar_drum_drift(
             knots_m,
             knots_a,
@@ -1505,6 +1564,8 @@ def import_midi_aligned(
             drums,
             real_drums,
             duration,
+            min_slope=allowed_min_slope,
+            max_slope=allowed_max_slope,
         )
         if repaired_phrases:
             print(f"[TaikoLab TabSync] Auto-repaired {repaired_phrases} 4-bar phrase(s) >25ms off drum transients.")

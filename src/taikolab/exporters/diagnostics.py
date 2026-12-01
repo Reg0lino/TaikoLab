@@ -22,6 +22,8 @@ class CourseStats:
     min_bpm: float
     max_bpm: float
     meters: list[str]
+    balloon_count: int = 0
+    kusudama_count: int = 0
 
 
 def analyze_course(course: ChartDifficulty) -> CourseStats:
@@ -42,7 +44,7 @@ def analyze_course(course: ChartDifficulty) -> CourseStats:
             meters=[],
         )
 
-    don = kat = big = rolls = 0
+    don = kat = big = rolls = balloons = kusudamas = 0
     peak_nps = 0.0
     bpms: list[float] = []
     meters_seen: list[str] = []
@@ -75,6 +77,10 @@ def analyze_course(course: ChartDifficulty) -> CourseStats:
                 bar_notes += 1
             elif n in (TaikoNote.DRUMROLL, TaikoNote.BIG_DRUMROLL):
                 rolls += 1
+            elif n == TaikoNote.BALLOON:
+                balloons += 1
+            elif n == TaikoNote.KUSUDAMA:
+                kusudamas += 1
 
         bar_dur = max(0.05, m.end_sec - m.start_sec)
         peak_nps = max(peak_nps, bar_notes / bar_dur)
@@ -94,6 +100,8 @@ def analyze_course(course: ChartDifficulty) -> CourseStats:
         min_bpm=round(min(bpms), 1),
         max_bpm=round(max(bpms), 1),
         meters=meters_seen,
+        balloon_count=balloons,
+        kusudama_count=kusudamas,
     )
 
 

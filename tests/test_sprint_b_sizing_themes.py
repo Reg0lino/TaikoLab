@@ -107,4 +107,4 @@ def test_community_tja_multiline_numeric_course_and_code9(tmp_path):
     assert doc.chart.courses[0].difficulty == "oni"
     assert len(doc.chart.courses[0].measures) == 2
     assert doc.chart.courses[0].measures[0].notes == [1, 0, 2, 0, 1, 0, 2, 0]
-    assert doc.chart.courses[0].measures[1].notes[0] == 7
+    assert doc.chart.courses[0].measures[1].notes[0] == 9

@@ -170,3 +170,33 @@ def test_drum_only_midi_with_guitar_intro_bypasses_chroma_dtw(tmp_path, monkeypa
     assert abs(analysis.beats[0].time_sec - true_lag) <= 0.050
     first_crash = next(h for h in analysis.drum_hits if h.drum_class == "crash")
     assert abs(first_crash.time_sec - (19.2 + true_lag)) <= 0.025
+
+
+def test_closed_loop_phrase_convergence():
+    from taikolab.ingest.tab_sync import _repair_4bar_drum_drift
+
+    # 12 bars at 200 BPM (1.2s/bar = 14.4s total)
+    raw_bars = [(i * 1.2, (i + 1) * 1.2, 200.0, 4, 4) for i in range(12)]
+    midi_drums = []
+    for b_idx, (b_start, _, _, _, _) in enumerate(raw_bars):
+        for beat in range(4):
+            t = b_start + beat * 0.300
+            midi_drums.append(DrumHit(time_sec=t, drum_class="kick" if beat in (0, 2) else "snare", velocity=0.9))
+
+    # Invert/inject a +52ms drift into bars 4..7 (middle phrase, 4.8s..9.6s)
+    real_drums = []
+    for h in midi_drums:
+        shift = 0.052 if 4.8 <= h.time_sec < 9.6 else 0.0
+        real_drums.append(DrumHit(time_sec=round(h.time_sec + shift, 4), drum_class=h.drum_class, velocity=h.velocity))
+
+    knots_m = np.arange(0.0, 15.0, 1.0)
+    knots_a = knots_m.copy()  # Initial unshifted timeline (has +52ms error in bars 4..7)
+
+    dense_m, dense_a, repaired_cnt = _repair_4bar_drum_drift(
+        knots_m, knots_a, raw_bars, midi_drums, real_drums, duration_sec=14.4
+    )
+    assert repaired_cnt >= 1
+    # Check that residual error at the center of the drift (t=7.2s) was driven down to < 18ms
+    warped_center = float(np.interp(7.2, dense_m, dense_a))
+    residual_error = abs((7.2 + 0.052) - warped_center)
+    assert residual_error <= 0.018

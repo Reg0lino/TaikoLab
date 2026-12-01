@@ -187,11 +187,21 @@
           </label>
         </div>
         <div class="ctrl-item">
-          <label>Course Fill-Roll Cap (<span id="lblCtrlRolls">0</span>)
+          <label>Fill-Roll &amp; Balloon Density (<span id="lblCtrlRolls">0%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseRolls" min="0" max="12" step="1" value="0" />
+              <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" />
               <button type="button" class="btn-xs" id="btnResetCtrlRolls">Reset</button>
             </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Groove Phrase Style
+            <select id="ctrlTripleStyle">
+              <option value="pockets">Single Accents (Pockets)</option>
+              <option value="full_phrases">Full-Measure Phrases (Rhythmic)</option>
+              <option value="hybrid" selected>Hybrid / Both (Phrases + Pockets)</option>
+              <option value="universal">Universal (Any Repeating Beat)</option>
+            </select>
           </label>
         </div>
         <div class="ctrl-item">
@@ -199,6 +209,22 @@
             <div class="ctrl-row">
               <input type="range" id="ctrlCourseTriples" min="0" max="100" step="5" value="45" />
               <button type="button" class="btn-xs" id="btnResetCtrlTriples">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Groove Doubles Frequency (<span id="lblCtrlDoubles">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCourseDoubles" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlDoubles">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Shaking Ball (9) Share (<span id="lblCtrlKusudama">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlKusudamaDensity" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlKusudama">Reset</button>
             </div>
           </label>
         </div>
@@ -365,7 +391,9 @@
         </div>
         <div class="lane-tools">
           <label title="Increase the horizontal time scale to edit a smaller passage; decrease it to see more of the song.">Lane Zoom <input type="range" id="laneZoom" min="180" max="620" value="340" /></label>
+          <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Snap Lane Zoom to 100% (340 px/s)">100%</button>
           <label title="Adjust global in-game highway scroll speed (#SCROLL) after initial pipeline build.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
+          <span id="lblActualSpeedHud" class="badge mono" title="Live Actual Highway Speed (Global Speed x Section #SCROLL) and Zoom %">Eff: 101 (1.00x)</span>
           <label class="inline-check" title="On: snap edits to the selected musical grid. Off: use a 1/64-measure placement grid; exported TJA still requires representable measure subdivisions.">
             <input type="checkbox" id="snapToggle" checked /> Snap
           </label>
@@ -415,6 +443,9 @@
           <button type="button" class="tool-btn" data-tool="7" title="Click-drag on the lane to draw a Balloon (B)">
             <span class="tool-swatch swatch-balloon"></span>Balloon <span class="tool-key">B</span>
           </button>
+          <button type="button" class="tool-btn" data-tool="9" title="Click-drag on the lane to draw a Shaking Ball / Kusudama (Shift+B)">
+            <span class="tool-swatch swatch-kusudama"></span>Ball <span class="tool-key">&#8679;B</span>
+          </button>
           <button type="button" class="tool-btn" data-tool="erase" title="Click a note or roll to delete it (E)">
             <span class="tool-swatch swatch-erase"></span>Erase <span class="tool-key">E</span>
           </button>
@@ -429,8 +460,8 @@
             <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM.">Straighten Range</button>
             <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines & BPMs">Reset Grid</button>
           </div>
-          <label id="balloonCountControl" class="balloon-control hidden" title="Required hits to clear the new or currently selected balloon.">
-            Balloon hits
+          <label id="balloonCountControl" class="balloon-control hidden" title="Required hits to burst the new or currently selected Balloon / Shaking Ball.">
+            Pop hits
             <input id="balloonCount" type="number" min="1" max="1000" step="1" value="10" />
           </label>
           <span id="selectionBadge" class="mono badge">0 selected</span>
@@ -460,7 +491,7 @@
         <span><kbd>Wheel</kbd> on lane: scroll horizontally</span>
         <span><kbd>I</kbd> / <kbd>O</kbd> Mark section In/Out &bull; <kbd>Esc</kbd> Clear selection or cancel drag</span>
         <span><kbd>A</kbd> Select &bull; <kbd>G</kbd> Grid/Barlines &bull; <kbd>D</kbd> Don &bull; <kbd>K</kbd> Ka &bull; <kbd>Shift</kbd>+<kbd>D</kbd>/<kbd>K</kbd> Big Don/Ka</span>
-        <span><kbd>R</kbd> Roll &bull; <kbd>Shift</kbd>+<kbd>R</kbd> Big Roll &bull; <kbd>B</kbd> Balloon &bull; <kbd>E</kbd> Erase</span>
+        <span><kbd>R</kbd> Roll &bull; <kbd>Shift</kbd>+<kbd>R</kbd> Big Roll &bull; <kbd>B</kbd> Balloon &bull; <kbd>Shift</kbd>+<kbd>B</kbd> Shaking Ball &bull; <kbd>E</kbd> Erase</span>
         <span><kbd>S</kbd> Toggle grid snap</span>
         <span>Text fields keep their normal typing shortcuts.</span>
       </div>
@@ -593,9 +624,83 @@
           <label>Max NPS Override (blank = default)
             <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" />
           </label>
-          <div class="checks-row">
+          <label>Section Phrase Style
+            <select id="secTripleStyle">
+              <option value="">Course / Default</option>
+              <option value="pockets">Pockets Only</option>
+              <option value="full_phrases">Full Phrases</option>
+              <option value="hybrid">Hybrid / Both</option>
+              <option value="universal">Universal (Any Beat)</option>
+            </select>
+          </label>
+          <label>Section Triples % (<span id="lblSecTriples">Auto</span>)
+            <input type="range" id="secTripleDensity" min="-5" max="100" step="5" value="-5" title="-5 = Auto (inherit course default)" />
+          </label>
+          <label>Section Doubles % (<span id="lblSecDoubles">Auto</span>)
+            <input type="range" id="secDoubleDensity" min="-5" max="100" step="5" value="-5" title="-5 = Auto (inherit course default)" />
+          </label>
+          <label title="Per-section #SCROLL multiplier (0.10x slow crawl to 5.00x hyper-speed)">Highway Speed Multiplier (<span id="lblSecScrollMult">1.00x</span>)
+            <div class="row-inline">
+              <input type="range" id="secScrollMult" min="0.10" max="5.00" step="0.05" value="1.00" style="flex:1" />
+              <button type="button" class="btn-xs sec-speed-preset" data-speed="0.20">0.2x</button>
+              <button type="button" class="btn-xs sec-speed-preset" data-speed="1.00">1.0x</button>
+              <button type="button" class="btn-xs sec-speed-preset" data-speed="2.50">2.5x</button>
+            </div>
+          </label>
+          <label>Section Density (<span id="lblSecDensityScale">100%</span>)
+            <input type="range" id="secDensityScale" min="30" max="150" step="5" value="100" />
+          </label>
+          <label>Section Fill-Roll % (<span id="lblSecRollDen">Auto</span>)
+            <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" />
+          </label>
+          <label>Section Shaking Ball % (<span id="lblSecKusuDen">Auto</span>)
+            <input type="range" id="secKusudamaDensity" min="-5" max="100" step="5" value="-5" />
+          </label>
+          <label>Big-Note Threshold (<span id="lblSecBigThresh">Auto</span>)
+            <input type="range" id="secBigNoteThresh" min="0.58" max="0.98" step="0.02" value="0.58" title="0.58 = Auto (inherit global)" />
+          </label>
+          <label>Vocal Onset Threshold (<span id="lblSecVocalMin">Auto</span>)
+            <input type="range" id="secVocalMin" min="0.12" max="0.85" step="0.03" value="0.12" title="0.12 = Auto (inherit global)" />
+          </label>
+          <label>Guitar Onset Threshold (<span id="lblSecGuitarMin">Auto</span>)
+            <input type="range" id="secGuitarMin" min="0.17" max="0.90" step="0.03" value="0.17" title="0.17 = Auto (inherit global)" />
+          </label>
+          <label>Cymbal Sensitivity (<span id="lblSecCymSens">Auto</span>)
+            <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" title="-5 = Auto (inherit global)" />
+          </label>
+          <label>Section Ride Mode
+            <select id="secRideMode">
+              <option value="">Auto (Global)</option>
+              <option value="accents_and_solo">Solo &amp; Phrase Accents</option>
+              <option value="full_kat">Full Ride as Ka</option>
+              <option value="ignore">Ignore Ride</option>
+            </select>
+          </label>
+          <label>Quiet-Guitar Threshold (<span id="lblSecQuietThresh">Auto</span>)
+            <input type="range" id="secQuietThresh" min="0.05" max="0.80" step="0.05" value="0.05" title="0.05 = Auto (inherit global)" />
+          </label>
+          <label>Quiet-Guitar Behavior
+            <select id="secQuietBehavior">
+              <option value="">Auto (Global)</option>
+              <option value="downbeat">One downbeat</option>
+              <option value="empty">Leave empty</option>
+            </select>
+          </label>
+          <label>Triple Complexity (<span id="lblSecTripleComp">Auto</span>)
+            <input type="range" id="secTripleComp" min="-5" max="100" step="5" value="-5" />
+          </label>
+          <label>Triple Max Hits/Bar (<span id="lblSecTripleMaxHits">Auto</span>)
+            <input type="range" id="secTripleMaxHits" min="3" max="10" step="1" value="3" title="3 = Auto (inherit global)" />
+          </label>
+          <label>Triple Max BPM (<span id="lblSecTripleMaxBpm">Auto</span>)
+            <input type="range" id="secTripleMaxBpm" min="115" max="300" step="5" value="115" title="115 = Auto (inherit global)" />
+          </label>
+          <div class="checks-row" style="flex-wrap:wrap">
             <label class="inline-check"><input type="checkbox" id="secBigNotes" checked /> Big Notes</label>
-            <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked /> Fold Blasts to Rolls</label>
+            <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked /> Fold Blasts</label>
+            <label class="inline-check"><input type="checkbox" id="secInvertColors" /> Invert Don&harr;Ka</label>
+            <label class="inline-check" title="Emit #GOGOSTART / #GOGOEND around this section"><input type="checkbox" id="secGogoTime" /> Go-Go Time</label>
+            <label class="inline-check" title="Emit #BARLINEOFF / #BARLINEON around this section"><input type="checkbox" id="secBarlineOff" /> Hide Barlines</label>
           </div>
           <div class="inspector-actions">
             <button type="button" id="btnQuantizeSection" class="btn-warn" title="Straighten all barlines inside this section to one steady BPM while locking notes to their slots.">Straighten BPM</button>
@@ -709,8 +814,11 @@
               <th>Relative Speed</th>
               <th>Density</th>
               <th>Triples %</th>
+              <th>Doubles %</th>
+              <th>Rolls %</th>
+              <th>Ball (9) %</th>
               <th>Triple Max Hits</th>
-              <th>Flip Colors</th>
+              <th>Effects &amp; Colors</th>
               <th>Jump</th>
             </tr>
           </thead>

@@ -419,11 +419,12 @@ function computeFlattenedEvents(course) {
     for (let s = 0; s < L; s++) {
       const code = m.notes[s];
       const t = start + (s / L) * dur;
-      if (code === 5 || code === 6 || code === 7) {
+      if (code === 5 || code === 6 || code === 7 || code === 9) {
         rollStart = {
           time: t,
           big: code === 6,
           balloon: code === 7,
+          kusudama: code === 9,
           mIdx: m.measure_idx,
           sIdx: s,
           grid: L,
@@ -461,7 +462,7 @@ function orderedBalloonKeys(course) {
   for (const m of course.measures) {
     const L = m.notes.length;
     for (let s = 0; s < L; s++) {
-      if (m.notes[s] === 7) {
+      if (m.notes[s] === 7 || m.notes[s] === 9) {
         keys.push(editKey(m.measure_idx, s, L));
       }
     }
@@ -520,7 +521,7 @@ function updateBalloonControl() {
     selectedBalloonIdx = orderedBalloonKeys(course).indexOf(singleRollKey);
   }
 
-  const show = state.activeTool === "7" || selectedBalloonIdx >= 0;
+  const show = state.activeTool === "7" || state.activeTool === "9" || selectedBalloonIdx >= 0;
   control.classList.toggle("hidden", !show);
 
   if (selectedBalloonIdx >= 0 && course) {
@@ -572,8 +573,9 @@ function updateSelectionUI() {
   updateGridUI();
 }
 
-const DEFAULT_ROLL_CAPS = { easy: 1, normal: 4, hard: 5, oni: 6, ura: 6 };
+const DEFAULT_ROLL_DENSITY = { easy: 15, normal: 35, hard: 0, oni: 0, ura: 0 };
 const DEFAULT_GROOVE_TRIPLE_DENSITY = { easy: 0, normal: 15, hard: 45, oni: 70, ura: 75 };
+const DEFAULT_GROOVE_DOUBLE_DENSITY = { easy: 0, normal: 0, hard: 0, oni: 35, ura: 40 };
 const DEFAULT_TRIPLE_COMPLEXITY = { easy: 0, normal: 15, hard: 25, oni: 80, ura: 85 };
 
 function populateChartControls() {
@@ -616,9 +618,13 @@ function populateChartControls() {
   document.getElementById("btnResetCtrlVariation").disabled = varInput.disabled;
   document.getElementById("lblCtrlVariation").textContent = `${varPct}%`;
 
-  const rollCap = ov.fill_rolls_by_course?.[diff] ?? ov.fill_rolls_per_course ?? DEFAULT_ROLL_CAPS[diff] ?? 0;
-  document.getElementById("ctrlCourseRolls").value = String(rollCap);
-  document.getElementById("lblCtrlRolls").textContent = String(rollCap);
+  const rollDenRaw = ov.fill_roll_density_by_course?.[diff];
+  const rollCapLegacy = ov.fill_rolls_by_course?.[diff] ?? ov.fill_rolls_per_course;
+  const rollDenPct = rollDenRaw !== undefined && rollDenRaw !== null
+    ? Math.round(rollDenRaw * 100)
+    : (rollCapLegacy !== undefined && rollCapLegacy !== null ? Math.min(100, Math.round(rollCapLegacy * 15)) : (DEFAULT_ROLL_DENSITY[diff] ?? 0));
+  document.getElementById("ctrlCourseRolls").value = String(rollDenPct);
+  document.getElementById("lblCtrlRolls").textContent = `${rollDenPct}%`;
 
   const tripleDenRaw = ov.groove_triple_density_by_course?.[diff];
   const tripleDenPct = tripleDenRaw !== undefined && tripleDenRaw !== null
@@ -626,6 +632,25 @@ function populateChartControls() {
     : (DEFAULT_GROOVE_TRIPLE_DENSITY[diff] ?? 0);
   document.getElementById("ctrlCourseTriples").value = String(tripleDenPct);
   document.getElementById("lblCtrlTriples").textContent = `${tripleDenPct}%`;
+
+  const doubleDenRaw = ov.groove_double_density_by_course?.[diff];
+  const doubleDenPct = doubleDenRaw !== undefined && doubleDenRaw !== null
+    ? Math.round(doubleDenRaw * 100)
+    : (DEFAULT_GROOVE_DOUBLE_DENSITY[diff] ?? 0);
+  const dblInp = document.getElementById("ctrlCourseDoubles");
+  const dblLbl = document.getElementById("lblCtrlDoubles");
+  if (dblInp && dblLbl) {
+    dblInp.value = String(doubleDenPct);
+    dblLbl.textContent = `${doubleDenPct}%`;
+  }
+
+  const kusuPct = Math.round((ov.kusudama_density ?? 0.0) * 100);
+  const kusuInp = document.getElementById("ctrlKusudamaDensity");
+  const kusuLbl = document.getElementById("lblCtrlKusudama");
+  if (kusuInp && kusuLbl) {
+    kusuInp.value = String(kusuPct);
+    kusuLbl.textContent = `${kusuPct}%`;
+  }
 
   const compRaw = ov.groove_triple_complexity_by_course?.[diff] ?? ov.groove_triple_complexity;
   const compPct = compRaw !== undefined && compRaw !== null
@@ -641,6 +666,9 @@ function populateChartControls() {
   document.getElementById("ctrlTripleMaxBpm").value = String(maxBpm);
   document.getElementById("lblCtrlTripleBpm").textContent = String(maxBpm);
 
+  const tStyle = ov.groove_triple_style || "pockets";
+  const tStyleSel = document.getElementById("ctrlTripleStyle");
+  if (tStyleSel) tStyleSel.value = tStyle;
   const rampPct = Math.round((ov.groove_triple_ramp ?? 0.50) * 100);
   document.getElementById("ctrlTripleRamp").value = String(rampPct);
   document.getElementById("lblCtrlTripleRamp").textContent = `${rampPct}%`;
@@ -681,11 +709,21 @@ function applyChartControlsToOverrides() {
   ov.quiet_guitar_rms_threshold = parseFloat(document.getElementById("ctrlQuietThreshold").value);
   ov.quiet_guitar_behavior = document.getElementById("ctrlQuietBehavior").value;
 
-  if (!ov.fill_rolls_by_course) ov.fill_rolls_by_course = {};
-  ov.fill_rolls_by_course[diff] = parseInt(document.getElementById("ctrlCourseRolls").value, 10);
+  if (!ov.fill_roll_density_by_course) ov.fill_roll_density_by_course = {};
+  ov.fill_roll_density_by_course[diff] = parseFloat(document.getElementById("ctrlCourseRolls").value) / 100.0;
+  if (ov.fill_rolls_by_course && diff in ov.fill_rolls_by_course) {
+    delete ov.fill_rolls_by_course[diff];
+  }
 
   if (!ov.groove_triple_density_by_course) ov.groove_triple_density_by_course = {};
   ov.groove_triple_density_by_course[diff] = parseFloat(document.getElementById("ctrlCourseTriples").value) / 100.0;
+
+  if (!ov.groove_double_density_by_course) ov.groove_double_density_by_course = {};
+  const dblEl = document.getElementById("ctrlCourseDoubles");
+  if (dblEl) ov.groove_double_density_by_course[diff] = parseFloat(dblEl.value) / 100.0;
+
+  const kusuEl = document.getElementById("ctrlKusudamaDensity");
+  if (kusuEl) ov.kusudama_density = parseFloat(kusuEl.value) / 100.0;
 
   if (!ov.groove_triple_complexity_by_course) ov.groove_triple_complexity_by_course = {};
   if (diff !== "easy") {
@@ -694,6 +732,7 @@ function applyChartControlsToOverrides() {
   ov.groove_triple_max_bpm = parseFloat(document.getElementById("ctrlTripleMaxBpm").value);
   ov.groove_triple_ramp = parseFloat(document.getElementById("ctrlTripleRamp").value) / 100.0;
   ov.groove_triple_max_hits = parseInt(document.getElementById("ctrlTripleMaxHits").value, 10);
+  ov.groove_triple_style = document.getElementById("ctrlTripleStyle")?.value || "pockets";
   ov.section_phrase_variety = parseFloat(document.getElementById("ctrlSectionVariety").value) / 100.0;
   ov.vocal_min_strength = parseFloat(document.getElementById("ctrlVocalMin").value);
   ov.guitar_min_strength = parseFloat(document.getElementById("ctrlGuitarMin").value);
@@ -1383,10 +1422,88 @@ function populateInspector() {
     leadEl.value = activeRule.phrasing_lead || "auto";
     leadEl.disabled = blendEl.value === "simultaneous";
   }
+  const secTStyle = document.getElementById("secTripleStyle");
+  if (secTStyle) {
+    secTStyle.value = activeRule.groove_triple_style || "";
+  }
+  const secTDen = document.getElementById("secTripleDensity");
+  const lblSecT = document.getElementById("lblSecTriples");
+  if (secTDen && lblSecT) {
+    const hasT = activeRule.groove_triple_density !== null && activeRule.groove_triple_density !== undefined;
+    secTDen.value = hasT ? String(Math.round(activeRule.groove_triple_density * 100)) : "-5";
+    lblSecT.textContent = hasT ? `${Math.round(activeRule.groove_triple_density * 100)}%` : "Auto";
+  }
+  const secDDen = document.getElementById("secDoubleDensity");
+  const lblSecD = document.getElementById("lblSecDoubles");
+  if (secDDen && lblSecD) {
+    const hasD = activeRule.groove_double_density !== null && activeRule.groove_double_density !== undefined;
+    secDDen.value = hasD ? String(Math.round(activeRule.groove_double_density * 100)) : "-5";
+    lblSecD.textContent = hasD ? `${Math.round(activeRule.groove_double_density * 100)}%` : "Auto";
+  }
+
+  const sMult = Number(activeRule.scroll_multiplier ?? 1.0);
+  const elMult = document.getElementById("secScrollMult");
+  if (elMult) {
+    elMult.value = sMult.toFixed(2);
+    document.getElementById("lblSecScrollMult").textContent = `${sMult.toFixed(2)}x`;
+  }
+  const sDens = Math.round((activeRule.density_scale ?? 1.0) * 100);
+  const elDens = document.getElementById("secDensityScale");
+  if (elDens) {
+    elDens.value = String(sDens);
+    document.getElementById("lblSecDensityScale").textContent = `${sDens}%`;
+  }
+  const setAutoRange = (inpId, lblId, val, unsetVal, fmtFn) => {
+    const inp = document.getElementById(inpId);
+    const lbl = document.getElementById(lblId);
+    if (!inp || !lbl) return;
+    if (val === null || val === undefined) {
+      inp.value = String(unsetVal);
+      lbl.textContent = "Auto";
+    } else {
+      inp.value = String(val);
+      lbl.textContent = fmtFn(val);
+    }
+  };
+  setAutoRange("secFillRollDensity", "lblSecRollDen", activeRule.fill_roll_density !== null && activeRule.fill_roll_density !== undefined ? Math.round(activeRule.fill_roll_density * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secKusudamaDensity", "lblSecKusuDen", activeRule.kusudama_density !== null && activeRule.kusudama_density !== undefined ? Math.round(activeRule.kusudama_density * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secBigNoteThresh", "lblSecBigThresh", activeRule.big_note_threshold, 0.58, (v) => Number(v).toFixed(2));
+  setAutoRange("secVocalMin", "lblSecVocalMin", activeRule.vocal_min_strength, 0.12, (v) => Number(v).toFixed(2));
+  setAutoRange("secGuitarMin", "lblSecGuitarMin", activeRule.guitar_min_strength, 0.17, (v) => Number(v).toFixed(2));
+  setAutoRange("secCymbalSens", "lblSecCymSens", activeRule.cymbal_sensitivity !== null && activeRule.cymbal_sensitivity !== undefined ? Math.round(activeRule.cymbal_sensitivity * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secQuietThresh", "lblSecQuietThresh", activeRule.quiet_guitar_rms_threshold, 0.05, (v) => Number(v).toFixed(2));
+  setAutoRange("secTripleComp", "lblSecTripleComp", activeRule.groove_triple_complexity !== null && activeRule.groove_triple_complexity !== undefined ? Math.round(activeRule.groove_triple_complexity * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secTripleMaxHits", "lblSecTripleMaxHits", activeRule.groove_triple_max_hits, 3, (v) => String(Math.round(v)));
+  setAutoRange("secTripleMaxBpm", "lblSecTripleMaxBpm", activeRule.groove_triple_max_bpm, 115, (v) => String(Math.round(v)));
+
+  const rideEl = document.getElementById("secRideMode");
+  if (rideEl) rideEl.value = activeRule.ride_cymbal_mode || "";
+  const quietEl = document.getElementById("secQuietBehavior");
+  if (quietEl) quietEl.value = activeRule.quiet_guitar_behavior || "";
+  const invEl = document.getElementById("secInvertColors");
+  if (invEl) invEl.checked = Boolean(activeRule.invert_colors);
+  const gogoEl = document.getElementById("secGogoTime");
+  if (gogoEl) gogoEl.checked = Boolean(activeRule.gogo_time);
+  const barEl = document.getElementById("secBarlineOff");
+  if (barEl) barEl.checked = Boolean(activeRule.barline_off);
 }
 
 function buildSectionRuleFromInspector() {
   const maxNpsStr = document.getElementById("secMaxNps").value.trim();
+  const tStyleVal = document.getElementById("secTripleStyle")?.value || "";
+  const tDenRaw = parseFloat(document.getElementById("secTripleDensity")?.value ?? "-5");
+  const dDenRaw = parseFloat(document.getElementById("secDoubleDensity")?.value ?? "-5");
+  const rollRaw = parseFloat(document.getElementById("secFillRollDensity")?.value ?? "-5");
+  const kusuRaw = parseFloat(document.getElementById("secKusudamaDensity")?.value ?? "-5");
+  const bigRaw = parseFloat(document.getElementById("secBigNoteThresh")?.value ?? "0.58");
+  const vocRaw = parseFloat(document.getElementById("secVocalMin")?.value ?? "0.12");
+  const gtrRaw = parseFloat(document.getElementById("secGuitarMin")?.value ?? "0.17");
+  const cymRaw = parseFloat(document.getElementById("secCymbalSens")?.value ?? "-5");
+  const quietRaw = parseFloat(document.getElementById("secQuietThresh")?.value ?? "0.05");
+  const compRaw = parseFloat(document.getElementById("secTripleComp")?.value ?? "-5");
+  const hitsRaw = parseInt(document.getElementById("secTripleMaxHits")?.value ?? "3", 10);
+  const bpmRaw = parseFloat(document.getElementById("secTripleMaxBpm")?.value ?? "115");
+
   return {
     follow_mode: document.getElementById("secFollow").value,
     drum_sensitivity: parseFloat(document.getElementById("secDrumSens").value || "1"),
@@ -1394,8 +1511,28 @@ function buildSectionRuleFromInspector() {
     max_nps: maxNpsStr ? parseFloat(maxNpsStr) : null,
     enable_big_notes: document.getElementById("secBigNotes").checked,
     fold_blasts_to_rolls: document.getElementById("secFoldRolls").checked,
+    scroll_multiplier: parseFloat(document.getElementById("secScrollMult")?.value || "1.0"),
+    density_scale: parseFloat(document.getElementById("secDensityScale")?.value || "100") / 100.0,
+    big_note_threshold: bigRaw >= 0.60 ? bigRaw : null,
+    vocal_min_strength: vocRaw >= 0.15 ? vocRaw : null,
+    guitar_min_strength: gtrRaw >= 0.20 ? gtrRaw : null,
+    cymbal_sensitivity: cymRaw >= 0 ? cymRaw / 100.0 : null,
+    ride_cymbal_mode: document.getElementById("secRideMode")?.value || null,
+    quiet_guitar_rms_threshold: quietRaw >= 0.10 ? quietRaw : null,
+    quiet_guitar_behavior: document.getElementById("secQuietBehavior")?.value || null,
     blend_style: document.getElementById("secBlendStyle")?.value || "simultaneous",
     phrasing_lead: document.getElementById("secPhrasingLead")?.value || "auto",
+    groove_triple_style: tStyleVal || null,
+    groove_triple_density: tDenRaw >= 0 ? tDenRaw / 100.0 : null,
+    groove_double_density: dDenRaw >= 0 ? dDenRaw / 100.0 : null,
+    groove_triple_complexity: compRaw >= 0 ? compRaw / 100.0 : null,
+    groove_triple_max_hits: hitsRaw >= 4 ? hitsRaw : null,
+    groove_triple_max_bpm: bpmRaw >= 120 ? bpmRaw : null,
+    fill_roll_density: rollRaw >= 0 ? rollRaw / 100.0 : null,
+    kusudama_density: kusuRaw >= 0 ? kusuRaw / 100.0 : null,
+    invert_colors: Boolean(document.getElementById("secInvertColors")?.checked),
+    gogo_time: Boolean(document.getElementById("secGogoTime")?.checked),
+    barline_off: Boolean(document.getElementById("secBarlineOff")?.checked),
   };
 }
 
@@ -1422,7 +1559,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   if (Array.isArray(targetDifficulties) && targetDifficulties.length > 0) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
-      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto") {
+      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && rule.groove_triple_density === null && rule.groove_double_density === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
         delete sec.difficulty_rules[d];
       } else {
         sec.difficulty_rules[d] = { ...rule };
@@ -1439,6 +1576,26 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.fold_blasts_to_rolls = rule.fold_blasts_to_rolls;
   sec.blend_style = rule.blend_style;
   sec.phrasing_lead = rule.phrasing_lead;
+  sec.scroll_multiplier = rule.scroll_multiplier;
+  sec.density_scale = rule.density_scale;
+  sec.big_note_threshold = rule.big_note_threshold;
+  sec.vocal_min_strength = rule.vocal_min_strength;
+  sec.guitar_min_strength = rule.guitar_min_strength;
+  sec.cymbal_sensitivity = rule.cymbal_sensitivity;
+  sec.ride_cymbal_mode = rule.ride_cymbal_mode;
+  sec.quiet_guitar_rms_threshold = rule.quiet_guitar_rms_threshold;
+  sec.quiet_guitar_behavior = rule.quiet_guitar_behavior;
+  sec.groove_triple_style = rule.groove_triple_style || "pockets";
+  sec.groove_triple_density = rule.groove_triple_density;
+  sec.groove_double_density = rule.groove_double_density;
+  sec.groove_triple_complexity = rule.groove_triple_complexity;
+  sec.groove_triple_max_hits = rule.groove_triple_max_hits;
+  sec.groove_triple_max_bpm = rule.groove_triple_max_bpm;
+  sec.fill_roll_density = rule.fill_roll_density;
+  sec.kusudama_density = rule.kusudama_density;
+  sec.invert_colors = rule.invert_colors;
+  sec.gogo_time = rule.gogo_time;
+  sec.barline_off = rule.barline_off;
 }
 
 const COURSE_LABELS = {
@@ -2008,6 +2165,17 @@ function drawLoop() {
   const dur = getChartDuration();
   document.getElementById("timeReadout").textContent = `${fmtTime(curT)} / ${fmtTime(dur)}`;
 
+  const speedHudEl = document.getElementById("lblActualSpeedHud");
+  if (speedHudEl && course && course.measures.length > 0) {
+    const offsetDeltaHud = state.importId ? 0.0 : (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
+    const curM = course.measures.find((m) => curT >= m.start_sec + offsetDeltaHud && curT < m.end_sec + offsetDeltaHud) || course.measures[0];
+    const baseSpeed = state.importId ? (curM.bpm * curM.scroll) : (state.data?.overrides?.target_highway_speed ?? 101.343);
+    const secMult = state.importId ? 1.0 : (curM.scroll ?? 1.0);
+    const effSpeed = state.importId ? baseSpeed : (baseSpeed * secMult);
+    const zoomPct = Math.round((pxPerSec / 340.0) * 100);
+    speedHudEl.textContent = `Eff: ${Math.round(effSpeed)} (${secMult.toFixed(2)}x | Zoom ${zoomPct}%)`;
+  }
+
   const scroll = document.getElementById("laneScroll");
   if (scroll && !state.scrubbingLane) {
     const maxVal = Math.max(0.01, dur);
@@ -2142,20 +2310,28 @@ function drawLoop() {
         }
       }
 
+      if (m.gogo) {
+        ctx.fillStyle = "rgba(255, 140, 58, 0.08)";
+        ctx.fillRect(xBar, 32, Math.max(1, xEnd - xBar), ghostY - 72);
+      }
       const isPinned = state.gridAnchorIdx === idx;
       const isGridTool = state.activeTool === "grid";
       ctx.strokeStyle = isPinned
         ? "#3ddc84"
         : isGridTool
           ? "#ffd06b"
-          : (state.data.overrides.custom_downbeats?.length >= 2 || state.data.overrides.barline_times?.length)
-            ? "#8a6d29"
-            : "#3a4254";
+          : m.barline_off
+            ? "rgba(90, 100, 120, 0.35)"
+            : (state.data.overrides.custom_downbeats?.length >= 2 || state.data.overrides.barline_times?.length)
+              ? "#8a6d29"
+              : "#3a4254";
       ctx.lineWidth = isPinned ? 3 : 2;
+      if (m.barline_off && !isPinned && !isGridTool) ctx.setLineDash([4, 6]);
       ctx.beginPath();
       ctx.moveTo(xBar, 32);
       ctx.lineTo(xBar, H - 12);
       ctx.stroke();
+      ctx.setLineDash([]);
 
       if (isGridTool) {
         ctx.fillStyle = isPinned ? "#3ddc84" : "#ffd06b";
@@ -2223,14 +2399,19 @@ function drawLoop() {
       const x1 = hitX + (rStart - curT) * pxPerSec;
       const x2 = hitX + (rEnd - curT) * pxPerSec;
       const isSelected = state.selectedRollKeys.has(r.startKey);
-      const color = r.balloon ? "#be68ec" : "#f5b935";
-      const barH = r.big ? 34 : 28;
+      const color = r.kusudama ? "#ff8c3a" : r.balloon ? "#be68ec" : "#f5b935";
+      const barH = r.kusudama ? 36 : r.big ? 34 : 28;
       const barY = chartY - barH / 2;
       const barW = Math.max(10, x2 - x1);
 
       ctx.fillStyle = color;
-      ctx.globalAlpha = isSelected ? 1 : 0.84;
+      ctx.globalAlpha = isSelected ? 1 : 0.86;
       ctx.fillRect(x1, barY, barW, barH);
+      if (r.kusudama) {
+        ctx.strokeStyle = "#ffe066";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x1 + 2, barY + 2, Math.max(6, barW - 4), barH - 4);
+      }
       ctx.globalAlpha = 1;
       if (isSelected) {
         ctx.strokeStyle = "#3ddc84";
@@ -2242,7 +2423,7 @@ function drawLoop() {
       }
       ctx.fillStyle = "#101319";
       ctx.font = "bold 11px sans-serif";
-      ctx.fillText(r.balloon ? "BALLOON" : r.big ? "BIG ROLL" : "ROLL", x1 + 6, chartY + 4);
+      ctx.fillText(r.kusudama ? "BALL (9)" : r.balloon ? "BALLOON" : r.big ? "BIG ROLL" : "ROLL", x1 + 6, chartY + 4);
 
       state.rollScreenItems.push({
         x1,
@@ -2349,7 +2530,7 @@ function drawLoop() {
         const point = drag.currentPoint;
         const x = hitX + (point.time - curT) * pxPerSec;
         if (
-          (drag.kind === "add" && ["5", "6", "7"].includes(state.activeTool)) ||
+          (drag.kind === "add" && ["5", "6", "7", "9"].includes(state.activeTool)) ||
           drag.kind === "roll-resize"
         ) {
           const startT = drag.kind === "roll-resize"
@@ -2360,8 +2541,9 @@ function drawLoop() {
             : point.time;
           const px1 = hitX + (Math.min(startT, endT) - curT) * pxPerSec;
           const px2 = hitX + (Math.max(startT, endT) - curT) * pxPerSec;
+          const isKusudama = drag.kind === "roll-resize" ? drag.roll.roll.kusudama : state.activeTool === "9";
           const isBalloon = drag.kind === "roll-resize" ? drag.roll.roll.balloon : state.activeTool === "7";
-          ctx.fillStyle = isBalloon ? "rgba(190, 104, 236, 0.35)" : "rgba(245, 185, 53, 0.35)";
+          ctx.fillStyle = isKusudama ? "rgba(255, 140, 58, 0.40)" : isBalloon ? "rgba(190, 104, 236, 0.35)" : "rgba(245, 185, 53, 0.35)";
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 1.5;
           ctx.fillRect(px1, chartY - 14, Math.max(8, px2 - px1), 28);
@@ -2628,19 +2810,20 @@ function setRollSpan(start, end, code, existingRoll = null) {
   applyOptimisticNotePatch(patch);
 
   const difficulty = document.getElementById("diffSelect").value;
-  if (code === 7) {
+  const isPopRoll = (r) => Boolean(r.balloon || r.kusudama);
+  if (code === 7 || code === 9) {
     if (!state.data.overrides.balloon_counts_by_course) {
       state.data.overrides.balloon_counts_by_course = {};
     }
     const counts = getEffectiveBalloonCounts(course, difficulty);
     if (!existingRoll) {
-      const insertIdx = rolls.filter((roll) => roll.balloon && roll.start < start.time - 1e-6).length;
+      const insertIdx = rolls.filter((roll) => isPopRoll(roll) && roll.start < start.time - 1e-6).length;
       counts.splice(insertIdx, 0, Number(document.getElementById("balloonCount").value || "10"));
       state.data.overrides.balloon_counts_by_course[difficulty] = counts;
-    } else if (existingRoll.roll.balloon) {
+    } else if (isPopRoll(existingRoll.roll)) {
       const oldIdx = orderedBalloonKeys(course).indexOf(existingRoll.startKey);
       const otherBalloons = rolls.filter(
-        (roll) => roll.balloon && !(roll.mIdx === existingRoll.roll.mIdx && roll.sIdx === existingRoll.roll.sIdx)
+        (roll) => isPopRoll(roll) && !(roll.mIdx === existingRoll.roll.mIdx && roll.sIdx === existingRoll.roll.sIdx)
       );
       const newIdx = otherBalloons.filter((roll) => roll.start < start.time - 1e-6).length;
       if (oldIdx >= 0 && oldIdx < counts.length && oldIdx !== newIdx) {
@@ -2667,7 +2850,7 @@ function removeRoll(item) {
   };
   Object.assign(state.data.overrides.note_edits, patch);
   applyOptimisticNotePatch(patch);
-  if (item.roll.balloon) {
+  if (item.roll.balloon || item.roll.kusudama) {
     const course = getActiveCourse();
     const difficulty = document.getElementById("diffSelect").value;
     if (!state.data.overrides.balloon_counts_by_course) {
@@ -2708,7 +2891,7 @@ function deleteSelection() {
     patch[r.endKey] = 0;
   }
 
-  const deletedBalloons = selectedRolls.filter((r) => r.balloon);
+  const deletedBalloons = selectedRolls.filter((r) => r.balloon || r.kusudama);
   if (deletedBalloons.length > 0) {
     const difficulty = document.getElementById("diffSelect").value;
     if (!state.data.overrides.balloon_counts_by_course) {
@@ -2757,11 +2940,12 @@ function copySelection() {
       grid: n.grid,
     })),
     rolls: selectedRolls.map((r) => {
-      const bIdx = r.balloon ? balloonOrder.indexOf(r.startKey) : -1;
+      const hasPop = Boolean(r.balloon || r.kusudama);
+      const bIdx = hasPop ? balloonOrder.indexOf(r.startKey) : -1;
       return {
         relStart: r.mIdx + r.sIdx / r.grid - anchorUnits,
         relEnd: r.endMIdx + r.endSIdx / r.endGrid - anchorUnits,
-        code: r.balloon ? 7 : r.big ? 6 : 5,
+        code: r.kusudama ? 9 : r.balloon ? 7 : r.big ? 6 : 5,
         grid: r.grid,
         balloonCount: bIdx >= 0 ? (counts[bIdx] ?? 10) : 10,
       };
@@ -2842,7 +3026,7 @@ function pasteSelection() {
     patch[pStart.key] = r.code;
     patch[pEnd.key] = 8;
     newRollKeys.add(pStart.key);
-    if (r.code === 7) {
+    if (r.code === 7 || r.code === 9) {
       pastedBalloons.push({ time: pStart.time, count: r.balloonCount });
     }
   }
@@ -2866,7 +3050,7 @@ function pasteSelection() {
     }
     const existingCounts = getEffectiveBalloonCounts(course, difficulty);
     const { rolls } = computeFlattenedEvents(course);
-    const existingBalloons = rolls.filter((r) => r.balloon);
+    const existingBalloons = rolls.filter((r) => r.balloon || r.kusudama);
     const merged = existingBalloons.map((r, idx) => ({
       time: r.start,
       count: existingCounts[idx] ?? 10,
@@ -2961,7 +3145,7 @@ function flipSelectionColors() {
   const selectedNotes = notes.filter((n) => state.selectedKeys.has(n.key) && swap[n.code]);
   if (selectedNotes.length === 0) return;
 
-  saveUndoPoint("Delete Selection");
+  saveUndoPoint("Flip Don/Ka");
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
@@ -3007,7 +3191,7 @@ function nudgeSelection(stepDelta) {
       orig: r,
       newStart,
       newEnd,
-      code: r.balloon ? 7 : r.big ? 6 : 5,
+      code: r.kusudama ? 9 : r.balloon ? 7 : r.big ? 6 : 5,
     });
   }
 
@@ -3070,7 +3254,7 @@ function nudgeSelection(stepDelta) {
     patch[mr.newEnd.key] = 8;
   }
 
-  const anyBalloonMoved = movedRolls.some((mr) => mr.orig.balloon);
+  const anyBalloonMoved = movedRolls.some((mr) => mr.orig.balloon || mr.orig.kusudama);
   if (anyBalloonMoved) {
     const difficulty = document.getElementById("diffSelect").value;
     const oldOrder = orderedBalloonKeys(course);
@@ -3204,7 +3388,7 @@ function finishCanvasEdit(event) {
       }
       return;
     }
-    if (tool === "5" || tool === "6" || tool === "7") {
+  if (tool === "5" || tool === "6" || tool === "7" || tool === "9") {
       setSingleNoteSelection(drag.note.key);
       showToast("Click and drag on an empty chart position to draw a roll or balloon.");
       return;
@@ -3220,7 +3404,7 @@ function finishCanvasEdit(event) {
     }
     const startPt = drag.edge === "start" ? point : endpointFromRoll(drag.roll, false);
     const endPt = drag.edge === "end" ? point : endpointFromRoll(drag.roll, true);
-    const code = drag.roll.roll.balloon ? 7 : drag.roll.roll.big ? 6 : 5;
+    const code = drag.roll.roll.kusudama ? 9 : drag.roll.roll.balloon ? 7 : drag.roll.roll.big ? 6 : 5;
     setRollSpan(startPt, endPt, code, drag.roll);
     return;
   }
@@ -3233,13 +3417,13 @@ function finishCanvasEdit(event) {
     const delta = point.time - drag.startPoint.time;
     const start = pointForTime(drag.roll.roll.start + delta);
     const end = pointForTime(drag.roll.roll.end + delta);
-    setRollSpan(start, end, drag.roll.roll.balloon ? 7 : drag.roll.roll.big ? 6 : 5, drag.roll);
+    setRollSpan(start, end, drag.roll.roll.kusudama ? 9 : drag.roll.roll.balloon ? 7 : drag.roll.roll.big ? 6 : 5, drag.roll);
     return;
   }
 
   if (["1", "2", "3", "4"].includes(tool)) {
     setSingleEdit(point, Number(tool));
-  } else if (tool === "5" || tool === "6" || tool === "7") {
+  } else if (tool === "5" || tool === "6" || tool === "7" || tool === "9") {
     if (!drag.moved) {
       showToast("Click and drag on the chart lane to draw a roll or balloon span.");
       return;
@@ -3614,8 +3798,8 @@ bindSliderPair("ctrlCourseVariation", "lblCtrlVariation", (v) => `${Math.round(v
 bindSliderPair(
   "ctrlCourseRolls",
   "lblCtrlRolls",
-  (v) => String(Math.round(v)),
-  () => DEFAULT_ROLL_CAPS[document.getElementById("diffSelect").value] ?? 0,
+  (v) => `${Math.round(v)}%`,
+  () => DEFAULT_ROLL_DENSITY[document.getElementById("diffSelect").value] ?? 0,
   "btnResetCtrlRolls"
 );
 bindSliderPair(
@@ -3624,6 +3808,20 @@ bindSliderPair(
   (v) => `${Math.round(v)}%`,
   () => DEFAULT_GROOVE_TRIPLE_DENSITY[document.getElementById("diffSelect").value] ?? 0,
   "btnResetCtrlTriples"
+);
+bindSliderPair(
+  "ctrlCourseDoubles",
+  "lblCtrlDoubles",
+  (v) => `${Math.round(v)}%`,
+  () => DEFAULT_GROOVE_DOUBLE_DENSITY[document.getElementById("diffSelect").value] ?? 0,
+  "btnResetCtrlDoubles"
+);
+bindSliderPair(
+  "ctrlKusudamaDensity",
+  "lblCtrlKusudama",
+  (v) => `${Math.round(v)}%`,
+  0,
+  "btnResetCtrlKusudama"
 );
 bindSliderPair(
   "ctrlTripleComp",
@@ -3639,7 +3837,7 @@ bindSliderPair("ctrlSectionVariety", "lblCtrlSecVariety", (v) => `${Math.round(v
 bindSliderPair("ctrlVocalMin", "lblCtrlVocalMin", (v) => v.toFixed(2), 0.36, "btnResetCtrlVocalMin");
 bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => v.toFixed(2), 0.58, "btnResetCtrlGuitarMin");
 bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlCymbalSens");
-["ctrlRideMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
+["ctrlTripleStyle", "ctrlRideMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
     saveUndoPoint("Chart Control");
     applyChartControlsToOverrides();
@@ -3902,7 +4100,7 @@ window.addEventListener("keydown", (e) => {
   } else if (e.code === "KeyR") {
     setEditorTool(e.shiftKey ? "6" : "5");
   } else if (e.code === "KeyB") {
-    setEditorTool("7");
+    setEditorTool(e.shiftKey ? "9" : "7");
   } else if (e.code === "KeyE") {
     setEditorTool("erase");
   } else if (e.code === "KeyI" && !state.importId) {
@@ -4172,6 +4370,75 @@ document.getElementById("secDrumSens").addEventListener("input", (e) => {
 });
 document.getElementById("secVocalSens").addEventListener("input", (e) => {
   document.getElementById("lblVocalSens").textContent = Number(e.target.value).toFixed(2);
+});
+document.getElementById("secTripleDensity")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecTriples").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secDoubleDensity")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecDoubles").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("btnSnapLaneZoom100")?.addEventListener("click", (e) => {
+  document.getElementById("laneZoom").value = "340";
+  e.currentTarget.blur();
+  showToast("Lane Zoom snapped to 100%");
+});
+document.getElementById("secScrollMult")?.addEventListener("input", (e) => {
+  document.getElementById("lblSecScrollMult").textContent = `${Number(e.target.value).toFixed(2)}x`;
+});
+document.querySelectorAll(".sec-speed-preset").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const val = Number(btn.dataset.speed || "1.0").toFixed(2);
+    const inp = document.getElementById("secScrollMult");
+    if (inp) {
+      inp.value = val;
+      document.getElementById("lblSecScrollMult").textContent = `${val}x`;
+    }
+  });
+});
+document.getElementById("secDensityScale")?.addEventListener("input", (e) => {
+  document.getElementById("lblSecDensityScale").textContent = `${Math.round(Number(e.target.value))}%`;
+});
+document.getElementById("secFillRollDensity")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecRollDen").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secKusudamaDensity")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecKusuDen").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secBigNoteThresh")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecBigThresh").textContent = v >= 0.60 ? v.toFixed(2) : "Auto";
+});
+document.getElementById("secVocalMin")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecVocalMin").textContent = v >= 0.15 ? v.toFixed(2) : "Auto";
+});
+document.getElementById("secGuitarMin")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecGuitarMin").textContent = v >= 0.20 ? v.toFixed(2) : "Auto";
+});
+document.getElementById("secCymbalSens")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecCymSens").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secQuietThresh")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecQuietThresh").textContent = v >= 0.10 ? v.toFixed(2) : "Auto";
+});
+document.getElementById("secTripleComp")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecTripleComp").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secTripleMaxHits")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecTripleMaxHits").textContent = v >= 4 ? String(Math.round(v)) : "Auto";
+});
+document.getElementById("secTripleMaxBpm")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecTripleMaxBpm").textContent = v >= 120 ? String(Math.round(v)) : "Auto";
 });
 
 document.getElementById("btnApplySection").addEventListener("click", () => {
@@ -4669,10 +4936,21 @@ function renderSectionMatrixModal() {
     const triVal = (rule.groove_triple_density !== null && rule.groove_triple_density !== undefined)
       ? String(Math.round(rule.groove_triple_density * 100))
       : baseTriplePct;
+    const dblVal = (rule.groove_double_density !== null && rule.groove_double_density !== undefined)
+      ? String(Math.round(rule.groove_double_density * 100))
+      : "";
+    const rollVal = (rule.fill_roll_density !== null && rule.fill_roll_density !== undefined)
+      ? String(Math.round(rule.fill_roll_density * 100))
+      : "";
+    const kusuVal = (rule.kusudama_density !== null && rule.kusudama_density !== undefined)
+      ? String(Math.round(rule.kusudama_density * 100))
+      : "";
     const hitsVal = (rule.groove_triple_max_hits !== null && rule.groove_triple_max_hits !== undefined)
       ? String(rule.groove_triple_max_hits)
       : baseMaxHits;
     const invChecked = Boolean(rule.invert_colors);
+    const gogoChecked = Boolean(rule.gogo_time);
+    const barOffChecked = Boolean(rule.barline_off);
     const blendVal = rule.blend_style || "simultaneous";
     const leadVal = rule.phrasing_lead || "auto";
 
@@ -4712,11 +4990,20 @@ function renderSectionMatrixModal() {
           </select>
         </div>
       </td>
-      <td><input type="number" class="matrix-num mx-speed" min="0.25" max="3.00" step="0.05" value="${speedVal}" title="Relative highway speed multiplier" /> x</td>
+      <td><input type="number" class="matrix-num mx-speed" min="0.10" max="5.00" step="0.05" value="${speedVal}" title="Relative highway speed multiplier (0.10x crawl to 5.00x hyper)" /> x</td>
       <td><input type="number" class="matrix-num mx-density" min="30" max="150" step="5" value="${densPct}" title="Section note density %" /> %</td>
       <td><input type="number" class="matrix-num mx-triples" min="0" max="100" step="5" value="${triVal}" placeholder="Auto" title="Blank = inherit global/course triple %" /> %</td>
+      <td><input type="number" class="matrix-num mx-doubles" min="0" max="100" step="5" value="${dblVal}" placeholder="Auto" title="Blank = inherit global/course double %" /> %</td>
+      <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /> %</td>
+      <td><input type="number" class="matrix-num mx-kusu" min="0" max="100" step="5" value="${kusuVal}" placeholder="Auto" title="Blank = inherit global Shaking Ball %" /> %</td>
       <td><input type="number" class="matrix-num mx-maxhits" min="4" max="10" step="1" value="${hitsVal}" placeholder="Auto" title="Max hits per bar eligible for triples (4-10)" /></td>
-      <td><label class="inline-check"><input type="checkbox" class="mx-invert" ${invChecked ? "checked" : ""} /> Invert Don &harr; Ka</label></td>
+      <td>
+        <div class="matrix-blend-cell">
+          <label class="inline-check"><input type="checkbox" class="mx-invert" ${invChecked ? "checked" : ""} /> Invert Don&harr;Ka</label>
+          <label class="inline-check"><input type="checkbox" class="mx-gogo" ${gogoChecked ? "checked" : ""} /> Go-Go Time</label>
+          <label class="inline-check"><input type="checkbox" class="mx-baroff" ${barOffChecked ? "checked" : ""} /> Hide Barlines</label>
+        </div>
+      </td>
       <td><button type="button" class="btn-xs mx-jump">Go</button></td>
     `;
 
@@ -4746,7 +5033,7 @@ function renderSectionMatrixModal() {
       selLead.disabled = selBlend.value === "simultaneous";
       markDirty();
     });
-    tr.querySelectorAll(".mx-lead, .mx-speed, .mx-density, .mx-triples, .mx-maxhits, .mx-invert").forEach((el) => {
+    tr.querySelectorAll(".mx-lead, .mx-speed, .mx-density, .mx-triples, .mx-doubles, .mx-rolls, .mx-kusu, .mx-maxhits, .mx-invert, .mx-gogo, .mx-baroff").forEach((el) => {
       el.addEventListener("change", markDirty);
     });
     tr.querySelector(".mx-jump").addEventListener("click", () => {
@@ -4780,29 +5067,38 @@ function applySectionMatrixToOverrides() {
     dirtyCount += 1;
 
     const mode = tr.querySelector(".mx-follow").value;
-    const scrollMult = Math.max(0.25, Math.min(3.0, parseFloat(tr.querySelector(".mx-speed").value || "1") || 1.0));
+    const scrollMult = Math.max(0.10, Math.min(5.0, parseFloat(tr.querySelector(".mx-speed").value || "1") || 1.0));
     const densScale = Math.max(0.30, Math.min(1.50, (parseFloat(tr.querySelector(".mx-density").value || "100") || 100) / 100.0));
     const triRaw = tr.querySelector(".mx-triples").value.trim();
     const triDen = triRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(triRaw) / 100.0)) : null;
+    const dblRaw = tr.querySelector(".mx-doubles").value.trim();
+    const dblDen = dblRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(dblRaw) / 100.0)) : null;
+    const rollRaw = tr.querySelector(".mx-rolls").value.trim();
+    const rollDen = rollRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(rollRaw) / 100.0)) : null;
+    const kusuRaw = tr.querySelector(".mx-kusu").value.trim();
+    const kusuDen = kusuRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(kusuRaw) / 100.0)) : null;
     const hitsRaw = tr.querySelector(".mx-maxhits").value.trim();
     const maxHits = hitsRaw !== "" ? Math.max(4, Math.min(10, parseInt(hitsRaw, 10))) : null;
     const invertColors = tr.querySelector(".mx-invert").checked;
+    const gogoTime = tr.querySelector(".mx-gogo").checked;
+    const barlineOff = tr.querySelector(".mx-baroff").checked;
     const blendStyle = tr.querySelector(".mx-blend").value;
     const phrasingLead = tr.querySelector(".mx-lead").value;
 
     const baseRule = baselineRuleForSection(sec);
     const newRule = {
+      ...baseRule,
       follow_mode: mode,
-      drum_sensitivity: baseRule.drum_sensitivity ?? 1.0,
-      vocal_sensitivity: baseRule.vocal_sensitivity ?? 1.0,
-      enable_big_notes: baseRule.enable_big_notes !== false,
-      fold_blasts_to_rolls: baseRule.fold_blasts_to_rolls ?? null,
-      max_nps: baseRule.max_nps ?? null,
       scroll_multiplier: scrollMult,
       density_scale: densScale,
       groove_triple_density: triDen,
+      groove_double_density: dblDen,
+      fill_roll_density: rollDen,
+      kusudama_density: kusuDen,
       groove_triple_max_hits: maxHits,
       invert_colors: invertColors,
+      gogo_time: gogoTime,
+      barline_off: barlineOff,
       blend_style: blendStyle,
       phrasing_lead: phrasingLead,
     };
@@ -4813,8 +5109,13 @@ function applySectionMatrixToOverrides() {
       sec.scroll_multiplier = scrollMult;
       sec.density_scale = densScale;
       sec.groove_triple_density = triDen;
+      sec.groove_double_density = dblDen;
+      sec.fill_roll_density = rollDen;
+      sec.kusudama_density = kusuDen;
       sec.groove_triple_max_hits = maxHits;
       sec.invert_colors = invertColors;
+      sec.gogo_time = gogoTime;
+      sec.barline_off = barlineOff;
       sec.blend_style = blendStyle;
       sec.phrasing_lead = phrasingLead;
     }
@@ -4851,8 +5152,13 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
     sec.scroll_multiplier = 1.0;
     sec.density_scale = 1.0;
     sec.groove_triple_density = null;
+    sec.groove_double_density = null;
+    sec.fill_roll_density = null;
+    sec.kusudama_density = null;
     sec.groove_triple_max_hits = null;
     sec.invert_colors = false;
+    sec.gogo_time = false;
+    sec.barline_off = false;
     sec.blend_style = "simultaneous";
     sec.phrasing_lead = "auto";
     sec.follow_mode = "auto";

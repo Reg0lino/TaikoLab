@@ -116,8 +116,11 @@ _DEFAULT_PRESET = "taiko_auto"
 _DEFAULT_DENSITY_PERCENT = 100.0
 _DEFAULT_PHRASE_VARIATION = {"hard": 0.0, "oni": 0.0}
 _DEFAULT_FILL_ROLLS_BY_COURSE = {"easy": 1, "normal": 3, "hard": 0, "oni": 0}
+_DEFAULT_FILL_ROLL_DENSITY_BY_COURSE = {"easy": 15.0, "normal": 35.0, "hard": 0.0, "oni": 0.0}
 _DEFAULT_GROOVE_TRIPLE_DENSITY_BY_COURSE = {"easy": 0.0, "normal": 15.0, "hard": 45.0, "oni": 70.0}
+_DEFAULT_GROOVE_DOUBLE_DENSITY_BY_COURSE = {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 35.0}
 _DEFAULT_GROOVE_TRIPLE_COMPLEXITY_BY_COURSE = {"normal": 15.0, "hard": 25.0, "oni": 80.0}
+_DEFAULT_KUSUDAMA_DENSITY = 20.0
 _DEFAULT_GROOVE_TRIPLE_RAMP = 50.0
 _DEFAULT_GROOVE_TRIPLE_MAX_BPM = 235.0
 DEV_CHART_VERSION = "v0.2"
@@ -308,15 +311,20 @@ class TaikoWizard:
                 "empty": "Leave empty",
             }.get(chart_controls.quiet_guitar_behavior or "downbeat", "One downbeat")
         )
-        self.fill_roll_caps = {
+        self.fill_roll_densities = {
             difficulty: tk.DoubleVar(
-                value=chart_controls.fill_rolls_by_course.get(
-                    difficulty,
-                    (
-                        chart_controls.fill_rolls_per_course
-                        if chart_controls.fill_rolls_per_course is not None
-                        else _DEFAULT_FILL_ROLLS_BY_COURSE[difficulty]
-                    ),
+                value=(
+                    chart_controls.fill_roll_density_by_course[difficulty] * 100.0
+                    if difficulty in chart_controls.fill_roll_density_by_course
+                    else (
+                        min(100.0, chart_controls.fill_rolls_by_course[difficulty] * 15.0)
+                        if difficulty in chart_controls.fill_rolls_by_course
+                        else (
+                            min(100.0, chart_controls.fill_rolls_per_course * 15.0)
+                            if chart_controls.fill_rolls_per_course is not None
+                            else _DEFAULT_FILL_ROLL_DENSITY_BY_COURSE[difficulty]
+                        )
+                    )
                 )
             )
             for difficulty in ("easy", "normal", "hard", "oni")
@@ -345,6 +353,34 @@ class TaikoWizard:
             )
             for difficulty in ("normal", "hard", "oni")
         }
+        self.groove_double_densities = {
+            difficulty: tk.DoubleVar(
+                value=(
+                    chart_controls.groove_double_density_by_course[difficulty] * 100.0
+                    if difficulty in chart_controls.groove_double_density_by_course
+                    else _DEFAULT_GROOVE_DOUBLE_DENSITY_BY_COURSE[difficulty]
+                )
+            )
+            for difficulty in ("easy", "normal", "hard", "oni")
+        }
+        self.kusudama_density = tk.DoubleVar(
+            value=(
+                chart_controls.kusudama_density * 100.0
+                if chart_controls.kusudama_density is not None
+                else _DEFAULT_KUSUDAMA_DENSITY
+            )
+        )
+        self._triple_style_labels = {
+            "pockets": "Single Accents (Pockets)",
+            "full_phrases": "Full-Measure Phrases (Rhythmic)",
+            "hybrid": "Hybrid / Both (Phrases in Fast Grooves + Pockets)",
+            "universal": "Universal (Any Repeating Beat)",
+        }
+        self._triple_label_to_style = {v: k for k, v in self._triple_style_labels.items()}
+        _saved_t_style = chart_controls.groove_triple_style or "pockets"
+        self.groove_triple_style = tk.StringVar(
+            value=self._triple_style_labels.get(_saved_t_style, "Single Accents (Pockets)")
+        )
         self.groove_triple_ramp = tk.DoubleVar(
             value=(
                 chart_controls.groove_triple_ramp * 100.0
@@ -537,9 +573,7 @@ class TaikoWizard:
         self.use_demucs_stems.trace_add("write", _on_demucs_bool)
         self.ingest_mode_label.trace_add("write", _on_ingest_label)
 
-        self.append_version_tag = tk.BooleanVar(
-            value=bool(preferences.get("append_version_tag", True))
-        )
+        self.append_version_tag = tk.BooleanVar(value=bool(preferences.get("append_version_tag", True)))
         saved_suffix = str(preferences.get("title_append_text", ""))
         self.title_append_text = tk.StringVar(value=saved_suffix)
         if "append_version_tag" in preferences:
@@ -912,27 +946,46 @@ class TaikoWizard:
         sec_triples = self._make_collapsible_section(
             options, row=4, title="Groove Triples & Gameplay Rolls", expanded=False
         )
-        ttk.Label(sec_triples, text="Maximum gameplay fill rolls by course", style="Muted.TLabel").grid(
-            row=0, column=0, columnspan=4, sticky="w", pady=(0, 0)
+        ttk.Label(sec_triples, text="Triple phrase style").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=(0, 4))
+        ttk.Combobox(
+            sec_triples,
+            textvariable=self.groove_triple_style,
+            values=tuple(self._triple_style_labels.values()),
+            state="readonly",
+            width=30,
+        ).grid(row=0, column=1, columnspan=2, sticky="w", pady=(0, 4))
+        ttk.Label(sec_triples, text="Gameplay fill-roll & balloon density (0-100% by course)", style="Muted.TLabel").grid(
+            row=1, column=0, columnspan=4, sticky="w", pady=(4, 0)
         )
-        for idx_r, difficulty in enumerate(("easy", "normal", "hard", "oni"), start=1):
+        for idx_r, difficulty in enumerate(("easy", "normal", "hard", "oni"), start=2):
             self._add_slider(
                 sec_triples,
                 idx_r,
                 difficulty.title(),
-                self.fill_roll_caps[difficulty],
+                self.fill_roll_densities[difficulty],
                 0,
-                12,
-                1,
-                "{:.0f}",
-                default_value=_DEFAULT_FILL_ROLLS_BY_COURSE[difficulty],
+                100,
+                5,
+                "{:.0f}%",
+                default_value=_DEFAULT_FILL_ROLL_DENSITY_BY_COURSE[difficulty],
             )
+        self._add_slider(
+            sec_triples,
+            6,
+            "Shaking Ball (9) climax share",
+            self.kusudama_density,
+            0,
+            100,
+            5,
+            "{:.0f}%",
+            default_value=_DEFAULT_KUSUDAMA_DENSITY,
+        )
         ttk.Label(
             sec_triples,
-            text="Groove triple-stroke density (0-100% of sparse repeating beats)",
+            text="Groove triple-stroke density (0-100% by course)",
             style="Muted.TLabel",
-        ).grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        for idx_t, difficulty in enumerate(("easy", "normal", "hard", "oni"), start=6):
+        ).grid(row=7, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        for idx_t, difficulty in enumerate(("easy", "normal", "hard", "oni"), start=8):
             self._add_slider(
                 sec_triples,
                 idx_t,
@@ -946,10 +999,27 @@ class TaikoWizard:
             )
         ttk.Label(
             sec_triples,
+            text="Groove double-stroke frequency (0-100% turnaround doubles by course)",
+            style="Muted.TLabel",
+        ).grid(row=12, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        for idx_db, difficulty in enumerate(("easy", "normal", "hard", "oni"), start=13):
+            self._add_slider(
+                sec_triples,
+                idx_db,
+                difficulty.title(),
+                self.groove_double_densities[difficulty],
+                0,
+                100,
+                5,
+                "{:.0f}%",
+                default_value=_DEFAULT_GROOVE_DOUBLE_DENSITY_BY_COURSE[difficulty],
+            )
+        ttk.Label(
+            sec_triples,
             text="Groove triple complexity by course (same-color vs alternating)",
             style="Muted.TLabel",
-        ).grid(row=10, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        for idx_tc, difficulty in enumerate(("normal", "hard", "oni"), start=11):
+        ).grid(row=17, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        for idx_tc, difficulty in enumerate(("normal", "hard", "oni"), start=18):
             self._add_slider(
                 sec_triples,
                 idx_tc,
@@ -963,7 +1033,7 @@ class TaikoWizard:
             )
         self._add_slider(
             sec_triples,
-            14,
+            21,
             "Groove triple max BPM",
             self.groove_triple_max_bpm,
             120,
@@ -974,7 +1044,7 @@ class TaikoWizard:
         )
         self._add_slider(
             sec_triples,
-            15,
+            22,
             "Groove triple ending ramp",
             self.groove_triple_ramp,
             0,
@@ -985,7 +1055,7 @@ class TaikoWizard:
         )
         self._add_slider(
             sec_triples,
-            16,
+            23,
             "Groove triple max hits/bar (dense beats)",
             self.groove_triple_max_hits,
             4,
@@ -1771,10 +1841,18 @@ class TaikoWizard:
         if c.groove_triple_max_bpm is not None: self.groove_triple_max_bpm.set(c.groove_triple_max_bpm)
         if c.groove_triple_max_hits is not None: self.groove_triple_max_hits.set(c.groove_triple_max_hits)
         if c.groove_triple_ramp is not None: self.groove_triple_ramp.set(c.groove_triple_ramp * 100.0)
+        if c.groove_triple_style is not None:
+            self.groove_triple_style.set(self._triple_style_labels.get(c.groove_triple_style, "Single Accents (Pockets)"))
+        for d, den in c.fill_roll_density_by_course.items():
+            if d in self.fill_roll_densities: self.fill_roll_densities[d].set(den * 100.0)
         for d, cap in c.fill_rolls_by_course.items():
-            if d in self.fill_roll_caps: self.fill_roll_caps[d].set(cap)
+            if d not in c.fill_roll_density_by_course and d in self.fill_roll_densities:
+                self.fill_roll_densities[d].set(min(100.0, cap * 15.0))
+        if c.kusudama_density is not None: self.kusudama_density.set(c.kusudama_density * 100.0)
         for d, den in c.groove_triple_density_by_course.items():
             if d in self.groove_triple_densities: self.groove_triple_densities[d].set(den * 100.0)
+        for d, den in c.groove_double_density_by_course.items():
+            if d in self.groove_double_densities: self.groove_double_densities[d].set(den * 100.0)
         for d, comp in c.groove_triple_complexity_by_course.items():
             if d in self.groove_triple_complexities: self.groove_triple_complexities[d].set(comp * 100.0)
         if c.default_blend_style is not None:
@@ -1845,10 +1923,22 @@ class TaikoWizard:
                 if self.quiet_guitar_behavior.get() == "One downbeat"
                 else "empty"
             ),
-            fill_rolls_by_course={
-                difficulty: round(self.fill_roll_caps[difficulty].get())
-                for difficulty in ("easy", "normal", "hard", "oni")
-            },
+            fill_roll_density_by_course=(
+                {
+                    difficulty: float(self.fill_roll_densities[difficulty].get()) / 100.0
+                    for difficulty in ("easy", "normal", "hard", "oni")
+                }
+                if hasattr(self, "fill_roll_densities")
+                else {}
+            ),
+            fill_rolls_by_course=(
+                {
+                    difficulty: round(self.fill_roll_caps[difficulty].get())
+                    for difficulty in ("easy", "normal", "hard", "oni")
+                }
+                if (not hasattr(self, "fill_roll_densities") and hasattr(self, "fill_roll_caps"))
+                else {}
+            ),
             groove_triple_density_by_course=(
                 {
                     difficulty: float(self.groove_triple_densities[difficulty].get()) / 100.0
@@ -1856,6 +1946,19 @@ class TaikoWizard:
                 }
                 if hasattr(self, "groove_triple_densities")
                 else {}
+            ),
+            groove_double_density_by_course=(
+                {
+                    difficulty: float(self.groove_double_densities[difficulty].get()) / 100.0
+                    for difficulty in ("easy", "normal", "hard", "oni")
+                }
+                if hasattr(self, "groove_double_densities")
+                else {}
+            ),
+            kusudama_density=(
+                float(self.kusudama_density.get()) / 100.0
+                if hasattr(self, "kusudama_density")
+                else None
             ),
             groove_triple_complexity_by_course=(
                 {
@@ -1869,6 +1972,11 @@ class TaikoWizard:
                 float(self.groove_triple_ramp.get()) / 100.0
                 if hasattr(self, "groove_triple_ramp")
                 else None
+            ),
+            groove_triple_style=(
+                self._triple_label_to_style.get(self.groove_triple_style.get(), "pockets")
+                if hasattr(self, "groove_triple_style")
+                else "pockets"
             ),
             groove_triple_max_hits=(
                 round(self.groove_triple_max_hits.get())

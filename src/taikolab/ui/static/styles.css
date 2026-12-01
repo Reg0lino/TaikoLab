@@ -14,6 +14,7 @@
   --kat: #2ca8e8;
   --roll: #f5b935;
   --balloon: #be68ec;
+  --kusudama: #ff8c3a;
   --accent: #3ddc84;
   --canvas-bg: #101319;
   --ui-font: 13px;
@@ -222,6 +223,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .swatch-roll { width: 16px; height: 9px; border-radius: 4px; background: var(--roll); }
 .swatch-big-roll { width: 18px; height: 13px; border-radius: 5px; background: var(--roll); border: 1.5px solid #fff; }
 .swatch-balloon { width: 14px; height: 11px; border-radius: 6px; background: var(--balloon); border: 1.5px solid #fff; }
+.swatch-kusudama { width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffe066, var(--kusudama)); border: 1.5px solid #fff; }
 .swatch-grid {
   width: 12px;
   height: 12px;

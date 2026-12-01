@@ -468,7 +468,10 @@ def build_course(
             stars = ov_star
 
     total_balloons = sum(
-        1 for m in measures for n in m.notes if n == TaikoNote.BALLOON.value
+        1
+        for m in measures
+        for n in m.notes
+        if n in (TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value)
     )
     while len(auto_balloons) < total_balloons:
         auto_balloons.append(10)

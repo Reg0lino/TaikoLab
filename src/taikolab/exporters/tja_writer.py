@@ -28,7 +28,7 @@ def _sanitize_measures_rolls(measures: list[ChartMeasure]) -> list[list[int]]:
 
     for grid in grids:
         for s_idx, val in enumerate(grid):
-            if val in (TaikoNote.DRUMROLL, TaikoNote.BIG_DRUMROLL, TaikoNote.BALLOON):
+            if val in (TaikoNote.DRUMROLL, TaikoNote.BIG_DRUMROLL, TaikoNote.BALLOON, TaikoNote.KUSUDAMA):
                 if in_roll:
                     grid[s_idx] = TaikoNote.REST
                 else:
@@ -96,6 +96,8 @@ def render_course_tja(
     lines.append(f"#MEASURE {active_num}/{active_den}")
 
     active_bpm = round(initial_bpm, 3)
+    active_gogo = False
+    active_barline_off = False
     sim_clock = course.measures[0].start_sec
     max_drift_sec = 0.0
 
@@ -135,10 +137,29 @@ def render_course_tja(
             active_scroll = desired_scroll
             lines.append(f"#SCROLL {active_scroll:.3f}")
 
+        if m.gogo and not active_gogo:
+            lines.append("#GOGOSTART")
+            active_gogo = True
+        elif not m.gogo and active_gogo:
+            lines.append("#GOGOEND")
+            active_gogo = False
+
+        if m.barline_off and not active_barline_off:
+            lines.append("#BARLINEOFF")
+            active_barline_off = True
+        elif not m.barline_off and active_barline_off:
+            lines.append("#BARLINEON")
+            active_barline_off = False
+
         sim_clock += measure_duration_sec(active_num, active_den, active_bpm)
 
         row_str = "".join(str(int(n)) for n in grid)
         lines.append(f"{row_str},")
+
+    if active_gogo:
+        lines.append("#GOGOEND")
+    if active_barline_off:
+        lines.append("#BARLINEON")
 
     max_drift_sec = max(max_drift_sec, abs(sim_clock - course.measures[-1].end_sec))
     if max_drift_sec > _MAX_MEASURE_TIMING_DRIFT_SEC:

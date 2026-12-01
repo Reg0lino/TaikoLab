@@ -277,7 +277,7 @@ def _auto_heal_chart_rolls_and_balloons(chart, overrides: SongOverrides | None =
             clean_grids = _sanitize_measures_rolls(course.measures)
             for m, grid in zip(course.measures, clean_grids):
                 m.notes = grid
-        balloon_total = sum(1 for m in course.measures for n in m.notes if n == TaikoNote.BALLOON.value)
+        balloon_total = sum(1 for m in course.measures for n in m.notes if n in (TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value))
         while len(course.balloon_counts) < balloon_total:
             course.balloon_counts.append(10)
         if len(course.balloon_counts) > balloon_total:
@@ -299,6 +299,7 @@ def _validate_manual_rolls(chart, auto_heal: bool = False) -> None:
                     TaikoNote.DRUMROLL.value,
                     TaikoNote.BIG_DRUMROLL.value,
                     TaikoNote.BALLOON.value,
+                    TaikoNote.KUSUDAMA.value,
                 ):
                     if active_roll:
                         raise HTTPException(
@@ -306,7 +307,7 @@ def _validate_manual_rolls(chart, auto_heal: bool = False) -> None:
                             detail=f"{course.difficulty.title()} has overlapping roll markers",
                         )
                     active_roll = True
-                    balloon_total += note == TaikoNote.BALLOON.value
+                    balloon_total += note in (TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value)
                 elif note == TaikoNote.END.value:
                     if not active_roll:
                         raise HTTPException(

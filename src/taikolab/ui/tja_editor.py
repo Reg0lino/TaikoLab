@@ -119,13 +119,14 @@ def load_tja(path: Path) -> TjaDocument:
     numerator = 4
     denominator = 4
     scroll = 0.5
+    gogo = False
+    barline_off = False
     clock = start_sec
     in_chart = False
     pending_digits = ""
 
     def _normalize_tja_note(ch: str) -> int:
-        val = int(ch)
-        return TaikoNote.BALLOON.value if val == 9 else val
+        return int(ch)
 
     for line_index, line in enumerate(lines):
         no_comment = line.split("//", 1)[0]
@@ -182,6 +183,8 @@ def load_tja(path: Path) -> TjaDocument:
             bpm = base_bpm
             numerator = denominator = 4
             scroll = 0.5
+            gogo = False
+            barline_off = False
             clock = start_sec
             continue
 
@@ -233,6 +236,14 @@ def load_tja(path: Path) -> TjaDocument:
                         scroll = max(0.05, min(10.0, scroll or 0.5))
                 elif command == "DELAY":
                     clock = max(0.0, clock + float(value))
+                elif command == "GOGOSTART":
+                    gogo = True
+                elif command == "GOGOEND":
+                    gogo = False
+                elif command == "BARLINEOFF":
+                    barline_off = True
+                elif command == "BARLINEON":
+                    barline_off = False
             except ValueError as exc:
                 raise ValueError(f"Invalid #{command} value on line {line_index + 1}.") from exc
             continue
@@ -267,6 +278,8 @@ def load_tja(path: Path) -> TjaDocument:
             numerator=numerator,
             denominator=denominator,
             scroll=scroll,
+            gogo=gogo,
+            barline_off=barline_off,
             notes=notes,
         )
         measures.append(measure)

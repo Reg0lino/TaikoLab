@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import statistics
 from bisect import bisect_left
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
@@ -105,6 +106,39 @@ def _measure_mean_energy(analysis: SongAnalysis | None, slot: MeasureSlot) -> fl
     return sum(pts) / len(pts)
 
 
+def _compute_song_drum_stats(
+    analysis: SongAnalysis | None,
+    slots: list[MeasureSlot],
+) -> tuple[float, dict[int, tuple[int, int, float, float]]]:
+    """Compute (median_active_bar_hits, {m_idx: (total_hits, hand_hits, hand_ratio, rel_density)})."""
+    if analysis is None or not analysis.drum_hits or not slots:
+        return 6.0, {}
+
+    stats: dict[int, tuple[int, int, float, float]] = {}
+    bar_counts: list[int] = []
+
+    for m_idx, slot in enumerate(slots):
+        bar_hits = [
+            h
+            for h in analysis.drum_hits
+            if slot.start_sec <= h.time_sec < slot.end_sec and h.drum_class not in ("hihat", "ride")
+        ]
+        tot = len(bar_hits)
+        hands = sum(1 for h in bar_hits if h.drum_class in ("snare", "tom"))
+        if tot >= 3:
+            bar_counts.append(tot)
+        stats[m_idx] = (tot, hands, (hands / float(max(1, tot))), 1.0)
+
+    med_hits = float(statistics.median(bar_counts)) if bar_counts else 6.0
+    med_hits = max(4.0, med_hits)
+
+    for m_idx in stats:
+        tot, hands, h_ratio, _ = stats[m_idx]
+        stats[m_idx] = (tot, hands, h_ratio, (tot / med_hits))
+
+    return med_hits, stats
+
+
 def _is_section_transition_bar(
     m_idx: int,
     slots: list[MeasureSlot],
@@ -141,7 +175,6 @@ def _find_sustained_break_roll(
     """Offer a longer roll ONLY on true drum-free vocal holds (>=0.75s) right at a break/transition."""
     if analysis is None or plan.low_energy_guitar or len(bar_dict) > 2:
         return None
-    # Check actual song drums in analysis (not bar_dict, which is empty when Normal follows vocals)
     real_bar_drums = sum(
         1 for h in analysis.drum_hits
         if slot.start_sec <= h.time_sec < slot.end_sec and h.drum_class not in ("hihat", "ride")
@@ -165,6 +198,7 @@ def _find_sustained_break_roll(
         return None
     return start_slot, end_slot, 5, span, 0.78
 
+
 def build_ergonomic_measures_with_balloons(
     candidates: dict[tuple[int, int], PlacedCandidate],
     slots: list[MeasureSlot],
@@ -174,6 +208,7 @@ def build_ergonomic_measures_with_balloons(
     analysis: SongAnalysis | None = None,
 ) -> tuple[list[ChartMeasure], list[int]]:
     """Apply Hori limits, phrasing, multi-drum fill rolls, and climax balloons."""
+    med_bar_hits, bar_drum_stats = _compute_song_drum_stats(analysis, slots)
     by_measure: list[dict[int, PlacedCandidate]] = [{} for _ in slots]
     for (m_idx, s_idx), cand in candidates.items():
         if 0 <= m_idx < len(slots):
@@ -203,22 +238,33 @@ def build_ergonomic_measures_with_balloons(
                 active_streak = 0
 
     roll_candidates: list[tuple[int, int, int, int, float, float]] = []
+    has_roll_density = any(plan.fill_roll_density is not None and plan.fill_roll_density > 0.0 for plan in plans)
     roll_cap = max((plan.max_fill_rolls for plan in plans), default=0)
-    if roll_cap > 0:
-        candidate_times = sorted(
-            _slot_time(slots[m_idx], s_idx)
-            for m_idx, bar_dict in enumerate(by_measure)
-            for s_idx in bar_dict
-        )
+    if roll_cap > 0 or has_roll_density:
         for m_idx, (slot, bar_dict) in enumerate(zip(slots, by_measure)):
             if m_idx in roll_measures or not bar_dict:
                 continue
             plan = plans[m_idx]
-            found = _find_fill_roll_span(
-                bar_dict,
-                slot,
-                cfg.hori.min_roll_duration_sec,
+            if plan.fill_roll_density is not None and plan.fill_roll_density <= 0.0:
+                continue
+            if plan.fill_roll_density is None and plan.max_fill_rolls <= 0:
+                continue
+
+            # Relative drum fill filter: steady groove bars are strictly excluded!
+            tot_h, hand_h, hand_ratio, rel_d = bar_drum_stats.get(m_idx, (len(bar_dict), 0, 0.0, 1.0))
+            is_fill_outlier = (
+                hand_h >= 4
+                and hand_ratio >= 0.58
+                and (rel_d >= 1.25 or hand_h >= 6)
             )
+
+            found = None
+            if is_fill_outlier or plan.gp_tremolo:
+                found = _find_fill_roll_span(
+                    bar_dict,
+                    slot,
+                    cfg.hori.min_roll_duration_sec,
+                )
             if found is None and plan.gp_tremolo and len(bar_dict) >= 3:
                 keys = sorted(bar_dict)
                 s0, s1 = keys[0], min(slot.grid_size - 2, keys[-1])
@@ -236,7 +282,6 @@ def build_ergonomic_measures_with_balloons(
                 eighth_sec = bar_dur / max(1.0, slot.numerator * (8.0 / slot.denominator))
                 required_pause = max(0.220, 1.5 * eighth_sec)
 
-                # Compare against notes in later measures so we can trim intra-bar tail notes cleanly for a pause
                 next_bar_time = next(
                     (
                         _slot_time(slots[other_m], other_s)
@@ -263,9 +308,22 @@ def build_ergonomic_measures_with_balloons(
     for candidate in roll_candidates:
         if not spaced_rolls or candidate[0] - spaced_rolls[-1][0] >= _MIN_ROLL_SPACING_MEASURES:
             spaced_rolls.append(candidate)
-    if len(spaced_rolls) > roll_cap:
+
+    # Resolve target roll count from density % when fill_roll_density is set (unless legacy cap > 0 is explicitly set)
+    density_cands = [c for c in spaced_rolls if plans[c[0]].fill_roll_density is not None and plans[c[0]].max_fill_rolls <= 0]
+    if density_cands and roll_cap <= 0:
+        avg_den = sum(plans[c[0]].fill_roll_density or 0.0 for c in density_cands) / len(density_cands)
+        effective_cap = 0 if avg_den <= 0.0 else (len(spaced_rolls) if avg_den >= 0.999 else max(1, round(len(spaced_rolls) * avg_den)))
+        roll_cap = effective_cap
+    else:
+        effective_cap = roll_cap
+
+    if len(spaced_rolls) > effective_cap:
         last_idx = len(spaced_rolls) - 1
-        if roll_cap == 1:
+        if roll_cap <= 0:
+            spaced_rolls = []
+            base_indices = []
+        elif roll_cap == 1:
             base_indices = [round(last_idx / 2)]
         else:
             base_indices = [round(i * last_idx / (roll_cap - 1)) for i in range(roll_cap)]
@@ -274,7 +332,15 @@ def build_ergonomic_measures_with_balloons(
             cm_idx, _, _, _, _, c_prio = cand
             is_turn, is_drop = _is_section_transition_bar(cm_idx, slots, plans, analysis)
             span_s = cand[4]
-            return c_prio + 0.35 * min(1.0, span_s / 0.70) + (0.35 if is_drop else (0.15 if is_turn else 0.0)) + (0.20 if plans[cm_idx].gp_tremolo else 0.0)
+            _, hand_h, hand_r, rel_d = bar_drum_stats.get(cm_idx, (0, 0, 0.0, 1.0))
+            return (
+                c_prio
+                + 1.6 * min(2.5, rel_d)
+                + 1.2 * hand_r
+                + 0.35 * min(1.0, span_s / 0.70)
+                + (0.35 if is_drop else (0.15 if is_turn else 0.0))
+                + (0.20 if plans[cm_idx].gp_tremolo else 0.0)
+            )
 
         used: set[int] = set()
         selected_indices: list[int] = []
@@ -324,16 +390,26 @@ def build_ergonomic_measures_with_balloons(
             and (next_bar_crash or energy_jump or drops_to_chorus or plans[m_idx].gp_tremolo)
         )
         if is_climax_balloon:
-            roll_code = TaikoNote.BALLOON.value
+            kusu_den = plans[m_idx].kusudama_density
+            finale_threshold = int(len(slots) * max(0.0, 1.0 - kusu_den))
+            use_kusudama = (
+                kusu_den > 0.0
+                and len(slots) >= 6
+                and (kusu_den >= 0.99 or m_idx >= finale_threshold)
+            )
+            if use_kusudama:
+                roll_code = TaikoNote.KUSUDAMA.value
+                balloon_counts.append(max(8, min(30, int(round(span_sec * 13.0)))))
+            else:
+                roll_code = TaikoNote.BALLOON.value
+                balloon_counts.append(max(5, min(22, int(round(span_sec * 11.0)))))
             balloons_used += 1
-            balloon_counts.append(max(5, min(22, int(round(span_sec * 11.0)))))
         elif difficulty in ("hard", "oni", "ura") and avg_prio >= 0.90 and span_sec >= 0.65 and hit_count >= 7:
             roll_code = TaikoNote.BIG_DRUMROLL.value
         else:
             roll_code = TaikoNote.DRUMROLL.value
 
         fill_roll_types[m_idx] = (start_slot, end_slot, roll_code)
-        # Clear fill notes AND any remaining tail slots in this bar so a clean pause precedes the next downbeat
         for s_idx in range(start_slot, slots[m_idx].grid_size):
             by_measure[m_idx].pop(s_idx, None)
 
@@ -419,7 +495,9 @@ def build_ergonomic_measures_with_balloons(
                 bpm=slot.bpm,
                 numerator=slot.numerator,
                 denominator=slot.denominator,
-                scroll=round(max(0.25, min(3.0, plans[m_idx].scroll_multiplier)), 4),
+                scroll=round(max(0.10, min(5.0, plans[m_idx].scroll_multiplier)), 4),
+                gogo=plans[m_idx].gogo_time,
+                barline_off=plans[m_idx].barline_off,
                 notes=grid,
             )
         )
