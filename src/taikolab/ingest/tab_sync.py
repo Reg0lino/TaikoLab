@@ -50,7 +50,7 @@ _GM_DRUM_MAP: dict[int, DrumClass] = {
     59: "ride",
 }
 
-_AUX_PERCUSSION_KEYWORDS = ("shaker", "tambourine", "claps", "clap", "cowbell", "triangle", "cabasa", "maraca")
+_AUX_PERCUSSION_KEYWORDS = ("shaker", "tambourine", "claps", "clap", "cowbell", "triangle", "cabasa", "maraca", "turntable", "scratch", "sfx")
 _VOCAL_KEYWORDS = ("vocal", "voice", "vox", "sing", "melody", "lyric")
 _GUITAR_KEYWORDS = ("guitar", "gtr", "rhythm", "lead", "distorted", "overdrive", "clean", "bass")
 
@@ -1039,6 +1039,1317 @@ def _repair_4bar_drum_drift(
         dense_a = _clamp_monotonic_knots(dense_m, dense_a + blended, min_slope=min_slope, max_slope=max_slope)
 
     return dense_m, dense_a, total_repaired_phrases
+def sync_barlines_between_pins(
+    barline_times: list[float],
+    start_bar: int,
+    end_bar: int,
+    analysis: SongAnalysis,
+    audio_path: Path,
+) -> list[float]:
+    """Re-solve barlines strictly between pinned start_bar and end_bar against 5ms 2-band audio flux."""
+    if not (0 <= start_bar < end_bar < len(barline_times)) or (end_bar - start_bar) < 2:
+        raise ValueError("Need at least 2 bars between pinned start and end barlines.")
+
+    drum_p = Path(analysis.stems.drums) if analysis.stems and analysis.stems.drums else None
+    has_iso = bool(drum_p and drum_p.is_file())
+    flux = _extract_two_band_percussive_flux(
+        drum_p if has_iso else audio_path,
+        is_isolated_drums=has_iso,
+    )
+    if flux is None:
+        return list(barline_times)
+
+    t_l = float(barline_times[start_bar])
+    t_r = float(barline_times[end_bar])
+    span_n = end_bar - start_bar
+    fps = float(flux["fps"])
+    f_low, f_mid = flux["low"], flux["mid"]
+
+    span_hits = [
+        h for h in analysis.drum_hits
+        if t_l - 0.01 <= h.time_sec < t_r + 0.01 and h.drum_class in ("kick", "snare", "tom", "crash")
+    ]
+    templates = []
+    orig_durs = []
+    use_hit_slices = len(span_hits) >= span_n * 2 and (len(span_hits) % span_n == 0)
+
+    for bi, b in enumerate(range(start_bar, end_bar)):
+        bs, be = float(barline_times[b]), float(barline_times[b + 1])
+        bd = max(0.15, be - bs)
+        orig_durs.append(bd)
+        if use_hit_slices:
+            h_per_bar = len(span_hits) // span_n
+            bh = span_hits[bi * h_per_bar : (bi + 1) * h_per_bar]
+            h_t0 = bh[0].time_sec
+            h_dur = max(0.15, (span_hits[(bi + 1) * h_per_bar].time_sec if (bi + 1) * h_per_bar < len(span_hits) else t_r) - h_t0)
+            orig_durs[-1] = h_dur
+            rel = np.array([max(0.0, min(0.999, (h.time_sec - h_t0) / h_dur)) for h in bh], dtype=np.float64)
+            isk = np.array([h.drum_class == "kick" for h in bh], dtype=bool)
+            w = np.array([2.5 if h.drum_class == "crash" else (1.2 if h.drum_class == "snare" else 0.9) for h in bh], dtype=np.float64)
+            templates.append((rel, isk, w))
+        else:
+            bh = [h for h in analysis.drum_hits if bs - 0.005 <= h.time_sec < be - 0.005 and h.drum_class in ("kick", "snare", "tom", "crash")]
+            if bh:
+                rel = np.array([max(0.0, min(0.999, (h.time_sec - bs) / bd)) for h in bh], dtype=np.float64)
+                isk = np.array([h.drum_class == "kick" for h in bh], dtype=bool)
+                w = np.array([2.5 if h.drum_class == "crash" else (1.2 if h.drum_class == "snare" else 0.9) for h in bh], dtype=np.float64)
+                templates.append((rel, isk, w))
+            else:
+                templates.append(None)
+
+    orig_span = max(0.2, sum(orig_durs))
+    nom_rate = max(0.55, min(1.85, (t_r - t_l) / orig_span))
+    step_t = 0.010
+    half_w = max(160, min(350, span_n * 60))
+    offs = np.arange(-half_w, half_w + 1) * step_t
+    n_st = len(offs)
+
+    est = np.zeros(span_n + 1, dtype=np.float64)
+    est[0] = t_l
+    for k in range(span_n):
+        est[k + 1] = est[k] + orig_durs[k] * nom_rate
+
+    dp_c = np.full((span_n + 1, n_st), 1e12, dtype=np.float64)
+    dp_p = np.full((span_n + 1, n_st), -1, dtype=np.int32)
+    dp_r = np.full((span_n + 1, n_st), nom_rate, dtype=np.float64)
+    dp_c[0, half_w] = 0.0
+
+    rates = np.unique(
+        np.concatenate([
+            np.arange(0.55, 1.851, 0.020),
+            np.arange(max(0.55, nom_rate - 0.14), min(1.85, nom_rate + 0.141), 0.006),
+        ])
+    )
+    for k in range(span_n):
+        d0 = orig_durs[k]
+        t0_g = est[k] + offs
+        t1_b = est[k + 1]
+        tmpl = templates[k]
+        alive = np.where(dp_c[k] < np.min(dp_c[k]) + 28.0)[0]
+        if not len(alive):
+            break
+        t0_k = t0_g[alive]
+
+        for r in rates:
+            d_cand = d0 * float(r)
+            t1_c = t0_k + d_cand
+            s1_i = np.round((t1_c - t1_b) / step_t).astype(int) + half_w
+            valid = (s1_i >= 0) & (s1_i < n_st)
+            if k == span_n - 1:
+                valid = valid & (np.abs(t1_c - t_r) <= 0.030)
+            if not np.any(valid):
+                continue
+            if tmpl is not None:
+                rel, isk, w = tmpl
+                t_v = t0_k[valid][:, None] + d_cand * rel[None, :]
+                fi = np.clip(np.round(t_v * fps).astype(int), 0, len(f_low) - 1)
+                f_vals = np.where(isk[None, :], f_low[fi], f_mid[fi])
+                bar_flux = np.sum(f_vals * w[None, :], axis=1) / max(1.0, np.sum(w))
+            else:
+                bar_flux = 0.0
+            prev_r = dp_r[k, alive[valid]]
+            sm_pen = 0.0 if k == 0 else np.minimum(3.0, 60.0 * ((float(r) - prev_r) ** 2))
+            step_cost = dp_c[k, alive[valid]] - 3.5 * bar_flux + sm_pen + 3.0 * ((float(r) - nom_rate) ** 2)
+            v_k = alive[valid]
+            s1_v = s1_i[valid]
+            for j in range(len(v_k)):
+                s1 = int(s1_v[j])
+                if step_cost[j] < dp_c[k + 1, s1]:
+                    dp_c[k + 1, s1] = step_cost[j]
+                    dp_p[k + 1, s1] = int(v_k[j])
+                    dp_r[k + 1, s1] = float(r)
+
+    if np.min(dp_c[span_n]) >= 1e9:
+        return list(barline_times)
+
+    cur_s = int(np.argmin(dp_c[span_n]))
+    solved = np.zeros(span_n + 1, dtype=np.float64)
+    for k in range(span_n, -1, -1):
+        solved[k] = float(est[k] + offs[cur_s])
+        cur_s = int(dp_p[k, cur_s])
+    solved[0] = t_l
+    solved[span_n] = t_r
+    if np.any(np.diff(solved) < 0.15):
+        return list(barline_times)
+
+    out = list(barline_times)
+    for k in range(1, span_n):
+        out[start_bar + k] = round(float(solved[k]), 4)
+    return out
+
+
+def _extract_two_band_percussive_flux(
+    audio_path: Path,
+    is_isolated_drums: bool = False,
+) -> dict | None:
+    """Compute a 5ms (200Hz) Kick (35-145Hz) + Snare/Crash (200-4500Hz) onset flux envelope."""
+    if not audio_path.is_file():
+        return None
+    try:
+        from scipy.signal import butter, sosfiltfilt
+        from taikolab.ingest.stem_loader import load_mono_audio
+
+        y, sr = load_mono_audio(audio_path, target_sr=22050)
+        if len(y) < int(sr * 2.0) or float(np.max(np.abs(y))) <= 1e-4:
+            return None
+
+        if not is_isolated_drums:
+            import librosa
+
+            _, y = librosa.effects.hpss(y, margin=2.2)
+
+        nyq = 0.5 * sr
+        sos_low = butter(4, [35.0 / nyq, 145.0 / nyq], btype="bandpass", output="sos")
+        sos_mid = butter(4, [200.0 / nyq, min(0.96, 4500.0 / nyq)], btype="bandpass", output="sos")
+        y_low = sosfiltfilt(sos_low, y).astype(np.float32)
+        y_mid = sosfiltfilt(sos_mid, y).astype(np.float32)
+
+        hop = 110  # ~5ms frames
+        fps = sr / float(hop)
+        n_f = len(y) // hop
+        if n_f < 100:
+            return None
+
+        def _band_flux(arr: np.ndarray) -> np.ndarray:
+            trimmed = np.abs(arr[: n_f * hop]).reshape(n_f, hop)
+            env = np.max(trimmed, axis=1)
+            diff = np.maximum(0.0, np.diff(env, prepend=env[0]))
+            diff = np.maximum(0.0, diff - np.percentile(diff, 25))
+            pk = float(np.percentile(diff, 99.5)) + 1e-6
+            norm = np.clip(diff / pk, 0.0, 2.0)
+            tent = np.array([0.35, 1.0, 0.35], dtype=np.float32)
+            return np.convolve(np.pad(norm, (1, 1), mode="edge"), tent, mode="valid")
+
+        f_low = _band_flux(y_low)
+        f_mid = _band_flux(y_mid)
+        return {
+            "fps": fps,
+            "low": f_low,
+            "mid": f_mid,
+            "all": np.maximum(f_low, f_mid),
+        }
+    except Exception:
+        return None
+
+
+def _score_flux_at_times(
+    midi_hits: list[DrumHit],
+    warped_times: np.ndarray,
+    flux: dict | None,
+) -> float:
+    if not flux or not len(warped_times):
+        return 0.0
+    fps = float(flux["fps"])
+    f_low = flux["low"]
+    f_mid = flux["mid"]
+    idx = np.clip(np.round(warped_times * fps).astype(int), 0, len(f_low) - 1)
+    score = 0.0
+    for i, h in enumerate(midi_hits):
+        fi = int(idx[i])
+        if h.drum_class == "kick":
+            score += float(f_low[fi])
+        elif h.drum_class == "crash":
+            score += 2.5 * float(f_mid[fi])
+        elif h.drum_class == "snare":
+            score += 1.2 * float(f_mid[fi])
+        else:
+            score += 0.75 * float(f_mid[fi])
+    return score
+
+
+def _find_global_rate_and_offset(
+    midi_drums: list[DrumHit],
+    real_drums: list[DrumHit],
+    search_range_sec: float = 45.0,
+    flux: dict | None = None,
+) -> tuple[float, float, int, int]:
+    """Jointly search (tempo_rate, global_lag) so live-tempo differences lock before DTW."""
+    const_lag, const_matches, total_ks = _find_global_drum_offset(
+        midi_drums, real_drums, search_range_sec=search_range_sec
+    )
+    if total_ks < 15 or len(real_drums) < 15:
+        return 1.0, const_lag, const_matches, total_ks
+
+    # Fast return when constant rate=1.0 already aligns >= 74% of hits
+    if (const_matches / float(max(1, total_ks))) >= 0.74:
+        return 1.0, const_lag, const_matches, total_ks
+
+    m_core = [h for h in midi_drums if h.drum_class in ("kick", "snare", "crash")]
+    r_core = [h for h in real_drums if h.drum_class in ("kick", "snare", "crash")]
+    if len(m_core) < 15 or len(r_core) < 15:
+        return 1.0, const_lag, const_matches, total_ks
+
+    # Prioritize crashes + even subsample of kicks/snares for <25ms Hough search
+    crashes = [h for h in m_core if h.drum_class == "crash"]
+    ks_only = [h for h in m_core if h.drum_class in ("kick", "snare")]
+    step_m = max(1, len(ks_only) // 220)
+    m_sub = sorted(crashes + ks_only[::step_m], key=lambda h: h.time_sec)[:280]
+    step_r = max(1, len(r_core) // 550)
+    r_sub = sorted(r_core, key=lambda h: h.time_sec)[::step_r][:600]
+
+    m_t = np.array([h.time_sec for h in m_sub], dtype=np.float64)
+    r_t = np.array([h.time_sec for h in r_sub], dtype=np.float64)
+    m_w = np.array([2.5 if h.drum_class == "crash" else 1.0 for h in m_sub], dtype=np.float64)
+    bins = np.arange(-search_range_sec, search_range_sec + 0.035, 0.035)
+
+    peaks: list[tuple[float, float, float]] = [(float(const_matches), 1.0, const_lag)]
+    for rate in np.arange(0.92, 1.0801, 0.002):
+        diffs = r_t[:, None] - float(rate) * m_t[None, :]
+        mask = np.abs(diffs) <= search_range_sec
+        if not np.any(mask):
+            continue
+        valid_d = diffs[mask]
+        weights = np.broadcast_to(m_w[None, :], diffs.shape)[mask]
+        hist, edges = np.histogram(valid_d, bins=bins, weights=weights)
+        if len(hist) == 0:
+            continue
+        b_idx = int(np.argmax(hist))
+        b_lag = 0.5 * float(edges[b_idx] + edges[b_idx + 1])
+        peaks.append((float(hist[b_idx]), float(rate), b_lag))
+
+    peaks.sort(key=lambda x: x[0], reverse=True)
+    shortlist: list[tuple[float, float]] = []
+    for _, rt, lg in peaks:
+        if all(abs(rt - s_rt) >= 0.004 or abs(lg - s_lg) >= 0.15 for s_rt, s_lg in shortlist):
+            shortlist.append((rt, lg))
+            if len(shortlist) >= 6:
+                break
+
+    m_ks_arr = np.array(sorted(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    r_ks_arr = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    m_all_hits = [h for h in midi_drums if h.drum_class in ("kick", "snare", "tom", "crash")]
+    m_all_t = np.array([h.time_sec for h in m_all_hits], dtype=np.float64)
+
+    def _eval_affine(rt: float, lg: float) -> tuple[int, float, float]:
+        sh = rt * m_ks_arr + lg
+        idx = np.searchsorted(r_ks_arr, sh)
+        d1 = np.abs(r_ks_arr[np.minimum(idx, len(r_ks_arr) - 1)] - sh)
+        d0 = np.abs(r_ks_arr[np.maximum(idx - 1, 0)] - sh)
+        res = np.minimum(d1, d0)
+        matched = res <= 0.032
+        cnt = int(np.sum(matched))
+        err = float(np.sum(res[matched]))
+        f_sc = _score_flux_at_times(m_all_hits, rt * m_all_t + lg, flux) if flux else 0.0
+        return cnt, f_sc, -err
+
+    best_rate, best_lag = 1.0, const_lag
+    best_cnt, best_f, best_neg_err = _eval_affine(1.0, const_lag)
+
+    for c_rt, c_lg in shortlist:
+        cur_rt, cur_lg = c_rt, c_lg
+        for rt in np.arange(max(0.90, c_rt - 0.004), min(1.10, c_rt + 0.0041), 0.0005):
+            for lg in np.arange(c_lg - 0.06, c_lg + 0.061, 0.008):
+                cnt, f_sc, neg_err = _eval_affine(float(rt), float(lg))
+                if (cnt, f_sc, neg_err) > (best_cnt, best_f, best_neg_err):
+                    best_cnt, best_f, best_neg_err = cnt, f_sc, neg_err
+                    cur_rt, cur_lg = float(rt), float(lg)
+        for rt in np.arange(max(0.90, cur_rt - 0.0008), min(1.10, cur_rt + 0.00081), 0.0001):
+            for lg in np.arange(cur_lg - 0.012, cur_lg + 0.0121, 0.002):
+                cnt, f_sc, neg_err = _eval_affine(float(rt), float(lg))
+                if (cnt, f_sc, neg_err) > (best_cnt, best_f, best_neg_err):
+                    best_cnt, best_f, best_neg_err = cnt, f_sc, neg_err
+                    best_rate, best_lag = float(rt), float(lg)
+
+    const_ref_cnt, _, _ = _eval_affine(1.0, const_lag)
+    # Require clear gain before adopting non-1.0 rate so constant-BPM multi-tempo songs stay clean
+    if abs(best_rate - 1.0) > 0.0008 and best_cnt < max(const_ref_cnt + 12, int(const_ref_cnt * 1.10)):
+        return 1.0, const_lag, const_matches, total_ks
+    return best_rate, best_lag, best_cnt, total_ks
+
+
+def _regularize_warped_bars_piecewise(
+    knots_m: np.ndarray,
+    knots_a: np.ndarray,
+    raw_bars: list[tuple[float, float, float, int, int]],
+    midi_drums: list[DrumHit],
+    real_drums: list[DrumHit],
+    flux: dict | None = None,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """Fit steady constant-BPM linear lines inside steady MIDI segments to stop rubber-banding."""
+    if len(raw_bars) < 4:
+        return knots_m, knots_a, 0
+
+    m_core_hits = [h for h in midi_drums if h.drum_class in ("kick", "snare", "tom", "crash")]
+    r_ks = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    if len(m_core_hits) < 8:
+        return knots_m, knots_a, 0
+
+    # Group contiguous bars sharing meter and ~same MIDI BPM
+    segments: list[tuple[int, int]] = []
+    seg_s = 0
+    seg_bpms = [raw_bars[0][2]]
+    seg_meter = (raw_bars[0][3], raw_bars[0][4])
+    for i in range(1, len(raw_bars)):
+        b_bpm, b_n, b_d = raw_bars[i][2], raw_bars[i][3], raw_bars[i][4]
+        med_b = float(np.median(seg_bpms))
+        if (b_n, b_d) == seg_meter and abs(b_bpm - med_b) <= 2.0:
+            seg_bpms.append(b_bpm)
+        else:
+            segments.append((seg_s, i - 1))
+            seg_s = i
+            seg_bpms = [b_bpm]
+            seg_meter = (b_n, b_d)
+    segments.append((seg_s, len(raw_bars) - 1))
+
+    out_a = knots_a.copy()
+    smoothed_bars = 0
+
+    def _fit_linear_span(b0: int, b1: int) -> bool:
+        nonlocal smoothed_bars
+        n_b = b1 - b0 + 1
+        if n_b < 4:
+            return False
+        m_times = np.array([raw_bars[k][0] for k in range(b0, b1 + 1)] + [raw_bars[b1][1]], dtype=np.float64)
+        cur_a = np.interp(m_times, knots_m, out_a)
+        durs = np.diff(cur_a)
+        med_dur = float(np.median(durs))
+        if med_dur < 0.35:
+            return False
+
+        # Anchor linear fit via median residual
+        ks = np.arange(n_b + 1, dtype=np.float64)
+        base_t0 = float(np.median(cur_a - ks * med_dur))
+        line_a = base_t0 + ks * med_dur
+        max_dev = float(np.max(np.abs(cur_a - line_a)))
+
+        # Evaluate MIDI drum hits in [m_times[0], m_times[-1])
+        seg_hits = [h for h in m_core_hits if m_times[0] - 0.01 <= h.time_sec < m_times[-1] - 0.01]
+        if len(seg_hits) < 6:
+            return False
+        seg_t = np.array([h.time_sec for h in seg_hits], dtype=np.float64)
+
+        def _score_grid(cand_a: np.ndarray) -> tuple[int, float, float]:
+            w_t = np.interp(seg_t, m_times, cand_a)
+            cnt = 0
+            prox = 0.0
+            if len(r_ks) > 0:
+                idx = np.searchsorted(r_ks, w_t)
+                d1 = np.abs(r_ks[np.minimum(idx, len(r_ks) - 1)] - w_t)
+                d0 = np.abs(r_ks[np.maximum(idx - 1, 0)] - w_t)
+                res = np.minimum(d1, d0)
+                matched = res <= 0.030
+                cnt = int(np.sum(matched))
+                prox = float(np.sum(np.where(matched, np.exp(-0.5 * (res / 0.010) ** 2), 0.0)))
+            f_sc = _score_flux_at_times(seg_hits, w_t, flux)
+            return cnt, prox, f_sc
+
+        cur_cnt, cur_prox, cur_flux = _score_grid(cur_a)
+        best_t0, best_dur = base_t0, med_dur
+        best_cnt, best_prox, best_flux = _score_grid(line_a)
+        best_score = best_prox + 0.35 * best_flux
+
+        # Refine (t0, bar_dur) directly against real drums (Gaussian proximity) + 5ms audio flux
+        for dt0 in np.arange(-0.040, 0.041, 0.004):
+            for d_dur in np.arange(-0.004, 0.0041, 0.0005):
+                c_t0 = base_t0 + float(dt0)
+                c_dur = med_dur + float(d_dur)
+                if c_dur < 0.35:
+                    continue
+                cand = c_t0 + ks * c_dur
+                sc_cnt, sc_prox, sc_flux = _score_grid(cand)
+                sc_total = sc_prox + 0.35 * sc_flux
+                if sc_total > best_score + 1e-6:
+                    best_score = sc_total
+                    best_cnt, best_prox, best_flux = sc_cnt, sc_prox, sc_flux
+                    best_t0, best_dur = c_t0, c_dur
+
+        final_line = best_t0 + ks * best_dur
+        # Accept straight line if it matches >= 94% of jagged knots (eliminates rubber-banding!)
+        if (best_cnt >= int(cur_cnt * 0.94)) and (best_flux >= cur_flux * 0.93 or max_dev <= 0.055):
+            lo_m = knots_m[0] if b0 == 0 else m_times[0]
+            hi_m = knots_m[-1] if b1 == len(raw_bars) - 1 else m_times[-1]
+            k_mask = (knots_m >= lo_m) & (knots_m <= hi_m)
+            if np.any(k_mask):
+                bar_m_len = (m_times[-1] - m_times[0]) / float(n_b)
+                out_a[k_mask] = best_t0 + ((knots_m[k_mask] - m_times[0]) / max(1e-6, bar_m_len)) * best_dur
+                smoothed_bars += n_b
+                return True
+        return False
+
+    for b0, b1 in segments:
+        if not _fit_linear_span(b0, b1) and (b1 - b0 + 1) >= 8:
+            # Live tempo drift: fit clean 8-bar piecewise linear sub-segments
+            for sub_s in range(b0, b1 + 1, 8):
+                sub_e = min(b1, sub_s + 7)
+                if sub_e - sub_s + 1 >= 4:
+                    _fit_linear_span(sub_s, sub_e)
+
+    if smoothed_bars:
+        out_a = _clamp_monotonic_knots(knots_m, out_a, min_slope=0.65, max_slope=1.55)
+    return knots_m, out_a, smoothed_bars
+
+
+def _second_pass_flux_lock_and_audit(
+    warped_bars: list[tuple[float, float, float, int, int, float, float]],
+    warped_drums: list[DrumHit],
+    real_drums: list[DrumHit],
+    flux: dict | None = None,
+) -> tuple[list[tuple[float, float, float, int, int, float, float]], list[DrumHit], int]:
+    """Second-pass post-warp verification: phase-lock 4-bar phrases to 5ms audio flux and audit honestly."""
+    if len(warped_bars) < 4:
+        return warped_bars, warped_drums, 0
+
+    m_core = [h for h in warped_drums if h.drum_class in ("kick", "snare", "tom", "crash")]
+    repaired_phrases = 0
+
+    if flux and len(m_core) >= 8:
+        fps = float(flux["fps"])
+        f_low = flux["low"]
+        f_mid = flux["mid"]
+        bar_shifts = np.zeros(len(warped_bars), dtype=np.float64)
+
+        for sb in range(0, len(warped_bars), 4):
+            eb = min(len(warped_bars) - 1, sb + 3)
+            t0 = warped_bars[sb][0]
+            t1 = warped_bars[eb][1]
+            chunk = [h for h in m_core if t0 - 0.01 <= h.time_sec < t1 - 0.01]
+            if len(chunk) < 4:
+                continue
+            chunk_t = np.array([h.time_sec for h in chunk], dtype=np.float64)
+            weights = np.array([2.5 if h.drum_class == "crash" else (1.2 if h.drum_class == "snare" else 1.0) for h in chunk], dtype=np.float64)
+            is_kick = np.array([h.drum_class == "kick" for h in chunk], dtype=bool)
+
+            base_sc = 0.0
+            best_sh = 0
+            best_sc = -1.0
+            for sh in range(-9, 10):  # +/-45ms in 5ms steps
+                f_idx = np.clip(np.round(chunk_t * fps).astype(int) + sh, 0, len(f_low) - 1)
+                vals = np.where(is_kick, f_low[f_idx], f_mid[f_idx])
+                sc = float(np.sum(vals * weights))
+                if sh == 0:
+                    base_sc = sc
+                if sc > best_sc or (abs(sc - best_sc) < 1e-6 and abs(sh) < abs(best_sh)):
+                    best_sc = sc
+                    best_sh = sh
+
+            if abs(best_sh) >= 2 and base_sc > 0 and best_sc >= base_sc * 1.28:
+                shift_sec = best_sh / fps
+                bar_shifts[sb : eb + 1] = shift_sec
+                repaired_phrases += 1
+
+        if repaired_phrases > 0:
+            # Smooth barline shifts monotonically without collapsing measure durations
+            new_bars = []
+            prev_end = max(0.0, warped_bars[0][0] + bar_shifts[0])
+            for idx, (ws, we, wbpm, num, den, orig_s, orig_dur) in enumerate(warped_bars):
+                sh_s = bar_shifts[idx]
+                sh_e = bar_shifts[min(len(bar_shifts) - 1, idx + 1)]
+                ns = prev_end if idx > 0 else max(0.0, ws + sh_s)
+                ne = max(ns + 0.15, we + 0.5 * (sh_s + sh_e))
+                ndur = ne - ns
+                nbpm = max(30.0, min(360.0, 240.0 * num / (den * ndur)))
+                new_bars.append((ns, ne, nbpm, num, den, ns, ndur))
+                prev_end = ne
+
+            # Re-interpolate drum hits inside shifted barlines
+            old_edges = np.array([b[0] for b in warped_bars] + [warped_bars[-1][1]], dtype=np.float64)
+            new_edges = np.array([b[0] for b in new_bars] + [new_bars[-1][1]], dtype=np.float64)
+            shifted_drums = [
+                h.model_copy(update={"time_sec": round(float(np.interp(h.time_sec, old_edges, new_edges)), 4)})
+                for h in warped_drums
+            ]
+            warped_bars = new_bars
+            warped_drums = shifted_drums
+
+    # Honest Sync Audit (reports true +/-20ms, +/-35ms, flux lock, and unhidden flagged phrases)
+    midi_ks = np.array(sorted(h.time_sec for h in warped_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    real_ks = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    if len(midi_ks) >= 8 and len(real_ks) >= 8:
+        idx = np.searchsorted(real_ks, midi_ks)
+        right = real_ks[np.minimum(idx, len(real_ks) - 1)] - midi_ks
+        left = real_ks[np.maximum(idx - 1, 0)] - midi_ks
+        abs_err = np.minimum(np.abs(left), np.abs(right))
+        pct_20 = 100.0 * float(np.mean(abs_err <= 0.020))
+        pct_35 = 100.0 * float(np.mean(abs_err <= 0.035))
+        flux_msg = ""
+        if flux:
+            fps = float(flux["fps"])
+            f_all = flux["all"]
+            f_idx = np.clip(np.round(midi_ks * fps).astype(int), 0, len(f_all) - 1)
+            # Peak within +/-20ms (+/-4 frames)
+            local_pk = np.maximum.reduce([f_all[np.clip(f_idx + d, 0, len(f_all) - 1)] for d in range(-4, 5)])
+            pct_flux = 100.0 * float(np.mean(local_pk >= 0.28))
+            flux_msg = f" | Audio flux lock: {pct_flux:.1f}%"
+        print(f"[TaikoLab SyncAudit] Kick/Snare lock: {pct_20:.1f}% within +/-20ms, {pct_35:.1f}% within +/-35ms{flux_msg}")
+
+        flagged: list[str] = []
+        for sb in range(0, len(warped_bars), 4):
+            eb = min(len(warped_bars) - 1, sb + 3)
+            t0, t1 = warped_bars[sb][0], warped_bars[eb][1]
+            chunk = midi_ks[(midi_ks >= t0) & (midi_ks < t1)]
+            if len(chunk) < 4:
+                continue
+            c_idx = np.searchsorted(real_ks, chunk)
+            c_r = real_ks[np.minimum(c_idx, len(real_ks) - 1)] - chunk
+            c_l = real_ks[np.maximum(c_idx - 1, 0)] - chunk
+            signed = np.where(np.abs(c_l) < np.abs(c_r), c_l, c_r)
+            near = signed[np.abs(signed) <= 0.12]
+            if len(near) < max(3, len(chunk) // 2):
+                flagged.append(f"bars {sb}-{eb} (LOW MATCH {len(near)}/{len(chunk)})")
+                continue
+            med_ms = float(np.median(near) * 1000.0)
+            if abs(med_ms) > 28.0:
+                flagged.append(f"bars {sb}-{eb} ({med_ms:+.0f}ms)")
+        if flagged:
+            shown = ", ".join(flagged[:6])
+            more = f" (+{len(flagged) - 6} more)" if len(flagged) > 6 else ""
+            print(f"[TaikoLab SyncAudit] Trouble spots: {shown}{more}")
+        else:
+            print("[TaikoLab SyncAudit] All 4-bar phrases verified within +/-28ms!")
+
+    return warped_bars, warped_drums, repaired_phrases
+
+
+def _detect_audio_energy_drops(audio_path: Path) -> list[float]:
+    """Find sudden silence/quiet -> loud band explosion timestamps (e.g., intro/breakdown drops)."""
+    if not audio_path.is_file():
+        return []
+    try:
+        from taikolab.ingest.stem_loader import load_mono_audio
+
+        y, sr = load_mono_audio(audio_path, target_sr=11025)
+        hop = max(1, int(0.05 * sr))
+        n_f = len(y) // hop
+        if n_f < 20 or float(np.max(np.abs(y))) <= 1e-4:
+            return []
+        rms = np.sqrt(np.mean(y[: n_f * hop].reshape(n_f, hop) ** 2, axis=1))
+        pk = float(np.percentile(rms, 98.0)) + 1e-6
+        rms_n = rms / pk
+        drops: list[float] = []
+        win_pre = 10   # 500ms
+        win_post = 8   # 400ms
+        for i in range(win_pre, n_f - win_post):
+            pre_mean = float(np.mean(rms_n[i - win_pre : i]))
+            post_mean = float(np.mean(rms_n[i : i + win_post]))
+            if pre_mean <= 0.14 and post_mean >= 0.34 and post_mean >= 2.6 * max(0.04, pre_mean):
+                t_drop = round(i * 0.05, 3)
+                if not drops or (t_drop - drops[-1]) >= 1.5:
+                    drops.append(t_drop)
+        return drops
+    except Exception:
+        return []
+
+
+def _extract_audio_beats_for_sync(
+    audio_path: Path,
+    duration_sec: float,
+    device: str = "cuda",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Run Beat This! on demand for <75% rescue; returns (all_beats, downbeats)."""
+    try:
+        from taikolab.ingest.beat_tracker import track_beats_and_regions
+        from taikolab.ingest.stem_loader import is_pascal_or_older_gpu
+
+        eff_dev = "cpu" if (device == "cuda" and is_pascal_or_older_gpu()[0]) else device
+        beats, _ = track_beats_and_regions(audio_path, duration_sec, device=eff_dev)
+        b_all = np.array(sorted(b.time_sec for b in beats), dtype=np.float64)
+        b_db = np.array(sorted(b.time_sec for b in beats if b.is_downbeat), dtype=np.float64)
+        return b_all, b_db
+    except Exception:
+        return np.array([], dtype=np.float64), np.array([], dtype=np.float64)
+
+
+def _compute_harmonic_dtw_bar_prior(
+    audio_path: Path,
+    synth_guide: list[tuple[float, float, int, bool]],
+    raw_bars: list[tuple[float, float, float, int, int]],
+    duration_sec: float,
+    pre_rate: float = 1.0,
+    pre_lag: float = 0.0,
+) -> np.ndarray | None:
+    """Run Chroma+Onset DTW on the Harmonic HPSS layer (guitar/bass only) for drumless-bar guidance."""
+    pitched = [n for n in synth_guide if not n[3]]
+    if len(pitched) < 20 or len(raw_bars) < 4:
+        return None
+    try:
+        import librosa
+        from synctoolbox.dtw.mrmsdtw import sync_via_mrmsdtw
+        from synctoolbox.dtw.utils import compute_optimal_chroma_shift, shift_chroma_vectors
+        from synctoolbox.feature.chroma import pitch_to_chroma, quantize_chroma, quantized_chroma_to_CENS
+        from synctoolbox.feature.dlnco import pitch_onset_features_to_DLNCO
+        from synctoolbox.feature.pitch import audio_to_pitch_features
+        from synctoolbox.feature.pitch_onset import audio_to_pitch_onset_features
+        from synctoolbox.feature.utils import estimate_tuning
+
+        Fs = 22050
+        feature_rate = 50
+        y_aud, _ = librosa.load(str(audio_path), sr=Fs, mono=True)
+        if len(y_aud) < Fs * 2 or float(np.max(np.abs(y_aud))) <= 1e-4:
+            return None
+        y_harm, _ = librosa.effects.hpss(y_aud, margin=2.0)
+
+        use_pre = abs(pre_rate - 1.0) >= 0.002 or abs(pre_lag) >= 0.25
+        rt = pre_rate if use_pre else 1.0
+        lg = pre_lag if use_pre else 0.0
+        # Only apply positive lag shift if guide stays within audio duration cleanly
+        if lg < 0.0:
+            lg = 0.0
+        pitched_guide = [(max(0.0, rt * n[0] + lg), max(0.05, rt * n[1] + lg), n[2], False) for n in pitched]
+        y_mid = _synthesize_midi_guide(pitched_guide, duration_sec, fs=Fs)
+
+        def _feats(y: np.ndarray):
+            tuning = estimate_tuning(y, Fs)
+            f_pitch = audio_to_pitch_features(f_audio=y, Fs=Fs, tuning_offset=tuning, feature_rate=feature_rate)
+            f_chroma = pitch_to_chroma(f_pitch=f_pitch)
+            f_q = quantize_chroma(f_chroma=f_chroma)
+            f_cens, _ = quantized_chroma_to_CENS(f_q, 21, 5, feature_rate)
+            f_onset = audio_to_pitch_onset_features(f_audio=y, Fs=Fs, tuning_offset=tuning)
+            f_dlnco = pitch_onset_features_to_DLNCO(
+                f_peaks=f_onset, feature_rate=feature_rate, feature_sequence_length=f_chroma.shape[1]
+            )
+            return f_chroma, f_cens, f_dlnco
+
+        ch1, cens1, dl1 = _feats(y_mid)
+        ch2, cens2, dl2 = _feats(y_harm)
+        shift = compute_optimal_chroma_shift(cens1, cens2)
+        ch1 = shift_chroma_vectors(ch1, shift)
+        dl1 = shift_chroma_vectors(dl1, shift)
+
+        wp = sync_via_mrmsdtw(
+            f_chroma1=ch1, f_chroma2=ch2, f_onset1=dl1, f_onset2=dl2,
+            input_feature_rate=feature_rate,
+            step_weights=np.array([1.5, 1.5, 2.0]),
+            threshold_rec=10**6,
+        )
+        t_mid_wp = wp[0].astype(np.float64) / float(feature_rate)
+        t_aud_wp = wp[1].astype(np.float64) / float(feature_rate)
+        m_edges = np.array([b[0] for b in raw_bars] + [raw_bars[-1][1]], dtype=np.float64)
+        return np.interp(rt * m_edges + lg, t_mid_wp, t_aud_wp)
+    except Exception:
+        return None
+
+
+def _rescue_broken_dp_islands(
+    raw_bars: list[tuple[float, float, float, int, int]],
+    bar_times: np.ndarray,
+    midi_drums: list[DrumHit],
+    real_drums: list[DrumHit],
+    duration_sec: float,
+    flux: dict | None = None,
+    bt_beats: np.ndarray | None = None,
+    dtw_bar_prior: np.ndarray | None = None,
+) -> tuple[np.ndarray, int]:
+    """Identify <60% broken bar spans between healthy >=70% anchors and re-solve with 0.62x-1.48x wide DP."""
+    n_bars = len(raw_bars)
+    if n_bars < 6 or len(real_drums) < 8:
+        return bar_times, 0
+
+    r_kicks = np.array(sorted(h.time_sec for h in real_drums if h.drum_class == "kick"), dtype=np.float64)
+    r_snares = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("snare", "tom", "crash")), dtype=np.float64)
+    r_ks_all = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    fps = float(flux["fps"]) if flux else 200.0
+    f_low = flux["low"] if flux else None
+    f_mid = flux["mid"] if flux else None
+    m_edges_full = np.array([b[0] for b in raw_bars] + [raw_bars[-1][1]], dtype=np.float64)
+
+    def _prox(times: np.ndarray, ref: np.ndarray) -> np.ndarray:
+        if len(ref) == 0 or times.shape[-1] == 0:
+            return np.zeros(times.shape[0], dtype=np.float64)
+        idx = np.searchsorted(ref, times)
+        d1 = np.abs(ref[np.minimum(idx, len(ref) - 1)] - times)
+        d0 = np.abs(ref[np.maximum(idx - 1, 0)] - times)
+        res = np.minimum(d1, d0)
+        return np.sum(np.where(res <= 0.035, np.exp(-0.5 * (res / 0.014) ** 2), 0.0), axis=-1)
+
+    bar_templates = []
+    for s, e, *_ in raw_bars:
+        bd = max(0.1, e - s)
+        bh = [h for h in midi_drums if s - 0.005 <= h.time_sec < e - 0.005 and h.drum_class in ("kick", "snare", "tom", "crash")]
+        if bh:
+            rel = np.array([(h.time_sec - s) / bd for h in bh], dtype=np.float64)
+            isk = np.array([h.drum_class == "kick" for h in bh], dtype=bool)
+            w = np.array([2.5 if h.drum_class == "crash" else (1.2 if h.drum_class == "snare" else 0.9) for h in bh], dtype=np.float64)
+            bar_templates.append((rel, isk, w))
+        else:
+            bar_templates.append(None)
+
+    bt_out = bar_times.copy()
+    rescued_bars = 0
+
+    for _round in range(2):
+        # 1. Score each bar against real_drums + flux
+        healthy = [False] * n_bars
+        for b in range(n_bars):
+            s_m, e_m, *_ = raw_bars[b]
+            s_a, e_a = float(bt_out[b]), float(bt_out[b + 1])
+            b_ks = [h.time_sec for h in midi_drums if s_m - 0.005 <= h.time_sec < e_m - 0.005 and h.drum_class in ("kick", "snare")]
+            if len(b_ks) < 2:
+                # Drumless bar is only healthy if adjacent to healthy bars or locked to harmonic/beat prior
+                healthy[b] = False
+                continue
+            w_t = np.array([s_a + ((t - s_m) / max(0.05, e_m - s_m)) * (e_a - s_a) for t in b_ks], dtype=np.float64)
+            idx = np.searchsorted(r_ks_all, w_t)
+            d1 = np.abs(r_ks_all[np.minimum(idx, len(r_ks_all) - 1)] - w_t)
+            d0 = np.abs(r_ks_all[np.maximum(idx - 1, 0)] - w_t)
+            match_pct = float(np.mean(np.minimum(d1, d0) <= 0.035))
+            flux_ok = False
+            if f_low is not None and f_mid is not None:
+                fi = np.clip(np.round(w_t * fps).astype(int), 0, len(f_low) - 1)
+                f_all = flux["all"]
+                pk = np.maximum.reduce([f_all[np.clip(fi + d, 0, len(f_all) - 1)] for d in range(-4, 5)])
+                flux_ok = float(np.mean(pk >= 0.30)) >= 0.78
+            healthy[b] = (match_pct >= 0.68) or (match_pct >= 0.45 and flux_ok)
+
+        # Require >= 2 consecutive healthy bars to act as a reliable anchor
+        solid = [False] * n_bars
+        for b in range(n_bars):
+            if healthy[b] and ((b > 0 and healthy[b - 1]) or (b + 1 < n_bars and healthy[b + 1])):
+                solid[b] = True
+
+        # Find contiguous non-solid (broken) islands
+        islands: list[tuple[int, int]] = []
+        cur_s: int | None = None
+        for b in range(n_bars):
+            if not solid[b]:
+                if cur_s is None:
+                    cur_s = b
+            else:
+                if cur_s is not None:
+                    islands.append((cur_s, b - 1))
+                    cur_s = None
+        if cur_s is not None:
+            islands.append((cur_s, n_bars - 1))
+
+        if not islands:
+            break
+
+        step_t = 0.015
+
+        for b_l, b_r in islands:
+            span_n = b_r - b_l + 1
+            if span_n < 2 or span_n > 64:
+                continue
+            pin_left = b_l > 0
+            pin_right = b_r < n_bars - 1
+            if not (pin_left or pin_right):
+                continue
+
+            t_l = float(bt_out[b_l]) if pin_left else max(0.0, float(bt_out[b_r + 1]) - (m_edges_full[b_r + 1] - m_edges_full[b_l]))
+            t_r = float(bt_out[b_r + 1]) if pin_right else min(duration_sec, t_l + (m_edges_full[b_r + 1] - m_edges_full[b_l]) * 1.15)
+            if pin_left and pin_right and t_r <= t_l + 0.25 * span_n:
+                continue
+
+            # Baseline score on existing barlines inside [b_l .. b_r]
+            isl_ks = [h for h in midi_drums if m_edges_full[b_l] - 0.005 <= h.time_sec < m_edges_full[b_r + 1] and h.drum_class in ("kick", "snare")]
+            if len(isl_ks) < 4:
+                continue
+            isl_t = np.array([h.time_sec for h in isl_ks], dtype=np.float64)
+
+            def _eval_island(cand_bt: np.ndarray) -> tuple[int, float]:
+                w_t = np.interp(isl_t, m_edges_full[b_l : b_r + 2], cand_bt)
+                idx = np.searchsorted(r_ks_all, w_t)
+                d1 = np.abs(r_ks_all[np.minimum(idx, len(r_ks_all) - 1)] - w_t)
+                d0 = np.abs(r_ks_all[np.maximum(idx - 1, 0)] - w_t)
+                cnt = int(np.sum(np.minimum(d1, d0) <= 0.035))
+                f_sc = _score_flux_at_times(isl_ks, w_t, flux) if flux else 0.0
+                return cnt, f_sc
+
+            old_cnt, old_flux = _eval_island(bt_out[b_l : b_r + 2])
+
+            midi_span = max(0.2, float(m_edges_full[b_r + 1] - m_edges_full[b_l]))
+            nominal_rate = ((t_r - t_l) / midi_span) if (pin_left and pin_right) else 1.0
+            nominal_rate = max(0.50, min(2.00, nominal_rate))
+            wide_rates = np.unique(
+                np.concatenate([
+                    np.arange(0.48, 2.061, 0.020),
+                    np.arange(max(0.48, nominal_rate - 0.12), min(2.06, nominal_rate + 0.121), 0.008),
+                ])
+            )
+
+            # Build local state grid centered along straight line between t_l and t_r
+            half_w = max(90, min(240, span_n * 22))
+            offs = np.arange(-half_w, half_w + 1) * step_t
+            n_st = len(offs)
+            est = np.zeros(span_n + 1, dtype=np.float64)
+            est[0] = t_l
+            for k in range(span_n):
+                est[k + 1] = est[k] + (m_edges_full[b_l + k + 1] - m_edges_full[b_l + k]) * nominal_rate
+
+            dp_c = np.full((span_n + 1, n_st), 1e12, dtype=np.float64)
+            dp_p = np.full((span_n + 1, n_st), -1, dtype=np.int32)
+            dp_r = np.full((span_n + 1, n_st), nominal_rate, dtype=np.float64)
+
+            if pin_left:
+                dp_c[0, half_w] = 0.0
+            else:
+                dp_c[0] = (offs / 0.35) ** 2
+
+            for k in range(span_n):
+                b = b_l + k
+                midi_d = max(0.1, m_edges_full[b + 1] - m_edges_full[b])
+                t0_g = est[k] + offs
+                t1_b = est[k + 1]
+                tmpl = bar_templates[b]
+                alive = np.where(dp_c[k] < np.min(dp_c[k]) + 30.0)[0]
+                if not len(alive):
+                    break
+                t0_k = t0_g[alive]
+
+                for r in wide_rates:
+                    d_cand = midi_d * float(r)
+                    t1_c = t0_k + d_cand
+                    s1_i = np.round((t1_c - t1_b) / step_t).astype(int) + half_w
+                    valid = (s1_i >= 0) & (s1_i < n_st) & (t1_c <= duration_sec)
+                    if pin_right and k == span_n - 1:
+                        # Force exact match to pinned right anchor t_r (+/-35ms)
+                        valid = valid & (np.abs(t1_c - t_r) <= 0.035)
+                    if not np.any(valid):
+                        continue
+
+                    if tmpl is not None:
+                        rel, isk, w = tmpl
+                        t_v = t0_k[valid][:, None] + d_cand * rel[None, :]
+                        k_p = _prox(t_v[:, isk], r_kicks) if np.any(isk) else 0.0
+                        s_p = _prox(t_v[:, ~isk], r_snares) if np.any(~isk) else 0.0
+                        bar_prox = (k_p + s_p) / max(1.0, len(rel))
+                        if f_low is not None and f_mid is not None:
+                            fi = np.clip(np.round(t_v * fps).astype(int), 0, len(f_low) - 1)
+                            f_vals = np.where(isk[None, :], f_low[fi], f_mid[fi])
+                            bar_flux = np.sum(f_vals * w[None, :], axis=1) / max(1.0, np.sum(w))
+                        else:
+                            bar_flux = 0.0
+                    else:
+                        bar_prox = 0.0
+                        bar_flux = 0.0
+
+                    # Beat This! neural beat attraction & harmonic DTW prior
+                    bt_bonus = 0.0
+                    if bt_beats is not None and len(bt_beats) > 0:
+                        b_idx = np.searchsorted(bt_beats, t1_c[valid])
+                        bd1 = np.abs(bt_beats[np.minimum(b_idx, len(bt_beats) - 1)] - t1_c[valid])
+                        bd0 = np.abs(bt_beats[np.maximum(b_idx - 1, 0)] - t1_c[valid])
+                        bt_bonus = 0.9 * np.exp(-0.5 * (np.minimum(bd1, bd0) / 0.035) ** 2)
+
+                    dtw_pen = 0.0
+                    if dtw_bar_prior is not None and tmpl is None and (b + 1) < len(dtw_bar_prior):
+                        dtw_pen = 1.5 * ((t1_c[valid] - float(dtw_bar_prior[b + 1])) ** 2)
+
+                    prev_r = dp_r[k, alive[valid]]
+                    is_brk = (k == 0) or abs(raw_bars[b][2] - raw_bars[b - 1][2]) > 2.0
+                    sm_pen = 0.0 if is_brk else np.minimum(3.0, 45.0 * ((float(r) - prev_r) ** 2))
+                    step_cost = dp_c[k, alive[valid]] - (2.8 * bar_flux + 4.8 * bar_prox + bt_bonus) + sm_pen + dtw_pen + 4.0 * ((float(r) - nominal_rate) ** 2)
+                    v_k = alive[valid]
+                    s1_v = s1_i[valid]
+                    for j in range(len(v_k)):
+                        s1 = int(s1_v[j])
+                        if step_cost[j] < dp_c[k + 1, s1]:
+                            dp_c[k + 1, s1] = step_cost[j]
+                            dp_p[k + 1, s1] = int(v_k[j])
+                            dp_r[k + 1, s1] = float(r)
+
+            if np.min(dp_c[span_n]) >= 1e9:
+                continue
+
+            cur_s = int(np.argmin(dp_c[span_n]))
+            cand_bt = np.zeros(span_n + 1, dtype=np.float64)
+            for k in range(span_n, -1, -1):
+                cand_bt[k] = float(est[k] + offs[cur_s])
+                cur_s = int(dp_p[k, cur_s])
+            if pin_left:
+                cand_bt[0] = t_l
+            if pin_right:
+                cand_bt[span_n] = t_r
+            if np.any(np.diff(cand_bt) < 0.20):
+                continue
+
+            new_cnt, new_flux = _eval_island(cand_bt)
+            if (new_cnt >= old_cnt + 2) or (new_cnt >= old_cnt and new_flux > old_flux * 1.08):
+                bt_out[b_l : b_r + 2] = cand_bt
+                rescued_bars += span_n
+
+    return bt_out, rescued_bars
+
+
+def _print_honest_sync_audit(
+    warped_bars: list[tuple[float, float, float, int, int, float, float]],
+    warped_drums: list[DrumHit],
+    real_drums: list[DrumHit],
+    flux: dict | None = None,
+) -> None:
+    """Report true +/-20ms, +/-35ms, 5ms audio flux lock, and unhidden trouble spots."""
+    midi_ks = np.array(sorted(h.time_sec for h in warped_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    real_ks = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    if len(midi_ks) < 8 or len(real_ks) < 8:
+        return
+
+    idx = np.searchsorted(real_ks, midi_ks)
+    right = real_ks[np.minimum(idx, len(real_ks) - 1)] - midi_ks
+    left = real_ks[np.maximum(idx - 1, 0)] - midi_ks
+    abs_err = np.minimum(np.abs(left), np.abs(right))
+    pct_20 = 100.0 * float(np.mean(abs_err <= 0.020))
+    pct_35 = 100.0 * float(np.mean(abs_err <= 0.035))
+    flux_msg = ""
+    if flux:
+        fps = float(flux["fps"])
+        f_all = flux["all"]
+        f_idx = np.clip(np.round(midi_ks * fps).astype(int), 0, len(f_all) - 1)
+        local_pk = np.maximum.reduce([f_all[np.clip(f_idx + d, 0, len(f_all) - 1)] for d in range(-4, 5)])
+        pct_flux = 100.0 * float(np.mean(local_pk >= 0.28))
+        flux_msg = f" | Audio flux lock: {pct_flux:.1f}%"
+    print(f"[TaikoLab SyncAudit] Kick/Snare lock: {pct_20:.1f}% within +/-20ms, {pct_35:.1f}% within +/-35ms{flux_msg}")
+
+    flagged: list[str] = []
+    for sb in range(0, len(warped_bars), 4):
+        eb = min(len(warped_bars) - 1, sb + 3)
+        t0, t1 = warped_bars[sb][0], warped_bars[eb][1]
+        chunk = midi_ks[(midi_ks >= t0) & (midi_ks < t1)]
+        if len(chunk) < 4:
+            continue
+        c_idx = np.searchsorted(real_ks, chunk)
+        c_r = real_ks[np.minimum(c_idx, len(real_ks) - 1)] - chunk
+        c_l = real_ks[np.maximum(c_idx - 1, 0)] - chunk
+        signed = np.where(np.abs(c_l) < np.abs(c_r), c_l, c_r)
+        near = signed[np.abs(signed) <= 0.12]
+        if len(near) < max(3, len(chunk) // 2):
+            flagged.append(f"bars {sb}-{eb} (LOW MATCH {len(near)}/{len(chunk)})")
+            continue
+        med_ms = float(np.median(near) * 1000.0)
+        if abs(med_ms) > 28.0:
+            flagged.append(f"bars {sb}-{eb} ({med_ms:+.0f}ms)")
+    if flagged:
+        shown = ", ".join(flagged[:6])
+        more = f" (+{len(flagged) - 6} more)" if len(flagged) > 6 else ""
+        print(f"[TaikoLab SyncAudit] Trouble spots: {shown}{more}")
+    else:
+        print("[TaikoLab SyncAudit] All 4-bar phrases verified within +/-28ms!")
+
+
+def _solve_bars_rolling_dp(
+    raw_bars: list[tuple[float, float, float, int, int]],
+    midi_drums: list[DrumHit],
+    real_drums: list[DrumHit],
+    duration_sec: float,
+    flux: dict | None = None,
+    pre_rate: float = 1.0,
+    pre_lag: float = 0.0,
+    bt_beats: np.ndarray | None = None,
+    dtw_bar_prior: np.ndarray | None = None,
+    energy_drops: list[float] | None = None,
+) -> tuple[np.ndarray, np.ndarray, float] | None:
+    """Solve continuous barlines via rolling Viterbi DP + 4-bar hinge polish against drums + 5ms flux."""
+    if len(raw_bars) < 3 or len(midi_drums) < 10 or len(real_drums) < 8:
+        return None
+
+    r_kicks = np.array(sorted(h.time_sec for h in real_drums if h.drum_class == "kick"), dtype=np.float64)
+    r_snares = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("snare", "tom", "crash")), dtype=np.float64)
+    r_ks_all = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+    if len(r_ks_all) < 8:
+        return None
+
+    fps = float(flux["fps"]) if flux else 200.0
+    f_low = flux["low"] if flux else None
+    f_mid = flux["mid"] if flux else None
+
+    def _prox_score(times: np.ndarray, ref: np.ndarray) -> np.ndarray:
+        if len(ref) == 0 or times.shape[-1] == 0:
+            return np.zeros(times.shape[0], dtype=np.float64)
+        idx = np.searchsorted(ref, times)
+        d1 = np.abs(ref[np.minimum(idx, len(ref) - 1)] - times)
+        d0 = np.abs(ref[np.maximum(idx - 1, 0)] - times)
+        res = np.minimum(d1, d0)
+        return np.sum(np.where(res <= 0.032, np.exp(-0.5 * (res / 0.012) ** 2), 0.0), axis=-1)
+
+    # Locate first bar in MIDI with drums
+    b_first_drum = 0
+    for bi, (bs, be, *_) in enumerate(raw_bars):
+        if any(bs - 0.005 <= h.time_sec < be - 0.005 and h.drum_class in ("kick", "snare", "tom", "crash") for h in midi_drums):
+            b_first_drum = bi
+            break
+
+    first_m_drum = min(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare", "tom", "crash"))
+    r_core = sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare", "crash"))
+    first_r_onset = r_core[0]
+    for i in range(len(r_core) - 3):
+        if r_core[i + 3] - r_core[i] <= 1.8:
+            first_r_onset = r_core[i]
+            break
+
+    onset_bar0 = first_r_onset - first_m_drum
+    pre_bar0 = pre_rate * raw_bars[0][0] + pre_lag
+
+    # Build candidate intro initializations: onset-anchored vs global pre-lock
+    init_candidates: list[tuple[float, float, float]] = []
+    riff_b = b_first_drum
+    has_drum_count_in = False
+    if len(raw_bars) > b_first_drum + 3:
+        b0_cnt = sum(1 for h in midi_drums if raw_bars[b_first_drum][0] <= h.time_sec < raw_bars[b_first_drum + 2][1] and h.drum_class in ("kick", "snare"))
+        b2_has_crash = any(abs(h.time_sec - raw_bars[b_first_drum + 2][0]) <= 0.05 and h.drum_class == "crash" for h in midi_drums)
+        if b0_cnt >= 26 or (b0_cnt >= 14 and b2_has_crash):
+            riff_b = b_first_drum + 2
+            has_drum_count_in = True
+
+    riff_end_b = min(len(raw_bars) - 1, riff_b + 8)
+    riff_hits = [
+        h for h in midi_drums
+        if raw_bars[riff_b][0] - 0.005 <= h.time_sec < raw_bars[riff_end_b][1]
+        and h.drum_class in ("kick", "snare", "crash")
+    ]
+
+    def _refine_intro_anchor(seed_bar0: float, seed_rate: float) -> tuple[float, float, float]:
+        if len(riff_hits) < 6:
+            return seed_bar0, seed_bar0 + (raw_bars[riff_b][0] - raw_bars[0][0]) * seed_rate, seed_rate
+        r_t = np.array([h.time_sec for h in riff_hits], dtype=np.float64)
+        r_k = np.array([h.drum_class == "kick" for h in riff_hits], dtype=bool)
+        r_w = np.array([2.5 if h.drum_class == "crash" else 1.0 for h in riff_hits], dtype=np.float64)
+
+        if not has_drum_count_in:
+            # Silent / guitar-only intro before b_first_drum: lock riff start & rate directly, project Bar 0 cleanly
+            seed_br = seed_bar0 + (raw_bars[riff_b][0] - raw_bars[0][0]) * seed_rate
+            best_br, best_rt, best_sc = seed_br, seed_rate, -1e9
+            for br in np.arange(seed_br - 0.35, seed_br + 0.36, 0.010):
+                for rt in np.arange(max(0.90, seed_rate - 0.06), min(1.12, seed_rate + 0.061), 0.004):
+                    wt = br + rt * (r_t - raw_bars[riff_b][0])
+                    if wt[-1] >= duration_sec:
+                        continue
+                    k_sc = float(_prox_score(wt[r_k][None, :], r_kicks)[0]) if np.any(r_k) else 0.0
+                    s_sc = float(_prox_score(wt[~r_k][None, :], r_snares)[0]) if np.any(~r_k) else 0.0
+                    f_sc = 0.0
+                    if f_low is not None and f_mid is not None:
+                        fi = np.clip(np.round(wt * fps).astype(int), 0, len(f_low) - 1)
+                        f_sc = float(np.sum(np.where(r_k, f_low[fi], f_mid[fi]) * r_w))
+                    sc = f_sc + 1.5 * (k_sc + s_sc) - 0.5 * abs(br - seed_br)
+                    if sc > best_sc:
+                        best_sc, best_br, best_rt = sc, float(br), float(rt)
+            best_b0 = best_br - (raw_bars[riff_b][0] - raw_bars[0][0]) * best_rt
+            return best_b0, best_br, best_rt
+
+        intro_span = max(0.2, raw_bars[riff_b][0] - raw_bars[b_first_drum][0])
+        seed_bd = seed_bar0 + (raw_bars[b_first_drum][0] - raw_bars[0][0]) * seed_rate
+        best_b0, best_br, best_rt, best_sc = seed_bar0, seed_bd + intro_span * seed_rate, seed_rate, -1e9
+        for bd in np.arange(seed_bd - 0.35, seed_bd + 0.36, 0.020):
+            for d_in in np.arange(intro_span * 0.85, intro_span * 1.15, 0.025):
+                br = bd + d_in
+                for rt in np.arange(max(0.90, seed_rate - 0.06), min(1.12, seed_rate + 0.061), 0.005):
+                    wt = br + rt * (r_t - raw_bars[riff_b][0])
+                    if wt[-1] >= duration_sec:
+                        continue
+                    k_sc = float(_prox_score(wt[r_k][None, :], r_kicks)[0]) if np.any(r_k) else 0.0
+                    s_sc = float(_prox_score(wt[~r_k][None, :], r_snares)[0]) if np.any(~r_k) else 0.0
+                    f_sc = 0.0
+                    if f_low is not None and f_mid is not None:
+                        fi = np.clip(np.round(wt * fps).astype(int), 0, len(f_low) - 1)
+                        f_sc = float(np.sum(np.where(r_k, f_low[fi], f_mid[fi]) * r_w))
+                    sc = f_sc + 1.5 * (k_sc + s_sc) - 1.2 * abs(bd - seed_bd)
+                    if sc > best_sc:
+                        best_sc, best_b0, best_br, best_rt = sc, float(bd - (raw_bars[b_first_drum][0] - raw_bars[0][0]) * rt), float(br), float(rt)
+        return best_b0, best_br, best_rt
+
+    init_candidates.append(_refine_intro_anchor(onset_bar0, pre_rate))
+    if abs(pre_bar0 - onset_bar0) >= 0.35:
+        init_candidates.append((pre_bar0, pre_bar0 + (raw_bars[riff_b][0] - raw_bars[0][0]) * pre_rate, pre_rate))
+    if energy_drops:
+        drop0 = energy_drops[0]
+        # Candidate matching first energy drop to b_first_drum or riff_b
+        for anchor_b in {b_first_drum, riff_b}:
+            cand_b0 = max(0.0, drop0 - (raw_bars[anchor_b][0] - raw_bars[0][0]) * pre_rate)
+            if all(abs(cand_b0 - c[0]) >= 0.30 for c in init_candidates):
+                init_candidates.append((cand_b0, cand_b0 + (raw_bars[riff_b][0] - raw_bars[0][0]) * pre_rate, pre_rate))
+    if bt_beats is not None and len(bt_beats) > 0:
+        # Snap onset candidate to nearest Beat This! beat if close
+        nearest_bt = float(bt_beats[int(np.argmin(np.abs(bt_beats - first_r_onset)))])
+        if abs(nearest_bt - first_r_onset) <= 0.25:
+            bt_b0 = max(0.0, nearest_bt - first_m_drum)
+            if all(abs(bt_b0 - c[0]) >= 0.08 for c in init_candidates):
+                init_candidates.append(_refine_intro_anchor(bt_b0, pre_rate))
+
+    # Precompute bar hit templates
+    bar_templates = []
+    for s, e, bpm, num, den in raw_bars:
+        bd = max(0.1, e - s)
+        bh = [h for h in midi_drums if s - 0.005 <= h.time_sec < e - 0.005 and h.drum_class in ("kick", "snare", "tom", "crash")]
+        if bh:
+            rel = np.array([(h.time_sec - s) / bd for h in bh], dtype=np.float64)
+            isk = np.array([h.drum_class == "kick" for h in bh], dtype=bool)
+            w = np.array([2.5 if h.drum_class == "crash" else (1.2 if h.drum_class == "snare" else 0.9) for h in bh], dtype=np.float64)
+            bar_templates.append((rel, isk, w))
+        else:
+            bar_templates.append(None)
+
+    n_bars = len(raw_bars)
+    step_t = 0.010
+    half_w = 48  # +/-0.48s rolling local window
+    offs = np.arange(-half_w, half_w + 1) * step_t
+    n_st = len(offs)
+    rel_rates = np.arange(0.88, 1.141, 0.004)
+    m_edges_full = np.array([b[0] for b in raw_bars] + [raw_bars[-1][1]], dtype=np.float64)
+    m_ks_all = np.array(sorted(h.time_sec for h in midi_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+
+    def _run_dp(b0_start: float, br_start: float, ref_rate: float) -> tuple[np.ndarray, float]:
+        bar_center = np.zeros(n_bars + 1, dtype=np.float64)
+        bar_center[0] = b0_start
+        dp_c = np.full((n_bars + 1, n_st), 1e12, dtype=np.float64)
+        dp_p = np.full((n_bars + 1, n_st), -1, dtype=np.int32)
+        dp_r = np.full((n_bars + 1, n_st), ref_rate, dtype=np.float64)
+        dp_c[0] = (offs / 0.04) ** 2
+
+        intro_rate = (br_start - b0_start) / max(0.2, raw_bars[riff_b][0] - raw_bars[0][0]) if riff_b > 0 else ref_rate
+        for b in range(n_bars):
+            midi_d = max(0.1, raw_bars[b][1] - raw_bars[b][0])
+            t0_g = bar_center[b] + offs
+            best_cur_s = int(np.argmin(dp_c[b]))
+            cur_best_t = bar_center[b] + offs[best_cur_s]
+            if b < b_first_drum:
+                cur_best_r = ref_rate
+            elif b < riff_b:
+                cur_best_r = intro_rate
+            elif b <= riff_b + 1:
+                cur_best_r = ref_rate
+            else:
+                cur_best_r = float(dp_r[b, best_cur_s])
+            bar_center[b + 1] = cur_best_t + midi_d * cur_best_r
+            t1_b = bar_center[b + 1]
+            tmpl = bar_templates[b]
+
+            alive_idx = np.where(dp_c[b] < np.min(dp_c[b]) + 16.0)[0]
+            if not len(alive_idx):
+                break
+            t0_k = t0_g[alive_idx]
+
+            is_break = (
+                b == 0
+                or b == 2
+                or b == riff_b
+                or b == b_first_drum
+                or abs(raw_bars[b][2] - raw_bars[b - 1][2]) > 2.0
+                or (raw_bars[b][3], raw_bars[b][4]) != (raw_bars[b - 1][3], raw_bars[b - 1][4])
+            )
+            # Only search narrow rate range on drumless intro/break bars
+            iter_rates = [cur_best_r] if tmpl is None else rel_rates
+            for r in iter_rates:
+                d_cand = midi_d * r
+                t1_c = t0_k + d_cand
+                s1_i = np.round((t1_c - t1_b) / step_t).astype(int) + half_w
+                valid = (s1_i >= 0) & (s1_i < n_st) & (t1_c <= duration_sec + midi_d * 0.5)
+                if not np.any(valid):
+                    continue
+                if tmpl is not None:
+                    rel, isk, w = tmpl
+                    t_v = t0_k[valid][:, None] + d_cand * rel[None, :]
+                    k_p = _prox_score(t_v[:, isk], r_kicks) if np.any(isk) else 0.0
+                    s_p = _prox_score(t_v[:, ~isk], r_snares) if np.any(~isk) else 0.0
+                    bar_prox = (k_p + s_p) / max(1.0, len(rel))
+                    if f_low is not None and f_mid is not None:
+                        fi = np.clip(np.round(t_v * fps).astype(int), 0, len(f_low) - 1)
+                        f_vals = np.where(isk[None, :], f_low[fi], f_mid[fi])
+                        bar_flux = np.sum(f_vals * w[None, :], axis=1) / max(1.0, np.sum(w))
+                    else:
+                        bar_flux = 0.0
+                else:
+                    bar_flux = 0.0
+                    bar_prox = 0.0
+
+                prev_r = dp_r[b, alive_idx[valid]]
+                if not is_break:
+                    rate_ok = np.abs(r - prev_r) <= 0.065
+                    if not np.any(rate_ok):
+                        continue
+                    valid_idx_all = np.where(valid)[0][rate_ok]
+                    valid = np.zeros_like(valid)
+                    valid[valid_idx_all] = True
+                    prev_r = dp_r[b, alive_idx[valid]]
+                    if tmpl is not None:
+                        bar_flux = bar_flux[rate_ok] if isinstance(bar_flux, np.ndarray) else bar_flux
+                        bar_prox = bar_prox[rate_ok] if isinstance(bar_prox, np.ndarray) else bar_prox
+                bt_bonus = 0.0
+                if bt_beats is not None and len(bt_beats) > 0:
+                    b_idx_bt = np.searchsorted(bt_beats, t1_c[valid])
+                    bd1 = np.abs(bt_beats[np.minimum(b_idx_bt, len(bt_beats) - 1)] - t1_c[valid])
+                    bd0 = np.abs(bt_beats[np.maximum(b_idx_bt - 1, 0)] - t1_c[valid])
+                    bt_bonus = 0.75 * np.exp(-0.5 * (np.minimum(bd1, bd0) / 0.035) ** 2)
+                dtw_pen = 0.0
+                if dtw_bar_prior is not None and tmpl is None and (b + 1) < len(dtw_bar_prior):
+                    dtw_pen = 1.2 * ((t1_c[valid] - float(dtw_bar_prior[b + 1])) ** 2)
+                smooth_pen = 0.0 if is_break else 4500.0 * ((r - prev_r) ** 2)
+                step_cost = dp_c[b, alive_idx[valid]] - (2.8 * bar_flux + 4.5 * bar_prox + bt_bonus) + smooth_pen + dtw_pen + 6.0 * ((r - ref_rate) ** 2)
+                v_k = alive_idx[valid]
+                s1_v = s1_i[valid]
+                for j in range(len(v_k)):
+                    s1 = int(s1_v[j])
+                    if step_cost[j] < dp_c[b + 1, s1]:
+                        dp_c[b + 1, s1] = step_cost[j]
+                        dp_p[b + 1, s1] = int(v_k[j])
+                        dp_r[b + 1, s1] = r
+
+        last_b = n_bars
+        while last_b > 0 and np.min(dp_c[last_b]) >= 1e9:
+            last_b -= 1
+        if last_b < 2:
+            return m_edges_full.copy(), 0.0
+
+        cur_s = int(np.argmin(dp_c[last_b]))
+        bt = np.zeros(n_bars + 1, dtype=np.float64)
+        for b in range(last_b, -1, -1):
+            bt[b] = float(bar_center[b] + offs[cur_s])
+            cur_s = int(dp_p[b, cur_s])
+        for b in range(last_b, n_bars):
+            bt[b + 1] = bt[b] + (raw_bars[b][1] - raw_bars[b][0]) * ref_rate
+
+        # Continuous 4-bar hinge polish (2ms resolution, zero boundary squishing!)
+        anchors = list(range(0, last_b + 1, 4))
+        if anchors[-1] != last_b:
+            anchors.append(last_b)
+        for _pass in range(2):
+            for ai, b_idx in enumerate(anchors):
+                prev_b = anchors[ai - 1] if ai > 0 else b_idx
+                next_b = anchors[ai + 1] if ai + 1 < len(anchors) else b_idx
+                lo_b, hi_b = prev_b, next_b
+                if hi_b <= lo_b:
+                    continue
+                span_hits = [
+                    h for h in midi_drums
+                    if raw_bars[lo_b][0] - 0.005 <= h.time_sec < raw_bars[hi_b - 1][1]
+                    and h.drum_class in ("kick", "snare", "crash")
+                ]
+                if len(span_hits) < 4:
+                    continue
+                sh_t = np.array([h.time_sec for h in span_hits], dtype=np.float64)
+                sh_k = np.array([h.drum_class == "kick" for h in span_hits], dtype=bool)
+                m_sub_edges = m_edges_full[lo_b : hi_b + 1]
+                best_dt, best_sc = 0.0, -1e9
+                for dt in np.arange(-0.028, 0.029, 0.002):
+                    cand_bt = bt[lo_b : hi_b + 1].copy()
+                    if b_idx > prev_b:
+                        cand_bt[: b_idx - prev_b + 1] += dt * np.linspace(0.0, 1.0, b_idx - prev_b + 1)
+                    if next_b > b_idx:
+                        cand_bt[b_idx - lo_b :] += dt * np.linspace(1.0, 0.0, next_b - b_idx + 1)
+                    if np.any(np.diff(cand_bt) < 0.20):
+                        continue
+                    w_t = np.interp(sh_t, m_sub_edges, cand_bt)
+                    k_p = float(_prox_score(w_t[sh_k][None, :], r_kicks)[0]) if np.any(sh_k) else 0.0
+                    s_p = float(_prox_score(w_t[~sh_k][None, :], r_snares)[0]) if np.any(~sh_k) else 0.0
+                    f_p = 0.0
+                    if f_low is not None and f_mid is not None:
+                        fi = np.clip(np.round(w_t * fps).astype(int), 0, len(f_low) - 1)
+                        f_p = float(np.sum(np.where(sh_k, f_low[fi], f_mid[fi])))
+                    sc = 1.6 * (k_p + s_p) + 0.55 * f_p
+                    if sc > best_sc + 1e-6:
+                        best_sc, best_dt = sc, float(dt)
+                if abs(best_dt) >= 0.002:
+                    if b_idx > prev_b:
+                        bt[prev_b : b_idx + 1] += best_dt * np.linspace(0.0, 1.0, b_idx - prev_b + 1)
+                    if next_b > b_idx:
+                        bt[b_idx : next_b + 1] += best_dt * np.linspace(1.0, 0.0, next_b - b_idx + 1)
+
+        w_ks = np.interp(m_ks_all, m_edges_full, bt)
+        idx = np.searchsorted(r_ks_all, w_ks)
+        d1 = np.abs(r_ks_all[np.minimum(idx, len(r_ks_all) - 1)] - w_ks)
+        d0 = np.abs(r_ks_all[np.maximum(idx - 1, 0)] - w_ks)
+        pct_35 = float(np.mean(np.minimum(d1, d0) <= 0.035))
+        return bt, pct_35
+
+    best_bt = None
+    best_pct = -1.0
+    for cand_b0, cand_br, cand_rt in init_candidates:
+        bt, pct = _run_dp(cand_b0, cand_br, cand_rt)
+        if pct > best_pct:
+            best_pct = pct
+            best_bt = bt
+
+    if best_bt is None:
+        return None
+    return m_edges_full, best_bt, best_pct
+
+
 def _refine_knots_with_drum_stem_flux(
     knots_m: np.ndarray,
     knots_a: np.ndarray,
@@ -1120,6 +2431,7 @@ def _align_via_synctoolbox(
     drum_stem_path: Path | None = None,
     min_slope: float = 0.92,
     max_slope: float = 1.09,
+    flux: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Run band-wide SyncToolbox Chroma+Onset DTW alignment, solo-drum rescue, and drum snap."""
     import librosa
@@ -1135,8 +2447,10 @@ def _align_via_synctoolbox(
     Fs = 22050
     feature_rate = 50
 
-    # Universal offset pre-lock: detect global lag across +/-45s before DTW
-    global_lag, g_matches, g_total = _find_global_drum_offset(midi_drums, real_drums, search_range_sec=45.0)
+    # Joint (tempo-rate, global-lag) pre-lock across +/-45s before DTW
+    pre_rate, global_lag, g_matches, g_total = _find_global_rate_and_offset(
+        midi_drums, real_drums, search_range_sec=45.0, flux=flux
+    )
     pitched_notes = [n for n in synth_guide if not n[3]]
     first_note_t = min((n[0] for n in synth_guide), default=0.0)
     last_note_t = max((n[0] for n in synth_guide), default=duration_sec)
@@ -1148,27 +2462,43 @@ def _align_via_synctoolbox(
     if len(pitched_notes) < 20 and len(m_ks) >= 15 and len(r_ks) >= 15:
         print(
             f"[TaikoLab TabSync] Drum-only MIDI detected ({len(pitched_notes)} pitched notes); "
-            f"bypassing Chroma DTW -> locking directly via drum clock (global lag {global_lag:+.3f}s, {g_matches}/{g_total} hits)."
+            f"bypassing Chroma DTW -> locking directly via drum clock (rate {pre_rate:.4f}, lag {global_lag:+.3f}s, {g_matches}/{g_total} hits)."
         )
         anchor_m = float(m_ks[len(m_ks) // 2])
         am, aa, rate = _estimate_classified_drum_warp(
-            midi_drums, real_drums, duration_sec=duration_sec, anchor_midi_sec=anchor_m, anchor_audio_sec=anchor_m + global_lag
+            midi_drums,
+            real_drums,
+            duration_sec=duration_sec,
+            anchor_midi_sec=anchor_m,
+            anchor_audio_sec=pre_rate * anchor_m + global_lag,
         )
         knots_a = np.interp(knots_m, am, aa)
-        # Skip DTW/repair blocks and jump straight to intro anchor + 1s Gaussian drum clock
+        t_mid_wp = knots_m.copy()
+        t_aud_wp = knots_a.copy()
+        skip_chroma_dtw = True
+    elif (g_matches / float(max(1, g_total))) >= 0.72 and len(m_ks) >= 20:
+        print(
+            f"[TaikoLab TabSync] Strong joint drum pre-lock ({g_matches}/{g_total} hits, rate {pre_rate:.4f}, lag {global_lag:+.3f}s); "
+            "initializing smooth drum clock directly."
+        )
+        knots_a = pre_rate * knots_m + global_lag
         t_mid_wp = knots_m.copy()
         t_aud_wp = knots_a.copy()
         skip_chroma_dtw = True
     else:
         skip_chroma_dtw = False
-        pre_shift_sec = 0.0
-        if abs(global_lag) >= 0.20 and (g_matches / float(max(1, g_total))) >= 0.28:
-            pre_shift_sec = global_lag
-            print(f"[TaikoLab TabSync] Universal intro/outro offset detected: pre-shifting guide by {pre_shift_sec:+.3f}s ({g_matches}/{g_total} drum hits matched).")
+        use_pre_warp = (abs(pre_rate - 1.0) >= 0.002 or abs(global_lag) >= 0.20) and (g_matches / float(max(1, g_total))) >= 0.24
+        eff_pre_rate = pre_rate if use_pre_warp else 1.0
+        eff_pre_lag = global_lag if use_pre_warp else 0.0
+        if use_pre_warp:
+            print(
+                f"[TaikoLab TabSync] Joint pre-lock: rate={eff_pre_rate:.4f}, lag={eff_pre_lag:+.3f}s "
+                f"({g_matches}/{g_total} drum hits matched)."
+            )
 
     if not skip_chroma_dtw:
         y_aud, _ = librosa.load(str(audio_path), sr=Fs, mono=True)
-        shifted_guide = [(n[0] + pre_shift_sec, n[1] + pre_shift_sec, n[2], n[3]) for n in synth_guide]
+        shifted_guide = [(eff_pre_rate * n[0] + eff_pre_lag, eff_pre_rate * n[1] + eff_pre_lag, n[2], n[3]) for n in synth_guide]
         y_mid = _synthesize_midi_guide(shifted_guide, duration_sec, fs=Fs)
 
         def _feats(y: np.ndarray):
@@ -1204,7 +2534,7 @@ def _align_via_synctoolbox(
         t_mid_wp = wp[0].astype(np.float64) / float(feature_rate)
         t_aud_wp = wp[1].astype(np.float64) / float(feature_rate)
 
-        knots_a = np.interp(knots_m + pre_shift_sec, t_mid_wp, t_aud_wp)
+        knots_a = np.interp(eff_pre_rate * knots_m + eff_pre_lag, t_mid_wp, t_aud_wp)
 
         init_matches, init_total = _score_drum_warp(midi_drums, real_drums, knots_m, knots_a, tolerance_sec=0.038)
         init_pct = (init_matches / float(init_total)) if init_total else 1.0
@@ -1528,6 +2858,7 @@ def import_midi_aligned(
     bars = _split_double_time_bars(bars, drums)
 
     real_drums: list[DrumHit] = []
+    align_flux: dict | None = None
     if manual_offset_sec is not None:
         knots_m = np.array([0.0, duration], dtype=np.float64)
         knots_a = knots_m + manual_offset_sec
@@ -1543,6 +2874,10 @@ def import_midi_aligned(
             demucs_model,
         )
         drum_stem = Path(stems.drums) if stems.drums else None
+        align_flux = _extract_two_band_percussive_flux(
+            drum_stem if drum_stem and drum_stem.is_file() else main_audio,
+            is_isolated_drums=bool(drum_stem and drum_stem.is_file()),
+        )
         midi_bpms = [b[2] for b in bars if b[2] > 20.0]
         if midi_bpms:
             min_b = float(min(midi_bpms))
@@ -1553,22 +2888,94 @@ def import_midi_aligned(
         else:
             allowed_min_slope, allowed_max_slope = 0.60, 1.65
 
-        knots_m, knots_a = _align_via_synctoolbox(
-            main_audio, synth_guide, drums, real_drums, duration,
-            drum_stem_path=drum_stem, min_slope=allowed_min_slope, max_slope=allowed_max_slope
+        energy_drops = _detect_audio_energy_drops(main_audio)
+        pre_rate, pre_lag, pre_m, pre_tot = _find_global_rate_and_offset(
+            drums, real_drums, search_range_sec=45.0, flux=align_flux
         )
-        knots_m, knots_a, repaired_phrases = _repair_4bar_drum_drift(
-            knots_m,
-            knots_a,
-            bars,
-            drums,
-            real_drums,
-            duration,
-            min_slope=allowed_min_slope,
-            max_slope=allowed_max_slope,
+        dp_res = _solve_bars_rolling_dp(
+            bars, drums, real_drums, duration, flux=align_flux,
+            pre_rate=pre_rate, pre_lag=pre_lag, energy_drops=energy_drops,
         )
-        if repaired_phrases:
-            print(f"[TaikoLab TabSync] Auto-repaired {repaired_phrases} 4-bar phrase(s) >25ms off drum transients.")
+        dp_pct = dp_res[2] if dp_res is not None else 0.0
+
+        # <75% Multi-Pass Rescue: bring in Beat This! neural beats + Harmonic HPSS DTW + Wide-Rate Island Re-Solve
+        if dp_res is not None and dp_pct < 0.75 and len(bars) >= 6:
+            print(f"[TaikoLab TabSync] Initial DP lock {dp_pct * 100:.1f}% (<75%) -> running BeatThis! + Harmonic HPSS + Broken-Island rescue...")
+            bt_beats_arr, _ = _extract_audio_beats_for_sync(main_audio, duration, device=effective_device)
+            harm_prior = _compute_harmonic_dtw_bar_prior(
+                main_audio, synth_guide, bars, duration, pre_rate=pre_rate, pre_lag=pre_lag
+            )
+            dp_guided = _solve_bars_rolling_dp(
+                bars, drums, real_drums, duration, flux=align_flux,
+                pre_rate=pre_rate, pre_lag=pre_lag,
+                bt_beats=bt_beats_arr, dtw_bar_prior=harm_prior, energy_drops=energy_drops,
+            )
+            cand_m, cand_a, cand_pct = dp_guided if (dp_guided is not None and dp_guided[2] > dp_pct) else dp_res
+            rescued_a, rescued_n = _rescue_broken_dp_islands(
+                bars, cand_a, drums, real_drums, duration,
+                flux=align_flux, bt_beats=bt_beats_arr, dtw_bar_prior=harm_prior,
+            )
+            m_ks_r = np.array(sorted(h.time_sec for h in drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+            r_ks_r = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+            if len(m_ks_r) > 0 and len(r_ks_r) > 0:
+                w_r = np.interp(m_ks_r, cand_m, rescued_a)
+                idx_r = np.searchsorted(r_ks_r, w_r)
+                d1_r = np.abs(r_ks_r[np.minimum(idx_r, len(r_ks_r) - 1)] - w_r)
+                d0_r = np.abs(r_ks_r[np.maximum(idx_r - 1, 0)] - w_r)
+                rescued_pct = float(np.mean(np.minimum(d1_r, d0_r) <= 0.035))
+            else:
+                rescued_pct = cand_pct
+            if rescued_pct >= dp_pct:
+                dp_res = (cand_m, rescued_a, rescued_pct)
+                dp_pct = rescued_pct
+                print(f"[TaikoLab TabSync] Rescue pass updated {rescued_n} bar(s) -> {dp_pct * 100:.1f}% Kick/Snare lock.")
+
+        dp_flux_pct = 0.0
+        if dp_res is not None and align_flux is not None:
+            m_ks_dp = np.array(sorted(h.time_sec for h in drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
+            if len(m_ks_dp) > 0:
+                w_ks_dp = np.interp(m_ks_dp, dp_res[0], dp_res[1])
+                f_all_dp = align_flux["all"]
+                fi_dp = np.clip(np.round(w_ks_dp * float(align_flux["fps"])).astype(int), 0, len(f_all_dp) - 1)
+                pk_dp = np.maximum.reduce([f_all_dp[np.clip(fi_dp + d, 0, len(f_all_dp) - 1)] for d in range(-4, 5)])
+                dp_flux_pct = float(np.mean(pk_dp >= 0.28))
+
+        if dp_res is not None and (dp_pct >= 0.56 or (dp_flux_pct >= 0.72 and dp_pct >= 0.45)):
+            knots_m, knots_a, _ = dp_res
+            print(
+                f"[TaikoLab TabSync] Rolling Viterbi DP locked {dp_pct * 100:.1f}% of Kick/Snare hits "
+                f"(audio flux {dp_flux_pct * 100:.1f}%, smooth barlines)."
+            )
+        else:
+            dtw_m, dtw_a = _align_via_synctoolbox(
+                main_audio, synth_guide, drums, real_drums, duration,
+                drum_stem_path=drum_stem, min_slope=allowed_min_slope, max_slope=allowed_max_slope,
+                flux=align_flux,
+            )
+            dtw_m, dtw_a, repaired_phrases = _repair_4bar_drum_drift(
+                dtw_m,
+                dtw_a,
+                bars,
+                drums,
+                real_drums,
+                duration,
+                min_slope=allowed_min_slope,
+                max_slope=allowed_max_slope,
+            )
+            if repaired_phrases:
+                print(f"[TaikoLab TabSync] Auto-repaired {repaired_phrases} 4-bar phrase(s) >25ms off drum transients.")
+            dtw_m, dtw_a, smoothed_n = _regularize_warped_bars_piecewise(
+                dtw_m, dtw_a, bars, drums, real_drums, flux=align_flux
+            )
+            if smoothed_n:
+                print(f"[TaikoLab TabSync] Piecewise-linear tempo regularization smoothed {smoothed_n} bar(s) against 5ms drum flux.")
+            dtw_matches, dtw_tot = _score_drum_warp(drums, real_drums, dtw_m, dtw_a)
+            dtw_pct = (dtw_matches / float(max(1, dtw_tot)))
+            if dp_res is not None and dp_pct >= dtw_pct:
+                knots_m, knots_a, _ = dp_res
+                print(f"[TaikoLab TabSync] Selected Rolling DP ({dp_pct * 100:.1f}% vs DTW {dtw_pct * 100:.1f}%).")
+            else:
+                knots_m, knots_a = dtw_m, dtw_a
 
     def warp(t: float) -> float:
         if len(knots_m) > 1 and t < knots_m[0]:
@@ -1602,35 +3009,14 @@ def import_midi_aligned(
         if warped_end <= 0.05 or warped_start >= duration - 0.1:
             continue
         warped_duration = warped_end - warped_start
+        # Skip partial bar clipped well before t=0 so Bar 0 isn't compressed into a fake BPM spike
+        if warped_start < -max(0.06, 0.08 * warped_duration):
+            continue
         ws = max(0.0, warped_start)
         we = min(duration, warped_end)
         if we - ws >= 0.30 and warped_duration > 0.0:
             wbpm = max(30.0, min(360.0, 240.0 * num / (den * warped_duration)))
             warped_bars.append((ws, we, wbpm, num, den, warped_start, warped_duration))
-
-    beats: list[BeatEvent] = []
-    regions: list[TempoRegion] = []
-    for ws, we, wbpm, num, den, warped_start, warped_duration in warped_bars:
-        beats.append(BeatEvent(time_sec=round(ws, 4), is_downbeat=True))
-        n_beats = 2 if (num == 6 and den == 8) else num
-        step = warped_duration / max(1, n_beats)
-        for b in range(1, n_beats):
-            beat_time = warped_start + b * step
-            if ws < beat_time < we:
-                beats.append(BeatEvent(time_sec=round(beat_time, 4), is_downbeat=False))
-
-        if regions and regions[-1].numerator == num and regions[-1].denominator == den and abs(regions[-1].bpm - wbpm) <= 3.5:
-            regions[-1].end_sec = round(we, 4)
-        else:
-            regions.append(
-                TempoRegion(
-                    start_sec=round(ws, 4),
-                    end_sec=round(we, 4),
-                    bpm=round(wbpm, 2),
-                    numerator=num,
-                    denominator=den,
-                )
-            )
 
     gp_hints = None
     if gp_path is not None and gp_path.is_file():
@@ -1657,6 +3043,33 @@ def import_midi_aligned(
             f"{len(gp_hints.palm_mute_bars)} palm-mute bars"
         )
 
+    if manual_offset_sec is None and len(warped_bars) >= 4:
+        _print_honest_sync_audit(warped_bars, warped_drums, real_drums, flux=align_flux)
+
+    beats: list[BeatEvent] = []
+    regions: list[TempoRegion] = []
+    for ws, we, wbpm, num, den, warped_start, warped_duration in warped_bars:
+        beats.append(BeatEvent(time_sec=round(ws, 4), is_downbeat=True))
+        n_beats = 2 if (num == 6 and den == 8) else num
+        step = warped_duration / max(1, n_beats)
+        for b in range(1, n_beats):
+            beat_time = warped_start + b * step
+            if ws < beat_time < we:
+                beats.append(BeatEvent(time_sec=round(beat_time, 4), is_downbeat=False))
+
+        if regions and regions[-1].numerator == num and regions[-1].denominator == den and abs(regions[-1].bpm - wbpm) <= 3.5:
+            regions[-1].end_sec = round(we, 4)
+        else:
+            regions.append(
+                TempoRegion(
+                    start_sec=round(ws, 4),
+                    end_sec=round(we, 4),
+                    bpm=round(wbpm, 2),
+                    numerator=num,
+                    denominator=den,
+                )
+            )
+
     analysis = SongAnalysis(
         song_id=song_id,
         title=title or song_id.replace("_", " ").title(),
@@ -1676,8 +3089,7 @@ def import_midi_aligned(
 
     ensure_energy_curve(analysis, song_dir=song_dir)
 
-    if manual_offset_sec is None and len(warped_bars) >= 4:
-        _print_sync_audit(warped_bars, warped_drums, real_drums)
+
 
     out_json = song_dir / "analysis.json"
     out_json.write_text(analysis.model_dump_json(indent=2), encoding="utf-8")

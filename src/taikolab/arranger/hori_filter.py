@@ -19,8 +19,13 @@ def _slot_time(slot: MeasureSlot, s_idx: int) -> float:
     return slot.start_sec + (s_idx / float(slot.grid_size)) * dur
 
 
-def _is_on_strong_subdivision(s_idx: int, grid_size: int) -> bool:
-    step = max(1, grid_size // 4)
+def _is_on_strong_subdivision(s_idx: int, grid_size: int, numerator: int = 4, denominator: int = 4) -> bool:
+    if numerator == 6 and denominator == 8:
+        step = max(1, grid_size // 2)
+    elif numerator == 12 and denominator == 8:
+        step = max(1, grid_size // 4)
+    else:
+        step = max(1, grid_size // max(1, numerator))
     return (s_idx % step) == 0
 
 
@@ -418,9 +423,10 @@ def build_ergonomic_measures_with_balloons(
         if m_idx in roll_measures:
             continue
         grid_sz = slots[m_idx].grid_size
+        num_m, den_m = slots[m_idx].numerator, slots[m_idx].denominator
         for s_idx, cand in bar_dict.items():
             t = _slot_time(slots[m_idx], s_idx)
-            beat_bonus = 0.50 if _is_on_strong_subdivision(s_idx, grid_sz) else 0.0
+            beat_bonus = 0.50 if _is_on_strong_subdivision(s_idx, grid_sz, num_m, den_m) else 0.0
             items.append((cand.priority + beat_bonus, t, m_idx, s_idx, cand))
 
     items.sort(key=lambda x: (-x[0], x[1]))
@@ -466,7 +472,7 @@ def build_ergonomic_measures_with_balloons(
         while len(bar_dict) > max_notes:
             worst_key = min(
                 bar_dict.keys(),
-                key=lambda s: bar_dict[s].priority + (0.5 if _is_on_strong_subdivision(s, slot.grid_size) else 0.0),
+                key=lambda s: bar_dict[s].priority + (0.5 if _is_on_strong_subdivision(s, slot.grid_size, slot.numerator, slot.denominator) else 0.0),
             )
             del bar_dict[worst_key]
 

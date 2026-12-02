@@ -418,6 +418,94 @@ def _apply_section_bpm_rules(
     return out
 
 
+def _detect_triplet_grids(base: list[MeasureSlot], analysis: SongAnalysis) -> None:
+    """Upgrade 4/4 (and 6/8) bars with genuine triplet/12-8 feel to 24-slot (or 48-slot mixed) grids."""
+    if not base:
+        return
+
+    # Collect reliable rhythmic timestamps (core drums + guitars, or vocals if bar is drum/guitar-free)
+    drum_times = sorted(
+        h.time_sec for h in analysis.drum_hits if h.drum_class not in ("hihat", "ride")
+    )
+    guitar_times = sorted(g.time_sec for g in analysis.guitar_events if g.strength >= 0.35)
+    vocal_times = sorted(v.time_sec for v in analysis.vocal_events if v.strength >= 0.40)
+
+    is_triplet_bar = [False] * len(base)
+    has_mixed_16th = [False] * len(base)
+
+    for idx, slot in enumerate(base):
+        dur = slot.end_sec - slot.start_sec
+        if dur < 0.35:
+            continue
+        if slot.numerator == 4 and slot.denominator == 4:
+            target_tri = 24
+            bin_grid = 16
+        elif slot.numerator == 6 and slot.denominator == 8 and slot.grid_size == 12:
+            target_tri = 24
+            bin_grid = 12
+        else:
+            continue
+
+        bar_t = [t for t in drum_times if slot.start_sec <= t < slot.end_sec]
+        if len(bar_t) < 3:
+            bar_t = sorted(set(bar_t + [t for t in guitar_times if slot.start_sec <= t < slot.end_sec]))
+        if len(bar_t) < 3:
+            bar_t = sorted(set(bar_t + [t for t in vocal_times if slot.start_sec <= t < slot.end_sec]))
+        if len(bar_t) < 3:
+            continue
+
+        strict_tri = 0
+        strict_16 = 0
+        strict_32 = 0
+        err_bin_sum = 0.0
+        err_tri_sum = 0.0
+        err_48_sum = 0.0
+
+        for t in bar_t:
+            rel = (t - slot.start_sec) / dur
+            eb = abs(rel - round(rel * bin_grid) / bin_grid) * dur
+            et = abs(rel - round(rel * target_tri) / target_tri) * dur
+            e16 = abs(rel - round(rel * 16) / 16.0) * dur
+            e32 = abs(rel - round(rel * 32) / 32.0) * dur
+            e48 = abs(rel - round(rel * 48) / 48.0) * dur
+            err_bin_sum += eb
+            err_tri_sum += et
+            err_48_sum += e48
+            # True triplet: close to 24-slot line, far from 16/12-slot, and not a sharper 32nd-note binary hit
+            if et <= 0.022 and eb >= 0.028 and not (slot.grid_size == 32 and e32 < et * 0.65):
+                strict_tri += 1
+            if e16 <= 0.022 and et >= 0.028:
+                strict_16 += 1
+            if slot.grid_size == 32 and e32 <= 0.015 and e16 >= 0.025 and et >= 0.020:
+                strict_32 += 1
+
+        if strict_32 >= 2:
+            continue
+        if strict_tri >= 2 and (
+            err_tri_sum < 0.72 * err_bin_sum
+            or (strict_16 >= 2 and err_48_sum < 0.50 * min(err_bin_sum, err_tri_sum))
+        ):
+            is_triplet_bar[idx] = True
+            if strict_16 >= 2 and slot.numerator == 4 and slot.denominator == 4:
+                has_mixed_16th[idx] = True
+
+    # Smooth isolated single-bar gaps inside triplet runs
+    for idx in range(1, len(base) - 1):
+        if (
+            not is_triplet_bar[idx]
+            and base[idx].numerator == 4
+            and base[idx].denominator == 4
+            and is_triplet_bar[idx - 1]
+            and is_triplet_bar[idx + 1]
+            and abs(base[idx].bpm - base[idx - 1].bpm) <= 12.0
+        ):
+            is_triplet_bar[idx] = True
+
+    for idx, slot in enumerate(base):
+        if is_triplet_bar[idx]:
+            slot.grid_size = 48 if has_mixed_16th[idx] else 24
+
+
 def build_base_and_warped_slots(
     analysis: SongAnalysis,
     overrides: SongOverrides | None = None,
@@ -446,6 +534,7 @@ def build_base_and_warped_slots(
         else:
             _flush_ht_run()
     _flush_ht_run()
+    _detect_triplet_grids(base, analysis)
     warped = _apply_section_shifts_to_slots(base, overrides)
     warped = _apply_barline_times_to_slots(warped, overrides)
     return base, warped

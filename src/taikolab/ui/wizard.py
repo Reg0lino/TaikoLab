@@ -121,6 +121,15 @@ _DEFAULT_GROOVE_TRIPLE_DENSITY_BY_COURSE = {"easy": 0.0, "normal": 15.0, "hard":
 _DEFAULT_GROOVE_DOUBLE_DENSITY_BY_COURSE = {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 35.0}
 _DEFAULT_GROOVE_TRIPLE_COMPLEXITY_BY_COURSE = {"normal": 15.0, "hard": 25.0, "oni": 80.0}
 _DEFAULT_KUSUDAMA_DENSITY = 20.0
+_SCENE_PRESETS = (
+    "MARIO", "(Auto / None)", "TOHO", "MIKU", "IA", "GUMI",
+    "IMAS", "IMAS_CG", "IMAS_ML", "IMAS_SIDEM", "LOVELIVE",
+    "YOKAI", "YOKAI_MATSURI", "YOKAI_HATSUKOI", "YOKAI_TOKOROTEN", "YOKAI_YOUGOTA",
+    "MH3RD", "MH3G", "DQ10", "PZD", "ANIMAL", "FUNASSYI", "KUMAMON",
+    "KOBAYASHI", "MOMOCLO", "GMT", "A3", "BUTTOBURST", "TONKATSUDJ",
+    "TOUKEN", "TT", "YMCK", "I7ID7", "I7NATSU", "I7REV", "I7TRI",
+    "OSHIRI", "GB", "CLOUDS",
+)
 _DEFAULT_GROOVE_TRIPLE_RAMP = 50.0
 _DEFAULT_GROOVE_TRIPLE_MAX_BPM = 235.0
 DEV_CHART_VERSION = "v0.2"
@@ -363,6 +372,9 @@ class TaikoWizard:
             )
             for difficulty in ("easy", "normal", "hard", "oni")
         }
+        self.scene_preset = tk.StringVar(
+            value=chart_controls.scene_preset if chart_controls.scene_preset is not None else "MARIO"
+        )
         self.kusudama_density = tk.DoubleVar(
             value=(
                 chart_controls.kusudama_density * 100.0
@@ -798,6 +810,18 @@ class TaikoWizard:
             command=self._toggle_key_visibility,
         ).grid(row=0, column=2, padx=(0, 8))
         ttk.Button(key_row, text="Save securely", command=self._save_api_key).grid(row=0, column=3)
+
+        scene_row = ttk.Frame(metadata, style="Surface.TFrame")
+        scene_row.grid(row=7, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        scene_row.columnconfigure(1, weight=1)
+        ttk.Label(scene_row, text="Scene (YataiDON)").grid(row=0, column=0, sticky="w", padx=(0, 10))
+        ttk.Combobox(
+            scene_row,
+            textvariable=self.scene_preset,
+            values=_SCENE_PRESETS,
+            width=26,
+        ).grid(row=0, column=1, sticky="w")
+        ttk.Label(scene_row, text="(pick or type any SCENEPRESET tag)", style="Muted.TLabel").grid(row=0, column=2, sticky="w", padx=(8, 0))
 
         options = ttk.Frame(outer, style="Surface.TFrame", padding=14)
         options.grid(row=4, column=0, sticky="ew", pady=(0, 10))
@@ -1848,6 +1872,7 @@ class TaikoWizard:
         for d, cap in c.fill_rolls_by_course.items():
             if d not in c.fill_roll_density_by_course and d in self.fill_roll_densities:
                 self.fill_roll_densities[d].set(min(100.0, cap * 15.0))
+        if c.scene_preset is not None and hasattr(self, "scene_preset"): self.scene_preset.set(c.scene_preset or "(Auto / None)")
         if c.kusudama_density is not None: self.kusudama_density.set(c.kusudama_density * 100.0)
         for d, den in c.groove_triple_density_by_course.items():
             if d in self.groove_triple_densities: self.groove_triple_densities[d].set(den * 100.0)
@@ -1958,6 +1983,11 @@ class TaikoWizard:
             kusudama_density=(
                 float(self.kusudama_density.get()) / 100.0
                 if hasattr(self, "kusudama_density")
+                else None
+            ),
+            scene_preset=(
+                ("" if self.scene_preset.get().strip().lower() in ("", "none", "auto", "(auto / none)") else self.scene_preset.get().strip())
+                if hasattr(self, "scene_preset")
                 else None
             ),
             groove_triple_complexity_by_course=(

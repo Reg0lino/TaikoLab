@@ -51,6 +51,8 @@ def arrange_song(
 
     title = (overrides.title if overrides and overrides.title else None) or analysis.title
     artist = (overrides.artist if overrides and overrides.artist else None) or analysis.artist
+    raw_scene = overrides.scene_preset if (overrides and overrides.scene_preset is not None) else "MARIO"
+    scene_preset = "" if raw_scene.strip().lower() in ("", "none", "auto", "(auto / none)") else raw_scene.strip()
 
     return TaikoChart(
         title=title,
@@ -60,5 +62,6 @@ def arrange_song(
         demo_start_sec=round(min(analysis.duration_sec * 0.25, 30.0), 2),
         base_bpm=base_bpm,
         genre=cfg.preset.name.replace("_", " ").title(),
+        scene_preset=scene_preset,
         courses=courses,
     )

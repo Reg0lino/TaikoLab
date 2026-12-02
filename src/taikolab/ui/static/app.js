@@ -484,6 +484,15 @@ function clearSelection() {
   updateSelectionUI();
 }
 
+function selectAllChartItems() {
+  const course = getActiveCourse();
+  if (!course) return;
+  const { notes, rolls } = computeFlattenedEvents(course);
+  state.selectedKeys = new Set(notes.map((note) => note.key));
+  state.selectedRollKeys = new Set(rolls.map((roll) => roll.startKey));
+  updateSelectionUI();
+}
+
 function setSingleNoteSelection(key) {
   state.selectedKeys.clear();
   state.selectedRollKeys.clear();
@@ -554,6 +563,8 @@ function updateSelectionUI() {
   badge.style.borderColor = count > 0 ? "#3ddc84" : "#2a303d";
 
   const disabled = count === 0;
+  const selectAllButton = document.getElementById("btnSelectAll");
+  if (selectAllButton) selectAllButton.disabled = !state.data;
   document.getElementById("btnInchLeft").disabled = disabled;
   document.getElementById("btnInchRight").disabled = disabled;
   document.getElementById("btnFlipSelection").disabled = state.selectedKeys.size === 0;
@@ -577,6 +588,44 @@ const DEFAULT_ROLL_DENSITY = { easy: 15, normal: 35, hard: 0, oni: 0, ura: 0 };
 const DEFAULT_GROOVE_TRIPLE_DENSITY = { easy: 0, normal: 15, hard: 45, oni: 70, ura: 75 };
 const DEFAULT_GROOVE_DOUBLE_DENSITY = { easy: 0, normal: 0, hard: 0, oni: 35, ura: 40 };
 const DEFAULT_TRIPLE_COMPLEXITY = { easy: 0, normal: 15, hard: 25, oni: 80, ura: 85 };
+
+function setScenePresetControl(value) {
+  const sceneSelect = document.getElementById("scenePresetInput");
+  const customInput = document.getElementById("customScenePresetInput");
+  if (!sceneSelect || !customInput) return;
+
+  const scene = value === null || value === undefined ? "MARIO" : String(value);
+  if ([...sceneSelect.options].some((option) => option.value === scene && scene !== "__custom__")) {
+    sceneSelect.value = scene;
+    customInput.value = "";
+    customInput.classList.add("hidden");
+  } else {
+    sceneSelect.value = "__custom__";
+    customInput.value = scene;
+    customInput.classList.remove("hidden");
+  }
+}
+
+function currentScenePresetValue() {
+  const sceneSelect = document.getElementById("scenePresetInput");
+  if (sceneSelect?.value === "__custom__") {
+    return document.getElementById("customScenePresetInput")?.value.trim()
+      || state.data?.overrides?.scene_preset
+      || "";
+  }
+  return sceneSelect?.value || "";
+}
+
+function commitScenePreset(value) {
+  if (!state.data) return;
+  const scene = String(value || "").trim();
+  if ((state.data.overrides.scene_preset || "") === scene) return;
+  saveUndoPoint("Scene Preset");
+  state.data.overrides.scene_preset = scene;
+  state.editSeq += 1;
+  rebuildChart(false);
+  showToast(`Scene preset: ${scene || "Auto"}`);
+}
 
 function populateChartControls() {
   if (!state.data || state.importId) return;
@@ -652,6 +701,8 @@ function populateChartControls() {
     kusuLbl.textContent = `${kusuPct}%`;
   }
 
+  setScenePresetControl(ov.scene_preset);
+
   const compRaw = ov.groove_triple_complexity_by_course?.[diff] ?? ov.groove_triple_complexity;
   const compPct = compRaw !== undefined && compRaw !== null
     ? Math.round(compRaw * 100)
@@ -724,6 +775,8 @@ function applyChartControlsToOverrides() {
 
   const kusuEl = document.getElementById("ctrlKusudamaDensity");
   if (kusuEl) ov.kusudama_density = parseFloat(kusuEl.value) / 100.0;
+
+  ov.scene_preset = currentScenePresetValue();
 
   if (!ov.groove_triple_complexity_by_course) ov.groove_triple_complexity_by_course = {};
   if (diff !== "easy") {
@@ -1861,6 +1914,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   if (laneSpeedInpTja) laneSpeedInpTja.disabled = true;
   if (laneSpeedLblTja) laneSpeedLblTja.textContent = "--";
   document.getElementById("presetSelect").value = state.data.overrides.preset;
+  setScenePresetControl(state.data.chart?.scene_preset || "");
   document.getElementById("globalOffsetInput").value = state.data.overrides.global_offset_ms || 0;
   if (document.getElementById("tapLatencyInput")) document.getElementById("tapLatencyInput").value = state.data.overrides.tap_latency_ms ?? 0;
 
@@ -3693,8 +3747,87 @@ document.getElementById("btnResetGrid").addEventListener("click", () => {
 });
 
 document.getElementById("btnStraightenGridRange").addEventListener("click", straightenGridRange);
+
+document.getElementById("scenePresetInput")?.addEventListener("change", (e) => {
+  const customInput = document.getElementById("customScenePresetInput");
+  if (e.target.value === "__custom__") {
+    customInput.value = "";
+    customInput.classList.remove("hidden");
+    customInput.focus();
+    return;
+  }
+  customInput.value = "";
+  customInput.classList.add("hidden");
+  commitScenePreset(e.target.value);
+});
+document.getElementById("customScenePresetInput")?.addEventListener("change", (e) => {
+  commitScenePreset(e.target.value);
+});
+
+document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () => {
+  if (!state.data || state.importId) {
+    showToast("Auto-Sync Between Pins works on workspace songs with audio.");
+    return;
+  }
+  const course = getActiveCourse();
+  if (!course || !course.measures.length) return;
+  const barlines = getBaseBarlinesForCourse(course);
+
+  let startBar = null;
+  let endBar = null;
+  if (state.gridAnchorIdx !== null) {
+    const offset = (state.data.overrides.global_offset_ms || 0) / 1000.0;
+    const playAudioT = getCurrentTimeSec() - offset;
+    let nearestBar = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < barlines.length; i++) {
+      const d = Math.abs(barlines[i] - playAudioT);
+      if (d < bestDist) {
+        bestDist = d;
+        nearestBar = i;
+      }
+    }
+    startBar = Math.min(state.gridAnchorIdx, nearestBar);
+    endBar = Math.max(state.gridAnchorIdx, nearestBar);
+  } else if (hasSelection()) {
+    const { notes, rolls } = computeFlattenedEvents(course);
+    const indices = [];
+    for (const n of notes) if (state.selectedKeys.has(n.key)) indices.push(n.mIdx);
+    for (const r of rolls) if (state.selectedRollKeys.has(r.startKey)) indices.push(r.mIdx, r.endMIdx);
+    if (indices.length) {
+      startBar = Math.min(...indices);
+      endBar = Math.max(...indices) + 1;
+    }
+  }
+
+  if (startBar === null || endBar === null || endBar - startBar < 2) {
+    showToast("Pin a barline in Grid mode and move playhead across >= 2 bars (or select >= 2 bars).");
+    return;
+  }
+
+  const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}/grid/sync-between-pins`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ barline_times: barlines, start_bar: startBar, end_bar: endBar }),
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    showToast(err.detail || "Could not auto-sync between pins");
+    return;
+  }
+  const json = await res.json();
+  saveUndoPoint("Auto-Sync Between Pins");
+  state.data.overrides.barline_times = json.barline_times;
+  state.editSeq += 1;
+  await rebuildChart(false);
+  showToast(`Auto-synced bars #${startBar}–#${endBar - 1} to audio transients!`);
+});
 document.getElementById("btnInchLeft").addEventListener("click", () => nudgeSelection(-1));
 document.getElementById("btnInchRight").addEventListener("click", () => nudgeSelection(1));
+document.getElementById("btnSelectAll").addEventListener("click", () => {
+  setEditorTool("select");
+  selectAllChartItems();
+});
 document.getElementById("btnFlipSelection").addEventListener("click", flipSelectionColors);
 document.getElementById("btnCopySelection").addEventListener("click", copySelection);
 document.getElementById("btnPasteSelection").addEventListener("click", pasteSelection);
@@ -4014,6 +4147,12 @@ window.addEventListener("keydown", (e) => {
   const isTyping = isTextInputElement(e.target);
   const commandKey = e.ctrlKey || e.metaKey;
 
+  if (commandKey && e.code === "KeyA" && !isTyping && state.data) {
+    e.preventDefault();
+    setEditorTool("select");
+    selectAllChartItems();
+    return;
+  }
   if (commandKey && e.code === "KeyZ" && !isTyping) {
     e.preventDefault();
     if (e.shiftKey) redoEdit();

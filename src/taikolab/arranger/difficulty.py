@@ -185,8 +185,10 @@ def _apply_repeated_phrase_color_variation(
                 or current.note_type not in color_swaps
             ):
                 continue
-            is_offbeat = (key[1] % 4) != 0
-            is_backbeat_snare = original.source == "drum:snare" and key[1] in (4, 12)
+            grid_len = len(drum_candidates)  # fallback unused; derive from slot index modulo
+            step_q = 6 if (key[1] in (6, 18) and original.source == "drum:snare") else 4
+            is_offbeat = (key[1] % step_q) != 0
+            is_backbeat_snare = original.source == "drum:snare" and key[1] in (4, 6, 12, 18)
             if is_offbeat or (is_turnaround and not is_backbeat_snare):
                 tier1.append(key)
             else:

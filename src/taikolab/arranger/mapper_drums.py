@@ -62,6 +62,14 @@ def _effective_drum_target(hit: DrumHit, cfg: AppConfig) -> TaikoTarget:
     return target
 
 
+def _strong_beat_step(slot: MeasureSlot) -> int:
+    if slot.numerator == 6 and slot.denominator == 8:
+        return max(1, slot.grid_size // 2)
+    if slot.numerator == 12 and slot.denominator == 8:
+        return max(1, slot.grid_size // 4)
+    return max(1, slot.grid_size // max(1, slot.numerator))
+
+
 def _drum_priority(hit: DrumHit) -> float:
     base = {
         "snare": 1.0,
@@ -266,7 +274,7 @@ def _rescue_solo_and_quiet_cymbals(
 
         bar_cores = core_count_by_bar.get(m_idx, 0)
         dist = _nearest_time_distance(core_times, hit.time_sec)
-        beat_step = max(1, slots[m_idx].grid_size // max(1, slots[m_idx].numerator))
+        beat_step = _strong_beat_step(slots[m_idx])
 
         if bar_cores <= 2:
             if eff_vel < 0.42 or dist < _QUIET_CYMBAL_CLEARANCE_SEC:
@@ -376,7 +384,8 @@ def map_drum_hits(
             continue
 
         target = "kat" if (hit.drum_class == "ride" and ride_mode == "full_kat") else _effective_drum_target(hit, cfg)
-        eff_vel_big = eff_vel + (0.12 if (plan.gp_accent and (s_idx % max(1, slots[m_idx].grid_size // 4)) == 0) else 0.0)
+        beat_step = _strong_beat_step(slots[m_idx])
+        eff_vel_big = eff_vel + (0.12 if (plan.gp_accent and (s_idx % beat_step) == 0) else 0.0)
         note = _target_to_note(target, min(1.0, eff_vel_big), cfg, enable_big, big_threshold=eff_big_thresh)
         if note == TaikoNote.REST:
             continue
@@ -408,7 +417,7 @@ def map_drum_hits(
 
             # Measure backbeat slams on strong quarter beats
             if s_idx > 0 and enable_big and "drum:kick" in pair and "drum:snare" in pair:
-                is_strong_beat = (s_idx % max(1, slots[m_idx].grid_size // 4)) == 0
+                is_strong_beat = (s_idx % beat_step) == 0
                 if is_strong_beat and (hit.velocity >= eff_big_thresh or existing.priority >= 0.85):
                     existing.note_type = TaikoNote.BIG_DON
                     existing.priority = max(existing.priority, prio) + 0.15

@@ -257,6 +257,7 @@ class ChartControlSettings(BaseModel):
     selective_phrase_parts: bool | None = None
     groove_triple_style: GrooveTripleStyle | None = None
     kusudama_density: float | None = Field(default=None, ge=0.0, le=1.0)
+    scene_preset: str | None = None
     difficulty_overrides: dict[DifficultyLevel, DifficultyRuleOverride] = Field(
         default_factory=dict
     )
@@ -374,6 +375,7 @@ class TaikoChart(BaseModel):
     demo_start_sec: float = 0.0
     base_bpm: float = Field(gt=20.0, lt=500.0)
     genre: str = "Punk / Hardcore"
+    scene_preset: str = ""
     courses: list[ChartDifficulty] = Field(default_factory=list)
 
 

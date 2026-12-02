@@ -62,6 +62,12 @@ class FillGapsRequest(BaseModel):
     taps: list[DownbeatMarker]
 
 
+class SyncPinsRequest(BaseModel):
+    barline_times: list[float]
+    start_bar: int
+    end_bar: int
+
+
 class SaveAsSongRequest(BaseModel):
     new_song_id: str | None = None
     new_title: str
@@ -484,6 +490,7 @@ def create_app() -> FastAPI:
             song_id=import_id,
             title=document.chart.title,
             artist=document.chart.subtitle,
+            scene_preset=document.chart.scene_preset,
             balloon_counts_by_course={
                 course.difficulty: course.balloon_counts
                 for course in document.chart.courses
@@ -830,6 +837,27 @@ def create_app() -> FastAPI:
     def fill_gaps_api(song_id: str, req: FillGapsRequest):
         filled, added = fill_missed_double_gaps(req.taps)
         return {"taps": [m.model_dump() for m in filled], "added_count": added}
+
+    @app.post("/api/songs/{song_id}/grid/sync-between-pins")
+    def sync_between_pins_api(song_id: str, req: SyncPinsRequest):
+        from taikolab.ingest.tab_sync import sync_barlines_between_pins
+
+        cfg = load_config()
+        song_dir = cfg.song_dir(song_id)
+        analysis_path = song_dir / "analysis.json"
+        if not analysis_path.exists():
+            raise HTTPException(status_code=404, detail="Song not found")
+        analysis = SongAnalysis.model_validate_json(analysis_path.read_text(encoding="utf-8"))
+        audio_file = song_dir / analysis.audio_path
+        if not audio_file.is_file():
+            raise HTTPException(status_code=404, detail=f"Audio missing: {audio_file}")
+        try:
+            updated = sync_barlines_between_pins(
+                req.barline_times, req.start_bar, req.end_bar, analysis, audio_file
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"barline_times": updated}
 
     @app.get("/api/songs/{song_id}/audio")
     def stream_audio(song_id: str, stem: str = Query("mix")):

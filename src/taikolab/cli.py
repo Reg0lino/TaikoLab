@@ -11,6 +11,7 @@ from taikolab.config import apply_chart_controls_to_config, load_config
 from taikolab.exporters.diagnostics import format_chart_report
 from taikolab.exporters.tja_writer import export_to_opentaiko, write_tja_file
 from taikolab.schemas import SongAnalysis, SongOverrides
+from taikolab.song_setup import find_staged_gp_input
 
 
 def _cmd_analyze(args: argparse.Namespace) -> None:
@@ -35,8 +36,6 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
     cfg = load_config(args.preset)
     song_dir = cfg.song_dir(args.song)
     use_stems = bool(getattr(args, "use_stems", False))
-    from taikolab.song_setup import find_staged_gp_input
-
     ingest_mode = getattr(args, "ingest_mode", None)
     if ingest_mode is None and use_stems:
         ingest_mode = "gpu_full"
@@ -159,6 +158,7 @@ def main() -> None:
     p_an.add_argument("--preset", default=None)
     p_an.add_argument("--device", default="cuda")
     p_an.add_argument("--demucs-model", default="htdemucs", choices=("htdemucs", "mdx_q"))
+    p_an.add_argument("--gp", default=None, help="Optional Guitar Pro (.gp) file for section & accent hints")
     p_an.set_defaults(func=_cmd_analyze)
 
     p_tab = sub.add_parser("import-tab", help="Align MIDI tab to song audio & build .tja")
@@ -186,6 +186,7 @@ def main() -> None:
     p_bu.add_argument("--preset", default=None)
     p_bu.add_argument("--device", default="cuda")
     p_bu.add_argument("--demucs-model", default="htdemucs", choices=("htdemucs", "mdx_q"))
+    p_bu.add_argument("--gp", default=None, help="Optional Guitar Pro (.gp) file for section & accent hints")
     p_bu.add_argument("--force", action="store_true")
     p_bu.set_defaults(func=_cmd_build)
 

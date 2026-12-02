@@ -29,6 +29,7 @@ _NOTE_ROW = re.compile(r"^(\s*)([0-9]*)(\s*,.*)$")
 _BALLOON_ROW = re.compile(r"^(\s*BALLOON\s*:\s*).*$", re.IGNORECASE)
 _OFFSET_ROW = re.compile(r"^(\s*OFFSET\s*:\s*).*$", re.IGNORECASE)
 _LEVEL_ROW = re.compile(r"^(\s*LEVEL\s*:\s*).*$", re.IGNORECASE)
+_SCENE_ROW = re.compile(r"^(\s*SCENEPRESET\s*:\s*).*$", re.IGNORECASE)
 
 
 @dataclass
@@ -50,6 +51,7 @@ class TjaDocument:
     audio_path: Path | None
     candidate_audio_paths: list[Path] = field(default_factory=list)
     wave_matched: bool = False
+    scene_preset_line: int | None = None
 
 
 def load_tja(path: Path) -> TjaDocument:
@@ -74,6 +76,7 @@ def load_tja(path: Path) -> TjaDocument:
     lines = text.splitlines()
     header: dict[str, str] = {}
     offset_line: int | None = None
+    scene_preset_line: int | None = None
     first_course_line = len(lines)
     for line_idx, line in enumerate(lines):
         match = re.match(r"^\s*([A-Za-z_]+)\s*:(.*)$", line)
@@ -84,6 +87,8 @@ def load_tja(path: Path) -> TjaDocument:
                 break
             if key == "OFFSET":
                 offset_line = line_idx
+            elif key == "SCENEPRESET":
+                scene_preset_line = line_idx
             header[key] = match.group(2).strip()
 
     try:
@@ -325,6 +330,7 @@ def load_tja(path: Path) -> TjaDocument:
         demo_start_sec=demo_start,
         base_bpm=base_bpm,
         genre=header.get("GENRE", ""),
+        scene_preset=header.get("SCENEPRESET", ""),
         courses=courses,
     )
     return TjaDocument(
@@ -341,6 +347,7 @@ def load_tja(path: Path) -> TjaDocument:
         course_spans=course_spans,
         level_lines=level_lines,
         offset_line=offset_line,
+        scene_preset_line=scene_preset_line,
         first_course_line=first_course_line,
         audio_path=audio_path,
         candidate_audio_paths=audio_cands,
@@ -468,6 +475,9 @@ def apply_tja_edits(document: TjaDocument, overrides: SongOverrides) -> TaikoCha
         diff_ov = overrides.difficulty_overrides.get(course.difficulty)
         if diff_ov and diff_ov.star_rating is not None:
             course.level_stars = diff_ov.star_rating
+    if overrides.scene_preset is not None:
+        raw_sc = overrides.scene_preset.strip()
+        chart.scene_preset = "" if raw_sc.lower() in ("", "none", "auto", "(auto / none)") else raw_sc
     return chart
 
 
@@ -516,6 +526,17 @@ def render_tja_edits(
             replacements[document.offset_line] = f"{prefix}{tja_offset:.3f}"
         else:
             before_inserts.setdefault(document.first_course_line, []).append(f"OFFSET:{tja_offset:.3f}")
+
+    if chart.scene_preset != document.chart.scene_preset:
+        if chart.scene_preset:
+            if document.scene_preset_line is not None:
+                m_sc = _SCENE_ROW.match(document.lines[document.scene_preset_line])
+                p_sc = m_sc.group(1) if m_sc else "SCENEPRESET:"
+                replacements[document.scene_preset_line] = f"{p_sc}{chart.scene_preset}"
+            else:
+                before_inserts.setdefault(document.first_course_line, []).append(f"SCENEPRESET:{chart.scene_preset}")
+        elif document.scene_preset_line is not None:
+            deletions.add(document.scene_preset_line)
 
     orig_courses = {c.difficulty: c for c in document.chart.courses}
     active_courses = {c.difficulty: c for c in chart.courses}

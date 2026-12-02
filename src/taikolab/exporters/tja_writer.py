@@ -192,6 +192,7 @@ def render_tja_text(
         f"OFFSET:{tja_offset:.3f}",
         f"DEMOSTART:{chart.demo_start_sec:.3f}",
         f"GENRE:{chart.genre}",
+        *([f"SCENEPRESET:{chart.scene_preset.strip()}"] if chart.scene_preset and chart.scene_preset.strip().lower() not in ("none", "auto") else []),
         "",
     ]
 

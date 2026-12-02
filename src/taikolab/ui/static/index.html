@@ -106,6 +106,51 @@
       <label title="Editable star difficulty (LEVEL 1-12) for the active course.">&#9733;
         <input type="number" id="courseStarsInput" min="1" max="12" step="1" value="5" style="width:54px" />
       </label>
+      <label title="OpenTaiko / YataiDON SCENEPRESET tag. Choose a preset or enter a custom tag.">Scene
+        <select id="scenePresetInput" style="width:150px">
+          <option value="">(Auto / None)</option>
+          <option value="MARIO">MARIO</option>
+          <option value="TOHO">TOHO</option>
+          <option value="MIKU">MIKU</option>
+          <option value="IA">IA</option>
+          <option value="GUMI">GUMI</option>
+          <option value="IMAS">IMAS</option>
+          <option value="IMAS_CG">IMAS_CG</option>
+          <option value="IMAS_ML">IMAS_ML</option>
+          <option value="IMAS_SIDEM">IMAS_SIDEM</option>
+          <option value="LOVELIVE">LOVELIVE</option>
+          <option value="YOKAI">YOKAI</option>
+          <option value="YOKAI_MATSURI">YOKAI_MATSURI</option>
+          <option value="YOKAI_HATSUKOI">YOKAI_HATSUKOI</option>
+          <option value="YOKAI_TOKOROTEN">YOKAI_TOKOROTEN</option>
+          <option value="YOKAI_YOUGOTA">YOKAI_YOUGOTA</option>
+          <option value="MH3RD">MH3RD</option>
+          <option value="MH3G">MH3G</option>
+          <option value="DQ10">DQ10</option>
+          <option value="PZD">PZD</option>
+          <option value="ANIMAL">ANIMAL</option>
+          <option value="FUNASSYI">FUNASSYI</option>
+          <option value="KUMAMON">KUMAMON</option>
+          <option value="KOBAYASHI">KOBAYASHI</option>
+          <option value="MOMOCLO">MOMOCLO</option>
+          <option value="GMT">GMT</option>
+          <option value="A3">A3</option>
+          <option value="BUTTOBURST">BUTTOBURST</option>
+          <option value="TONKATSUDJ">TONKATSUDJ</option>
+          <option value="TOUKEN">TOUKEN</option>
+          <option value="TT">TT</option>
+          <option value="YMCK">YMCK</option>
+          <option value="I7ID7">I7ID7</option>
+          <option value="I7NATSU">I7NATSU</option>
+          <option value="I7REV">I7REV</option>
+          <option value="I7TRI">I7TRI</option>
+          <option value="OSHIRI">OSHIRI</option>
+          <option value="GB">GB</option>
+          <option value="CLOUDS">CLOUDS</option>
+          <option value="__custom__">Custom...</option>
+        </select>
+        <input type="text" id="customScenePresetInput" class="hidden" placeholder="Custom SCENEPRESET" style="width:150px" />
+      </label>
       <button type="button" id="btnManageCourses" title="Copy, move, or remove difficulties across Easy/Normal/Hard/Oni.">Courses&hellip;</button>
       <button type="button" id="btnToggleChartControls" title="Show or hide chart speed, sensitivity, density, and repeat-variation sliders.">Chart Sliders</button>
       <button type="button" id="btnSaveProject" title="Save work-in-progress to workspace/saved_projects/ without overwriting the live game TJA.">Save Project</button>
@@ -390,7 +435,7 @@
           <span class="hint">Drag empty lane to box-select &bull; Shift+Click toggles &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
         </div>
         <div class="lane-tools">
-          <label title="Increase the horizontal time scale to edit a smaller passage; decrease it to see more of the song.">Lane Zoom <input type="range" id="laneZoom" min="180" max="620" value="340" /></label>
+          <label title="Increase the horizontal time scale to edit a smaller passage; decrease it to see more of the song.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" /></label>
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Snap Lane Zoom to 100% (340 px/s)">100%</button>
           <label title="Adjust global in-game highway scroll speed (#SCROLL) after initial pipeline build.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="lblActualSpeedHud" class="badge mono" title="Live Actual Highway Speed (Global Speed x Section #SCROLL) and Zoom %">Eff: 101 (1.00x)</span>
@@ -457,6 +502,7 @@
             <label class="inline-check" title="When dragging a barline, also shift all later barlines by the same amount instead of absorbing into the next bar (or hold Alt).">
               <input type="checkbox" id="chkShiftFollowing" /> Shift following
             </label>
+            <button type="button" id="btnAutoSyncPins" class="btn-primary" title="Pin a barline, place playhead at the end barline (or select notes), and auto-align bars to the audio transients between them.">Auto-Sync Between Pins</button>
             <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM.">Straighten Range</button>
             <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines & BPMs">Reset Grid</button>
           </div>
@@ -465,6 +511,7 @@
             <input id="balloonCount" type="number" min="1" max="1000" step="1" value="10" />
           </label>
           <span id="selectionBadge" class="mono badge">0 selected</span>
+          <button type="button" id="btnSelectAll" title="Select all notes and rolls in the active chart (Ctrl+A)" disabled>Select All</button>
           <button type="button" id="btnInchLeft" title="Move selected notes/rolls left by 1 active grid step ([ or Alt+Left)" disabled>&lsaquo; -1 Step</button>
           <button type="button" id="btnInchRight" title="Move selected notes/rolls right by 1 active grid step (] or Alt+Right)" disabled>+1 Step &rsaquo;</button>
           <button type="button" id="btnFlipSelection" title="Swap Don and Ka colors for the selected notes (F)" disabled>Flip Don/Ka</button>
@@ -481,6 +528,7 @@
         <span><kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo</span>
         <span><kbd>Ctrl</kbd>+<kbd>Y</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> Redo</span>
         <span><kbd>Ctrl</kbd>+<kbd>S</kbd> Save and export</span>
+        <span><kbd>Ctrl</kbd>+<kbd>A</kbd> Select all notes / rolls</span>
         <span><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> Copy / Paste selection</span>
         <span><kbd>Delete</kbd> Delete selected notes/rolls</span>
         <span><kbd>[</kbd> / <kbd>]</kbd> or <kbd>Alt</kbd>+<kbd>Left</kbd>/<kbd>Right</kbd> Inch selection left/right 1 step</span>

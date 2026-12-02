@@ -1,23 +1,27 @@
-# TaikoLab Development TODO
+# TaikoLab Development Master TODO
 
-## Phase 2: Pipeline Timing & Phrasing Accuracy (Current Focus)
-- [x] **2A: Section Split Precision & Solo Drum-Fill Breakthrough** (`section_builder.py`, `mapper_drums.py`, `difficulty.py`, `app.js`)
-- [ ] **2B: Fast Punk / Metal Timing Overhaul** (`tab_sync.py`, `drum_transcriber.py`, `quantizer.py`, `tja_writer.py`)
-  - Leading-edge waveform transient snap (fixes "intros on beat, body/downbeats need pulling back" late peak bias).
-  - Fix 2.0s even/odd knot bug in sliding-window drum clock + direct `drums.wav` 5ms envelope cross-correlation.
-  - Weight crash cymbals & drum-entry boundaries to stop 1-beat / half-bar periodic aliasing on 200+ BPM punk gallops (*Baptists - Bereavement*, *Slipknot - Eyeless*).
-  - Tighten `tja_writer.py` simulated drift cap (50ms -> 15ms) and fix clipped tail-bar BPM spikes (`354 BPM`).
+## Phase 1 & 2: Core Engine, Rhythmic Precision & Timing Overhaul (Completed)
+- [x] Pascal GPU Safety Guard (GTX 1080 / sm_61 auto CPU HPSS fallback).
+- [x] Hands-Over-Feet Drum Fills & Snare/Tom stream priority.
+- [x] Multi-Step Undo/Redo Engine (5–100 snapshots) with cross-difficulty switching and slider pre-drag capture.
+- [x] Desktop Menu Bar (`File`, `Edit`, `View`, `Settings`) & UI Scaling (`100%`, `80%`, `60%`).
+- [x] 4 Selectable Dark Themes (*Midnight Blue*, *Obsidian Slate*, *Crimson Arcade*, *Emerald Studio*).
+- [x] Adaptive Versioning (`v1`, `v2`, `v3` auto-incrementing) & persistent clean suffix box.
+- [x] Rolling Viterbi DP & 5ms 2-Band Percussive Flux Alignment (`tab_sync.py`).
+- [x] Multi-Pass `< 75%` Broken-Island Rescue with `Beat This!` neural beat anchors & Harmonic HPSS priors.
+- [x] Downbeat-Anchored Groove Triples & Decoupled Double Frequency sliders (0–100%).
+- [x] Shaking Ball / Kusudama (Note Code `9`) full tool, parser, writer, and canvas support.
+- [x] 6/8, 3/4 & 24/48-Slot Triplet Grid Auto-Detection (`quantizer.py`).
+- [x] Complete Section Editor & Matrix Parity with `0.10x–5.00x` speed tricks, `#GOGOSTART`, and `#BARLINEOFF`.
+- [x] OpenTaiko / YataiDON `SCENEPRESET:` editable dropdown with 35+ skins (default `MARIO`).
+- [x] GoPlayAlong-Style "Auto-Sync Between Pins" API & Grid button.
+- [x] Transport HUD: 100% Zoom Snap button + live Actual Highway Speed readout.
 
-## Phase 3: Musicality, 6/8 & 3/4 Meters, and Genre Presets
-- [ ] **Upgraded Punk Triple & Double-Note Phrases (`groove_triples.py`):** Longer varied phrases (`kkk_k_kkk_k_ddd_d_dd_dd_d_kk_kk_k`, `ddd_ddd_ddd_d_d__d_ddd_d_ddd_d_d_`) alternating with groove bars.
-- [ ] **6/8 & 3/4 Time Signature Accuracy (*BYOB*, *Toxicity*, Single-Bar 3/4 Fills):**
-  - Fix `tab_sync.py` discarding `gp_hints.bar_meters` before building `TempoRegion`s.
-  - Fix `quantizer.py` boundary rounding (`+0.02s`) and add Auto Triplet / 6-8 Sub-grid (`24`-slot) detection + single-bar `3/4` fill support.
-- [ ] **Pre-Built Genre Slider Profiles & Instrument Rules (`configs/`, `wizard.py`, `mapper_fusion.py`):** Curated genre slider presets baked into Saved Profiles once timing is locked.
+## Phase 3: Pre-Built Genre Profiles & Music Intelligence (Next Focus)
+- [ ] **Curated Pre-Built Genre Profiles (`configs/presets/`, `wizard.py`, `app.js`):** Add built-in starter profiles (*Fast Skate Punk / Hardcore*, *Double-Kick Metal*, *Alt-Rock / Vocal Ballad*, *6/8 & Math-Rock Groove*) directly to the Saved Profile dropdown.
+- [ ] **Auto-Genre Detection Prompt:** Optional prompt suggesting a matching slider profile when audio metadata/tempo matches a known genre.
 
-## Phase 4: Simulator Features, Visualizers & Future Polish
-- [ ] **Variable Section Speeds (`#SCROLL`):** Playtest and fine-tune per-section speed multipliers in OpenTaiko / YataiDON.
-- [ ] **YataiDON Nijiiro / OpenTaiko Scene Tags:** Default scene = `Mario`, plus dropdown of all working scene tags in the Wizard pre-build.
-- [ ] **Looping BG Visualizers & `.mp4` Background Videos:**
-  - 3-4 built-in looping visualizer options + dedicated song `.mp4` attachment (`BGMOVIE:` / `MOVIEOFFSET:`) selectable in both Wizard and Editor, with optional `ffmpeg` clip chopping/looping.
-- [ ] **Robust Undo Edge Cases & Auto-Genre Detection Prompt:** Prompt user before switching slider profiles when audio/metadata API detects a genre.
+## Phase 4: Visualizers, Looping Videos & Beta Release
+- [ ] **Looping BG Visualizers & `.mp4` Video Support (`BGMOVIE:` / `MOVIEOFFSET:`):** Built-in looping visualizers + per-song `.mp4` attachment in Wizard & Editor.
+- [ ] **Startup Update Checker:** Lightweight startup check against a hosted release JSON endpoint (GitHub / Firebase) prompting users with a download link when a new build is available.
+- [ ] **Beta Release Polish:** Final verbiage check across buttons, wizards, and prompts.
