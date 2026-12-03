@@ -1,7 +1,8 @@
-"""Sprint B tests: UI scale (100/80/60) & theme preferences, Wizard screen clamping, and OpenTaiko/YataiDON verbiage."""
+"""Sprint B tests: UI scale & theme preferences, Wizard screen clamping, and OpenTaiko/YataiDON verbiage."""
 
 import tkinter as tk
 from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -25,19 +26,29 @@ def test_ui_scale_and_theme_preferences_api(tmp_path, monkeypatch):
     r0 = client.get("/api/ui-preferences")
     assert r0.status_code == 200
     assert r0.json()["ui_scale"] == "100"
-    assert r0.json()["ui_theme"] == "midnight"
+    assert r0.json()["ui_theme"] == "taiko-dark"
 
     r1 = client.post("/api/ui-preferences", json={"ui_scale": "80", "ui_theme": "crimson"})
     assert r1.status_code == 200
     assert r1.json()["ui_scale"] == "80"
     assert r1.json()["ui_theme"] == "crimson"
+    for scale in ("60", "80", "100", "120", "140"):
+        response = client.post("/api/ui-preferences", json={"ui_scale": scale})
+        assert response.status_code == 200
+        assert response.json()["ui_scale"] == scale
+    light = client.post("/api/ui-preferences", json={"ui_theme": "taiko-light"})
+    assert light.status_code == 200
+    assert light.json()["ui_theme"] == "taiko-light"
+    legacy_dark = client.post("/api/ui-preferences", json={"ui_theme": "midnight"})
+    assert legacy_dark.status_code == 200
+    assert legacy_dark.json()["ui_theme"] == "taiko-dark"
 
     r2 = client.post("/api/ui-preferences", json={"ui_scale": "invalid_scale"})
     assert r2.status_code == 422
 
     r3 = client.get("/api/ui-preferences")
-    assert r3.json()["ui_scale"] == "80"
-    assert r3.json()["ui_theme"] == "crimson"
+    assert r3.json()["ui_scale"] == "140"
+    assert r3.json()["ui_theme"] == "taiko-dark"
 
 
 def test_web_ui_themes_scales_and_verbiage():
@@ -53,12 +64,20 @@ def test_web_ui_themes_scales_and_verbiage():
 
     for theme in ("obsidian", "crimson", "emerald"):
         assert f'body[data-theme="{theme}"]' in css
-    for scale in ("100", "80", "60"):
+    for scale in ("100", "80", "60", "120", "140"):
         assert f'body[data-scale="{scale}"]' in css
 
     assert "applyUiScaleAndTheme" in js
     assert "OpenTaiko / YataiDON" in js
     assert "/api/client-log" in js
+    assert ".bottom-grid { display: grid; grid-template-columns: minmax(360px, 0.88fr) minmax(520px, 1.12fr);" in css
+    assert ".inspector-group-grid label { white-space: nowrap; }" in css
+    assert ".section-list-header strong {" in css
+    assert "font-size: 28px;" in css
+    assert 'id="topScaleSelect"' in html
+    assert 'id="topThemeSelect"' in html
+    assert 'value="120">120%' in html
+    assert 'value="140">140%' in html
 
 
 def test_wizard_themes_and_scale_clamping(monkeypatch):
@@ -80,6 +99,8 @@ def test_wizard_themes_and_scale_clamping(monkeypatch):
         wiz._on_display_pref_changed()
         assert wiz._active_scale_spec()["font"] == 7
         assert wiz._active_theme_spec()["accent"] == "#ff5c6c"
+        wiz.ui_scale.set("140%")
+        assert wiz._active_scale_spec()["font"] == 14
     finally:
         root.destroy()
 

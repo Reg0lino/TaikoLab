@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <link rel="icon" type="image/png" href="/static/assets/icon.png" />
+  <link rel="shortcut icon" href="/static/assets/icon.ico" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body data-theme="taiko-dark" data-scale="100">
+  <main class="wizard-layout">
+    <!-- Header Banner -->
+    <header class="wizard-header-banner">
+      <img src="/static/assets/header_left.png" class="banner-mascot-slot" alt="Don Mascot" onerror="this.style.visibility='hidden'" />
+      <div class="banner-center-box">
+        <img src="/static/assets/header_title.png" class="banner-title-img" alt="TaikoLab" onerror="this.style.display='none'" />
+        <h1>TaikoLab Auto Chart Builder</h1>
+        <span class="banner-sub">Stage 1 Pipeline: Microsecond Audio Ingest, Phrasing, &amp; Simulator Staging</span>
+      </div>
+      <img src="/static/assets/header_right.png" class="banner-mascot-slot" alt="Kat Mascot" onerror="this.style.visibility='hidden'" />
+      <div class="banner-controls">
+        <label>Theme
+          <select id="themeSelect">
+            <option value="taiko-dark" selected>Taiko Dark (Arcade)</option>
+            <option value="taiko-light">Taiko Light (Washi)</option>
+            <option value="obsidian">Obsidian Slate</option>
+            <option value="crimson">Crimson Arcade</option>
+            <option value="emerald">Emerald Studio</option>
+          </select>
+        </label>
+        <label>Scale
+          <select id="scaleSelect">
+            <option value="100" selected>100%</option>
+            <option value="120">120%</option>
+            <option value="140">140%</option>
+            <option value="80">80%</option>
+            <option value="60">60%</option>
+          </select>
+        </label>
+        <button type="button" id="btnOpenConsole" class="btn-primary" title="Jump straight into the Customization Console without running a new build.">Open Customization Console &rarr;</button>
+      </div>
+    </header>
+
+    <!-- Split Main Row: Widen Left (480px), Right Studio -->
+    <div class="wizard-split-row">
+      <!-- LEFT PANEL: Paired side-by-side controls to cut height -->
+      <div class="wizard-left-panel">
+        <section class="card">
+          <div class="zone-header">
+            <img src="/static/assets/drum.png" class="zone-icon" alt="" onerror="this.style.display='none'" />
+            <h2 class="zone-title">1. Source Files &amp; Alignment</h2>
+          </div>
+          <div class="zone-form" style="margin-top:6px;">
+            <div class="dropzone-box">
+              <label>Audio File (Required)
+                <div class="dropzone-row">
+                  <input type="text" id="audioPathInput" placeholder="Choose .mp3, .ogg, .wav, .flac" />
+                  <button type="button" id="btnBrowseAudio">Browse...</button>
+                </div>
+              </label>
+            </div>
+
+            <div class="two-col-row">
+              <div class="dropzone-box">
+                <label>MIDI Tab (Recommended)
+                  <div class="dropzone-row">
+                    <input type="text" id="midiPathInput" placeholder="Optional .mid" />
+                    <button type="button" id="btnBrowseMidi">Browse</button>
+                  </div>
+                </label>
+              </div>
+              <div class="dropzone-box">
+                <label>Guitar Pro File (.gp)
+                  <div class="dropzone-row">
+                    <input type="text" id="gpPathInput" placeholder="Optional .gp" />
+                    <button type="button" id="btnBrowseGp">Browse</button>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div class="two-col-row">
+              <label>Alignment / GPU Mode
+                <select id="ingestModeSelect">
+                  <option value="cpu_hpss" selected>Fast CPU (0 VRAM)</option>
+                  <option value="gpu_anchors">Balanced GPU (1080 safe)</option>
+                  <option value="gpu_full">Full GPU (Demucs)</option>
+                </select>
+              </label>
+              <label>Stem Model
+                <select id="demucsModelSelect">
+                  <option value="htdemucs" selected>htdemucs (Standard)</option>
+                  <option value="mdx_q">mdx_q (Quantized)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="options-sub-card">
+              <div class="tag-control-group">
+                <label class="inline-check" style="margin:0;">
+                  <input type="checkbox" id="chkAppendVersion" checked /> Append tag
+                </label>
+                <input type="text" id="titleAppendInput" value="v1" style="width: 50px; text-align: center; padding: 2px 4px;" />
+                <button type="button" class="btn-xs" id="btnClearTag">Clear</button>
+              </div>
+              <label class="inline-check" style="margin:0;">
+                <input type="checkbox" id="chkAutoSection" checked /> Auto-section song
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="zone-header">
+            <img src="/static/assets/char7.png" class="zone-icon" alt="" onerror="this.style.display='none'" />
+            <h2 class="zone-title">2. Song Details &amp; Destination</h2>
+          </div>
+          <div class="zone-form" style="margin-top:6px;">
+            <div class="two-col-row">
+              <label>Song Title
+                <input type="text" id="titleInput" placeholder="Song title" />
+              </label>
+              <label>Artist
+                <div class="dropzone-row">
+                  <input type="text" id="artistInput" placeholder="Artist name" />
+                  <button type="button" id="btnLookupMeta" class="btn-xs">Lookup</button>
+                </div>
+              </label>
+            </div>
+            <div id="metaSuggestionsWrap" class="hidden">
+              <label>Select Audiometa Track
+                <select id="metaSuggestionsSelect"></select>
+              </label>
+            </div>
+
+            <div class="two-col-row">
+              <div class="dropzone-box">
+                <label>Audiometa API Key
+                  <div class="dropzone-row">
+                    <input type="password" id="apiKeyInput" placeholder="API Key" />
+                    <button type="button" id="btnSaveKey" class="btn-xs">Save</button>
+                  </div>
+                </label>
+              </div>
+              <label>Scene (YataiDON Skin)
+                <select id="scenePresetSelect">
+                  <option value="MARIO" selected>MARIO</option>
+                  <option value="(Auto / None)">(Auto / None)</option>
+                  <option value="TOHO">TOHO</option>
+                  <option value="MIKU">MIKU</option>
+                  <option value="IA">IA</option>
+                  <option value="GUMI">GUMI</option>
+                  <option value="IMAS">IMAS</option>
+                  <option value="IMAS_CG">IMAS_CG</option>
+                  <option value="IMAS_ML">IMAS_ML</option>
+                  <option value="IMAS_SIDEM">IMAS_SIDEM</option>
+                  <option value="LOVELIVE">LOVELIVE</option>
+                  <option value="YOKAI">YOKAI</option>
+                  <option value="YOKAI_MATSURI">YOKAI_MATSURI</option>
+                  <option value="YOKAI_HATSUKOI">YOKAI_HATSUKOI</option>
+                  <option value="YOKAI_TOKOROTEN">YOKAI_TOKOROTEN</option>
+                  <option value="YOKAI_YOUGOTA">YOKAI_YOUGOTA</option>
+                  <option value="MH3RD">MH3RD</option>
+                  <option value="MH3G">MH3G</option>
+                  <option value="DQ10">DQ10</option>
+                  <option value="PZD">PZD</option>
+                  <option value="ANIMAL">ANIMAL</option>
+                  <option value="FUNASSYI">FUNASSYI</option>
+                  <option value="KUMAMON">KUMAMON</option>
+                  <option value="KOBAYASHI">KOBAYASHI</option>
+                  <option value="MOMOCLO">MOMOCLO</option>
+                  <option value="GMT">GMT</option>
+                  <option value="A3">A3</option>
+                  <option value="BUTTOBURST">BUTTOBURST</option>
+                  <option value="TONKATSUDJ">TONKATSUDJ</option>
+                  <option value="TOUKEN">TOUKEN</option>
+                  <option value="TT">TT</option>
+                  <option value="YMCK">YMCK</option>
+                  <option value="I7ID7">I7ID7</option>
+                  <option value="I7NATSU">I7NATSU</option>
+                  <option value="I7REV">I7REV</option>
+                  <option value="I7TRI">I7TRI</option>
+                  <option value="OSHIRI">OSHIRI</option>
+                  <option value="GB">GB</option>
+                  <option value="CLOUDS">CLOUDS</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="dropzone-box">
+              <label>OpenTaiko / YataiDON Songs Folder
+                <div class="dropzone-row">
+                  <input type="text" id="songsDirInput" placeholder="C:\Games\YataiDON\Songs" />
+                  <button type="button" id="btnBrowseSongsDir">Folder...</button>
+                  <button type="button" id="btnBrowseGameExe" title="Choose OpenTaiko.exe or YataiDON.exe">.exe...</button>
+                </div>
+              </label>
+            </div>
+
+            <div id="outputPreview" class="hint mono" style="margin:2px 0;"></div>
+
+            <button type="button" id="btnBuildAndLaunch" class="btn-arcade-build">
+              <img src="/static/assets/drum.png" style="width:20px; height:20px; object-fit:contain;" alt="" />
+              <span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT PANEL: Full Chart Controls Studio -->
+      <div class="wizard-right-panel">
+        <section class="card" style="height: 100%; display:flex; flex-direction:column; gap:8px;">
+          <!-- Studio Header & Profile Bar -->
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="zone-title" style="font-size:16px;">Chart Controls Studio</span>
+              <span class="hint" style="margin:0">Fine-tune all phrasing, speed, densities, and thresholds</span>
+            </div>
+            <div class="dropzone-row">
+              <span class="label-sm">Profile:</span>
+              <input type="text" id="sliderProfileNameInput" maxlength="60" placeholder="Profile name" style="width:130px;" />
+              <select id="sliderProfileSelect" style="width:150px;">
+                <option value="">-- Choose Profile --</option>
+              </select>
+              <button type="button" id="btnLoadProfile" class="btn-xs btn-primary">Load</button>
+              <button type="button" id="btnSaveProfile" class="btn-xs">Save</button>
+              <button type="button" id="btnDeleteProfile" class="btn-xs btn-danger">Del</button>
+              <button type="button" id="btnResetAllStudio" class="btn-xs btn-warn">Reset All</button>
+            </div>
+          </div>
+
+          <!-- Studio Tabs Bar -->
+          <div class="studio-tab-bar">
+            <button type="button" class="studio-tab-btn active" data-tab="tabPhrasing">
+              <img src="/static/assets/char1.png" class="studio-tab-icon" alt="" />
+              <span>Phrasing &amp; Course Sources</span>
+            </button>
+            <button type="button" class="studio-tab-btn" data-tab="tabDensity">
+              <img src="/static/assets/char2.png" class="studio-tab-icon" alt="" />
+              <span>Density, Highway &amp; Big Notes</span>
+            </button>
+            <button type="button" class="studio-tab-btn" data-tab="tabTriples">
+              <img src="/static/assets/ball.png" class="studio-tab-icon" alt="" />
+              <span>Groove Triples, Doubles &amp; Rolls</span>
+            </button>
+            <button type="button" class="studio-tab-btn" data-tab="tabThresholds">
+              <img src="/static/assets/char_tamb.png" class="studio-tab-icon" alt="" />
+              <span>Stem Thresholds &amp; Intro</span>
+            </button>
+          </div>
+
+          <!-- TAB 1: Phrasing & Sources -->
+          <div id="tabPhrasing" class="studio-tab-content active">
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <label>Default Phrasing Blend
+                  <select id="blendStyleSelect">
+                    <option value="simultaneous" selected>Simultaneous (Layered)</option>
+                    <option value="alt_2bar">Alternating 2-Bar (Call &amp; Resp)</option>
+                    <option value="alt_4bar">Alternating 4-Bar (Call &amp; Resp)</option>
+                    <option value="adaptive">Adaptive (Phrase-Aware)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="slider-field">
+                <label>Default Lead Source
+                  <select id="leadSourceSelect">
+                    <option value="auto" selected>Auto</option>
+                    <option value="vocals">Vocals Lead</option>
+                    <option value="drums">Drums Lead</option>
+                    <option value="instruments">Instruments Lead</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div class="dropzone-box">
+              <label class="inline-check">
+                <input type="checkbox" id="chkSelectivePhrase" /> Selective parts (alternate Verses/Breaks, keep Choruses dense &amp; layered)
+              </label>
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-header-row">
+                <div class="slider-header-left">
+                  <span>Section Phrase Variety (stem rotation)</span>
+                  <span id="lblSecVariety" class="slider-badge">35%</span>
+                </div>
+                <button type="button" class="btn-xs" data-reset="secVariety" data-default="35">Reset</button>
+              </div>
+              <div class="slider-row">
+                <input type="range" id="secVarietyInput" min="0" max="100" step="5" value="35" />
+              </div>
+            </div>
+
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Source Followed by Each Course:</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <label>Easy Follow Mode
+                  <select id="followEasySelect">
+                    <option value="auto">Automatic</option>
+                    <option value="drums">Drums</option>
+                    <option value="hybrid">Balanced</option>
+                    <option value="drums_vocals">Drums + Vocals</option>
+                    <option value="vocals_guitar">Vocals + Inst</option>
+                    <option value="all_balanced">All Balanced</option>
+                    <option value="vocals" selected>Vocals</option>
+                    <option value="guitar">Guitar</option>
+                  </select>
+                </label>
+              </div>
+              <div class="slider-field">
+                <label>Normal Follow Mode
+                  <select id="followNormalSelect">
+                    <option value="auto">Automatic</option>
+                    <option value="drums">Drums</option>
+                    <option value="hybrid">Balanced</option>
+                    <option value="drums_vocals">Drums + Vocals</option>
+                    <option value="vocals_guitar">Vocals + Inst</option>
+                    <option value="all_balanced">All Balanced</option>
+                    <option value="vocals" selected>Vocals</option>
+                    <option value="guitar">Guitar</option>
+                  </select>
+                </label>
+              </div>
+              <div class="slider-field">
+                <label>Hard Follow Mode
+                  <select id="followHardSelect">
+                    <option value="auto">Automatic</option>
+                    <option value="drums" selected>Drums</option>
+                    <option value="hybrid">Balanced</option>
+                    <option value="drums_vocals">Drums + Vocals</option>
+                    <option value="vocals_guitar">Vocals + Inst</option>
+                    <option value="all_balanced">All Balanced</option>
+                    <option value="vocals">Vocals</option>
+                    <option value="guitar">Guitar</option>
+                  </select>
+                </label>
+              </div>
+              <div class="slider-field">
+                <label>Oni Follow Mode
+                  <select id="followOniSelect">
+                    <option value="auto">Automatic</option>
+                    <option value="drums">Drums</option>
+                    <option value="hybrid" selected>Balanced</option>
+                    <option value="drums_vocals">Drums + Vocals</option>
+                    <option value="vocals_guitar">Vocals + Inst</option>
+                    <option value="all_balanced">All Balanced</option>
+                    <option value="vocals">Vocals</option>
+                    <option value="guitar">Guitar</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Density & Highway -->
+          <div id="tabDensity" class="studio-tab-content">
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Highway Speed</span>
+                    <span id="lblSpeed" class="slider-badge">101</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="highwaySpeed" data-default="101.343">Reset</button>
+                </div>
+                <div class="slider-row">
+                  <input type="range" id="highwaySpeedInput" min="70" max="280" step="1" value="101" />
+                </div>
+              </div>
+
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Big-Note Sensitivity</span>
+                    <span id="lblBig" class="slider-badge">0.88</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="bigNote" data-default="0.88">Reset</button>
+                </div>
+                <div class="slider-row">
+                  <input type="range" id="bigNoteInput" min="0.60" max="0.98" step="0.02" value="0.88" />
+                </div>
+              </div>
+            </div>
+
+            <div class="dropzone-row" style="margin:2px 0;">
+              <label class="inline-check"><input type="checkbox" id="chkBigNotes" checked /> Enable Big Notes (3/4)</label>
+              <label class="inline-check"><input type="checkbox" id="chkFoldBlasts" /> Fold blast beats into drumrolls</label>
+            </div>
+
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Maximum Density by Difficulty:</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Easy Density</span><span id="lblDensityEasy" class="slider-badge">100%</span></div>
+                  <button type="button" class="btn-xs" data-reset="densityEasy" data-default="100">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="densityEasyInput" min="50" max="150" step="5" value="100" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Normal Density</span><span id="lblDensityNormal" class="slider-badge">100%</span></div>
+                  <button type="button" class="btn-xs" data-reset="densityNormal" data-default="100">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="densityNormalInput" min="50" max="150" step="5" value="100" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Hard Density</span><span id="lblDensityHard" class="slider-badge">100%</span></div>
+                  <button type="button" class="btn-xs" data-reset="densityHard" data-default="100">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="densityHardInput" min="50" max="150" step="5" value="100" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Oni Density</span><span id="lblDensityOni" class="slider-badge">100%</span></div>
+                  <button type="button" class="btn-xs" data-reset="densityOni" data-default="100">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="densityOniInput" min="50" max="150" step="5" value="100" /></div>
+              </div>
+            </div>
+
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Repeat Color Variation (Hard &amp; Oni):</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Hard Color Variation</span><span id="lblVarHard" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="varHard" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="varHardInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Oni Color Variation</span><span id="lblVarOni" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="varOni" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="varOniInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: Complete Groove Triples, Doubles & Rolls -->
+          <div id="tabTriples" class="studio-tab-content">
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <label>Triple Phrase Style
+                  <select id="tripleStyleSelect">
+                    <option value="pockets" selected>Single Accents (Pockets)</option>
+                    <option value="full_phrases">Full-Measure Phrases (Rhythmic)</option>
+                    <option value="hybrid">Hybrid / Both (Phrases + Pockets)</option>
+                    <option value="universal">Universal (Any Repeating Beat)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <img src="/static/assets/ball.png" style="width:16px; height:16px; object-fit:contain;" alt="" />
+                    <span>Shaking Ball (9) Climax Share</span>
+                    <span id="lblKusudama" class="slider-badge">20%</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="kusudama" data-default="20">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="kusudamaInput" min="0" max="100" step="5" value="20" /></div>
+              </div>
+            </div>
+
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Fill-Roll &amp; Balloon Density by Course:</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Easy Rolls/Balloons</span><span id="lblRollsEasy" class="slider-badge">15%</span></div>
+                  <button type="button" class="btn-xs" data-reset="rollsEasy" data-default="15">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="rollsEasyInput" min="0" max="100" step="5" value="15" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Normal Rolls/Balloons</span><span id="lblRollsNormal" class="slider-badge">35%</span></div>
+                  <button type="button" class="btn-xs" data-reset="rollsNormal" data-default="35">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="rollsNormalInput" min="0" max="100" step="5" value="35" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Hard Rolls/Balloons</span><span id="lblRollsHard" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="rollsHard" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="rollsHardInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Oni Rolls/Balloons</span><span id="lblRollsOni" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="rollsOni" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="rollsOniInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+            </div>
+
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Groove Triple-Stroke Density by Course:</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Easy Triples</span><span id="lblTriplesEasy" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="triplesEasy" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="triplesEasyInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Normal Triples</span><span id="lblTriplesNormal" class="slider-badge">15%</span></div>
+                  <button type="button" class="btn-xs" data-reset="triplesNormal" data-default="15">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="triplesNormalInput" min="0" max="100" step="5" value="15" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Hard Triples</span><span id="lblTriplesHard" class="slider-badge">45%</span></div>
+                  <button type="button" class="btn-xs" data-reset="triplesHard" data-default="45">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="triplesHardInput" min="0" max="100" step="5" value="45" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Oni Triples</span><span id="lblTriplesOni" class="slider-badge">70%</span></div>
+                  <button type="button" class="btn-xs" data-reset="triplesOni" data-default="70">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="triplesOniInput" min="0" max="100" step="5" value="70" /></div>
+              </div>
+            </div>
+
+            <!-- All 4 Courses Restored for Doubles! -->
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Groove Double-Stroke Frequency by Course:</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Easy Doubles</span><span id="lblDoublesEasy" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="doublesEasy" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="doublesEasyInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Normal Doubles</span><span id="lblDoublesNormal" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="doublesNormal" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="doublesNormalInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Hard Doubles</span><span id="lblDoublesHard" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="doublesHard" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="doublesHardInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Oni Doubles</span><span id="lblDoublesOni" class="slider-badge">35%</span></div>
+                  <button type="button" class="btn-xs" data-reset="doublesOni" data-default="35">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="doublesOniInput" min="0" max="100" step="5" value="35" /></div>
+              </div>
+            </div>
+
+            <!-- All 3 Complexities Restored! -->
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Groove Triple Complexity by Course:</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Normal Complexity</span><span id="lblCompNormal" class="slider-badge">15%</span></div>
+                  <button type="button" class="btn-xs" data-reset="compNormal" data-default="15">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="compNormalInput" min="0" max="100" step="5" value="15" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Hard Complexity</span><span id="lblCompHard" class="slider-badge">25%</span></div>
+                  <button type="button" class="btn-xs" data-reset="compHard" data-default="25">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="compHardInput" min="0" max="100" step="5" value="25" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Oni Complexity</span><span id="lblCompOni" class="slider-badge">80%</span></div>
+                  <button type="button" class="btn-xs" data-reset="compOni" data-default="80">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="compOniInput" min="0" max="100" step="5" value="80" /></div>
+              </div>
+            </div>
+
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Triple Mechanics &amp; Limits:</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Triple Max BPM</span><span id="lblTripleBpm" class="slider-badge">235</span></div>
+                  <button type="button" class="btn-xs" data-reset="tripleBpm" data-default="235">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="tripleBpmInput" min="120" max="300" step="5" value="235" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Ending Ramp</span><span id="lblTripleRamp" class="slider-badge">50%</span></div>
+                  <button type="button" class="btn-xs" data-reset="tripleRamp" data-default="50">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="tripleRampInput" min="0" max="100" step="5" value="50" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Max Hits/Bar</span><span id="lblTripleHits" class="slider-badge">6</span></div>
+                  <button type="button" class="btn-xs" data-reset="tripleHits" data-default="6">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="tripleHitsInput" min="4" max="10" step="1" value="6" /></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: Audio Thresholds & Intro -->
+          <div id="tabThresholds" class="studio-tab-content">
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Quiet-Guitar RMS Threshold</span>
+                    <span id="lblQuietThresh" class="slider-badge">0.25</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="quietThresh" data-default="0.25">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="quietThreshInput" min="0.10" max="0.80" step="0.05" value="0.25" /></div>
+                <span class="hint" style="margin:0;">Higher threshold simplifies quiet intro/outro guitar measures.</span>
+              </div>
+
+              <div class="slider-field">
+                <label>Quiet Intro Treatment
+                  <select id="quietBehaviorSelect">
+                    <option value="downbeat" selected>One downbeat note</option>
+                    <option value="empty">Leave empty</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Vocal Onset Threshold</span>
+                    <span id="lblVocalMin" class="slider-badge">0.36</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="vocalMin" data-default="0.36">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="vocalMinInput" min="0.15" max="0.85" step="0.03" value="0.36" /></div>
+              </div>
+
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Guitar Onset Threshold</span>
+                    <span id="lblGuitarMin" class="slider-badge">0.58</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="guitarMin" data-default="0.58">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="guitarMinInput" min="0.20" max="0.90" step="0.03" value="0.58" /></div>
+              </div>
+
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Cymbal Sensitivity</span>
+                    <span id="lblCymbalSens" class="slider-badge">100%</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="cymbalSens" data-default="100">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="cymbalSensInput" min="0" max="150" step="5" value="100" /></div>
+              </div>
+
+              <div class="slider-field">
+                <label>Ride Cymbal Mode
+                  <select id="rideModeSelect">
+                    <option value="accents_and_solo" selected>Solo &amp; Phrase Accents</option>
+                    <option value="full_kat">Full Ride as Ka</option>
+                    <option value="ignore">Ignore Ride</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- BOTTOM PANEL: Live Build Console & Pipeline Monitor -->
+    <section class="card console-card">
+      <div class="console-header-row">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <img src="/static/assets/char3.png" style="width:20px; height:20px; object-fit:contain;" alt="" />
+          <strong style="font-family:'DomCasual', 'Segoe UI', system-ui, sans-serif; font-size:14px;">Pipeline Build Monitor</strong>
+          <span id="buildSpinner" class="badge" role="status" aria-live="polite">Ready</span>
+        </div>
+        <div class="dropzone-row">
+          <button type="button" id="btnCopyLog" class="btn-xs">Copy Log</button>
+          <button type="button" id="btnClearLog" class="btn-xs">Clear</button>
+        </div>
+      </div>
+      <div id="consoleLog" class="console-log" role="log" aria-live="polite" aria-relevant="additions">Ready to build. Select audio and click &gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt; to monitor the pipeline live.</div>
+    </section>
+  </main>
+
+  <div id="existingChartModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="existingChartTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <strong id="existingChartTitle">Chart Already Exists</strong>
+      </div>
+      <p id="existingChartMessage" class="hint"></p>
+      <p>New version workspace: <strong id="existingChartVersion" class="mono"></strong></p>
+      <div class="modal-actions">
+        <button type="button" id="btnKeepExistingVersion" class="btn-primary">Keep Existing &amp; Build New Version</button>
+        <button type="button" id="btnArchiveAndReplace" class="btn-warn">Archive &amp; Replace Existing</button>
+        <button type="button" id="btnCancelExistingBuild">Cancel Build</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/wizard.js"></script>
+</body>
+</html>

@@ -94,8 +94,11 @@ try {
     $RequiredFiles = @(
         "pyproject.toml",
         "README.md",
+        "requirements.txt",
         "START_TAIKOLAB.bat",
+        "UPDATE_TAIKOLAB.bat",
         "scripts\setup_deployment.ps1",
+        "scripts\update_deployment.ps1",
         "scripts\run_wizard.ps1",
         "deployment\gpu-constraints.txt",
         "deployment\check_env.ps1",
@@ -155,6 +158,7 @@ try {
     Write-Host $Archive.FullName
     Write-Host ("Size: {0:N1} MB; files: {1}" -f ($Archive.Length / 1MB), $Entries.Count)
     Write-Host "Extract it on the target PC and run START_TAIKOLAB.bat."
+    Write-Host "For future app and dependency updates, run UPDATE_TAIKOLAB.bat."
 }
 catch {
     if ($ArchiveCreated -and (Test-Path -LiteralPath $OutputPath)) {

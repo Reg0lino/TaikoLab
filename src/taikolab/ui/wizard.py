@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import os
-import re
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +28,7 @@ from taikolab.metadata import (
 )
 from taikolab.schemas import ChartControlSettings, DifficultyRuleOverride, SongOverrides
 from taikolab.song_setup import (
+    detect_next_version,
     estimate_audio_midi_durations,
     make_song_id,
     normalize_songs_directory,
@@ -108,6 +108,8 @@ _THEMES: dict[str, dict[str, str]] = {
 }
 
 _SCALES: dict[str, dict[str, int | str]] = {
+    "140": {"label": "140%", "font": 14, "section_font": 15, "title": 24, "win_w": 1200, "win_h": 1100, "ed_w": 2000, "ed_h": 1200},
+    "120": {"label": "120%", "font": 12, "section_font": 13, "title": 21, "win_w": 1100, "win_h": 1000, "ed_w": 1780, "ed_h": 1020},
     "100": {"label": "100%", "font": 10, "section_font": 11, "title": 18, "win_w": 920, "win_h": 880, "ed_w": 1480, "ed_h": 880},
     "80": {"label": "80%", "font": 8, "section_font": 9, "title": 14, "win_w": 760, "win_h": 700, "ed_w": 1220, "ed_h": 720},
     "60": {"label": "60%", "font": 7, "section_font": 8, "title": 12, "win_w": 640, "win_h": 560, "ed_w": 1020, "ed_h": 600},
@@ -612,6 +614,8 @@ class TaikoWizard:
         self._scale_label_to_key = {str(v["label"]): k for k, v in _SCALES.items()}
 
         saved_theme = str(preferences.get("ui_theme") or "midnight")
+        if saved_theme == "taiko-dark":
+            saved_theme = "midnight"
         if saved_theme not in _THEMES:
             saved_theme = "midnight"
         raw_scale = str(preferences.get("ui_scale") or "100")
@@ -1469,9 +1473,7 @@ class TaikoWizard:
         self._update_output_preview()
 
     def _detect_next_version(self, base_id: str) -> int:
-        max_ver = 0
         workspace_dir = self.cfg.song_dir(base_id).parent
-        backup_dir = workspace_dir / "_backups"
         songs_text = self.songs_directory.get().strip() if hasattr(self, "songs_directory") else ""
         sim_dirs: list[Path] = []
         if songs_text:
@@ -1484,32 +1486,7 @@ class TaikoWizard:
                     sim_dirs.append(box_d)
             except Exception:
                 pass
-
-        for parent in (workspace_dir, backup_dir, *sim_dirs):
-            if not parent.is_dir():
-                continue
-            for entry in parent.iterdir():
-                if not entry.is_dir():
-                    continue
-                name = entry.name
-                if name == base_id or name.startswith(f"{base_id}_"):
-                    max_ver = max(max_ver, 1)
-                    manifest_p = entry / "build_manifest.json"
-                    if manifest_p.is_file():
-                        try:
-                            mdata = json.loads(manifest_p.read_text(encoding="utf-8"))
-                            if isinstance(mdata.get("version_num"), int):
-                                max_ver = max(max_ver, mdata["version_num"])
-                        except Exception:
-                            pass
-                elif name.startswith(f"{base_id}-"):
-                    rest = name[len(base_id) + 1 :]
-                    m = re.match(r"^v?(\d+)(?:[-_].*)?$", rest, re.IGNORECASE)
-                    if m:
-                        max_ver = max(max_ver, int(m.group(1)))
-                    else:
-                        max_ver = max(max_ver, 1)
-        return max_ver + 1
+        return detect_next_version(base_id, workspace_dir, tuple(sim_dirs))
 
     def _refresh_adaptive_version(self) -> None:
         if not hasattr(self, "title_append_text") or not self.append_version_tag.get():
@@ -2402,6 +2379,13 @@ class TaikoWizard:
 
     def _show_editor(self, song_id: str) -> None:
         if self.editor_view is not None:
+            if self.editor_webview is None or self.editor_server.url is None:
+                raise RuntimeError("The existing chart editor view is not connected to its local server.")
+            self.editor_webview.navigate(f"{self.editor_server.url}/?song={quote(song_id)}")
+            if self.editor_title_label is not None:
+                self.editor_title_label.configure(
+                    text=f"Manual Chart Editor — {song_id}" if song_id else "Manual Chart Editor"
+                )
             self.editor_view.lift()
             return
 

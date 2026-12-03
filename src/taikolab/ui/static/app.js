@@ -87,6 +87,125 @@ let state = {
   pendingRebuild: null,
 };
 
+const EDITOR_SESSION_KEY_PREFIX = "taikolab-editor-session:";
+let editorSessionSaveTimer = null;
+
+function editorSessionStorageKey() {
+  const identity = state.importId
+    ? `tja:${(state.sourceTjaPath || state.activeProjectName || state.songId).toLowerCase()}`
+    : `song:${state.songId}`;
+  return `${EDITOR_SESSION_KEY_PREFIX}${encodeURIComponent(identity)}`;
+}
+
+function saveEditorSliderSession() {
+  if (!state.data || !state.songId) return;
+  const sliders = Object.fromEntries(
+    [...document.querySelectorAll('input[type="range"][id]')].map((control) => [
+      control.id,
+      control.value,
+    ]),
+  );
+  const session = {
+    difficulty: document.getElementById("diffSelect").value,
+    section_index: state.selectedSectionIdx,
+    sliders,
+  };
+  try {
+    localStorage.setItem(editorSessionStorageKey(), JSON.stringify(session));
+  } catch (error) {
+    console.error("Could not save editor slider positions:", error);
+  }
+}
+
+function scheduleEditorSliderSessionSave(immediate = false) {
+  clearTimeout(editorSessionSaveTimer);
+  if (immediate) {
+    saveEditorSliderSession();
+  } else {
+    editorSessionSaveTimer = setTimeout(saveEditorSliderSession, 250);
+  }
+}
+
+async function restoreEditorSliderSession() {
+  let session;
+  try {
+    session = JSON.parse(localStorage.getItem(editorSessionStorageKey()) || "null");
+  } catch (error) {
+    console.error("Could not read editor slider positions:", error);
+    return;
+  }
+  if (!session || typeof session !== "object") return;
+  const difficultySelect = document.getElementById("diffSelect");
+  if ([...difficultySelect.options].some((option) => option.value === session.difficulty)) {
+    difficultySelect.value = session.difficulty;
+  }
+  if (
+    Number.isInteger(session.section_index) &&
+    session.section_index >= 0 &&
+    session.section_index < (state.data.overrides.sections || []).length
+  ) {
+    state.selectedSectionIdx = session.section_index;
+  }
+  renderSectionList();
+  populateInspector();
+  renderDiagnostics();
+  populateChartControls();
+
+  let restoredSlider = false;
+  let restoredViewTime = null;
+  for (const [id, value] of Object.entries(session.sliders || {})) {
+    const control = document.getElementById(id);
+    const numericValue = Number(value);
+    if (
+      !control ||
+      control.type !== "range" ||
+      !Number.isFinite(numericValue) ||
+      numericValue < Number(control.min) ||
+      numericValue > Number(control.max)
+    ) {
+      continue;
+    }
+    control.value = String(numericValue);
+    if (id === "laneScroll") {
+      restoredViewTime = Number(control.value);
+      continue;
+    }
+    control.dispatchEvent(new Event("input", { bubbles: true }));
+    if (id === "waveZoom" && wavesurfer) {
+      const activeWaveSurfer = wavesurfer;
+      const restoreWaveZoom = () => {
+        if (wavesurfer === activeWaveSurfer) activeWaveSurfer.zoom(numericValue);
+      };
+      if (activeWaveSurfer.getDuration() > 0) {
+        restoreWaveZoom();
+      } else {
+        activeWaveSurfer.once("ready", restoreWaveZoom);
+      }
+    }
+    restoredSlider = true;
+  }
+  if (restoredViewTime !== null) {
+    if (wavesurfer) {
+      const activeWaveSurfer = wavesurfer;
+      const restoreViewTime = () => {
+        if (wavesurfer === activeWaveSurfer) seekToSec(restoredViewTime);
+      };
+      if (activeWaveSurfer.getDuration() > 0) {
+        restoreViewTime();
+      } else {
+        activeWaveSurfer.once("ready", restoreViewTime);
+      }
+    } else {
+      seekToSec(restoredViewTime);
+    }
+  }
+  if (!restoredSlider) return;
+  applyChartControlsToOverrides();
+  readInspectorIntoSelected();
+  state.editSeq += 1;
+  await rebuildChart(false);
+}
+
 let wavesurfer = null;
 let regionsPlugin = null;
 let audioCtx = null;
@@ -388,9 +507,24 @@ function laneMeasureAtX(x, referenceTime = getCurrentTimeSec()) {
   return best;
 }
 
-function laneTimeAtX(x, referenceTime = getCurrentTimeSec(), finalMeasureScreen = null) {
+function laneTimeAtX(
+  x,
+  referenceTime = getCurrentTimeSec(),
+  finalMeasureScreen = null,
+  firstMeasureScreen = null
+) {
   const result = laneMeasureAtX(x, referenceTime);
   if (!result) return null;
+  if (firstMeasureScreen) {
+    const screenSpan = firstMeasureScreen.x2 - firstMeasureScreen.x1;
+    if (screenSpan) {
+      const progress = (x - firstMeasureScreen.x1) / screenSpan;
+      if (progress < 0) {
+        return firstMeasureScreen.start
+          + progress * (firstMeasureScreen.end - firstMeasureScreen.start);
+      }
+    }
+  }
   if (finalMeasureScreen) {
     const screenSpan = finalMeasureScreen.x2 - finalMeasureScreen.x1;
     if (screenSpan) {
@@ -1545,6 +1679,7 @@ function selectSection(idx) {
   state.selectedSectionIdx = idx;
   renderSectionList();
   populateInspector();
+  scheduleEditorSliderSessionSave();
 }
 
 function snapTimeToBarline(timeSec, minSec, maxSec) {
@@ -1801,8 +1936,10 @@ function populateInspector() {
   document.getElementById("secMeter").value = sec.numerator && sec.denominator ? `${sec.numerator}/${sec.denominator}` : "auto";
   document.getElementById("secDrumSens").value = activeRule.drum_sensitivity || 1.0;
   document.getElementById("lblDrumSens").textContent = Number(activeRule.drum_sensitivity || 1.0).toFixed(2);
-  document.getElementById("secVocalSens").value = activeRule.vocal_sensitivity || 1.0;
-  document.getElementById("lblVocalSens").textContent = Number(activeRule.vocal_sensitivity || 1.0).toFixed(2);
+  const vocalSensitivityInput = document.getElementById("secVocalSens");
+  const vocalSensitivityLabel = document.getElementById("lblVocalSens");
+  if (vocalSensitivityInput) vocalSensitivityInput.value = activeRule.vocal_sensitivity || 1.0;
+  if (vocalSensitivityLabel) vocalSensitivityLabel.textContent = Number(activeRule.vocal_sensitivity || 1.0).toFixed(2);
   document.getElementById("secMaxNps").value = activeRule.max_nps || "";
   document.getElementById("secBigNotes").checked = activeRule.enable_big_notes !== false;
   document.getElementById("secFoldRolls").checked = activeRule.fold_blasts_to_rolls !== false;
@@ -1880,6 +2017,10 @@ function populateInspector() {
 }
 
 function buildSectionRuleFromInspector() {
+  const activeSection = state.data?.overrides?.sections?.[state.selectedSectionIdx];
+  const activeDifficulty = document.getElementById("diffSelect").value;
+  const activeRule = activeSection?.difficulty_rules?.[activeDifficulty] || activeSection || {};
+  const vocalSensitivityInput = document.getElementById("secVocalSens");
   const maxNpsStr = document.getElementById("secMaxNps").value.trim();
   const tStyleVal = document.getElementById("secTripleStyle")?.value || "";
   const tDenRaw = parseFloat(document.getElementById("secTripleDensity")?.value ?? "-5");
@@ -1898,7 +2039,9 @@ function buildSectionRuleFromInspector() {
   return {
     follow_mode: document.getElementById("secFollow").value,
     drum_sensitivity: parseFloat(document.getElementById("secDrumSens").value || "1"),
-    vocal_sensitivity: parseFloat(document.getElementById("secVocalSens").value || "1"),
+    vocal_sensitivity: vocalSensitivityInput
+      ? parseFloat(vocalSensitivityInput.value || "1")
+      : Number(activeRule.vocal_sensitivity ?? 1),
     max_nps: maxNpsStr ? parseFloat(maxNpsStr) : null,
     enable_big_notes: document.getElementById("secBigNotes").checked,
     fold_blasts_to_rolls: document.getElementById("secFoldRolls").checked,
@@ -2077,7 +2220,7 @@ function renderDiagnostics() {
   bar.innerHTML = `
     <span><strong>${d.difficulty.toUpperCase()} ${d.stars}★</strong></span>
     <span>Notes: ${d.total_notes} (Don=${d.don_count}, Kat=${d.kat_count}, Big=${d.big_count}, Rolls=${d.roll_count})</span>
-    <span>NPS: avg ${d.avg_nps} / peak ${d.peak_nps}</span>
+    <span>Notes/second: avg ${d.avg_nps} / peak ${d.peak_nps}</span>
     <span>BPM: ${d.min_bpm}–${d.max_bpm}</span>
     <span>Meters: ${d.meters.join(", ")}</span>
   `;
@@ -2211,6 +2354,7 @@ function recordNumpadTap() {
 }
 
 async function loadSong(songId) {
+  scheduleEditorSliderSessionSave(true);
   state.importId = null;
   state.sourceTjaPath = null;
   state.activeProjectName = songId;
@@ -2254,15 +2398,22 @@ async function loadSong(songId) {
   });
 
   updateTapStatusBadge();
+  const laneScroll = document.getElementById("laneScroll");
+  if (laneScroll) {
+    laneScroll.max = String(getChartDuration() || 1);
+    laneScroll.value = "0";
+  }
   renderSectionList();
   populateInspector();
   renderDiagnostics();
   populateChartControls();
   updateSongModeBadge();
   initWaveSurfer(getEditorAudioUrl("mix"));
+  await restoreEditorSliderSession();
 }
 
 async function loadImportedTja(importId, sourcePath = null) {
+  scheduleEditorSliderSessionSave(true);
   state.importId = importId;
   state.songId = importId;
   state.sourceTjaPath = sourcePath;
@@ -2349,6 +2500,7 @@ async function loadImportedTja(importId, sourcePath = null) {
     state.audioUrl = null;
     showToast("Chart opened. Its WAVE audio file was not found beside the TJA.");
   }
+  await restoreEditorSliderSession();
 }
 
 let _uiPrefSaveTimer = null;
@@ -2385,16 +2537,21 @@ function persistUndoHistoryLimit(limitVal) {
 function applyUiScaleAndTheme(scaleKey, themeKey) {
   const legacyMap = { compact: "80", standard: "100", comfortable: "100", large: "100" };
   const mapped = legacyMap[String(scaleKey)] || String(scaleKey);
-  const validScales = ["100", "80", "60"];
-  const validThemes = ["midnight", "obsidian", "crimson", "emerald"];
+  const validScales = ["100", "120", "140", "80", "60"];
+  const validThemes = ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"];
   const s = validScales.includes(mapped) ? mapped : "100";
-  const t = validThemes.includes(themeKey) ? themeKey : "midnight";
+  const normalizedTheme = themeKey === "midnight" ? "taiko-dark" : themeKey;
+  const t = validThemes.includes(normalizedTheme) ? normalizedTheme : "taiko-dark";
   document.body.dataset.scale = s;
   document.body.dataset.theme = t;
   const sSel = document.getElementById("uiScaleSelect");
   const tSel = document.getElementById("uiThemeSelect");
+  const topScaleSelect = document.getElementById("topScaleSelect");
+  const topThemeSelect = document.getElementById("topThemeSelect");
   if (sSel) sSel.value = s;
   if (tSel) tSel.value = t;
+  if (topScaleSelect) topScaleSelect.value = s;
+  if (topThemeSelect) topThemeSelect.value = t;
 }
 
 function persistDisplayPreference(patch) {
@@ -2441,7 +2598,8 @@ async function loadUiPreferences() {
 
 document.getElementById("uiScaleSelect")?.addEventListener("change", (e) => {
   const s = e.target.value;
-  applyUiScaleAndTheme(s, document.body.dataset.theme || "midnight");
+  applyUiScaleAndTheme(s, document.body.dataset.theme || "taiko-dark");
+  localStorage.setItem("taikolab-scale", s);
   persistDisplayPreference({ ui_scale: s });
   showToast(`UI Scale: ${e.target.options[e.target.selectedIndex].text}`);
 });
@@ -2449,6 +2607,7 @@ document.getElementById("uiScaleSelect")?.addEventListener("change", (e) => {
 document.getElementById("uiThemeSelect")?.addEventListener("change", (e) => {
   const t = e.target.value;
   applyUiScaleAndTheme(document.body.dataset.scale || "100", t);
+  localStorage.setItem("taikolab-theme", t);
   persistDisplayPreference({ ui_theme: t });
   showToast(`Theme: ${e.target.options[e.target.selectedIndex].text}`);
 });
@@ -2555,11 +2714,15 @@ async function init() {
   }
 
   const songs = await refreshSongAndProjectDropdown();
-  if (songs.length > 0) {
-    const requested = new URLSearchParams(window.location.search).get("song");
-    const preferred = songs.find((s) => s.song_id === requested)?.song_id ||
-      songs.find((s) => s.song_id === "dumpweed")?.song_id ||
-      songs[0].song_id;
+  const requested = new URLSearchParams(window.location.search).get("song");
+  if (requested) {
+    const songSelect = document.getElementById("songSelect");
+    if ([...songSelect.options].some((option) => option.value === requested)) {
+      songSelect.value = requested;
+    }
+    await loadSong(requested);
+  } else if (songs.length > 0) {
+    const preferred = songs.find((s) => s.song_id === "dumpweed")?.song_id || songs[0].song_id;
     document.getElementById("songSelect").value = preferred;
     await loadSong(preferred);
   }
@@ -3938,6 +4101,9 @@ function handleCanvasPointerDown(event) {
           (measure) => measure.mIdx === course.measures[course.measures.length - 1].measure_idx
         )
         : null,
+      firstMeasureScreen: barline.barIdx === 0
+        ? state.measureScreenItems.find((measure) => measure.mIdx === course.measures[0].measure_idx)
+        : null,
       moved: false,
     };
     canvas.setPointerCapture(event.pointerId);
@@ -4058,7 +4224,8 @@ function handleCanvasPointerMove(event) {
       const displayTargetTime = laneTimeAtX(
         x,
         state.drag.currentTime ?? state.drag.startTime,
-        isFinalBarline ? state.drag.finalMeasureScreen : null
+        isFinalBarline ? state.drag.finalMeasureScreen : null,
+        state.drag.barIdx === 0 ? state.drag.firstMeasureScreen : null
       );
       if (displayTargetTime === null) return;
       state.drag.currentTime = displayTargetTime;
@@ -4534,6 +4701,21 @@ document.getElementById("songSelect").addEventListener("change", async (e) => {
   if (!val) return;
   if (val.startsWith("project:")) {
     await loadSavedProject(val.slice("project:".length));
+  } else if (val.startsWith("workspace-tja:")) {
+    const [, encodedSongId, encodedFilename] = val.split(":");
+    const songId = decodeURIComponent(encodedSongId);
+    const filename = decodeURIComponent(encodedFilename);
+    const response = await fetch(
+      `/api/workspace-tja/${encodeURIComponent(songId)}?filename=${encodeURIComponent(filename)}`,
+      { method: "POST" },
+    );
+    if (!response.ok) {
+      const error = await response.json();
+      showToast(error.detail || "Could not open workspace TJA.");
+      return;
+    }
+    const info = await response.json();
+    await loadImportedTja(info.import_id);
   } else {
     state.activeProjectId = null;
     updateSongModeBadge();
@@ -4555,7 +4737,19 @@ document.getElementById("diffSelect").addEventListener("change", () => {
   renderDiagnostics();
   populateChartControls();
   populateInspector();
+  scheduleEditorSliderSessionSave();
 });
+document.addEventListener("input", (event) => {
+  if (event.target instanceof HTMLInputElement && event.target.type === "range") {
+    scheduleEditorSliderSessionSave();
+  }
+});
+document.addEventListener("change", (event) => {
+  if (event.target instanceof HTMLInputElement && event.target.type === "range") {
+    scheduleEditorSliderSessionSave(true);
+  }
+});
+window.addEventListener("pagehide", () => scheduleEditorSliderSessionSave(true));
 document.getElementById("speedSelect").addEventListener("change", (e) => {
   if (wavesurfer) wavesurfer.setPlaybackRate(parseFloat(e.target.value));
 });
@@ -4968,8 +5162,9 @@ document.querySelectorAll(".nudge-sec").forEach((btn) => {
 document.getElementById("secDrumSens").addEventListener("input", (e) => {
   document.getElementById("lblDrumSens").textContent = Number(e.target.value).toFixed(2);
 });
-document.getElementById("secVocalSens").addEventListener("input", (e) => {
-  document.getElementById("lblVocalSens").textContent = Number(e.target.value).toFixed(2);
+document.getElementById("secVocalSens")?.addEventListener("input", (e) => {
+  const label = document.getElementById("lblVocalSens");
+  if (label) label.textContent = Number(e.target.value).toFixed(2);
 });
 document.getElementById("secTripleDensity")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
@@ -5049,7 +5244,7 @@ document.getElementById("btnApplySection").addEventListener("click", () => {
   const activeDiff = document.getElementById("diffSelect").value;
   const mode = document.getElementById("secFollow").value;
   document.getElementById("lblSectionApplySummary").textContent =
-    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) within each selected difficulty's NPS & ergonomics limits:`;
+    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) within each selected difficulty's notes-per-second and ergonomics limits:`;
   document.querySelectorAll(".sec-diff-chk").forEach((chk) => {
     chk.checked = chk.value === activeDiff;
   });
@@ -5945,6 +6140,7 @@ async function refreshSongAndProjectDropdown(selectValue = null) {
   const songsJson = songsRes.ok ? await songsRes.json() : { songs: [] };
   const projJson = projRes.ok ? await projRes.json() : { projects: [] };
   const songs = songsJson.songs || [];
+  const tjaCharts = songsJson.tja_charts || [];
   const projects = (projJson.projects || []).filter((p) => p.mode === "song");
 
   const sel = document.getElementById("songSelect");
@@ -5960,6 +6156,18 @@ async function refreshSongAndProjectDropdown(selectValue = null) {
     grpSongs.appendChild(opt);
   });
   sel.appendChild(grpSongs);
+
+  if (tjaCharts.length > 0) {
+    const grpTja = document.createElement("optgroup");
+    grpTja.label = "Workspace TJA Charts";
+    tjaCharts.forEach((chart) => {
+      const opt = document.createElement("option");
+      opt.value = `workspace-tja:${encodeURIComponent(chart.song_id)}:${encodeURIComponent(chart.filename)}`;
+      opt.textContent = `${chart.song_id} / ${chart.filename} (TJA)`;
+      grpTja.appendChild(opt);
+    });
+    sel.appendChild(grpTja);
+  }
 
   if (projects.length > 0) {
     const grpDrafts = document.createElement("optgroup");
@@ -6074,3 +6282,33 @@ document.getElementById("tjaFileInput")?.addEventListener("change", async (e) =>
   }
 });
 init();
+// Two-Way Sync for Direct Topbar Theme & Scale
+document.getElementById("topThemeSelect")?.addEventListener("change", (e) => {
+  const t = e.target.value;
+  applyUiScaleAndTheme(document.body.dataset.scale || "100", t);
+  localStorage.setItem("taikolab-theme", t);
+  const mSel = document.getElementById("uiThemeSelect");
+  if (mSel && [...mSel.options].some((o) => o.value === t)) mSel.value = t;
+  persistDisplayPreference({ ui_theme: t });
+  showToast(`Theme: ${e.target.options[e.target.selectedIndex].text}`);
+});
+
+document.getElementById("topScaleSelect")?.addEventListener("change", (e) => {
+  const s = e.target.value;
+  applyUiScaleAndTheme(s, document.body.dataset.theme || "taiko-dark");
+  localStorage.setItem("taikolab-scale", s);
+  const mSel = document.getElementById("uiScaleSelect");
+  if (mSel) mSel.value = s;
+  persistDisplayPreference({ ui_scale: s });
+  showToast(`UI Scale: ${e.target.options[e.target.selectedIndex].text}`);
+});
+
+// Sync initial values from localStorage
+(function syncTopDisplayControls() {
+  const savedT = localStorage.getItem("taikolab-theme") || "taiko-dark";
+  const savedS = localStorage.getItem("taikolab-scale") || "100";
+  const tSel = document.getElementById("topThemeSelect");
+  const sSel = document.getElementById("topScaleSelect");
+  if (tSel && [...tSel.options].some((o) => o.value === savedT)) tSel.value = savedT;
+  if (sSel && [...sSel.options].some((o) => o.value === savedS)) sSel.value = savedS;
+})();

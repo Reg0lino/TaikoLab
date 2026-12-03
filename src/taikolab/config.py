@@ -173,10 +173,12 @@ def save_wizard_preferences(
         preferences["hit_click_offset_ms"] = float(hit_click_offset_ms)
     if undo_history_limit is not None:
         preferences["undo_history_limit"] = max(5, min(100, int(undo_history_limit)))
-    if ui_scale is not None and str(ui_scale) in ("100", "80", "60"):
+    if ui_scale is not None and str(ui_scale) in ("60", "80", "100", "120", "140"):
         preferences["ui_scale"] = ui_scale
-    if ui_theme is not None and ui_theme in ("midnight", "obsidian", "crimson", "emerald"):
-        preferences["ui_theme"] = ui_theme
+    if ui_theme is not None:
+        normalized_theme = "taiko-dark" if ui_theme == "midnight" else ui_theme
+        if normalized_theme in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"):
+            preferences["ui_theme"] = normalized_theme
     if title_append_text is not None:
         preferences["title_append_text"] = title_append_text
 

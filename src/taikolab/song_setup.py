@@ -34,6 +34,38 @@ def make_song_id(artist: str, title: str, variant: int = 1) -> str:
     return f"{identity}{suffix}"
 
 
+def detect_next_version(
+    base_id: str,
+    workspace_dir: Path,
+    simulator_dirs: tuple[Path, ...] = (),
+) -> int:
+    """Return the next version number found in active and archived chart locations."""
+    max_version = 0
+    backup_dir = workspace_dir / "_backups"
+    for parent in (workspace_dir, backup_dir, *simulator_dirs):
+        if not parent.is_dir():
+            continue
+        for entry in parent.iterdir():
+            if not entry.is_dir():
+                continue
+            name = entry.name
+            if name == base_id or name.startswith(f"{base_id}_"):
+                max_version = max(max_version, 1)
+                manifest_path = entry / "build_manifest.json"
+                if manifest_path.is_file():
+                    try:
+                        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(manifest, dict) and isinstance(manifest.get("version_num"), int):
+                        max_version = max(max_version, manifest["version_num"])
+            elif name.startswith(f"{base_id}-"):
+                remainder = name[len(base_id) + 1 :]
+                version_match = re.match(r"^v?(\d+)(?:[-_].*)?$", remainder, re.IGNORECASE)
+                max_version = max(max_version, int(version_match.group(1)) if version_match else 1)
+    return max_version + 1
+
+
 def normalize_songs_directory(selected_path: Path) -> Path:
     """Accept a Songs folder, OpenTaiko / YataiDON executable, or install folder."""
     path = selected_path.expanduser()

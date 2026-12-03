@@ -152,3 +152,21 @@ The user approved implementing the lane speed visualization and explicitly defer
 - When the final grid boundary moves, the last section is adjusted to cover the new chart end. Both the barline and section-end changes are captured in the same Undo snapshot.
 - Browser verification simulated dragging a final boundary from 2.0s toward a 3.25s track end. The preview and saved barline reached 3.25s, the last section extended to 3.25s, notes were unchanged, and the Undo snapshot retained the original 2.0s values.
 - The earlier waveform-region disappearance could not be reproduced separately; keeping the last section end aligned with an extended chart should cover the tail region in the relevant case.
+
+## Follow-up: builder console and section layout
+
+- Confirmed the Michael Jackson - Beat It replacement workspace was archived under `workspace/_backups/michael-jackson-beat-it-auto_20261203_103455_087011`; simulator output backups remain handled separately.
+- The wizard now starts builds as background jobs and polls the build-status endpoint for incremental logs. Pipeline stdout and stderr are merged, Python output is unbuffered, and carriage-return progress updates are retained. The console is taller, auto-scrolls, and reports running/complete/failed states.
+- Rebalanced the editor bottom grid to `0.98fr / 1.02fr`, placing the divider slightly left of center, and prevented paired sensitivity labels from wrapping awkwardly.
+- Verification: full test suite **198 passed**, three existing `audioread` deprecation warnings; updated JavaScript syntax, selected Ruff checks, and `git diff --check` passed.
+- The running desktop server was left untouched. Restart TaikoLab to load these changes.
+
+## Follow-up: editor session persistence, layout, and first-barline adjustment
+
+- Narrowed the Song Sections/Section Inspector grid to `0.88fr / 1.12fr` with 360px/520px minimums. Section list/header typography is now scoped to that module so the lane and waveform headings keep their normal size; inspector labels remain non-wrapping.
+- Expanded the inspector's “Max NPS” label to “Max Notes/Second” and clarified its tooltip.
+- Builder session state is saved locally even without a named profile: every range slider and the most recently selected audio, MIDI, and Guitar Pro paths are restored after wizard settings load.
+- Custom-editor slider state is saved in local storage per song or imported TJA source. It includes the selected difficulty/section, range controls, and lane viewport position; switching charts flushes pending state first. Restoring values reapplies the chart controls and inspector state.
+- First-barline dragging now maps pointer positions left of the first measure by extrapolating from its screen geometry, allowing an offset first measure to move earlier (but not before time zero).
+- Verification: full test suite **198 passed** with three existing `audioread` deprecation warnings; focused layout/wizard tests passed; both frontend scripts passed `node --check`; first-barline leftward mapping check passed; `git diff --check` passed.
+- The desktop server was not restarted. Restart TaikoLab to load the latest UI changes.

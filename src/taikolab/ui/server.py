@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import os
 import re
 import statistics
+import subprocess
+import sys
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -28,6 +32,7 @@ from taikolab.exporters.tja_writer import (
     write_tja_file,
 )
 from taikolab.schemas import (
+    ChartControlSettings,
     DownbeatMarker,
     SavedProject,
     SectionOverride,
@@ -484,13 +489,595 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
 def create_app() -> FastAPI:
     app = FastAPI(title="TaikoLab Director's Console")
     imported_tja: dict[str, TjaDocument] = {}
+    build_jobs: dict[str, dict] = {}
+    build_jobs_lock = threading.Lock()
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/")
-    def index():
+    def index(request: Request):
+        # If song or import_id is requested, load Customization Console; otherwise default to Auto Chart Builder (Page 1)
+        if request.query_params.get("song") or request.query_params.get("import_id") or request.query_params.get("console"):
+            return FileResponse(str(STATIC_DIR / "index.html"))
+        return FileResponse(str(STATIC_DIR / "wizard.html"))
+
+    @app.get("/console")
+    @app.get("/editor")
+    def console_page():
         return FileResponse(str(STATIC_DIR / "index.html"))
+
+    @app.get("/wizard")
+    def wizard_page():
+        return FileResponse(str(STATIC_DIR / "wizard.html"))
+
+    @app.get("/api/wizard/state")
+    def get_wizard_state():
+        cfg = load_config()
+        prefs = load_wizard_preferences(cfg.root_dir)
+        controls = prefs.get("chart_controls") or {}
+        return {
+            "songs_dir": cfg.settings.opentaiko_songs_dir,
+            "audio_directory": prefs.get("last_audio_directory", ""),
+            "midi_directory": prefs.get("last_midi_directory", ""),
+            "gp_directory": prefs.get("last_gp_directory", ""),
+            "scene_preset": controls.get("scene_preset", "MARIO"),
+            "chart_controls": controls,
+            "ingest_mode": prefs.get("ingest_mode", "cpu_hpss"),
+            "demucs_model": prefs.get("demucs_model", "htdemucs"),
+            "append_version_tag": prefs.get("append_version_tag", True),
+            "title_append_text": prefs.get("title_append_text", "v1"),
+            "slider_profiles": prefs.get("slider_profiles", {}),
+        }
+
+    @app.get("/api/wizard/browse")
+    def browse_dialog(kind: str = Query("audio"), initialdir: str | None = None):
+        import tkinter as tk
+        from tkinter import filedialog
+
+        from taikolab.metadata import read_audio_tags, suggest_title_artist_from_filename
+        from taikolab.song_setup import normalize_songs_directory
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        path_str = ""
+        title = ""
+        artist = ""
+        start_dir = initialdir if initialdir and Path(initialdir).is_dir() else None
+
+        if kind == "audio":
+            path_str = filedialog.askopenfilename(
+                title="Choose song audio",
+                filetypes=[("Audio files", "*.mp3 *.ogg *.wav *.flac"), ("All files", "*.*")],
+                initialdir=start_dir,
+            )
+            if path_str:
+                p = Path(path_str)
+                try:
+                    title, artist = read_audio_tags(p)
+                except Exception:
+                    pass
+                if not title:
+                    title, artist = suggest_title_artist_from_filename(p)
+        elif kind == "midi":
+            path_str = filedialog.askopenfilename(
+                title="Choose MIDI tab",
+                filetypes=[("MIDI files", "*.mid *.midi"), ("All files", "*.*")],
+                initialdir=start_dir,
+            )
+        elif kind == "gp":
+            path_str = filedialog.askopenfilename(
+                title="Choose Guitar Pro file",
+                filetypes=[("Guitar Pro files", "*.gp *.gpx *.gp5 *.gp4"), ("All files", "*.*")],
+                initialdir=start_dir,
+            )
+        elif kind == "folder":
+            path_str = filedialog.askdirectory(title="Choose OpenTaiko / YataiDON Songs folder")
+        elif kind == "exe":
+            sel_exe = filedialog.askopenfilename(
+                title="Choose OpenTaiko.exe or YataiDON.exe",
+                filetypes=[("Windows executable", "*.exe")],
+            )
+            if sel_exe:
+                try:
+                    path_str = str(normalize_songs_directory(Path(sel_exe)))
+                except Exception:
+                    path_str = sel_exe
+
+        root.destroy()
+        return {"path": path_str, "title": title, "artist": artist}
+
+    @app.post("/api/wizard/search-metadata")
+    def search_metadata_api(payload: dict):
+        from taikolab.metadata import search_audiometa_tracks
+        artist = payload.get("artist", "").strip()
+        title = payload.get("title", "").strip()
+        api_key = payload.get("key", "").strip()
+        results = search_audiometa_tracks(artist, title, api_key)
+        return {"results": [vars(r) for r in results]}
+
+    @app.post("/api/wizard/save-api-key")
+    def save_api_key_api(payload: dict):
+        from taikolab.metadata import save_audiometa_api_key
+        key = payload.get("key", "").strip()
+        save_audiometa_api_key(key)
+        return {"ok": True}
+
+    @app.get("/api/wizard/build-status/{job_id}")
+    def get_build_status(job_id: str, offset: int = Query(0, ge=0)):
+        with build_jobs_lock:
+            job = build_jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="Build job not found.")
+            logs = job["logs"]
+            return {
+                "job_id": job_id,
+                "status": job["status"],
+                "logs": logs[offset:],
+                "next_offset": len(logs),
+                "result": job["result"],
+                "error": job["error"],
+            }
+
+    @app.post("/api/wizard/build")
+    def build_chart_api(payload: dict):
+        import shutil
+
+        from taikolab.song_setup import (
+            detect_next_version,
+            make_song_id,
+            normalize_songs_directory,
+            stage_song_inputs,
+            write_build_manifest,
+        )
+
+        cfg = load_config()
+        audio_value = payload.get("audio_path")
+        title = str(payload.get("title", "")).strip()
+        artist = str(payload.get("artist", "")).strip()
+        songs_dir_value = str(payload.get("songs_dir", "")).strip()
+        if not isinstance(audio_value, str) or not audio_value.strip():
+            raise HTTPException(status_code=422, detail="Choose an audio file.")
+        if not title or not artist:
+            raise HTTPException(status_code=422, detail="Song title and artist are required.")
+        if not songs_dir_value:
+            raise HTTPException(status_code=422, detail="Choose the OpenTaiko / YataiDON Songs folder.")
+
+        audio_src = Path(audio_value)
+        if not audio_src.is_file():
+            raise HTTPException(status_code=422, detail="Audio file does not exist.")
+
+        midi_value = payload.get("midi_path")
+        gp_value = payload.get("gp_path")
+        midi_src = Path(midi_value) if isinstance(midi_value, str) and midi_value.strip() else None
+        gp_src = Path(gp_value) if isinstance(gp_value, str) and gp_value.strip() else None
+        if midi_src is not None and not midi_src.is_file():
+            raise HTTPException(status_code=422, detail="MIDI file does not exist.")
+        if gp_src is not None and not gp_src.is_file():
+            raise HTTPException(status_code=422, detail="Guitar Pro file does not exist.")
+        try:
+            songs_dir = normalize_songs_directory(Path(songs_dir_value))
+            chart_controls = ChartControlSettings.model_validate(payload.get("chart_controls") or {})
+            song_id = make_song_id(artist, title)
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        version_tag = str(payload.get("version_tag", "")).strip()
+        append_version = bool(payload.get("append_version", False))
+        existing_action = payload.get("existing_action")
+        if existing_action not in (None, "new_version", "replace"):
+            raise HTTPException(status_code=422, detail="Invalid existing chart action.")
+
+        base_song_id = song_id
+        box_root = resolve_opentaiko_box_dir(str(songs_dir))
+        simulator_roots = tuple(dict.fromkeys(
+            root.resolve()
+            for root in (songs_dir, box_root)
+            if root is not None
+        ))
+        workspace_dir = cfg.song_dir(base_song_id).parent
+        next_version = detect_next_version(base_song_id, workspace_dir, simulator_roots)
+
+        def output_exists(candidate_id: str) -> bool:
+            return cfg.song_dir(candidate_id).exists() or any(
+                (root / candidate_id).exists() for root in simulator_roots
+            )
+
+        if existing_action is None and output_exists(base_song_id):
+            versioned_id = f"{base_song_id}-v{next_version}"
+            while output_exists(versioned_id):
+                next_version += 1
+                versioned_id = f"{base_song_id}-v{next_version}"
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "type": "existing_chart",
+                    "song_id": base_song_id,
+                    "next_version_id": versioned_id,
+                    "next_version_tag": f"v{next_version}",
+                    "message": f"An existing chart was found for '{base_song_id}'.",
+                },
+            )
+
+        if existing_action == "new_version":
+            version_num = next_version
+            song_id = f"{base_song_id}-v{version_num}"
+            while output_exists(song_id):
+                version_num += 1
+                song_id = f"{base_song_id}-v{version_num}"
+            if append_version and (not version_tag or re.fullmatch(r"v\d+", version_tag, re.IGNORECASE)):
+                version_tag = f"v{version_num}"
+        else:
+            song_id = base_song_id
+            version_num = next_version
+        replace_existing = existing_action == "replace"
+        chart_title = f"{title} {version_tag}".strip() if append_version and version_tag else title
+        song_dir = cfg.song_dir(song_id)
+        backup_stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        workspace_backup: Path | None = None
+        simulator_backups: list[tuple[Path, Path]] = []
+
+        def restore_replaced_outputs() -> list[str]:
+            recovery_errors: list[str] = []
+            if workspace_backup and workspace_backup.exists():
+                try:
+                    if song_dir.exists():
+                        failed_root = song_dir.parent / "_failed_builds"
+                        failed_root.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(song_dir), str(failed_root / f"{song_id}_{backup_stamp}"))
+                    shutil.move(str(workspace_backup), str(song_dir))
+                except (OSError, shutil.Error) as recovery_exc:
+                    recovery_errors.append(f"Could not restore the previous workspace folder: {recovery_exc}")
+            for original, backup in reversed(simulator_backups):
+                if not backup.exists():
+                    continue
+                try:
+                    if original.exists():
+                        failed_root = songs_dir.parent / "_TaikoLabFailedBuilds" / song_id
+                        failed_root.mkdir(parents=True, exist_ok=True)
+                        shutil.move(
+                            str(original),
+                            str(failed_root / f"{backup_stamp}_{backup.name}"),
+                        )
+                    original.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(backup), str(original))
+                except (OSError, shutil.Error) as recovery_exc:
+                    recovery_errors.append(f"Could not restore simulator output at {original}: {recovery_exc}")
+            return recovery_errors
+
+        try:
+            if replace_existing:
+                if song_dir.exists():
+                    workspace_backup = song_dir.parent / "_backups" / f"{song_id}_{backup_stamp}"
+                    workspace_backup.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(song_dir), str(workspace_backup))
+                simulator_backup_root = songs_dir.parent / "_TaikoLabBackups" / song_id / backup_stamp
+                for index, root in enumerate(simulator_roots):
+                    simulator_dir = root / song_id
+                    if simulator_dir.is_dir():
+                        simulator_backup = simulator_backup_root / f"output_{index + 1}"
+                        simulator_backup.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(simulator_dir), str(simulator_backup))
+                        simulator_backups.append((simulator_dir, simulator_backup))
+            staged_audio, staged_midi = stage_song_inputs(song_dir, audio_src, midi_src, gp_source=gp_src)
+        except (OSError, ValueError) as exc:
+            recovery_errors = restore_replaced_outputs()
+            detail = str(exc)
+            if recovery_errors:
+                detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+            raise HTTPException(status_code=422, detail=detail) from exc
+
+        try:
+            controls_dump = chart_controls.model_dump(exclude_none=True)
+            overrides = SongOverrides(
+                song_id=song_id,
+                title=chart_title,
+                artist=artist,
+                preset="taiko_auto",
+                **controls_dump,
+            )
+            (song_dir / "overrides.json").write_text(
+                overrides.model_dump_json(indent=2),
+                encoding="utf-8",
+            )
+            write_build_manifest(
+                song_dir,
+                song_id=song_id,
+                artist=artist,
+                title=chart_title,
+                preset="taiko_auto",
+                audio_source=audio_src,
+                midi_source=midi_src,
+                gp_source=gp_src,
+                metadata_source="manual",
+                version_num=version_num,
+                status="building",
+            )
+        except (OSError, ValueError) as exc:
+            recovery_errors = restore_replaced_outputs()
+            detail = f"Could not prepare the build workspace: {exc}"
+            if recovery_errors:
+                detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+            raise HTTPException(status_code=500, detail=detail) from exc
+
+        ingest_mode = str(payload.get("ingest_mode", "cpu_hpss"))
+        demucs_model = str(payload.get("demucs_model", "htdemucs"))
+        try:
+            save_wizard_preferences(
+                cfg.root_dir,
+                str(songs_dir),
+                last_audio_directory=str(audio_src.parent),
+                last_midi_directory=str(midi_src.parent) if midi_src else None,
+                last_gp_directory=str(gp_src.parent) if gp_src else None,
+                chart_controls=controls_dump,
+                append_version_tag=append_version,
+                ingest_mode=ingest_mode,
+                demucs_model=demucs_model,
+                title_append_text=version_tag,
+            )
+        except (OSError, ValueError) as exc:
+            recovery_errors = restore_replaced_outputs()
+            detail = f"Could not save wizard settings: {exc}"
+            if recovery_errors:
+                detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+            raise HTTPException(status_code=500, detail=detail) from exc
+
+        cmd = [
+            sys.executable,
+            "-u",
+            "-m",
+            "taikolab.cli",
+            "import-tab" if midi_src else "build",
+            "--song",
+            song_id,
+            "--title",
+            chart_title,
+            "--artist",
+            artist,
+            "--preset",
+            "taiko_auto",
+        ]
+        if midi_src:
+            cmd.extend((
+                "--tab",
+                str(staged_midi),
+                "--ingest-mode",
+                ingest_mode,
+                "--demucs-model",
+                demucs_model,
+            ))
+            if gp_src:
+                cmd.extend(("--gp", str(song_dir / f"input{gp_src.suffix.lower()}")))
+            if ingest_mode == "gpu_full":
+                cmd.append("--use-stems")
+        else:
+            cmd.extend(("--demucs-model", demucs_model, "--force"))
+
+        env = dict(os.environ)
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        if payload.get("background"):
+            env["PYTHONUNBUFFERED"] = "1"
+            job_id = uuid.uuid4().hex
+            with build_jobs_lock:
+                for previous_job_id in list(build_jobs):
+                    if build_jobs[previous_job_id]["status"] != "running":
+                        del build_jobs[previous_job_id]
+                build_jobs[job_id] = {
+                    "status": "running",
+                    "logs": [],
+                    "result": None,
+                    "error": None,
+                }
+
+            def append_build_log(message: str) -> None:
+                with build_jobs_lock:
+                    build_jobs[job_id]["logs"].append(message)
+
+            def finish_build_job(status: str, result: dict | None = None, error: str | None = None) -> None:
+                with build_jobs_lock:
+                    build_jobs[job_id].update(status=status, result=result, error=error)
+
+            def run_build_in_background() -> None:
+                if workspace_backup:
+                    append_build_log(f"[TaikoLab] Archived workspace to {workspace_backup}.")
+                for original, backup in simulator_backups:
+                    append_build_log(
+                        f"[TaikoLab] Archived simulator output from {original} to {backup}."
+                    )
+                append_build_log(f"[TaikoLab] Inputs staged in {song_dir}.")
+                append_build_log("[TaikoLab] Starting pipeline; live output follows.")
+                try:
+                    process = subprocess.Popen(
+                        cmd,
+                        cwd=str(cfg.root_dir),
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        bufsize=1,
+                    )
+                    if process.stdout is None:
+                        raise subprocess.SubprocessError("Pipeline output stream was not available.")
+                    line_buffer = ""
+                    previous_was_cr = False
+                    while True:
+                        character = process.stdout.read(1)
+                        if not character:
+                            break
+                        if character == "\r":
+                            append_build_log(line_buffer)
+                            line_buffer = ""
+                            previous_was_cr = True
+                        elif character == "\n":
+                            if not previous_was_cr:
+                                append_build_log(line_buffer)
+                            line_buffer = ""
+                            previous_was_cr = False
+                        else:
+                            line_buffer += character
+                            previous_was_cr = False
+                    if line_buffer:
+                        append_build_log(line_buffer)
+                    returncode = process.wait()
+                except (OSError, subprocess.SubprocessError) as exc:
+                    recovery_errors = restore_replaced_outputs()
+                    detail = f"Could not run the pipeline build: {exc}"
+                    if recovery_errors:
+                        detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+                    append_build_log(f"[BUILD FAILED] {detail}")
+                    finish_build_job("failed", error=detail)
+                    return
+
+                if returncode != 0:
+                    try:
+                        write_build_manifest(
+                            song_dir,
+                            song_id=song_id,
+                            artist=artist,
+                            title=chart_title,
+                            preset="taiko_auto",
+                            audio_source=audio_src,
+                            midi_source=midi_src,
+                            gp_source=gp_src,
+                            metadata_source="manual",
+                            version_num=version_num,
+                            status="failed",
+                            error=f"TaikoLab build exited with code {returncode}.",
+                        )
+                    except OSError as exc:
+                        recovery_errors = restore_replaced_outputs()
+                        detail = f"Build failed, and its failure manifest could not be written: {exc}"
+                        if recovery_errors:
+                            detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+                        append_build_log(f"[BUILD FAILED] {detail}")
+                        finish_build_job("failed", error=detail)
+                        return
+                    recovery_errors = restore_replaced_outputs()
+                    detail = f"Pipeline exited with code {returncode}."
+                    if recovery_errors:
+                        detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+                    append_build_log(f"[BUILD FAILED] {detail}")
+                    finish_build_job("failed", error=detail)
+                    return
+
+                try:
+                    write_build_manifest(
+                        song_dir,
+                        song_id=song_id,
+                        artist=artist,
+                        title=chart_title,
+                        preset="taiko_auto",
+                        audio_source=audio_src,
+                        midi_source=midi_src,
+                        gp_source=gp_src,
+                        metadata_source="manual",
+                        version_num=version_num,
+                        status="complete",
+                    )
+                except OSError as exc:
+                    recovery_errors = restore_replaced_outputs()
+                    detail = f"Build completed, but its final manifest could not be written: {exc}"
+                    if recovery_errors:
+                        detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+                    append_build_log(f"[BUILD FAILED] {detail}")
+                    finish_build_job("failed", error=detail)
+                    return
+
+                result = {
+                    "song_id": song_id,
+                    "output": "",
+                    "staged_audio": staged_audio.name,
+                    "archived_workspace": (
+                        str(workspace_backup) if workspace_backup and workspace_backup.exists() else None
+                    ),
+                    "archived_simulator_outputs": [
+                        str(backup) for _, backup in simulator_backups if backup.exists()
+                    ],
+                }
+                append_build_log(f"[BUILD SUCCESS] Chart {song_id} created.")
+                finish_build_job("complete", result=result)
+
+            build_thread = threading.Thread(
+                target=run_build_in_background,
+                name=f"taikolab-build-{job_id[:8]}",
+                daemon=True,
+            )
+            build_thread.start()
+            return JSONResponse(status_code=202, content={"job_id": job_id, "status": "running"})
+
+        try:
+            res = subprocess.run(
+                cmd,
+                check=False,
+                cwd=str(cfg.root_dir),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            recovery_errors = restore_replaced_outputs()
+            detail = f"Could not run the pipeline build: {exc}"
+            if recovery_errors:
+                detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+            raise HTTPException(status_code=500, detail=detail) from exc
+        if res.returncode != 0:
+            try:
+                write_build_manifest(
+                    song_dir,
+                    song_id=song_id,
+                    artist=artist,
+                    title=chart_title,
+                    preset="taiko_auto",
+                    audio_source=audio_src,
+                    midi_source=midi_src,
+                    gp_source=gp_src,
+                    metadata_source="manual",
+                    version_num=version_num,
+                    status="failed",
+                    error=f"TaikoLab build exited with code {res.returncode}.",
+                )
+            except OSError as exc:
+                recovery_errors = restore_replaced_outputs()
+                detail = f"Build failed, and its failure manifest could not be written: {exc}"
+                if recovery_errors:
+                    detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+                raise HTTPException(status_code=500, detail=detail) from exc
+            recovery_errors = restore_replaced_outputs()
+            detail = f"Build failed:\n{res.stdout}\n{res.stderr}"
+            if recovery_errors:
+                detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
+            raise HTTPException(status_code=500, detail=detail)
+
+        write_build_manifest(
+            song_dir,
+            song_id=song_id,
+            artist=artist,
+            title=chart_title,
+            preset="taiko_auto",
+            audio_source=audio_src,
+            midi_source=midi_src,
+            gp_source=gp_src,
+            metadata_source="manual",
+            version_num=version_num,
+            status="complete",
+        )
+        archived_workspace = str(workspace_backup) if workspace_backup and workspace_backup.exists() else None
+        archived_simulator_outputs = [str(backup) for _, backup in simulator_backups if backup.exists()]
+        return {
+            "song_id": song_id,
+            "output": res.stdout,
+            "staged_audio": staged_audio.name,
+            "archived_workspace": archived_workspace,
+            "archived_simulator_outputs": archived_simulator_outputs,
+        }
+
 
     @app.post("/api/import-tja")
     def import_tja(req: OpenTjaRequest):
@@ -796,11 +1383,20 @@ def create_app() -> FastAPI:
         if not ws.is_absolute():
             ws = cfg.root_dir / ws
         songs = []
+        tja_charts = []
         if ws.exists():
             for d in sorted(ws.iterdir()):
-                if d.is_dir() and (d / "analysis.json").exists():
+                if not d.is_dir():
+                    continue
+                if (d / "analysis.json").is_file():
                     songs.append({"song_id": d.name, "has_overrides": (d / "overrides.json").exists()})
-        return {"songs": songs}
+                    continue
+                tja_charts.extend(
+                    {"song_id": d.name, "filename": tja_path.name}
+                    for tja_path in sorted(d.glob("*.tja"))
+                    if tja_path.is_file()
+                )
+        return {"songs": songs, "tja_charts": tja_charts}
 
     @app.delete("/api/songs/{song_id}")
     def delete_song_api(song_id: str):
@@ -832,6 +1428,37 @@ def create_app() -> FastAPI:
     @app.get("/api/songs/{song_id}")
     def get_song(song_id: str):
         return _build_chart_payload(song_id, overrides=None, export_sim=False)
+
+    @app.post("/api/workspace-tja/{song_id}")
+    def import_workspace_tja(song_id: str, filename: str = Query(...)):
+        safe_id = Path(song_id).name
+        safe_filename = Path(filename).name
+        if safe_id != song_id or safe_filename != filename or Path(safe_filename).suffix.lower() != ".tja":
+            raise HTTPException(status_code=400, detail="Invalid workspace TJA path.")
+
+        cfg = load_config()
+        ws = Path(cfg.settings.workspace_dir)
+        if not ws.is_absolute():
+            ws = cfg.root_dir / ws
+        song_dir = (ws / safe_id).resolve()
+        chart_path = (song_dir / safe_filename).resolve()
+        if song_dir.parent != ws.resolve() or chart_path.parent != song_dir or not chart_path.is_file():
+            raise HTTPException(status_code=404, detail="Workspace TJA chart not found.")
+        try:
+            document = load_tja(chart_path)
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        import_id = uuid.uuid4().hex
+        imported_tja[import_id] = document
+        return {
+            "import_id": import_id,
+            "title": document.chart.title,
+            "has_audio": document.audio_path is not None,
+            "wave_matched": document.wave_matched,
+            "audio_path": str(document.audio_path) if document.audio_path else None,
+            "candidate_audio_paths": [str(path) for path in document.candidate_audio_paths],
+        }
 
     @app.post("/api/songs/{song_id}/arrange")
     def arrange_song_api(song_id: str, overrides: SongOverrides):
@@ -989,10 +1616,14 @@ def create_app() -> FastAPI:
         clean_name = name.strip()[:60]
         if not clean_name:
             raise HTTPException(status_code=422, detail="Profile name is required.")
+        try:
+            validated_controls = ChartControlSettings.model_validate(controls)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
         profiles = dict(prefs.get("slider_profiles") or {})
-        profiles[clean_name] = controls
+        profiles[clean_name] = validated_controls.model_dump(exclude_none=True)
         save_wizard_preferences(cfg.root_dir, slider_profiles=profiles)
         return {"name": clean_name, "profiles": profiles}
 
@@ -1020,11 +1651,13 @@ def create_app() -> FastAPI:
         raw_scale = str(prefs.get("ui_scale", "100"))
         scale_map = {"compact": "80", "standard": "100", "comfortable": "100", "large": "100"}
         ui_scale = scale_map.get(raw_scale, raw_scale)
-        if ui_scale not in ("100", "80", "60"):
+        if ui_scale not in ("60", "80", "100", "120", "140"):
             ui_scale = "100"
-        ui_theme = prefs.get("ui_theme", "midnight")
-        if ui_theme not in ("midnight", "obsidian", "crimson", "emerald"):
-            ui_theme = "midnight"
+        ui_theme = prefs.get("ui_theme", "taiko-dark")
+        if ui_theme == "midnight":
+            ui_theme = "taiko-dark"
+        if ui_theme not in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"):
+            ui_theme = "taiko-dark"
         return {
             "hit_click_offset_ms": max(-250.0, min(250.0, offset_ms)),
             "undo_history_limit": max(5, min(100, history_limit)),
@@ -1051,12 +1684,14 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=422, detail="undo_history_limit must be an integer")
         if "ui_scale" in payload:
             cand_scale = str(payload["ui_scale"])
-            if cand_scale not in ("100", "80", "60"):
-                raise HTTPException(status_code=422, detail="Invalid ui_scale (expected 100, 80, or 60)")
+            if cand_scale not in ("60", "80", "100", "120", "140"):
+                raise HTTPException(status_code=422, detail="Invalid ui_scale (expected 60, 80, 100, 120, or 140)")
             ui_scale = cand_scale
         if "ui_theme" in payload:
             cand_theme = str(payload["ui_theme"])
-            if cand_theme not in ("midnight", "obsidian", "crimson", "emerald"):
+            if cand_theme == "midnight":
+                cand_theme = "taiko-dark"
+            if cand_theme not in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"):
                 raise HTTPException(status_code=422, detail="Invalid ui_theme")
             ui_theme = cand_theme
         save_wizard_preferences(

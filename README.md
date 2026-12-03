@@ -29,16 +29,22 @@
 ## Getting Started & Installation
 
 ### Quick Launcher / Fresh PC Installation
-1. Clone or extract the repository.
+1. Extract the deployment ZIP into a permanent folder on the gaming PC.
 2. Double-click **`START_TAIKOLAB.bat`**.
-   - This bootstrap script installs Python 3.12 via `uv`, creates a managed virtual environment (`.venv`), installs PyTorch CUDA 12.6 and all runtime dependencies, validates your GPU, and launches the application.
+   - This bootstrap installs Python 3.12 via `uv`, creates an isolated managed environment (`.venv`), installs the dependencies in `requirements.txt` (including PyTorch CUDA 12.6), checks the environment, and launches the application.
+
+### Updating an Existing Deployment
+- Close TaikoLab, then double-click **`UPDATE_TAIKOLAB.bat`**.
+- The updater downloads the latest `feat/gaming-pc-deployment` branch, updates application files and dependencies, and preserves `.venv`, local settings, workspaces, imported MIDI, and deployment logs.
+- The updater does not delete files removed from newer source versions. Keep regular backups of your `workspace` folder.
 
 ### Creating a Transfer ZIP
 - Run `.\scripts\create_deployment_zip.ps1` from PowerShell to create a timestamped ZIP beside the repository.
 - The ZIP contains the current source and deployment requirements, but excludes Git data, virtual environments, caches, personal media/workspaces, and local backups.
-- Extract it on the other PC and run **`START_TAIKOLAB.bat`**. The first launch needs an internet connection to install dependencies.
+- Extract it on the other PC and run **`START_TAIKOLAB.bat`**. First installation and future updates require an internet connection.
 
 ### Manual Launch
+- **Browser-based Auto Chart Builder:** `.\launch.ps1` (after installing dependencies; opens the local UI at `http://127.0.0.1:8000/`)
 - **Desktop Wizard UI:** `run_app.bat` (or `python -m taikolab.ui.wizard`)
 - **Director’s Console CLI:** `python -m taikolab.cli serve`
 - **Test Suite:** `.\scripts\run_tests.ps1` (179+ tests passing)
