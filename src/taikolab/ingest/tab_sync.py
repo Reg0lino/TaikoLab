@@ -25,6 +25,11 @@ from taikolab.schemas import BeatEvent, DrumClass, DrumHit, OnsetEvent, SongAnal
 
 IngestMode = Literal["cpu_hpss", "gpu_anchors", "gpu_full"]
 
+
+class AudioDecodeError(RuntimeError):
+    """Audio input could not be decoded by the available audio backends."""
+
+
 _GM_DRUM_MAP: dict[int, DrumClass] = {
     35: "kick",
     36: "kick",
@@ -139,9 +144,20 @@ def _ensure_clean_simulator_audio(song_dir: Path, main_audio: Path) -> Path:
                     pass
                 finally:
                     tmp_path.unlink(missing_ok=True)
-        raise RuntimeError(
-            f"Could not decode {main_audio.name}. If it has corrupt frames or is not a standard MP3/FLAC, "
-            "convert it to WAV/FLAC or install ffmpeg."
+        decoder_detail = str(primary_exc).strip() or type(primary_exc).__name__
+        if "lost sync" in decoder_detail.lower():
+            cause_summary = "The FLAC decoder lost sync, which can indicate damaged or truncated audio."
+        else:
+            cause_summary = "The audio decoder rejected the file; it may be damaged, truncated, or unsupported."
+        if ffmpeg_exe:
+            fallback_summary = "A second decode attempt with ffmpeg also failed."
+        else:
+            fallback_summary = "No ffmpeg decoder was available for a fallback attempt."
+        raise AudioDecodeError(
+            f"INPUT AUDIO ERROR: TaikoLab could not read '{main_audio.name}'. {cause_summary}\n"
+            f"Decoder detail: {decoder_detail}\n"
+            f"{fallback_summary} Replace the file with a known-good audio source, or install ffmpeg "
+            "and convert/re-encode it to WAV or FLAC, then retry. The pipeline stopped before chart generation."
         ) from primary_exc
 
 

@@ -176,3 +176,9 @@ The user approved implementing the lane speed visualization and explicitly defer
 - Fixed the Source Sensitivity & Thresholds inspector by separating each slider title from its value badge and putting both in a dedicated header row. The former label markup treated title text, embedded value spans, and closing punctuation as separate flex children, producing the stacked fragments seen in the UI.
 - Applied the same structure to Drums, Vocal Min, Guitar Min, Cymbal Sensitivity, and Quiet-Guitar; the drum multiplier now displays its `x` suffix in the value badge. Clarified the Max Notes/Second tooltip.
 - Verified in the live browser at 1250px viewport width after reload: titles and badges stay on one row and all sensitivity controls fit without fragmented wrapping. Full suite passed (**198 passed**, three existing audioread deprecation warnings); `node --check` and `git diff --check` passed.
+
+## Follow-up: readable audio-decode failure
+
+- The reported Sum 41 build failed while decoding `audio.flac`: libsndfile reported “flac decoder lost sync,” librosa's fallback had no backend, and no ffmpeg fallback succeeded. This points to damaged/truncated audio or a decoder/format issue; it does not prove which without testing the source file.
+- Added a typed `AudioDecodeError` and narrow CLI handling for the import-tab pipeline. It now exits cleanly with an `INPUT AUDIO ERROR` explaining the likely cause, whether ffmpeg was available, how to replace/re-encode the input, and that chart generation stopped, rather than dumping a Python traceback. Other exceptions remain unchanged and visible.
+- Added regression tests for lost-sync messaging and traceback-free CLI output. Focused audio tests passed (8 tests); full suite passed (**200 passed**, three existing audioread deprecation warnings).

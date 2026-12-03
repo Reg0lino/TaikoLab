@@ -31,7 +31,7 @@ def _cmd_analyze(args: argparse.Namespace) -> None:
 
 
 def _cmd_import_tab(args: argparse.Namespace) -> None:
-    from taikolab.ingest.tab_sync import import_midi_aligned
+    from taikolab.ingest.tab_sync import AudioDecodeError, import_midi_aligned
 
     cfg = load_config(args.preset)
     song_dir = cfg.song_dir(args.song)
@@ -39,18 +39,22 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
     ingest_mode = getattr(args, "ingest_mode", None)
     if ingest_mode is None and use_stems:
         ingest_mode = "gpu_full"
-    import_midi_aligned(
-        song_id=args.song,
-        song_dir=song_dir,
-        midi_path=Path(args.tab),
-        title=args.title,
-        artist=args.artist,
-        manual_offset_sec=args.offset,
-        use_stems=use_stems,
-        ingest_mode=ingest_mode,
-        demucs_model=getattr(args, "demucs_model", "htdemucs"),
-        gp_path=Path(args.gp) if getattr(args, "gp", None) else find_staged_gp_input(song_dir),
-    )
+    try:
+        import_midi_aligned(
+            song_id=args.song,
+            song_dir=song_dir,
+            midi_path=Path(args.tab),
+            title=args.title,
+            artist=args.artist,
+            manual_offset_sec=args.offset,
+            use_stems=use_stems,
+            ingest_mode=ingest_mode,
+            demucs_model=getattr(args, "demucs_model", "htdemucs"),
+            gp_path=Path(args.gp) if getattr(args, "gp", None) else find_staged_gp_input(song_dir),
+        )
+    except AudioDecodeError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from None
     _cmd_arrange(args)
 
 
