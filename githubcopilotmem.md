@@ -170,3 +170,9 @@ The user approved implementing the lane speed visualization and explicitly defer
 - First-barline dragging now maps pointer positions left of the first measure by extrapolating from its screen geometry, allowing an offset first measure to move earlier (but not before time zero).
 - Verification: full test suite **198 passed** with three existing `audioread` deprecation warnings; focused layout/wizard tests passed; both frontend scripts passed `node --check`; first-barline leftward mapping check passed; `git diff --check` passed.
 - The desktop server was not restarted. Restart TaikoLab to load the latest UI changes.
+
+## Follow-up: source sensitivity label wrapping
+
+- Fixed the Source Sensitivity & Thresholds inspector by separating each slider title from its value badge and putting both in a dedicated header row. The former label markup treated title text, embedded value spans, and closing punctuation as separate flex children, producing the stacked fragments seen in the UI.
+- Applied the same structure to Drums, Vocal Min, Guitar Min, Cymbal Sensitivity, and Quiet-Guitar; the drum multiplier now displays its `x` suffix in the value badge. Clarified the Max Notes/Second tooltip.
+- Verified in the live browser at 1250px viewport width after reload: titles and badges stay on one row and all sensitivity controls fit without fragmented wrapping. Full suite passed (**198 passed**, three existing audioread deprecation warnings); `node --check` and `git diff --check` passed.

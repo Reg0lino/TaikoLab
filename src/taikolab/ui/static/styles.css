@@ -546,6 +546,9 @@ kbd {
 }
 .inspector-group-grid input:not([type="checkbox"]), .inspector-group-grid select { width: 100%; min-width: 0; }
 .inspector-group-grid label { white-space: nowrap; }
+.inspector-slider-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.inspector-slider-field .slider-header-row > label { display: block; min-width: 0; }
+.inspector-slider-field input[type="range"] { width: 100%; min-width: 0; }
 
 .sec-sources-box {
   display: flex;

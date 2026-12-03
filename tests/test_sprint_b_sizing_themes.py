@@ -72,6 +72,9 @@ def test_web_ui_themes_scales_and_verbiage():
     assert "/api/client-log" in js
     assert ".bottom-grid { display: grid; grid-template-columns: minmax(360px, 0.88fr) minmax(520px, 1.12fr);" in css
     assert ".inspector-group-grid label { white-space: nowrap; }" in css
+    assert ".inspector-slider-field .slider-header-row > label { display: block;" in css
+    assert 'for="secVocalMin"' in html
+    assert 'for="secCymbalSens"' in html
     assert ".section-list-header strong {" in css
     assert "font-size: 28px;" in css
     assert 'id="topScaleSelect"' in html

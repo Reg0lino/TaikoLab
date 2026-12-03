@@ -1935,7 +1935,7 @@ function populateInspector() {
   document.getElementById("secBpmMult").value = String(sec.bpm_multiplier || 1);
   document.getElementById("secMeter").value = sec.numerator && sec.denominator ? `${sec.numerator}/${sec.denominator}` : "auto";
   document.getElementById("secDrumSens").value = activeRule.drum_sensitivity || 1.0;
-  document.getElementById("lblDrumSens").textContent = Number(activeRule.drum_sensitivity || 1.0).toFixed(2);
+  document.getElementById("lblDrumSens").textContent = `${Number(activeRule.drum_sensitivity || 1.0).toFixed(2)}x`;
   const vocalSensitivityInput = document.getElementById("secVocalSens");
   const vocalSensitivityLabel = document.getElementById("lblVocalSens");
   if (vocalSensitivityInput) vocalSensitivityInput.value = activeRule.vocal_sensitivity || 1.0;
@@ -5160,7 +5160,7 @@ document.querySelectorAll(".nudge-sec").forEach((btn) => {
 });
 
 document.getElementById("secDrumSens").addEventListener("input", (e) => {
-  document.getElementById("lblDrumSens").textContent = Number(e.target.value).toFixed(2);
+  document.getElementById("lblDrumSens").textContent = `${Number(e.target.value).toFixed(2)}x`;
 });
 document.getElementById("secVocalSens")?.addEventListener("input", (e) => {
   const label = document.getElementById("lblVocalSens");
