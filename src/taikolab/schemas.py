@@ -313,9 +313,13 @@ class SongOverrides(ChartControlSettings):
     course_sources: dict[DifficultyLevel, DifficultyLevel] = Field(default_factory=dict)
     disabled_courses: list[DifficultyLevel] = Field(default_factory=list)
     tap_latency_ms: float = Field(default=0.0, ge=-250.0, le=250.0)
+    trim_end_sec: float | None = Field(default=None, gt=0.0)
+    audio_fade_duration_sec: float | None = Field(default=None, gt=0.0, le=30.0)
 
     @model_validator(mode="after")
     def _validate_balloon_counts(self) -> SongOverrides:
+        if self.audio_fade_duration_sec is not None and self.trim_end_sec is None:
+            raise ValueError("An audio fade requires a chart tail trim.")
         for difficulty, counts in self.balloon_counts_by_course.items():
             if any(count < 1 or count > 1000 for count in counts):
                 raise ValueError(f"Balloon counts for {difficulty} must be between 1 and 1000")
@@ -388,5 +392,5 @@ class SavedProject(BaseModel):
     overrides: SongOverrides
     active_difficulty: DifficultyLevel = "hard"
     playhead_sec: float = Field(default=0.0, ge=0.0)
-    lane_zoom: float = Field(default=340.0, ge=120.0, le=800.0)
+    lane_zoom: float = Field(default=340.0, ge=90.0, le=1240.0)
     saved_at: str = ""

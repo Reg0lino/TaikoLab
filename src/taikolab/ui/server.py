@@ -15,9 +15,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from taikolab.arranger.engine import arrange_song
-from taikolab.config import apply_chart_controls_to_config, load_config, load_wizard_preferences, save_wizard_preferences
+from taikolab.config import (
+    apply_chart_controls_to_config,
+    load_config,
+    load_wizard_preferences,
+    save_wizard_preferences,
+)
 from taikolab.exporters.diagnostics import analyze_course
-from taikolab.exporters.tja_writer import export_to_opentaiko, resolve_opentaiko_box_dir, write_tja_file
+from taikolab.exporters.tja_writer import (
+    export_to_opentaiko,
+    resolve_opentaiko_box_dir,
+    write_tja_file,
+)
 from taikolab.schemas import (
     DownbeatMarker,
     SavedProject,
@@ -26,15 +35,44 @@ from taikolab.schemas import (
     SongOverrides,
     TaikoNote,
 )
+from taikolab.ui.audio_edit import AudioEditError, render_tail_audio
 from taikolab.ui.tja_editor import (
     TjaDocument,
     apply_tja_edits,
     load_tja,
     render_tja_edits,
     save_tja_edits,
+    trim_chart_tail,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _render_trimmed_audio(
+    source_path: Path,
+    trim_end_sec: float | None,
+    fade_duration_sec: float | None,
+    global_offset_ms: float = 0.0,
+    output_dir: Path | None = None,
+) -> Path:
+    if trim_end_sec is None:
+        if fade_duration_sec is not None:
+            raise HTTPException(status_code=422, detail="An audio fade requires a chart tail trim.")
+        return source_path
+    try:
+        return render_tail_audio(
+            source_path,
+            trim_end_sec + global_offset_ms / 1000.0,
+            fade_duration_sec,
+            output_dir=output_dir,
+        )
+    except AudioEditError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _effective_offset_delta_ms(base_offset_sec: float, global_offset_ms: float) -> float:
+    requested_offset_sec = global_offset_ms / 1000.0
+    return (max(0.0, base_offset_sec + requested_offset_sec) - base_offset_sec) * 1000.0
 
 
 class ArrangeResponse(BaseModel):
@@ -98,6 +136,7 @@ def _imported_chart_payload(
             "title": chart.title,
             "artist": chart.subtitle,
             "duration_sec": duration,
+            "source_offset_sec": document.chart.offset_sec,
             "audio_path": str(document.audio_path) if document.audio_path else "",
             "source_tja_path": str(document.path),
             "stems_available": ["mix"] if document.audio_path else [],
@@ -338,6 +377,7 @@ def _validate_manual_rolls(chart, auto_heal: bool = False) -> None:
 
 
 def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, export_sim: bool = False) -> ArrangeResponse:
+    persist_overrides = overrides is not None
     cfg = load_config(overrides.preset if overrides else None)
     song_dir = cfg.song_dir(song_id)
     analysis_path = song_dir / "analysis.json"
@@ -366,17 +406,30 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
                 global_offset_ms=cfg.settings.global_audio_offset_ms,
                 sections=_default_sections_from_analysis(analysis),
             )
-    else:
-        overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
-
     cfg = load_config(overrides.preset or cfg.preset.name)
     apply_chart_controls_to_config(cfg, overrides)
     chart = arrange_song(analysis, cfg, overrides=overrides)
     for course in chart.courses:
         if course.difficulty in overrides.balloon_counts_by_course:
             course.balloon_counts = overrides.balloon_counts_by_course[course.difficulty]
+    if overrides.trim_end_sec is not None:
+        trim_chart_tail(chart, overrides.trim_end_sec)
     _validate_manual_rolls(chart)
     tja_path = song_dir / f"{song_id}.tja"
+    audio_file = song_dir / analysis.audio_path
+    if overrides.trim_end_sec is not None and audio_file.is_file():
+        audio_file = _render_trimmed_audio(
+            audio_file,
+            overrides.trim_end_sec,
+            overrides.audio_fade_duration_sec,
+            overrides.global_offset_ms or 0.0,
+            output_dir=song_dir,
+        )
+        chart.wave_filename = audio_file.name
+    elif overrides.audio_fade_duration_sec is not None:
+        raise HTTPException(status_code=422, detail="Audio fade was requested, but no source audio is available.")
+    if persist_overrides and overrides is not None:
+        overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
     write_tja_file(
         chart,
         tja_path,
@@ -387,7 +440,6 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
 
     exported_str = None
     if export_sim:
-        audio_file = song_dir / analysis.audio_path
         copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir, folder_name=song_id)
         exported_str = str(copied) if copied else None
 
@@ -521,6 +573,23 @@ def create_app() -> FastAPI:
         try:
             chart = apply_tja_edits(document, overrides)
             _validate_manual_rolls(chart)
+            if document.audio_path is not None:
+                audio_path = _render_trimmed_audio(
+                    document.audio_path,
+                    overrides.trim_end_sec,
+                    overrides.audio_fade_duration_sec,
+                    _effective_offset_delta_ms(
+                        document.chart.offset_sec,
+                        overrides.global_offset_ms or 0.0,
+                    ),
+                    output_dir=document.path.parent,
+                )
+                chart.wave_filename = audio_path.name
+            elif overrides.audio_fade_duration_sec is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Audio fade was requested, but no source audio is available.",
+                )
             path = save_tja_edits(document, chart, overrides=overrides)
             document = load_tja(path)
             imported_tja[import_id] = document
@@ -531,6 +600,7 @@ def create_app() -> FastAPI:
             title=document.chart.title,
             artist=document.chart.subtitle,
             global_offset_ms=0.0,
+            sections=overrides.sections,
             barline_times=[],
             course_sources={},
             disabled_courses=[],
@@ -543,13 +613,24 @@ def create_app() -> FastAPI:
         return _imported_chart_payload(import_id, document, saved_overrides, str(path))
 
     @app.get("/api/imported/{import_id}/audio")
-    def stream_imported_audio(import_id: str):
+    def stream_imported_audio(
+        import_id: str,
+        trim_end_sec: float | None = Query(default=None, gt=0.0),
+        fade_duration_sec: float | None = Query(default=None, gt=0.0, le=30.0),
+        global_offset_ms: float = Query(default=0.0, ge=-60000.0, le=60000.0),
+    ):
         document = imported_tja.get(import_id)
         if document is None:
             raise HTTPException(status_code=404, detail="This imported chart session has expired; open the TJA again.")
         if document.audio_path is None:
             raise HTTPException(status_code=404, detail="The TJA WAVE audio file was not found beside the chart.")
-        return FileResponse(str(document.audio_path))
+        target = _render_trimmed_audio(
+            document.audio_path,
+            trim_end_sec,
+            fade_duration_sec,
+            _effective_offset_delta_ms(document.chart.offset_sec, global_offset_ms),
+        )
+        return FileResponse(str(target))
 
     @app.post("/api/imported/{import_id}/attach-audio")
     def attach_imported_audio(import_id: str, req: OpenTjaRequest):
@@ -860,7 +941,13 @@ def create_app() -> FastAPI:
         return {"barline_times": updated}
 
     @app.get("/api/songs/{song_id}/audio")
-    def stream_audio(song_id: str, stem: str = Query("mix")):
+    def stream_audio(
+        song_id: str,
+        stem: str = Query("mix"),
+        trim_end_sec: float | None = Query(default=None, gt=0.0),
+        fade_duration_sec: float | None = Query(default=None, gt=0.0, le=30.0),
+        global_offset_ms: float = Query(default=0.0, ge=-60000.0, le=60000.0),
+    ):
         cfg = load_config()
         song_dir = cfg.song_dir(song_id)
         analysis_path = song_dir / "analysis.json"
@@ -882,6 +969,12 @@ def create_app() -> FastAPI:
             target = song_dir / analysis.audio_path
         if not target.exists():
             raise HTTPException(status_code=404, detail=f"Audio file missing: {target}")
+        target = _render_trimmed_audio(
+            target,
+            trim_end_sec,
+            fade_duration_sec,
+            global_offset_ms,
+        )
         return FileResponse(str(target))
 
     @app.get("/api/slider-profiles")

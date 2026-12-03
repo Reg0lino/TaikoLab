@@ -10,7 +10,14 @@ from math import lcm
 from pathlib import Path
 
 from taikolab.exporters.tja_writer import render_course_tja
-from taikolab.schemas import ChartDifficulty, ChartMeasure, DifficultyLevel, SongOverrides, TaikoChart, TaikoNote
+from taikolab.schemas import (
+    ChartDifficulty,
+    ChartMeasure,
+    DifficultyLevel,
+    SongOverrides,
+    TaikoChart,
+    TaikoNote,
+)
 
 _COURSES: dict[str, DifficultyLevel] = {
     "easy": "easy",
@@ -27,6 +34,7 @@ _COURSES: dict[str, DifficultyLevel] = {
 _COURSE_ORDER: tuple[DifficultyLevel, ...] = ("easy", "normal", "hard", "oni", "ura")
 _NOTE_ROW = re.compile(r"^(\s*)([0-9]*)(\s*,.*)$")
 _BALLOON_ROW = re.compile(r"^(\s*BALLOON\s*:\s*).*$", re.IGNORECASE)
+_WAVE_ROW = re.compile(r"^(\s*WAVE\s*:\s*).*$", re.IGNORECASE)
 _OFFSET_ROW = re.compile(r"^(\s*OFFSET\s*:\s*).*$", re.IGNORECASE)
 _LEVEL_ROW = re.compile(r"^(\s*LEVEL\s*:\s*).*$", re.IGNORECASE)
 _SCENE_ROW = re.compile(r"^(\s*SCENEPRESET\s*:\s*).*$", re.IGNORECASE)
@@ -47,6 +55,7 @@ class TjaDocument:
     course_spans: dict[str, tuple[int, int]]
     level_lines: dict[str, int]
     offset_line: int | None
+    wave_line: int | None
     first_course_line: int
     audio_path: Path | None
     candidate_audio_paths: list[Path] = field(default_factory=list)
@@ -76,6 +85,7 @@ def load_tja(path: Path) -> TjaDocument:
     lines = text.splitlines()
     header: dict[str, str] = {}
     offset_line: int | None = None
+    wave_line: int | None = None
     scene_preset_line: int | None = None
     first_course_line = len(lines)
     for line_idx, line in enumerate(lines):
@@ -87,6 +97,8 @@ def load_tja(path: Path) -> TjaDocument:
                 break
             if key == "OFFSET":
                 offset_line = line_idx
+            elif key == "WAVE":
+                wave_line = line_idx
             elif key == "SCENEPRESET":
                 scene_preset_line = line_idx
             header[key] = match.group(2).strip()
@@ -347,6 +359,7 @@ def load_tja(path: Path) -> TjaDocument:
         course_spans=course_spans,
         level_lines=level_lines,
         offset_line=offset_line,
+        wave_line=wave_line,
         scene_preset_line=scene_preset_line,
         first_course_line=first_course_line,
         audio_path=audio_path,
@@ -380,9 +393,11 @@ def apply_tja_edits(document: TjaDocument, overrides: SongOverrides) -> TaikoCha
             chart.offset_sec = max(0.0, chart.courses[0].measures[0].start_sec)
 
     delta_sec = (overrides.global_offset_ms or 0.0) / 1000.0
+    actual_delta_sec = 0.0
     if abs(delta_sec) > 1e-6:
         new_offset = max(0.0, chart.offset_sec + delta_sec)
         actual_delta = new_offset - chart.offset_sec
+        actual_delta_sec = actual_delta
         chart.offset_sec = new_offset
         for course in chart.courses:
             for measure in course.measures:
@@ -478,7 +493,49 @@ def apply_tja_edits(document: TjaDocument, overrides: SongOverrides) -> TaikoCha
     if overrides.scene_preset is not None:
         raw_sc = overrides.scene_preset.strip()
         chart.scene_preset = "" if raw_sc.lower() in ("", "none", "auto", "(auto / none)") else raw_sc
+    if overrides.trim_end_sec is not None:
+        trim_chart_tail(chart, overrides.trim_end_sec + actual_delta_sec)
     return chart
+
+
+def trim_chart_tail(chart: TaikoChart, cutoff_sec: float) -> None:
+    """Keep complete measures through a shared cutoff, then close any crossing rolls."""
+    if cutoff_sec <= 0.0:
+        raise ValueError("The chart cutoff must be after the start of the song.")
+
+    kept_measure_counts: dict[str, int] = {}
+    for course in chart.courses:
+        kept_count = next(
+            (
+                idx + 1
+                for idx, measure in enumerate(course.measures)
+                if abs(measure.end_sec - cutoff_sec) <= 0.025
+            ),
+            0,
+        )
+        if kept_count == 0:
+            raise ValueError(
+                f"The cutoff must land on a barline shared by every difficulty "
+                f"({course.difficulty.title()} has no barline at {cutoff_sec:.3f}s)."
+            )
+        kept_measure_counts[course.difficulty] = kept_count
+
+    from taikolab.exporters.tja_writer import _sanitize_measures_rolls
+
+    for course in chart.courses:
+        course.measures = course.measures[: kept_measure_counts[course.difficulty]]
+        if not course.measures:
+            raise ValueError(f"The cutoff would remove every {course.difficulty.title()} measure.")
+        clean_grids = _sanitize_measures_rolls(course.measures)
+        for measure, notes in zip(course.measures, clean_grids):
+            measure.notes = notes
+        balloon_total = sum(
+            note in (TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value)
+            for measure in course.measures
+            for note in measure.notes
+        )
+        course.balloon_counts = course.balloon_counts[:balloon_total]
+        course.balloon_counts.extend([10] * (balloon_total - len(course.balloon_counts)))
 
 
 def _course_normalizes_scroll(measures: list[ChartMeasure]) -> float | None:
@@ -527,6 +584,16 @@ def render_tja_edits(
         else:
             before_inserts.setdefault(document.first_course_line, []).append(f"OFFSET:{tja_offset:.3f}")
 
+    if chart.wave_filename != document.chart.wave_filename:
+        if document.wave_line is not None:
+            match = _WAVE_ROW.match(document.lines[document.wave_line])
+            prefix = match.group(1) if match else "WAVE:"
+            replacements[document.wave_line] = f"{prefix}{chart.wave_filename}"
+        else:
+            before_inserts.setdefault(document.first_course_line, []).append(
+                f"WAVE:{chart.wave_filename}"
+            )
+
     if chart.scene_preset != document.chart.scene_preset:
         if chart.scene_preset:
             if document.scene_preset_line is not None:
@@ -570,6 +637,23 @@ def render_tja_edits(
                     appends.append("")
                 appends.extend(block_lines)
             continue
+
+        if orig_course and len(course.measures) < len(orig_course.measures):
+            if not course.measures:
+                raise ValueError(f"Cannot export a TJA with no {diff.title()} measures.")
+            span_end = document.course_spans[diff][1]
+            last_kept_line = document.rows.get((diff, course.measures[-1].measure_idx))
+            end_line = next(
+                (
+                    idx
+                    for idx in range((last_kept_line[0] + 1) if last_kept_line else span_end, span_end + 1)
+                    if document.lines[idx].strip().upper().startswith("#END")
+                ),
+                None,
+            )
+            if last_kept_line is None or end_line is None:
+                raise ValueError(f"Could not locate the trimmed {diff.title()} TJA tail.")
+            deletions.update(range(last_kept_line[0] + 1, end_line))
 
         if orig_course and course.level_stars != orig_course.level_stars:
             lvl_idx = document.level_lines.get(diff)

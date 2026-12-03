@@ -39,6 +39,8 @@ const REGION_PALETTE = [
 const ROLL_EDGE_HIT_PX = 9;
 const BARLINE_HIT_PX = 10;
 const MAX_EDIT_HISTORY = 100;
+const DEFAULT_HIGHWAY_SPEED = 101.343;
+const DEFAULT_LANE_ZOOM = 340;
 
 let state = {
   songId: null,
@@ -60,6 +62,7 @@ let state = {
   rollScreenItems: [],
   measureScreenItems: [],
   barlineScreenItems: [],
+  laneTimeMap: null,
   selectedKeys: new Set(),
   selectedRollKeys: new Set(),
   clipboard: null,
@@ -78,6 +81,7 @@ let state = {
   maxEditHistory: 50,
   _pendingSliderSnapshot: null,
   lastRegionKey: "",
+  previewHighwaySpeed: null,
   editSeq: 0,
   rebuildInFlight: false,
   pendingRebuild: null,
@@ -257,9 +261,174 @@ function seekToSec(t) {
   }
 }
 
+function currentGlobalHighwaySpeed() {
+  const speed = Number(
+    state.previewHighwaySpeed
+      ?? state.data?.overrides?.target_highway_speed
+      ?? DEFAULT_HIGHWAY_SPEED
+  );
+  return Number.isFinite(speed) && speed > 0 ? speed : DEFAULT_HIGHWAY_SPEED;
+}
+
+function effectiveHighwaySpeedForMeasure(measure, targetSpeed, imported) {
+  const sectionMultiplier = Number.isFinite(Number(measure.scroll)) ? Number(measure.scroll) : 1;
+  const bpm = Number(measure.bpm) || 0;
+  if (imported) return bpm * sectionMultiplier;
+  if (bpm <= 0) return targetSpeed * sectionMultiplier;
+  const tjaScroll = Math.round(
+    Math.max(0.05, Math.min(10, (targetSpeed * sectionMultiplier) / bpm)) * 1000
+  ) / 1000;
+  return bpm * tjaScroll;
+}
+
+function createLaneTimeMap(course, getStart, getEnd, targetSpeed, imported) {
+  const segments = [];
+  let previous = null;
+
+  for (let idx = 0; idx < course.measures.length; idx++) {
+    const measure = course.measures[idx];
+    const start = getStart(measure, idx);
+    const end = getEnd(measure, idx);
+    const speed = effectiveHighwaySpeedForMeasure(measure, targetSpeed, imported);
+    const distanceStart = previous
+      ? previous.distanceEnd + (start - previous.end) * previous.speed
+      : 0;
+    const segment = {
+      mIdx: measure.measure_idx,
+      start,
+      end,
+      speed,
+      distanceStart,
+      distanceEnd: distanceStart + (end - start) * speed,
+    };
+    segments.push(segment);
+    previous = segment;
+  }
+
+  return { segments };
+}
+
+function laneSegmentIndexAtTime(time, laneTimeMap) {
+  const segments = laneTimeMap?.segments;
+  if (!segments?.length) return -1;
+  let low = 0;
+  let high = segments.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (segments[mid].start <= time) low = mid + 1;
+    else high = mid;
+  }
+  return Math.max(0, low - 1);
+}
+
+function laneDistanceAtTime(time, laneTimeMap) {
+  const segments = laneTimeMap?.segments;
+  if (!segments?.length) return time * DEFAULT_HIGHWAY_SPEED;
+  const first = segments[0];
+  if (time < first.start) {
+    return first.distanceStart + (time - first.start) * first.speed;
+  }
+  const segment = segments[laneSegmentIndexAtTime(time, laneTimeMap)];
+  return segment.distanceStart + (time - segment.start) * segment.speed;
+}
+
+function laneScreenXForTime(time, laneTimeMap = state.laneTimeMap) {
+  if (!laneTimeMap) return 110 + (time - getCurrentTimeSec()) * DEFAULT_LANE_ZOOM;
+  const referenceDistance = laneTimeMap.originDistance
+    ?? laneDistanceAtTime(laneTimeMap.currentTime, laneTimeMap);
+  const distance = laneDistanceAtTime(time, laneTimeMap);
+  return laneTimeMap.hitX
+    + ((distance - referenceDistance) * laneTimeMap.zoom / DEFAULT_HIGHWAY_SPEED);
+}
+
+function laneSpeedAtTime(time, laneTimeMap = state.laneTimeMap) {
+  const idx = laneSegmentIndexAtTime(time, laneTimeMap);
+  return idx < 0 ? DEFAULT_HIGHWAY_SPEED : laneTimeMap.segments[idx].speed;
+}
+
+function laneScreenSpansBetween(start, end, laneTimeMap = state.laneTimeMap) {
+  const low = Math.min(start, end);
+  const high = Math.max(start, end);
+  const boundaries = [low, high];
+  const segments = laneTimeMap?.segments || [];
+  const firstIdx = Math.max(0, laneSegmentIndexAtTime(low, laneTimeMap));
+  for (let idx = firstIdx; idx < segments.length && segments[idx].start < high; idx++) {
+    const segment = segments[idx];
+    if (segment.start > low && segment.start < high) boundaries.push(segment.start);
+    if (segment.end > low && segment.end < high) boundaries.push(segment.end);
+  }
+  boundaries.sort((a, b) => a - b);
+  const uniqueBoundaries = boundaries.filter(
+    (time, idx) => idx === 0 || time - boundaries[idx - 1] > 1e-8
+  );
+  const spans = [];
+  for (let idx = 0; idx < uniqueBoundaries.length - 1; idx++) {
+    const x1 = laneScreenXForTime(uniqueBoundaries[idx], laneTimeMap);
+    const x2 = laneScreenXForTime(uniqueBoundaries[idx + 1], laneTimeMap);
+    spans.push({ x1, x2, left: Math.min(x1, x2), right: Math.max(x1, x2) });
+  }
+  return spans;
+}
+
+function laneMeasureAtX(x, referenceTime = getCurrentTimeSec()) {
+  const measures = state.measureScreenItems;
+  if (!measures.length) return null;
+  let best = null;
+  for (const measure of measures) {
+    const left = Math.min(measure.x1, measure.x2);
+    const right = Math.max(measure.x1, measure.x2);
+    const distance = x < left ? left - x : x > right ? x - right : 0;
+    const timeDistance = Math.abs((measure.start + measure.end) / 2 - referenceTime);
+    if (!best || distance < best.distance || (distance === best.distance && timeDistance < best.timeDistance)) {
+      const span = measure.x2 - measure.x1;
+      const position = Math.max(0, Math.min(1, span === 0 ? 0 : (x - measure.x1) / span));
+      best = { measure, distance, timeDistance, position };
+    }
+  }
+  return best;
+}
+
+function laneTimeAtX(x, referenceTime = getCurrentTimeSec(), finalMeasureScreen = null) {
+  const result = laneMeasureAtX(x, referenceTime);
+  if (!result) return null;
+  if (finalMeasureScreen) {
+    const screenSpan = finalMeasureScreen.x2 - finalMeasureScreen.x1;
+    if (screenSpan) {
+      const progress = (x - finalMeasureScreen.x1) / screenSpan;
+      if (progress >= 0) {
+        return finalMeasureScreen.start
+          + progress * (finalMeasureScreen.end - finalMeasureScreen.start);
+      }
+    }
+  }
+  return result.measure.start + result.position * (result.measure.end - result.measure.start);
+}
+
+function syncLastSectionEndWithChartEnd(originalEnd, endSec) {
+  const sections = state.data?.overrides?.sections || [];
+  const lastSection = sections.reduce(
+    (latest, section) => !latest || section.end_sec > latest.end_sec ? section : latest,
+    null
+  );
+  if (!lastSection || endSec <= lastSection.start_sec + 0.05) return;
+  const sectionMatchedOldEnd = Math.abs(lastSection.end_sec - originalEnd) <= 0.05;
+  const sectionStopsBeforeNewEnd = lastSection.end_sec < endSec - 0.001;
+  if (!sectionMatchedOldEnd && !sectionStopsBeforeNewEnd) return;
+  lastSection.end_sec = Number(endSec.toFixed(4));
+}
+
+function getImportedOffsetDeltaSec() {
+  const requestedDelta = (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
+  const sourceOffset = Number(state.data?.analysis_summary?.source_offset_sec);
+  if (!Number.isFinite(sourceOffset)) return requestedDelta;
+  return Math.max(0.0, sourceOffset + requestedDelta) - sourceOffset;
+}
+
 function getBaseBarlinesForCourse(course) {
   if (!course || !course.measures.length) return [];
-  const offsetDelta = (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
+  const offsetDelta = state.importId
+    ? getImportedOffsetDeltaSec()
+    : (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
   if (
     state.importId &&
     state.data?.overrides?.barline_times?.length === course.measures.length + 1
@@ -278,6 +447,114 @@ function getBaseBarlinesForCourse(course) {
   const last = course.measures[course.measures.length - 1];
   times.push(state.importId ? Math.max(0, last.end_sec - offsetDelta) : last.end_sec);
   return times;
+}
+
+function getSharedTailTrimCutoffs() {
+  const courses = state.data?.chart?.courses?.filter((course) => course.measures?.length) || [];
+  if (!courses.length) return [];
+  const referenceTimes = getBaseBarlinesForCourse(courses[0]);
+  return referenceTimes.slice(1, -1).filter((timeSec) =>
+    courses.every((course) => {
+      const times = getBaseBarlinesForCourse(course);
+      return times.some(
+        (candidate, idx) =>
+          idx > 0 && idx < course.measures.length && Math.abs(candidate - timeSec) <= 0.025
+      );
+    })
+  );
+}
+
+function getTailTrimInfo(cutoffSec) {
+  const courses = state.data?.chart?.courses || [];
+  const removedByCourse = courses.map((course) => {
+    const times = getBaseBarlinesForCourse(course);
+    const boundaryIdx = times.findIndex(
+      (timeSec, idx) => idx > 0 && Math.abs(timeSec - cutoffSec) <= 0.025
+    );
+    return {
+      difficulty: course.difficulty,
+      removed: boundaryIdx < 0 ? 0 : Math.max(0, course.measures.length - boundaryIdx),
+    };
+  });
+  return {
+    removedMeasures: removedByCourse.reduce((sum, course) => sum + course.removed, 0),
+    courseCount: removedByCourse.filter((course) => course.removed > 0).length,
+  };
+}
+
+function getSectionTrimLimitSec() {
+  const storedCutoff = Number(state.data?.overrides?.trim_end_sec);
+  if (Number.isFinite(storedCutoff) && storedCutoff > 0) return storedCutoff;
+  const ends = (state.data?.chart?.courses || [])
+    .flatMap((course) => course.measures || [])
+    .map((measure) => measure.end_sec);
+  if (!ends.length) return Number.POSITIVE_INFINITY;
+  const importedOffset = state.importId ? getImportedOffsetDeltaSec() : 0;
+  return Math.max(...ends) - importedOffset;
+}
+
+function refreshTailTrimControls() {
+  const select = document.getElementById("trimCutoffSelect");
+  if (!select) return;
+  const currentCutoff = Number(state.data?.overrides?.trim_end_sec);
+  const hasCurrentCutoff = Number.isFinite(currentCutoff) && currentCutoff > 0;
+  const previousValue = select.value;
+  const cutoffs = getSharedTailTrimCutoffs();
+  select.innerHTML = '<option value="">Choose a barline</option>';
+
+  for (const cutoffSec of cutoffs) {
+    const info = getTailTrimInfo(cutoffSec);
+    const option = document.createElement("option");
+    option.value = cutoffSec.toFixed(3);
+    option.textContent = `After ${fmtTime(cutoffSec)} · remove ${info.removedMeasures} measures`;
+    select.appendChild(option);
+  }
+
+  const currentOptionValue = hasCurrentCutoff ? currentCutoff.toFixed(3) : "";
+  if (hasCurrentCutoff && !cutoffs.some((timeSec) => Math.abs(timeSec - currentCutoff) <= 0.025)) {
+    const option = document.createElement("option");
+    option.value = currentOptionValue;
+    option.textContent = `Current trim ${fmtTime(currentCutoff)} (not a shared barline)`;
+    option.disabled = true;
+    select.appendChild(option);
+  }
+  if (hasCurrentCutoff) {
+    select.value = currentOptionValue;
+  } else if (cutoffs.some((timeSec) => timeSec.toFixed(3) === previousValue)) {
+    select.value = previousValue;
+  }
+
+  const fadeCheck = document.getElementById("chkTrimFade");
+  const fadeDuration = document.getElementById("trimFadeDurationSec");
+  const fadeWrap = document.getElementById("trimFadeDurationWrap");
+  if (fadeCheck && fadeDuration) {
+    fadeCheck.checked = state.data?.overrides?.audio_fade_duration_sec != null;
+    if (fadeCheck.checked) {
+      fadeDuration.value = String(state.data.overrides.audio_fade_duration_sec);
+    }
+    fadeWrap?.classList.toggle("hidden", !fadeCheck.checked);
+  }
+
+  const applyButton = document.getElementById("btnApplyTailTrim");
+  const clearButton = document.getElementById("btnClearTailTrim");
+  const summary = document.getElementById("tailTrimSummary");
+  const selectedIsValid = cutoffs.some(
+    (timeSec) => timeSec.toFixed(3) === select.value
+  );
+  if (applyButton) applyButton.disabled = !selectedIsValid;
+  clearButton?.classList.toggle("hidden", !hasCurrentCutoff);
+
+  if (summary) {
+    if (hasCurrentCutoff) {
+      const courseCount = state.data?.chart?.courses?.length || 0;
+      summary.textContent =
+        `Currently trimmed after ${fmtTime(currentCutoff)} across ${courseCount} difficulties. ` +
+        "Original section data is retained; Undo restores the previous chart and audio.";
+    } else {
+      summary.textContent =
+        "Choose a shared barline to trim every difficulty. Original section data is retained, and Undo restores the chart and audio.";
+    }
+  }
 }
 
 function measureDurationBounds(measure) {
@@ -629,6 +906,7 @@ function commitScenePreset(value) {
 
 function populateChartControls() {
   if (!state.data || state.importId) return;
+  state.previewHighwaySpeed = null;
   const ov = state.data.overrides || {};
   const diff = document.getElementById("diffSelect").value;
   document.getElementById("lblCtrlCourseName").textContent = diff.toUpperCase();
@@ -755,7 +1033,11 @@ function applyChartControlsToOverrides() {
   const ov = state.data.overrides;
   const diff = document.getElementById("diffSelect").value;
 
-  ov.target_highway_speed = parseFloat(document.getElementById("ctrlHighwaySpeed").value);
+  if (state.previewHighwaySpeed !== null) {
+    ov.target_highway_speed = state.previewHighwaySpeed;
+  } else if (ov.target_highway_speed === null || ov.target_highway_speed === undefined) {
+    ov.target_highway_speed = DEFAULT_HIGHWAY_SPEED;
+  }
   ov.big_note_threshold = parseFloat(document.getElementById("ctrlBigNote").value);
   ov.quiet_guitar_rms_threshold = parseFloat(document.getElementById("ctrlQuietThreshold").value);
   ov.quiet_guitar_behavior = document.getElementById("ctrlQuietBehavior").value;
@@ -1011,10 +1293,41 @@ function updateTapStatusBadge() {
   }
 }
 
+function getEditorAudioUrl(stem = "mix") {
+  const params = new URLSearchParams();
+  const overrides = state.data?.overrides || {};
+  if (overrides.trim_end_sec != null) {
+    params.set("trim_end_sec", String(overrides.trim_end_sec));
+    params.set("global_offset_ms", String(overrides.global_offset_ms || 0));
+    if (overrides.audio_fade_duration_sec != null) {
+      params.set("fade_duration_sec", String(overrides.audio_fade_duration_sec));
+    }
+  }
+  let url;
+  if (state.importId) {
+    url = `/api/imported/${encodeURIComponent(state.importId)}/audio`;
+  } else {
+    params.set("stem", stem);
+    url = `/api/songs/${encodeURIComponent(state.songId)}/audio`;
+  }
+  const query = params.toString();
+  return query ? `${url}?${query}` : url;
+}
+
+function refreshEditorAudio() {
+  if (!state.data) return;
+  const url = getEditorAudioUrl(document.getElementById("stemSelect")?.value || "mix");
+  if (url === state.audioUrl) return;
+  const timeSec = state.viewTime || 0;
+  initWaveSurfer(url);
+  if (wavesurfer) wavesurfer.once("ready", () => seekToSec(timeSec));
+}
+
 function initWaveSurfer(audioUrl) {
   if (wavesurfer) {
     wavesurfer.destroy();
   }
+  state.audioUrl = audioUrl;
   const RegionsCls = window.WaveSurfer.Regions || window.WaveSurfer.RegionsPlugin;
   const TimelineCls = window.WaveSurfer.Timeline || window.WaveSurfer.TimelinePlugin;
   const waveZoomVal = Number(document.getElementById("waveZoom")?.value || "0");
@@ -1148,14 +1461,17 @@ function renderRegions(force = false) {
   const secs = state.data.overrides.sections || [];
   const taps = state.data.overrides.custom_downbeats || [];
   const offsetDelta = state.importId ? 0.0 : (state.data.overrides.global_offset_ms || 0) / 1000.0;
-  const sig = JSON.stringify({ secs, taps, offsetDelta });
+  const sectionLimit = getSectionTrimLimitSec() + offsetDelta;
+  const sig = JSON.stringify({ secs, taps, offsetDelta, sectionLimit });
   if (!force && sig === state.lastRegionKey) return;
   state.lastRegionKey = sig;
 
   regionsPlugin.clearRegions();
   secs.forEach((sec, idx) => {
     const rStart = idx === 0 ? 0.0 : Math.max(0.0, sec.start_sec + offsetDelta);
-    const rEnd = Math.max(rStart + 0.1, sec.end_sec + offsetDelta);
+    if (rStart >= sectionLimit) return;
+    const rEnd = Math.min(sectionLimit, Math.max(rStart + 0.1, sec.end_sec + offsetDelta));
+    if (rEnd <= rStart) return;
     regionsPlugin.addRegion({
       id: `sec-${idx}`,
       start: rStart,
@@ -1195,13 +1511,24 @@ function renderSectionList() {
   const container = document.getElementById("sectionList");
   container.innerHTML = "";
   const secs = state.data?.overrides?.sections || [];
+  const sectionLimit = getSectionTrimLimitSec();
+  const visibleIndices = secs
+    .map((sec, idx) => ({ sec, idx }))
+    .filter(({ sec }) => sec.start_sec < sectionLimit && Math.min(sec.end_sec, sectionLimit) > sec.start_sec)
+    .map(({ idx }) => idx);
+  if (visibleIndices.length && !visibleIndices.includes(state.selectedSectionIdx)) {
+    state.selectedSectionIdx = visibleIndices[visibleIndices.length - 1];
+  }
   secs.forEach((sec, idx) => {
+    if (sec.start_sec >= sectionLimit) return;
+    const visibleEnd = Math.min(sec.end_sec, sectionLimit);
+    if (visibleEnd <= sec.start_sec) return;
     const div = document.createElement("div");
     div.className = "section-item" + (idx === state.selectedSectionIdx ? " active" : "");
     div.innerHTML = `
       <div>
         <div><strong>${sec.label || `Part ${idx + 1}`}</strong></div>
-        <div class="sec-meta">${fmtTime(sec.start_sec)} &ndash; ${fmtTime(sec.end_sec)}</div>
+        <div class="sec-meta">${fmtTime(sec.start_sec)} &ndash; ${fmtTime(visibleEnd)}</div>
       </div>
       <span class="badge">${formatSectionBadge(sec)}</span>
     `;
@@ -1211,6 +1538,7 @@ function renderSectionList() {
     };
     container.appendChild(div);
   });
+  refreshTailTrimControls();
 }
 
 function selectSection(idx) {
@@ -1444,6 +1772,13 @@ function followModeFromSourceCheckboxes() {
 function populateInspector() {
   const secs = state.data?.overrides?.sections || [];
   const sec = secs[state.selectedSectionIdx];
+  const applySpeedBtn = document.getElementById("btnApplySectionSpeed");
+  if (applySpeedBtn) {
+    applySpeedBtn.disabled = !sec || Boolean(state.importId);
+    applySpeedBtn.title = state.importId
+      ? "Speed-only edits are not yet supported for imported TJA charts."
+      : "Apply only this section's highway speed. Existing notes and other section settings are left unchanged.";
+  }
   if (!sec) return;
   const diff = document.getElementById("diffSelect").value;
   const diffRule = sec.difficulty_rules?.[diff] || null;
@@ -1453,7 +1788,10 @@ function populateInspector() {
   }
   const activeRule = diffRule || sec;
 
-  document.getElementById("secRangeBadge").textContent = `${fmtTime(sec.start_sec)} - ${fmtTime(sec.end_sec)}`;
+  const visibleEnd = Math.min(sec.end_sec, getSectionTrimLimitSec());
+  const clippedNote = visibleEnd < sec.end_sec ? ` (trimmed from ${fmtTime(sec.end_sec)})` : "";
+  document.getElementById("secRangeBadge").textContent =
+    `${fmtTime(sec.start_sec)} - ${fmtTime(visibleEnd)}${clippedNote}`;
   document.getElementById("secLabel").value = sec.label || "";
   document.getElementById("secFollow").value = activeRule.follow_mode || "auto";
   syncSourceCheckboxesFromFollow(activeRule.follow_mode || "auto");
@@ -1651,6 +1989,54 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.barline_off = rule.barline_off;
 }
 
+function applySectionHighwaySpeedOnly() {
+  if (!state.data || state.importId) {
+    showToast("Speed-only edits are currently supported for generated charts only.");
+    return;
+  }
+  if (state.rebuildInFlight) {
+    showToast("Wait for the current chart rebuild to finish before applying speed only.");
+    return;
+  }
+  const sec = state.data.overrides.sections?.[state.selectedSectionIdx];
+  const input = document.getElementById("secScrollMult");
+  const multiplier = Number(input?.value);
+  if (!sec || !Number.isFinite(multiplier) || multiplier < 0.10 || multiplier > 5.00) {
+    showToast("Select a section and choose a valid highway speed multiplier.");
+    return;
+  }
+
+  const diff = document.getElementById("diffSelect").value;
+  const difficultyRule = sec.difficulty_rules?.[diff];
+  const targetDifficulties = difficultyRule ? [diff] : null;
+  const courses = state.data.chart?.courses || [];
+  const affectedMeasures = courses.flatMap((course) => {
+    if (targetDifficulties && !targetDifficulties.includes(course.difficulty)) return [];
+    return course.measures.filter((measure) => {
+      const midpoint = (Number(measure.start_sec) + Number(measure.end_sec)) / 2;
+      return Number.isFinite(midpoint) && midpoint >= sec.start_sec && midpoint < sec.end_sec;
+    }).map((measure) => ({ measure }));
+  });
+  if (!affectedMeasures.length) {
+    showToast("No chart measures were found in the selected section.");
+    return;
+  }
+
+  saveUndoPoint("Apply Section Highway Speed");
+  const appliedMultiplier = Math.round(multiplier * 10000) / 10000;
+  if (difficultyRule) {
+    difficultyRule.scroll_multiplier = appliedMultiplier;
+  } else {
+    sec.scroll_multiplier = appliedMultiplier;
+  }
+  for (const { measure } of affectedMeasures) {
+    measure.scroll = appliedMultiplier;
+  }
+  showToast(
+    `Applied ${appliedMultiplier.toFixed(2)}x speed only to ${sec.label || `Part ${state.selectedSectionIdx + 1}`} (${targetDifficulties ? `${diff.toUpperCase()} only` : "all difficulties"}).`
+  );
+}
+
 const COURSE_LABELS = {
   easy: "Easy",
   normal: "Normal",
@@ -1733,7 +2119,9 @@ async function rebuildChart(exportToSim = false) {
       document.getElementById("globalOffsetInput").value = state.data.overrides.global_offset_ms || 0;
       updateTapStatusBadge();
       renderSectionList();
+      populateInspector();
       renderRegions(false);
+      refreshEditorAudio();
       renderDiagnostics();
       updateSelectionUI();
       populateChartControls();
@@ -1871,7 +2259,7 @@ async function loadSong(songId) {
   renderDiagnostics();
   populateChartControls();
   updateSongModeBadge();
-  initWaveSurfer(`/api/songs/${songId}/audio?stem=mix`);
+  initWaveSurfer(getEditorAudioUrl("mix"));
 }
 
 async function loadImportedTja(importId, sourcePath = null) {
@@ -1952,12 +2340,13 @@ async function loadImportedTja(importId, sourcePath = null) {
   }
 
   if (hasAudio) {
-    initWaveSurfer(`/api/imported/${importId}/audio`);
+    initWaveSurfer(getEditorAudioUrl("mix"));
   } else {
     if (wavesurfer) {
       wavesurfer.destroy();
       wavesurfer = null;
     }
+    state.audioUrl = null;
     showToast("Chart opened. Its WAVE audio file was not found beside the TJA.");
   }
 }
@@ -2194,7 +2583,7 @@ function drawLoop() {
   const hitX = 110;
   const chartY = Math.round(H * 0.36);
   const ghostY = Math.round(H * 0.76);
-  const pxPerSec = parseFloat(document.getElementById("laneZoom").value || "340");
+  const laneZoom = parseFloat(document.getElementById("laneZoom").value || String(DEFAULT_LANE_ZOOM));
 
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = "#161a22";
@@ -2223,10 +2612,13 @@ function drawLoop() {
   if (speedHudEl && course && course.measures.length > 0) {
     const offsetDeltaHud = state.importId ? 0.0 : (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
     const curM = course.measures.find((m) => curT >= m.start_sec + offsetDeltaHud && curT < m.end_sec + offsetDeltaHud) || course.measures[0];
-    const baseSpeed = state.importId ? (curM.bpm * curM.scroll) : (state.data?.overrides?.target_highway_speed ?? 101.343);
-    const secMult = state.importId ? 1.0 : (curM.scroll ?? 1.0);
-    const effSpeed = state.importId ? baseSpeed : (baseSpeed * secMult);
-    const zoomPct = Math.round((pxPerSec / 340.0) * 100);
+    const secMult = curM.scroll ?? 1.0;
+    const effSpeed = effectiveHighwaySpeedForMeasure(
+      curM,
+      currentGlobalHighwaySpeed(),
+      Boolean(state.importId)
+    );
+    const zoomPct = Math.round((laneZoom / DEFAULT_LANE_ZOOM) * 100);
     speedHudEl.textContent = `Eff: ${Math.round(effSpeed)} (${secMult.toFixed(2)}x | Zoom ${zoomPct}%)`;
   }
 
@@ -2241,7 +2633,8 @@ function drawLoop() {
 
   if (state.loopSection && wavesurfer && wavesurfer.isPlaying()) {
     const sec = state.data?.overrides?.sections?.[state.selectedSectionIdx];
-    if (sec && curT >= sec.end_sec) {
+    const sectionEnd = sec ? Math.min(sec.end_sec, getSectionTrimLimitSec()) : 0;
+    if (sec && curT >= sectionEnd) {
       seekToSec(sec.start_sec);
     }
   }
@@ -2251,11 +2644,10 @@ function drawLoop() {
   state.rollScreenItems = [];
   state.measureScreenItems = [];
   state.barlineScreenItems = [];
+  state.laneTimeMap = null;
 
   if (course) {
     const { notes, rolls } = computeFlattenedEvents(course);
-    const minVisibleT = curT - 0.35;
-    const maxVisibleT = curT + (W - hitX) / pxPerSec + 0.3;
 
     if (wavesurfer && wavesurfer.isPlaying()) {
       const prevT = state.lastPlayTime;
@@ -2313,15 +2705,33 @@ function drawLoop() {
       return state.importId ? m.end_sec : m.end_sec + offsetDelta;
     };
 
+    state.laneTimeMap = createLaneTimeMap(
+      course,
+      mStartAt,
+      mEndAt,
+      currentGlobalHighwaySpeed(),
+      Boolean(state.importId)
+    );
+    state.laneTimeMap.currentTime = curT;
+    state.laneTimeMap.zoom = laneZoom;
+    state.laneTimeMap.hitX = hitX;
+    state.laneTimeMap.originDistance = laneDistanceAtTime(curT, state.laneTimeMap);
+    const xForTime = (time) => laneScreenXForTime(time, state.laneTimeMap);
+    const isVisibleX = (x, margin = 30) => x >= -margin && x <= W + margin;
+    const isVisibleSpan = (x1, x2, margin = 30) => (
+      Math.max(x1, x2) >= -margin && Math.min(x1, x2) <= W + margin
+    );
+    const screenMeasures = new Map();
+
     for (let idx = 0; idx < course.measures.length; idx++) {
       const m = course.measures[idx];
       const mStart = mStartAt(m, idx);
       const mEnd = mEndAt(m, idx);
-      if (mEnd < minVisibleT || mStart > maxVisibleT) continue;
 
-      const xBar = hitX + (mStart - curT) * pxPerSec;
-      const xEnd = hitX + (mEnd - curT) * pxPerSec;
-      state.measureScreenItems.push({
+      const xBar = xForTime(mStart);
+      const xEnd = xForTime(mEnd);
+      if (!isVisibleSpan(xBar, xEnd)) continue;
+      const screenMeasure = {
         mIdx: m.measure_idx,
         x1: xBar,
         x2: xEnd,
@@ -2330,7 +2740,9 @@ function drawLoop() {
         grid: m.notes.length,
         numerator: m.numerator,
         denominator: m.denominator,
-      });
+      };
+      state.measureScreenItems.push(screenMeasure);
+      screenMeasures.set(m.measure_idx, screenMeasure);
 
       const L = m.notes.length;
       const mDur = mEnd - mStart;
@@ -2340,7 +2752,7 @@ function drawLoop() {
       const stepPx = (xEnd - xBar) / subdivisions;
       const beatEvery = Math.max(1, Math.round(subdivisions / Math.max(1, m.numerator)));
 
-      if (stepPx >= 6) {
+      if (Math.abs(stepPx) >= 6) {
         for (let s = 1; s < subdivisions; s++) {
           const sx = xBar + s * stepPx;
           const isBeat = (s % beatEvery) === 0;
@@ -2366,7 +2778,7 @@ function drawLoop() {
 
       if (m.gogo) {
         ctx.fillStyle = "rgba(255, 140, 58, 0.08)";
-        ctx.fillRect(xBar, 32, Math.max(1, xEnd - xBar), ghostY - 72);
+        ctx.fillRect(Math.min(xBar, xEnd), 32, Math.max(1, Math.abs(xEnd - xBar)), ghostY - 72);
       }
       const isPinned = state.gridAnchorIdx === idx;
       const isGridTool = state.activeTool === "grid";
@@ -2406,7 +2818,7 @@ function drawLoop() {
 
       for (let s = 0; s < L; s++) {
         const st = mStart + (s / L) * mDur;
-        const sx = hitX + (st - curT) * pxPerSec;
+        const sx = xForTime(st);
         state.slotScreenItems.push({
           x: sx,
           y: chartY,
@@ -2422,8 +2834,8 @@ function drawLoop() {
     if (course.measures.length > 0) {
       const lastIdx = course.measures.length;
       const endT = mEndAt(course.measures[lastIdx - 1], lastIdx - 1);
-      if (endT >= minVisibleT && endT <= maxVisibleT) {
-        const xLast = hitX + (endT - curT) * pxPerSec;
+      const xLast = xForTime(endT);
+      if (isVisibleX(xLast)) {
         const isPinnedEnd = state.gridAnchorIdx === lastIdx;
         if (state.activeTool === "grid") {
           ctx.strokeStyle = isPinnedEnd ? "#3ddc84" : "#ffd06b";
@@ -2449,39 +2861,49 @@ function drawLoop() {
     for (const r of rolls) {
       const rStart = previewPos(r.mIdx, r.sIdx, r.grid, r.start);
       const rEnd = previewPos(r.endMIdx, r.endSIdx, r.endGrid, r.end);
-      if (rEnd < minVisibleT || rStart > maxVisibleT) continue;
-      const x1 = hitX + (rStart - curT) * pxPerSec;
-      const x2 = hitX + (rEnd - curT) * pxPerSec;
+      const spans = laneScreenSpansBetween(rStart, rEnd, state.laneTimeMap);
+      if (!spans.some((span) => isVisibleSpan(span.x1, span.x2, 40))) continue;
+      const x1 = xForTime(rStart);
+      const x2 = xForTime(rEnd);
       const isSelected = state.selectedRollKeys.has(r.startKey);
       const color = r.kusudama ? "#ff8c3a" : r.balloon ? "#be68ec" : "#f5b935";
       const barH = r.kusudama ? 36 : r.big ? 34 : 28;
       const barY = chartY - barH / 2;
-      const barW = Math.max(10, x2 - x1);
 
       ctx.fillStyle = color;
       ctx.globalAlpha = isSelected ? 1 : 0.86;
-      ctx.fillRect(x1, barY, barW, barH);
-      if (r.kusudama) {
-        ctx.strokeStyle = "#ffe066";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x1 + 2, barY + 2, Math.max(6, barW - 4), barH - 4);
+      for (const span of spans) {
+        const barW = Math.max(1, span.right - span.left);
+        ctx.fillRect(span.left, barY, barW, barH);
+        if (r.kusudama) {
+          ctx.strokeStyle = "#ffe066";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(span.left + 2, barY + 2, Math.max(1, barW - 4), barH - 4);
+        }
       }
       ctx.globalAlpha = 1;
       if (isSelected) {
         ctx.strokeStyle = "#3ddc84";
         ctx.lineWidth = 2.5;
-        ctx.strokeRect(x1, barY, barW, barH);
+        for (const span of spans) {
+          ctx.strokeRect(span.left, barY, Math.max(1, span.right - span.left), barH);
+        }
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(x1 - 2, barY - 2, 4, barH + 4);
-        ctx.fillRect(x1 + barW - 2, barY - 2, 4, barH + 4);
+        ctx.fillRect(x2 - 2, barY - 2, 4, barH + 4);
       }
       ctx.fillStyle = "#101319";
       ctx.font = "bold 11px sans-serif";
-      ctx.fillText(r.kusudama ? "BALL (9)" : r.balloon ? "BALLOON" : r.big ? "BIG ROLL" : "ROLL", x1 + 6, chartY + 4);
+      ctx.fillText(
+        r.kusudama ? "BALL (9)" : r.balloon ? "BALLOON" : r.big ? "BIG ROLL" : "ROLL",
+        Math.min(x1, x2) + 6,
+        chartY + 4
+      );
 
       state.rollScreenItems.push({
         x1,
-        x2: Math.max(x1 + 10, x2),
+        x2,
+        spans,
         y: chartY,
         startKey: r.startKey,
         endKey: r.endKey,
@@ -2492,8 +2914,10 @@ function drawLoop() {
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
       const nTime = previewPos(n.mIdx, n.sIdx, n.grid, n.time);
-      if (nTime < minVisibleT || nTime > maxVisibleT) continue;
-      const x = hitX + (nTime - curT) * pxPerSec;
+      const measure = screenMeasures.get(n.mIdx);
+      if (!measure) continue;
+      const x = measure.x1 + (n.sIdx / n.grid) * (measure.x2 - measure.x1);
+      if (!isVisibleX(x, 35)) continue;
       const isBig = n.code === 3 || n.code === 4;
       const rad = isBig ? 20 : 15;
       const isSelected = state.selectedKeys.has(n.key);
@@ -2518,6 +2942,7 @@ function drawLoop() {
         x,
         y: chartY,
         r: rad + 7,
+        time: nTime,
         mIdx: n.mIdx,
         sIdx: n.sIdx,
         grid: n.grid,
@@ -2532,8 +2957,8 @@ function drawLoop() {
     ctx.fillStyle = "#8895a8";
     ctx.fillText("MIDI GHOST REFERENCE", 12, ghostY - 30);
     for (const hit of state.referenceHits) {
-      if (hit.time_sec < minVisibleT || hit.time_sec > maxVisibleT) continue;
-      const x = hitX + (hit.time_sec - curT) * pxPerSec;
+      const x = xForTime(hit.time_sec);
+      if (!isVisibleX(x, 10)) continue;
       const kick = hit.drum_class === "kick";
       const snare = hit.drum_class === "snare";
       ctx.fillStyle = kick ? "#72c8a4" : snare ? "#d29cff" : "#8792a3";
@@ -2582,7 +3007,7 @@ function drawLoop() {
         ctx.setLineDash([]);
       } else if (drag.currentPoint) {
         const point = drag.currentPoint;
-        const x = hitX + (point.time - curT) * pxPerSec;
+        const x = xForTime(point.time);
         if (
           (drag.kind === "add" && ["5", "6", "7", "9"].includes(state.activeTool)) ||
           drag.kind === "roll-resize"
@@ -2593,15 +3018,16 @@ function drawLoop() {
           const endT = drag.kind === "roll-resize"
             ? (drag.edge === "end" ? point.time : drag.roll.roll.end)
             : point.time;
-          const px1 = hitX + (Math.min(startT, endT) - curT) * pxPerSec;
-          const px2 = hitX + (Math.max(startT, endT) - curT) * pxPerSec;
+          const spans = laneScreenSpansBetween(startT, endT, state.laneTimeMap);
           const isKusudama = drag.kind === "roll-resize" ? drag.roll.roll.kusudama : state.activeTool === "9";
           const isBalloon = drag.kind === "roll-resize" ? drag.roll.roll.balloon : state.activeTool === "7";
           ctx.fillStyle = isKusudama ? "rgba(255, 140, 58, 0.40)" : isBalloon ? "rgba(190, 104, 236, 0.35)" : "rgba(245, 185, 53, 0.35)";
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 1.5;
-          ctx.fillRect(px1, chartY - 14, Math.max(8, px2 - px1), 28);
-          ctx.strokeRect(px1, chartY - 14, Math.max(8, px2 - px1), 28);
+          for (const span of spans) {
+            ctx.fillRect(span.left, chartY - 14, Math.max(1, span.right - span.left), 28);
+            ctx.strokeRect(span.left, chartY - 14, Math.max(1, span.right - span.left), 28);
+          }
         } else {
           ctx.strokeStyle = "#ffffff";
           ctx.setLineDash([5, 4]);
@@ -2628,19 +3054,12 @@ function subdivisionsForMeasure(measure) {
     : Math.max(1, Math.round(measure.numerator * Number(gridValue) / measure.denominator));
 }
 
-function pointFromPointer(x) {
+function pointFromPointer(x, referenceTime = getCurrentTimeSec()) {
   const measures = state.measureScreenItems;
-  if (measures.length === 0) return null;
-  let measure = measures.find((item) => x >= item.x1 && x < item.x2);
-  if (!measure) {
-    measure = measures.reduce((best, item) => {
-      const distance = x < item.x1 ? item.x1 - x : x - item.x2;
-      const bestDistance = x < best.x1 ? best.x1 - x : x - best.x2;
-      return distance < bestDistance ? item : best;
-    });
-  }
-  const span = Math.max(1, measure.x2 - measure.x1);
-  const position = Math.max(0, Math.min(1, (x - measure.x1) / span));
+  const result = laneMeasureAtX(x, referenceTime);
+  if (!result) return null;
+  let { measure } = result;
+  const position = result.position;
   let subdivisions = subdivisionsForMeasure(measure);
   let numerator = Math.round(position * subdivisions);
 
@@ -2779,7 +3198,8 @@ function findNoteAt(x, y) {
 
 function findRollAt(x, y) {
   return state.rollScreenItems.find((item) => (
-    y >= item.y - 20 && y <= item.y + 20 && x >= item.x1 - 6 && x <= item.x2 + 6
+    y >= item.y - 20 && y <= item.y + 20
+      && item.spans.some((span) => x >= span.left - 6 && x <= span.right + 6)
   ));
 }
 
@@ -3340,25 +3760,21 @@ function nudgeSelection(stepDelta) {
   rebuildChart(false);
 }
 
-function selectMarqueeBox(t1, t2, additive) {
-  const course = getActiveCourse();
-  if (!course) return;
-  const minT = Math.min(t1, t2);
-  const maxT = Math.max(t1, t2);
-  const { notes, rolls } = computeFlattenedEvents(course);
-
+function selectMarqueeBox(x1, x2, additive) {
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
   if (!additive) {
     state.selectedKeys.clear();
     state.selectedRollKeys.clear();
   }
-  for (const n of notes) {
-    if (n.time >= minT && n.time <= maxT) {
-      state.selectedKeys.add(n.key);
+  for (const note of state.hitScreenItems) {
+    if (note.x >= minX && note.x <= maxX) {
+      state.selectedKeys.add(note.key);
     }
   }
-  for (const r of rolls) {
-    if (r.end >= minT && r.start <= maxT) {
-      state.selectedRollKeys.add(r.startKey);
+  for (const roll of state.rollScreenItems) {
+    if (roll.spans.some((span) => span.right >= minX && span.left <= maxX)) {
+      state.selectedRollKeys.add(roll.startKey);
     }
   }
   updateSelectionUI();
@@ -3369,6 +3785,10 @@ function finishCanvasEdit(event) {
   if (!drag) return;
   const rect = event.currentTarget.getBoundingClientRect();
   const x = event.clientX - rect.left;
+  const pointReferenceTime = drag.currentPoint?.time
+    ?? drag.startPoint?.time
+    ?? drag.note?.time
+    ?? getCurrentTimeSec();
   state.drag = null;
 
   if (drag.kind === "barline") {
@@ -3383,6 +3803,12 @@ function finishCanvasEdit(event) {
     if (preview && preview.length === drag.origTimes.length) {
       saveUndoPoint();
       state.data.overrides.barline_times = preview;
+      if (drag.barIdx === drag.course.measures.length) {
+        syncLastSectionEndWithChartEnd(
+          drag.origTimes[drag.barIdx],
+          preview[preview.length - 1]
+        );
+      }
       if (state.importId) {
         state.data.overrides.global_offset_ms = 0;
         document.getElementById("globalOffsetInput").value = "0";
@@ -3393,16 +3819,11 @@ function finishCanvasEdit(event) {
     return;
   }
 
-  const point = pointFromPointer(x);
+  const point = pointFromPointer(x, pointReferenceTime);
 
   if (drag.kind === "marquee") {
     if (drag.moved) {
-      const hitX = 110;
-      const curT = getCurrentTimeSec();
-      const pxPerSec = parseFloat(document.getElementById("laneZoom").value || "340");
-      const t1 = curT + (drag.startX - hitX) / pxPerSec;
-      const t2 = curT + (x - hitX) / pxPerSec;
-      selectMarqueeBox(t1, t2, drag.additive);
+      selectMarqueeBox(drag.startX, x, drag.additive);
     } else if (!drag.additive) {
       clearSelection();
     }
@@ -3508,8 +3929,15 @@ function handleCanvasPointerDown(event) {
       barIdx: barline.barIdx,
       startX: x,
       currentX: x,
+      startTime: barline.time,
+      currentTime: barline.time,
       origTimes,
       course,
+      finalMeasureScreen: barline.barIdx === course.measures.length
+        ? state.measureScreenItems.find(
+          (measure) => measure.mIdx === course.measures[course.measures.length - 1].measure_idx
+        )
+        : null,
       moved: false,
     };
     canvas.setPointerCapture(event.pointerId);
@@ -3519,7 +3947,7 @@ function handleCanvasPointerDown(event) {
 
   const note = findNoteAt(x, y);
   const roll = findRollAt(x, y);
-  const point = pointFromPointer(x);
+  const point = pointFromPointer(x, note?.time ?? roll?.roll.start ?? getCurrentTimeSec());
   if (!point) return;
 
   if (state.activeTool === "erase") {
@@ -3625,11 +4053,25 @@ function handleCanvasPointerMove(event) {
     state.drag.currentX = x;
     state.drag.moved = state.drag.moved || Math.abs(x - state.drag.startX) > 3;
     if (state.drag.moved) {
-      const hitX = 110;
-      const curT = getCurrentTimeSec();
-      const pxPerSec = parseFloat(document.getElementById("laneZoom").value || "340");
       const offsetDelta = (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
-      const rawTargetTime = curT + (x - hitX) / pxPerSec - offsetDelta;
+      const isFinalBarline = state.drag.barIdx === state.drag.course.measures.length;
+      const displayTargetTime = laneTimeAtX(
+        x,
+        state.drag.currentTime ?? state.drag.startTime,
+        isFinalBarline ? state.drag.finalMeasureScreen : null
+      );
+      if (displayTargetTime === null) return;
+      state.drag.currentTime = displayTargetTime;
+      let rawTargetTime = displayTargetTime - offsetDelta;
+      if (isFinalBarline) {
+        const songDuration = hasWaveAudio()
+          ? wavesurfer.getDuration()
+          : Number(state.data?.analysis_summary?.duration_sec);
+        if (Number.isFinite(songDuration) && songDuration > 0) {
+          const currentEnd = state.drag.origTimes[state.drag.barIdx];
+          rawTargetTime = Math.min(rawTargetTime, Math.max(currentEnd, songDuration - offsetDelta));
+        }
+      }
       const shiftFollowing = document.getElementById("chkShiftFollowing").checked || event.altKey;
       const res = computeBarlineDragResult(
         state.drag.origTimes,
@@ -3652,7 +4094,13 @@ function handleCanvasPointerMove(event) {
     return;
   }
 
-  const point = pointFromPointer(x);
+  const point = pointFromPointer(
+    x,
+    state.drag.currentPoint?.time
+      ?? state.drag.startPoint?.time
+      ?? state.drag.note?.time
+      ?? getCurrentTimeSec()
+  );
   if (!point) return;
   state.drag.currentPoint = point;
   state.drag.moved = state.drag.moved || Math.abs(x - state.drag.startX) > 4;
@@ -3696,9 +4144,13 @@ taikoCanvas.addEventListener("wheel", (e) => {
     zoom.value = String(Math.max(Number(zoom.min), Math.min(Number(zoom.max), Number(zoom.value) + step)));
     return;
   }
-  const pxPerSec = parseFloat(document.getElementById("laneZoom").value || "340");
+  const laneZoom = parseFloat(document.getElementById("laneZoom").value || String(DEFAULT_LANE_ZOOM));
   const deltaPx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-  const deltaSec = (deltaPx / pxPerSec) * 0.75;
+  const effectiveSpeed = laneSpeedAtTime(getCurrentTimeSec());
+  const effectivePxPerSec = laneZoom * effectiveSpeed / DEFAULT_HIGHWAY_SPEED;
+  const deltaSec = Math.abs(effectivePxPerSec) < 1
+    ? (deltaPx / laneZoom) * 0.75
+    : (deltaPx / effectivePxPerSec) * 0.75;
   seekToSec(getCurrentTimeSec() + deltaSec);
 }, { passive: false });
 
@@ -3853,6 +4305,9 @@ const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
   inp.addEventListener("keydown", capturePreDrag);
   inp.addEventListener("input", () => {
     lbl.textContent = fmt(parseFloat(inp.value));
+    if (inputId === "ctrlHighwaySpeed") {
+      state.previewHighwaySpeed = parseFloat(inp.value);
+    }
   });
   inp.addEventListener("change", () => {
     if (state._pendingSliderSnapshot) {
@@ -3862,6 +4317,7 @@ const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
       saveUndoPoint(`Adjust ${inputId.replace("ctrl", "")}`);
     }
     applyChartControlsToOverrides();
+    if (inputId === "ctrlHighwaySpeed") state.previewHighwaySpeed = null;
     state.editSeq += 1;
     rebuildChart(false);
   });
@@ -3871,7 +4327,9 @@ const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
       const val = typeof defaultVal === "function" ? defaultVal() : defaultVal;
       inp.value = String(val);
       lbl.textContent = fmt(parseFloat(inp.value));
+      if (inputId === "ctrlHighwaySpeed") state.previewHighwaySpeed = Number(val);
       applyChartControlsToOverrides();
+      if (inputId === "ctrlHighwaySpeed") state.previewHighwaySpeed = null;
       state.editSeq += 1;
       rebuildChart(false);
     });
@@ -3885,6 +4343,7 @@ const laneSpeedLblEl = document.getElementById("lblLaneSpeed");
 if (laneSpeedInpEl && laneSpeedLblEl) {
   laneSpeedInpEl.addEventListener("input", () => {
     const v = Math.round(parseFloat(laneSpeedInpEl.value || "101"));
+    state.previewHighwaySpeed = v;
     laneSpeedLblEl.textContent = String(v);
     const ctrlInp = document.getElementById("ctrlHighwaySpeed");
     const ctrlLbl = document.getElementById("lblCtrlSpeed");
@@ -3910,6 +4369,7 @@ if (laneSpeedInpEl && laneSpeedLblEl) {
     const ctrlInp = document.getElementById("ctrlHighwaySpeed");
     if (ctrlInp) ctrlInp.value = String(v);
     applyChartControlsToOverrides();
+    state.previewHighwaySpeed = null;
     state.editSeq += 1;
     rebuildChart(false);
     showToast(`Highway speed set to ${Math.round(v)}`);
@@ -3917,6 +4377,7 @@ if (laneSpeedInpEl && laneSpeedLblEl) {
 }
 document.getElementById("ctrlHighwaySpeed")?.addEventListener("input", (e) => {
   const v = Math.round(parseFloat(e.target.value || "101"));
+  state.previewHighwaySpeed = parseFloat(e.target.value || "101");
   if (laneSpeedInpEl) laneSpeedInpEl.value = String(v);
   if (laneSpeedLblEl) laneSpeedLblEl.textContent = String(v);
 });
@@ -4082,7 +4543,7 @@ document.getElementById("songSelect").addEventListener("change", async (e) => {
 document.getElementById("stemSelect").addEventListener("change", (e) => {
   if (!wavesurfer || !state.songId) return;
   const t = getCurrentTimeSec();
-  initWaveSurfer(`/api/songs/${state.songId}/audio?stem=${e.target.value}`);
+  initWaveSurfer(getEditorAudioUrl(e.target.value));
   wavesurfer.once("ready", () => seekToSec(t));
 });
 document.getElementById("presetSelect").addEventListener("change", () => {
@@ -4526,6 +4987,7 @@ document.getElementById("btnSnapLaneZoom100")?.addEventListener("click", (e) => 
 document.getElementById("secScrollMult")?.addEventListener("input", (e) => {
   document.getElementById("lblSecScrollMult").textContent = `${Number(e.target.value).toFixed(2)}x`;
 });
+document.getElementById("btnApplySectionSpeed")?.addEventListener("click", applySectionHighwaySpeedOnly);
 document.querySelectorAll(".sec-speed-preset").forEach((btn) => {
   btn.addEventListener("click", () => {
     const val = Number(btn.dataset.speed || "1.0").toFixed(2);
@@ -4627,6 +5089,52 @@ document.getElementById("btnConfirmApplySection").addEventListener("click", () =
 document.getElementById("btnSplitHere").addEventListener("click", splitSectionAtPlayhead);
 document.getElementById("btnSplitAtPlayhead").addEventListener("click", splitSectionAtPlayhead);
 document.getElementById("btnSectionFromSel").addEventListener("click", createSectionFromSelection);
+document.getElementById("trimCutoffSelect").addEventListener("change", (event) => {
+  const selected = event.target.value;
+  document.getElementById("btnApplyTailTrim").disabled =
+    !getSharedTailTrimCutoffs().some((timeSec) => timeSec.toFixed(3) === selected);
+});
+document.getElementById("chkTrimFade").addEventListener("change", (event) => {
+  document.getElementById("trimFadeDurationWrap").classList.toggle("hidden", !event.target.checked);
+});
+document.getElementById("btnApplyTailTrim").addEventListener("click", async () => {
+  if (!state.data) return;
+  const cutoffSec = Number(document.getElementById("trimCutoffSelect").value);
+  if (!Number.isFinite(cutoffSec) || !getSharedTailTrimCutoffs().some((timeSec) => Math.abs(timeSec - cutoffSec) <= 0.025)) {
+    showToast("Choose a barline shared by every difficulty.");
+    return;
+  }
+  const info = getTailTrimInfo(cutoffSec);
+  const fadeDurationSec = document.getElementById("chkTrimFade").checked
+    ? Number(document.getElementById("trimFadeDurationSec").value)
+    : null;
+  const fadeText = fadeDurationSec
+    ? `\nFade the final ${fadeDurationSec} seconds of audio to silence.`
+    : "\nKeep the audio volume unchanged.";
+  if (!window.confirm(
+    `Trim every difficulty after ${fmtTime(cutoffSec)} and remove ${info.removedMeasures} measures across ${info.courseCount} courses?` +
+    `${fadeText}\n\nThe original audio and section metadata will be kept. You can Undo this operation.`
+  )) return;
+
+  saveUndoPoint("Trim Chart Tail");
+  state.data.overrides.trim_end_sec = cutoffSec;
+  if (fadeDurationSec) {
+    state.data.overrides.audio_fade_duration_sec = fadeDurationSec;
+  } else {
+    delete state.data.overrides.audio_fade_duration_sec;
+  }
+  state.viewTime = Math.min(state.viewTime || 0, cutoffSec);
+  state.editSeq += 1;
+  await rebuildChart(false);
+});
+document.getElementById("btnClearTailTrim").addEventListener("click", async () => {
+  if (!state.data?.overrides?.trim_end_sec) return;
+  saveUndoPoint("Clear Chart Tail Trim");
+  delete state.data.overrides.trim_end_sec;
+  delete state.data.overrides.audio_fade_duration_sec;
+  state.editSeq += 1;
+  await rebuildChart(false);
+});
 document.getElementById("btnQuantizeSection").addEventListener("click", straightenSelectedSectionBpm);
 document.getElementById("secBpm").addEventListener("change", () => {
   readInspectorIntoSelected();
@@ -5538,7 +6046,8 @@ document.getElementById("tjaAudioFileInput").addEventListener("change", async (e
   document.getElementById("stemSelect").disabled = false;
   document.getElementById("btnPlay").disabled = false;
   document.getElementById("btnLoopSec").disabled = false;
-  initWaveSurfer(`/api/imported/${encodeURIComponent(state.importId)}/audio?t=${Date.now()}`);
+  const audioUrl = getEditorAudioUrl("mix");
+  initWaveSurfer(`${audioUrl}${audioUrl.includes("?") ? "&" : "?"}t=${Date.now()}`);
   showToast(`Attached audio: ${file.name}`);
 });
 

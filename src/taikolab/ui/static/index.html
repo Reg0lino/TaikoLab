@@ -435,10 +435,10 @@
           <span class="hint">Drag empty lane to box-select &bull; Shift+Click toggles &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
         </div>
         <div class="lane-tools">
-          <label title="Increase the horizontal time scale to edit a smaller passage; decrease it to see more of the song.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" /></label>
-          <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Snap Lane Zoom to 100% (340 px/s)">100%</button>
+          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" /></label>
+          <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
           <label title="Adjust global in-game highway scroll speed (#SCROLL) after initial pipeline build.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
-          <span id="lblActualSpeedHud" class="badge mono" title="Live Actual Highway Speed (Global Speed x Section #SCROLL) and Zoom %">Eff: 101 (1.00x)</span>
+          <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (global speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
           <label class="inline-check" title="On: snap edits to the selected musical grid. Off: use a 1/64-measure placement grid; exported TJA still requires representable measure subdivisions.">
             <input type="checkbox" id="snapToggle" checked /> Snap
           </label>
@@ -464,7 +464,7 @@
           <button type="button" class="tool-btn active" data-tool="select" title="Select, box-select, move notes/groups, or drag roll edges (A)">
             <span class="tool-swatch swatch-select"></span>Select <span class="tool-key">A</span>
           </button>
-          <button type="button" class="tool-btn" data-tool="grid" title="Click a barline to pin stretch anchor; drag any barline to warp grid & BPM with notes locked (G)">
+          <button type="button" class="tool-btn" data-tool="grid" title="Click a barline to pin a stretch anchor; drag barlines to warp timing. Drag the final barline to extend the chart and last section toward the song end (G).">
             <span class="tool-swatch swatch-grid"></span>Grid <span class="tool-key">G</span>
           </button>
           <button type="button" class="tool-btn" data-tool="1" title="Place or replace Don note (D)">
@@ -589,6 +589,37 @@
           <button type="button" id="btnCreateMarkedSection" class="btn-primary" disabled>Create Section</button>
         </div>
         <div id="sectionList" class="section-list"></div>
+        <div class="tail-trim-card">
+          <div class="tail-trim-header">
+            <strong>Chart Tail</strong>
+            <span class="hint">One shared cutoff for every difficulty</span>
+          </div>
+          <div class="tail-trim-controls">
+            <label>Trim after shared barline
+              <select id="trimCutoffSelect">
+                <option value="">Choose a barline</option>
+              </select>
+            </label>
+            <label class="inline-check tail-trim-fade">
+              <input type="checkbox" id="chkTrimFade" />
+              Fade audio to silence
+            </label>
+            <label id="trimFadeDurationWrap" class="hidden">Fade length
+              <select id="trimFadeDurationSec">
+                <option value="1">1 second</option>
+                <option value="2">2 seconds</option>
+                <option value="3" selected>3 seconds</option>
+                <option value="5">5 seconds</option>
+                <option value="10">10 seconds</option>
+              </select>
+            </label>
+            <button type="button" id="btnApplyTailTrim" class="btn-warn" disabled>Trim Tail&hellip;</button>
+            <button type="button" id="btnClearTailTrim" class="btn-danger hidden">Clear Trim</button>
+          </div>
+          <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
+            Choose a barline to trim all difficulties together. Undo restores the previous chart and audio.
+          </div>
+        </div>
       </div>
 
       <div class="card" id="inspectorCard">
@@ -596,164 +627,216 @@
           <strong>Section Inspector</strong>
           <span id="secRangeBadge" class="mono badge"></span>
         </div>
-        <div id="inspectorBody" class="inspector-grid">
-          <label title="Short name shown in the section list.">Label
-            <input type="text" id="secLabel" />
-          </label>
-          <div class="sec-sources-box">
-            <span class="label-sm">Section Rhythm Sources (<span id="lblSecCourseScope">ALL / DEFAULT</span>)</span>
-            <div class="checks-row">
-              <label class="inline-check"><input type="checkbox" id="secSrcDrums" /> Drums</label>
-              <label class="inline-check"><input type="checkbox" id="secSrcVocals" /> Vocals</label>
-              <label class="inline-check"><input type="checkbox" id="secSrcGuitar" /> Instruments</label>
-            </div>
-            <select id="secFollow">
-              <option value="auto">Course Default (Untouched)</option>
-              <option value="drums">Drums Only</option>
-              <option value="vocals">Vocals Only</option>
-              <option value="guitar">Instruments Only</option>
-              <option value="drums_vocals">Drums + Vocals</option>
-              <option value="hybrid">Drums + Instruments</option>
-              <option value="vocals_guitar">Vocals + Instruments</option>
-              <option value="all_balanced">All Balanced (Drums Lead)</option>
-              <option value="chaos_roll">Chaos Drumroll</option>
-            </select>
-            <div class="row-inline" style="margin-top:4px">
-              <select id="secBlendStyle" title="Simultaneous layered blend vs Alternating call-and-response">
-                <option value="simultaneous">Blend: Simultaneous</option>
-                <option value="alt_2bar">Blend: Alt 2-Bar</option>
-                <option value="alt_4bar">Blend: Alt 4-Bar</option>
-                <option value="adaptive">Blend: Adaptive</option>
-              </select>
-              <select id="secPhrasingLead" title="Which source takes the lead first when alternating">
-                <option value="auto">Lead: Auto</option>
-                <option value="vocals">Lead: Vocals</option>
-                <option value="drums">Lead: Drums</option>
-                <option value="instruments">Lead: Instruments</option>
-              </select>
+        <div id="inspectorBody" class="inspector-groups">
+          <div class="inspector-group">
+            <strong>Section &amp; Sources</strong>
+            <div class="inspector-group-grid">
+              <label title="Short name shown in the section list.">Label
+                <input type="text" id="secLabel" />
+              </label>
+              <div class="sec-sources-box">
+                <span class="label-sm">Section Rhythm Sources (<span id="lblSecCourseScope">ALL / DEFAULT</span>)</span>
+                <div class="checks-row">
+                  <label class="inline-check"><input type="checkbox" id="secSrcDrums" /> Drums</label>
+                  <label class="inline-check"><input type="checkbox" id="secSrcVocals" /> Vocals</label>
+                  <label class="inline-check"><input type="checkbox" id="secSrcGuitar" /> Instruments</label>
+                </div>
+                <select id="secFollow">
+                  <option value="auto">Course Default (Untouched)</option>
+                  <option value="drums">Drums Only</option>
+                  <option value="vocals">Vocals Only</option>
+                  <option value="guitar">Instruments Only</option>
+                  <option value="drums_vocals">Drums + Vocals</option>
+                  <option value="hybrid">Drums + Instruments</option>
+                  <option value="vocals_guitar">Vocals + Instruments</option>
+                  <option value="all_balanced">All Balanced (Drums Lead)</option>
+                  <option value="chaos_roll">Chaos Drumroll</option>
+                </select>
+                <div class="row-inline">
+                  <select id="secBlendStyle" title="Simultaneous layered blend vs Alternating call-and-response">
+                    <option value="simultaneous">Blend: Simultaneous</option>
+                    <option value="alt_2bar">Blend: Alt 2-Bar</option>
+                    <option value="alt_4bar">Blend: Alt 4-Bar</option>
+                    <option value="adaptive">Blend: Adaptive</option>
+                  </select>
+                  <select id="secPhrasingLead" title="Which source takes the lead first when alternating">
+                    <option value="auto">Lead: Auto</option>
+                    <option value="vocals">Lead: Vocals</option>
+                    <option value="drums">Lead: Drums</option>
+                    <option value="instruments">Lead: Instruments</option>
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
-          <label>Section Timing Shift (ms)
-            <div class="row-inline">
-              <button class="nudge-sec" data-ms="-20">-20</button>
-              <button class="nudge-sec" data-ms="-5">-5</button>
-              <input type="number" id="secShiftMs" step="5" value="0" />
-              <button class="nudge-sec" data-ms="5">+5</button>
-              <button class="nudge-sec" data-ms="20">+20</button>
+
+          <div class="inspector-group">
+            <strong>Timing &amp; Meter</strong>
+            <div class="inspector-group-grid">
+              <label>Section Timing Shift (ms)
+                <div class="row-inline">
+                  <button class="nudge-sec" data-ms="-20">-20</button>
+                  <button class="nudge-sec" data-ms="-5">-5</button>
+                  <input type="number" id="secShiftMs" step="5" value="0" />
+                  <button class="nudge-sec" data-ms="5">+5</button>
+                  <button class="nudge-sec" data-ms="20">+20</button>
+                </div>
+              </label>
+              <label title="Optional constant target BPM for this section (blank = keep detected or tapped barlines).">Section BPM (blank = auto)
+                <input type="number" id="secBpm" min="30" max="380" step="0.5" placeholder="Auto" />
+              </label>
+              <label>BPM Multiplier
+                <select id="secBpmMult">
+                  <option value="0.5">0.5x (Half Speed)</option>
+                  <option value="1" selected>1.0x (Original)</option>
+                  <option value="2">2.0x (Double Speed)</option>
+                </select>
+              </label>
+              <label>Time Signature Override
+                <select id="secMeter">
+                  <option value="auto">Keep Auto / Score</option>
+                  <optgroup label="Quarter-note meters">
+                    <option value="2/4">2/4</option>
+                    <option value="3/4">3/4</option>
+                    <option value="4/4">4/4</option>
+                    <option value="5/4">5/4</option>
+                    <option value="6/4">6/4</option>
+                    <option value="7/4">7/4</option>
+                  </optgroup>
+                  <optgroup label="Eighth-note meters">
+                    <option value="3/8">3/8</option>
+                    <option value="5/8">5/8</option>
+                    <option value="6/8">6/8</option>
+                    <option value="7/8">7/8</option>
+                    <option value="8/8">8/8</option>
+                    <option value="9/8">9/8</option>
+                    <option value="10/8">10/8</option>
+                    <option value="11/8">11/8</option>
+                    <option value="12/8">12/8</option>
+                    <option value="13/8">13/8</option>
+                    <option value="14/8">14/8</option>
+                    <option value="15/8">15/8</option>
+                    <option value="16/8">16/8</option>
+                  </optgroup>
+                </select>
+              </label>
+              <div class="section-speed-control">
+                <label for="secScrollMult" title="Per-section #SCROLL multiplier (0.10x slow crawl to 5.00x hyper-speed)">Highway Speed Multiplier (<span id="lblSecScrollMult">1.00x</span>)</label>
+                <div class="row-inline inspector-speed-row">
+                  <input type="range" id="secScrollMult" min="0.10" max="5.00" step="0.05" value="1.00" />
+                  <button type="button" class="btn-xs sec-speed-preset" data-speed="0.20">0.2x</button>
+                  <button type="button" class="btn-xs sec-speed-preset" data-speed="1.00">1.0x</button>
+                  <button type="button" class="btn-xs sec-speed-preset" data-speed="2.50">2.5x</button>
+                  <button type="button" id="btnApplySectionSpeed" class="btn-xs" title="Apply only this section's highway speed. Existing notes and other section settings are left unchanged.">Apply Speed Only</button>
+                </div>
+              </div>
             </div>
-          </label>
-          <label title="Optional constant target BPM for this section (blank = keep detected or tapped barlines).">Section BPM (blank = auto)
-            <input type="number" id="secBpm" min="30" max="380" step="0.5" placeholder="Auto" />
-          </label>
-          <label>BPM Multiplier
-            <select id="secBpmMult">
-              <option value="0.5">0.5x (Half Speed)</option>
-              <option value="1" selected>1.0x (Original)</option>
-              <option value="2">2.0x (Double Speed)</option>
-            </select>
-          </label>
-          <label>Time Signature Override
-            <select id="secMeter">
-              <option value="auto">Keep Auto / Score</option>
-              <option value="4/4">4/4</option>
-              <option value="6/8">6/8</option>
-              <option value="3/4">3/4</option>
-              <option value="2/4">2/4</option>
-              <option value="5/8">5/8</option>
-              <option value="7/8">7/8</option>
-            </select>
-          </label>
-          <label>Drum Sensitivity (<span id="lblDrumSens">1.0</span>x)
-            <input type="range" id="secDrumSens" min="0.3" max="2.0" step="0.05" value="1.0" />
-          </label>
-          <label>Vocal Sensitivity (<span id="lblVocalSens">1.0</span>x)
-            <input type="range" id="secVocalSens" min="0.3" max="2.0" step="0.05" value="1.0" />
-          </label>
-          <label>Max NPS Override (blank = default)
-            <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" />
-          </label>
-          <label>Section Phrase Style
-            <select id="secTripleStyle">
-              <option value="">Course / Default</option>
-              <option value="pockets">Pockets Only</option>
-              <option value="full_phrases">Full Phrases</option>
-              <option value="hybrid">Hybrid / Both</option>
-              <option value="universal">Universal (Any Beat)</option>
-            </select>
-          </label>
-          <label>Section Triples % (<span id="lblSecTriples">Auto</span>)
-            <input type="range" id="secTripleDensity" min="-5" max="100" step="5" value="-5" title="-5 = Auto (inherit course default)" />
-          </label>
-          <label>Section Doubles % (<span id="lblSecDoubles">Auto</span>)
-            <input type="range" id="secDoubleDensity" min="-5" max="100" step="5" value="-5" title="-5 = Auto (inherit course default)" />
-          </label>
-          <label title="Per-section #SCROLL multiplier (0.10x slow crawl to 5.00x hyper-speed)">Highway Speed Multiplier (<span id="lblSecScrollMult">1.00x</span>)
-            <div class="row-inline">
-              <input type="range" id="secScrollMult" min="0.10" max="5.00" step="0.05" value="1.00" style="flex:1" />
-              <button type="button" class="btn-xs sec-speed-preset" data-speed="0.20">0.2x</button>
-              <button type="button" class="btn-xs sec-speed-preset" data-speed="1.00">1.0x</button>
-              <button type="button" class="btn-xs sec-speed-preset" data-speed="2.50">2.5x</button>
-            </div>
-          </label>
-          <label>Section Density (<span id="lblSecDensityScale">100%</span>)
-            <input type="range" id="secDensityScale" min="30" max="150" step="5" value="100" />
-          </label>
-          <label>Section Fill-Roll % (<span id="lblSecRollDen">Auto</span>)
-            <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" />
-          </label>
-          <label>Section Shaking Ball % (<span id="lblSecKusuDen">Auto</span>)
-            <input type="range" id="secKusudamaDensity" min="-5" max="100" step="5" value="-5" />
-          </label>
-          <label>Big-Note Threshold (<span id="lblSecBigThresh">Auto</span>)
-            <input type="range" id="secBigNoteThresh" min="0.58" max="0.98" step="0.02" value="0.58" title="0.58 = Auto (inherit global)" />
-          </label>
-          <label>Vocal Onset Threshold (<span id="lblSecVocalMin">Auto</span>)
-            <input type="range" id="secVocalMin" min="0.12" max="0.85" step="0.03" value="0.12" title="0.12 = Auto (inherit global)" />
-          </label>
-          <label>Guitar Onset Threshold (<span id="lblSecGuitarMin">Auto</span>)
-            <input type="range" id="secGuitarMin" min="0.17" max="0.90" step="0.03" value="0.17" title="0.17 = Auto (inherit global)" />
-          </label>
-          <label>Cymbal Sensitivity (<span id="lblSecCymSens">Auto</span>)
-            <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" title="-5 = Auto (inherit global)" />
-          </label>
-          <label>Section Ride Mode
-            <select id="secRideMode">
-              <option value="">Auto (Global)</option>
-              <option value="accents_and_solo">Solo &amp; Phrase Accents</option>
-              <option value="full_kat">Full Ride as Ka</option>
-              <option value="ignore">Ignore Ride</option>
-            </select>
-          </label>
-          <label>Quiet-Guitar Threshold (<span id="lblSecQuietThresh">Auto</span>)
-            <input type="range" id="secQuietThresh" min="0.05" max="0.80" step="0.05" value="0.05" title="0.05 = Auto (inherit global)" />
-          </label>
-          <label>Quiet-Guitar Behavior
-            <select id="secQuietBehavior">
-              <option value="">Auto (Global)</option>
-              <option value="downbeat">One downbeat</option>
-              <option value="empty">Leave empty</option>
-            </select>
-          </label>
-          <label>Triple Complexity (<span id="lblSecTripleComp">Auto</span>)
-            <input type="range" id="secTripleComp" min="-5" max="100" step="5" value="-5" />
-          </label>
-          <label>Triple Max Hits/Bar (<span id="lblSecTripleMaxHits">Auto</span>)
-            <input type="range" id="secTripleMaxHits" min="3" max="10" step="1" value="3" title="3 = Auto (inherit global)" />
-          </label>
-          <label>Triple Max BPM (<span id="lblSecTripleMaxBpm">Auto</span>)
-            <input type="range" id="secTripleMaxBpm" min="115" max="300" step="5" value="115" title="115 = Auto (inherit global)" />
-          </label>
-          <div class="checks-row" style="flex-wrap:wrap">
-            <label class="inline-check"><input type="checkbox" id="secBigNotes" checked /> Big Notes</label>
-            <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked /> Fold Blasts</label>
-            <label class="inline-check"><input type="checkbox" id="secInvertColors" /> Invert Don&harr;Ka</label>
-            <label class="inline-check" title="Emit #GOGOSTART / #GOGOEND around this section"><input type="checkbox" id="secGogoTime" /> Go-Go Time</label>
-            <label class="inline-check" title="Emit #BARLINEOFF / #BARLINEON around this section"><input type="checkbox" id="secBarlineOff" /> Hide Barlines</label>
           </div>
-          <div class="inspector-actions">
-            <button type="button" id="btnQuantizeSection" class="btn-warn" title="Straighten all barlines inside this section to one steady BPM while locking notes to their slots.">Straighten BPM</button>
-            <button id="btnApplySection" class="btn-accent" title="Apply section settings and regenerate the section while keeping saved manual note edits.">Rebuild Section</button>
-            <button id="btnDeleteSection" class="btn-danger">Merge With Previous</button>
+
+          <div class="inspector-group">
+            <strong>Source Sensitivity</strong>
+            <div class="inspector-group-grid">
+              <label>Drum Sensitivity (<span id="lblDrumSens">1.0</span>x)
+                <input type="range" id="secDrumSens" min="0.3" max="2.0" step="0.05" value="1.0" />
+              </label>
+              <label>Vocal Sensitivity (<span id="lblVocalSens">1.0</span>x)
+                <input type="range" id="secVocalSens" min="0.3" max="2.0" step="0.05" value="1.0" />
+              </label>
+              <label>Max NPS Override (blank = default)
+                <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" />
+              </label>
+            </div>
+          </div>
+
+          <div class="inspector-group">
+            <strong>Pattern &amp; Density</strong>
+            <div class="inspector-group-grid">
+              <label>Section Phrase Style
+                <select id="secTripleStyle">
+                  <option value="">Course / Default</option>
+                  <option value="pockets">Pockets Only</option>
+                  <option value="full_phrases">Full Phrases</option>
+                  <option value="hybrid">Hybrid / Both</option>
+                  <option value="universal">Universal (Any Beat)</option>
+                </select>
+              </label>
+              <label>Section Triples % (<span id="lblSecTriples">Auto</span>)
+                <input type="range" id="secTripleDensity" min="-5" max="100" step="5" value="-5" title="-5 = Auto (inherit course default)" />
+              </label>
+              <label>Section Doubles % (<span id="lblSecDoubles">Auto</span>)
+                <input type="range" id="secDoubleDensity" min="-5" max="100" step="5" value="-5" title="-5 = Auto (inherit course default)" />
+              </label>
+              <label>Section Density (<span id="lblSecDensityScale">100%</span>)
+                <input type="range" id="secDensityScale" min="30" max="150" step="5" value="100" />
+              </label>
+              <label>Section Fill-Roll % (<span id="lblSecRollDen">Auto</span>)
+                <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" />
+              </label>
+              <label>Section Shaking Ball % (<span id="lblSecKusuDen">Auto</span>)
+                <input type="range" id="secKusudamaDensity" min="-5" max="100" step="5" value="-5" />
+              </label>
+              <label>Big-Note Threshold (<span id="lblSecBigThresh">Auto</span>)
+                <input type="range" id="secBigNoteThresh" min="0.58" max="0.98" step="0.02" value="0.58" title="0.58 = Auto (inherit global)" />
+              </label>
+              <label>Triple Complexity (<span id="lblSecTripleComp">Auto</span>)
+                <input type="range" id="secTripleComp" min="-5" max="100" step="5" value="-5" />
+              </label>
+              <label>Triple Max Hits/Bar (<span id="lblSecTripleMaxHits">Auto</span>)
+                <input type="range" id="secTripleMaxHits" min="3" max="10" step="1" value="3" title="3 = Auto (inherit global)" />
+              </label>
+              <label>Triple Max BPM (<span id="lblSecTripleMaxBpm">Auto</span>)
+                <input type="range" id="secTripleMaxBpm" min="115" max="300" step="5" value="115" title="115 = Auto (inherit global)" />
+              </label>
+            </div>
+          </div>
+
+          <div class="inspector-group">
+            <strong>Instrument Thresholds &amp; Behavior</strong>
+            <div class="inspector-group-grid">
+              <label>Vocal Onset Threshold (<span id="lblSecVocalMin">Auto</span>)
+                <input type="range" id="secVocalMin" min="0.12" max="0.85" step="0.03" value="0.12" title="0.12 = Auto (inherit global)" />
+              </label>
+              <label>Guitar Onset Threshold (<span id="lblSecGuitarMin">Auto</span>)
+                <input type="range" id="secGuitarMin" min="0.17" max="0.90" step="0.03" value="0.17" title="0.17 = Auto (inherit global)" />
+              </label>
+              <label>Cymbal Sensitivity (<span id="lblSecCymSens">Auto</span>)
+                <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" title="-5 = Auto (inherit global)" />
+              </label>
+              <label>Section Ride Mode
+                <select id="secRideMode">
+                  <option value="">Auto (Global)</option>
+                  <option value="accents_and_solo">Solo &amp; Phrase Accents</option>
+                  <option value="full_kat">Full Ride as Ka</option>
+                  <option value="ignore">Ignore Ride</option>
+                </select>
+              </label>
+              <label>Quiet-Guitar Threshold (<span id="lblSecQuietThresh">Auto</span>)
+                <input type="range" id="secQuietThresh" min="0.05" max="0.80" step="0.05" value="0.05" title="0.05 = Auto (inherit global)" />
+              </label>
+              <label>Quiet-Guitar Behavior
+                <select id="secQuietBehavior">
+                  <option value="">Auto (Global)</option>
+                  <option value="downbeat">One downbeat</option>
+                  <option value="empty">Leave empty</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="inspector-group inspector-options-group">
+            <strong>Output &amp; Actions</strong>
+            <div class="checks-row inspector-checks">
+              <label class="inline-check"><input type="checkbox" id="secBigNotes" checked /> Big Notes</label>
+              <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked /> Fold Blasts</label>
+              <label class="inline-check"><input type="checkbox" id="secInvertColors" /> Invert Don&harr;Ka</label>
+              <label class="inline-check" title="Emit #GOGOSTART / #GOGOEND around this section"><input type="checkbox" id="secGogoTime" /> Go-Go Time</label>
+              <label class="inline-check" title="Emit #BARLINEOFF / #BARLINEON around this section"><input type="checkbox" id="secBarlineOff" /> Hide Barlines</label>
+            </div>
+            <div class="inspector-actions">
+              <button type="button" id="btnQuantizeSection" class="btn-warn" title="Straighten all barlines inside this section to one steady BPM while locking notes to their slots.">Straighten BPM</button>
+              <button id="btnApplySection" class="btn-accent" title="Apply section settings and regenerate the section while keeping saved manual note edits.">Rebuild Section</button>
+              <button id="btnDeleteSection" class="btn-danger">Merge With Previous</button>
+            </div>
           </div>
         </div>
       </div>

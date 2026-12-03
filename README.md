@@ -33,6 +33,11 @@
 2. Double-click **`START_TAIKOLAB.bat`**.
    - This bootstrap script installs Python 3.12 via `uv`, creates a managed virtual environment (`.venv`), installs PyTorch CUDA 12.6 and all runtime dependencies, validates your GPU, and launches the application.
 
+### Creating a Transfer ZIP
+- Run `.\scripts\create_deployment_zip.ps1` from PowerShell to create a timestamped ZIP beside the repository.
+- The ZIP contains the current source and deployment requirements, but excludes Git data, virtual environments, caches, personal media/workspaces, and local backups.
+- Extract it on the other PC and run **`START_TAIKOLAB.bat`**. The first launch needs an internet connection to install dependencies.
+
 ### Manual Launch
 - **Desktop Wizard UI:** `run_app.bat` (or `python -m taikolab.ui.wizard`)
 - **Director’s Console CLI:** `python -m taikolab.cli serve`
