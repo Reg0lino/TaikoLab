@@ -6,6 +6,7 @@ import soundfile as sf
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from taikolab.config import load_config
 from taikolab.schemas import (
     ChartDifficulty,
     ChartMeasure,
@@ -100,7 +101,14 @@ def test_imported_tja_trim_keeps_one_measure_and_updates_wave_reference(tmp_path
     assert rendered.rstrip().endswith("#END")
 
 
-def test_imported_tja_api_trims_every_active_course_on_export(tmp_path: Path):
+def test_imported_tja_api_trims_every_active_course_on_export(tmp_path: Path, monkeypatch):
+    cfg = load_config("punk_gallop")
+    cfg.root_dir = tmp_path / "project"
+    cfg.settings.opentaiko_songs_dir = ""
+    monkeypatch.setattr(
+        "taikolab.ui.server.load_config",
+        lambda preset=None: cfg.model_copy(deep=True),
+    )
     source = tmp_path / "api-trim.tja"
     source.write_text(
         "TITLE:API Trim\nBPM:120\nWAVE:missing.wav\n\n"

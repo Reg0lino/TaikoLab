@@ -91,15 +91,20 @@ def test_section_shift_and_manual_note_edits_api(tmp_path: Path, monkeypatch):
         note_edits={
             "hard:0:p1/16": TaikoNote.BALLOON.value,
             "hard:0:p3/16": TaikoNote.END.value,
+            "hard:0:p5/16": TaikoNote.BALLOON.value,
+            "hard:0:p7/16": TaikoNote.END.value,
+            "hard:0:p9/16": TaikoNote.BALLOON.value,
+            "hard:0:p11/16": TaikoNote.END.value,
         },
-        balloon_counts_by_course={"hard": [10]},
+        fill_roll_density_by_course={"hard": 0.0},
+        balloon_counts_by_course={"hard": [10, 12, 15]},
     )
     r_balloon = client.post(
         "/api/songs/ui_test_song/arrange",
         json=balloon_overrides.model_dump(),
     )
     assert r_balloon.status_code == 200
-    assert "BALLOON:10" in (song_dir / "ui_test_song.tja").read_text(encoding="utf-8")
+    assert "BALLOON:10,12,15" in (song_dir / "ui_test_song.tja").read_text(encoding="utf-8")
 
     invalid_balloon = SongOverrides(
         song_id="ui_test_song",

@@ -167,17 +167,23 @@ try {
         throw "Environment diagnostics failed."
     }
 
-    # Launch the existing wizard.
+    $ShortcutScript = Join-Path $Root "scripts\create_taikolab_shortcut.ps1"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ShortcutScript
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not create the TaikoLab desktop shortcut."
+    }
+
+    # Launch the embedded desktop Auto Builder.
     if ($Launch) {
         Write-Host ""
         Write-Host "Launching TaikoLab..."
 
-        $Wizard = Join-Path $Root "scripts\run_wizard.ps1"
+        $Launcher = Join-Path $Root "scripts\run_desktop.ps1"
 
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Wizard
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Launcher
 
         if ($LASTEXITCODE -ne 0) {
-            throw "TaikoLab exited with an error."
+            throw "TaikoLab desktop exited with an error."
         }
     }
     else {

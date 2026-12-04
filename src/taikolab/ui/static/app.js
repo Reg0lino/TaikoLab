@@ -2446,7 +2446,9 @@ async function loadImportedTja(importId, sourcePath = null) {
   songSelect.appendChild(option);
   songSelect.value = importId;
   songSelect.disabled = true;
-  document.getElementById("btnExport").textContent = "Save TJA";
+  document.getElementById("btnExport").textContent = state.data.analysis_summary.simulator_dir
+    ? "Export to OpenTaiko / YataiDON"
+    : "Save TJA";
   document.getElementById("presetSelect").disabled = true;
   const laneSpeedInpTja = document.getElementById("laneHighwaySpeed");
   const laneSpeedLblTja = document.getElementById("lblLaneSpeed");
@@ -2534,32 +2536,91 @@ function persistUndoHistoryLimit(limitVal) {
   }).catch(() => {});
 }
 
-function applyUiScaleAndTheme(scaleKey, themeKey) {
-  const legacyMap = { compact: "80", standard: "100", comfortable: "100", large: "100" };
-  const mapped = legacyMap[String(scaleKey)] || String(scaleKey);
-  const validScales = ["100", "120", "140", "80", "60"];
+function applyUiTheme(themeKey) {
   const validThemes = ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"];
-  const s = validScales.includes(mapped) ? mapped : "100";
   const normalizedTheme = themeKey === "midnight" ? "taiko-dark" : themeKey;
   const t = validThemes.includes(normalizedTheme) ? normalizedTheme : "taiko-dark";
-  document.body.dataset.scale = s;
   document.body.dataset.theme = t;
-  const sSel = document.getElementById("uiScaleSelect");
   const tSel = document.getElementById("uiThemeSelect");
-  const topScaleSelect = document.getElementById("topScaleSelect");
   const topThemeSelect = document.getElementById("topThemeSelect");
-  if (sSel) sSel.value = s;
   if (tSel) tSel.value = t;
-  if (topScaleSelect) topScaleSelect.value = s;
   if (topThemeSelect) topThemeSelect.value = t;
 }
+
+let editorWebviewZoom = 1.0;
+const MIN_EDITOR_WEBVIEW_ZOOM = 0.25;
+const MAX_EDITOR_WEBVIEW_ZOOM = 5.0;
+const EDITOR_WEBVIEW_ZOOM_STEP = 0.1;
+
+function renderWebviewZoomControls() {
+  const label = `${Math.round(editorWebviewZoom * 100)}%`;
+  document.querySelectorAll(".webview-zoom-level").forEach((output) => {
+    output.textContent = label;
+  });
+  document.querySelectorAll('[data-webview-zoom="out"]').forEach((button) => {
+    button.disabled = editorWebviewZoom <= MIN_EDITOR_WEBVIEW_ZOOM;
+  });
+  document.querySelectorAll('[data-webview-zoom="in"]').forEach((button) => {
+    button.disabled = editorWebviewZoom >= MAX_EDITOR_WEBVIEW_ZOOM;
+  });
+}
+
+async function applyEditorWebviewZoom(factor, persist = true) {
+  const numericFactor = Number(factor);
+  if (!Number.isFinite(numericFactor)) {
+    throw new TypeError("WebView zoom must be a finite number.");
+  }
+  const zoom = Math.max(
+    MIN_EDITOR_WEBVIEW_ZOOM,
+    Math.min(MAX_EDITOR_WEBVIEW_ZOOM, numericFactor),
+  );
+  if (typeof window.taikolabSetZoomFactor === "function") {
+    const bridgeResponse = await window.taikolabSetZoomFactor(zoom);
+    const result = Array.isArray(bridgeResponse) ? bridgeResponse[0] : bridgeResponse;
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || "The embedded WebView did not confirm the zoom change.");
+    }
+    document.documentElement.style.zoom = "";
+  } else {
+    document.documentElement.style.zoom = `${zoom * 100}%`;
+  }
+  editorWebviewZoom = zoom;
+  try {
+    localStorage.setItem("taikolab-webview-zoom", String(zoom));
+  } catch (error) {
+    console.error("Could not save WebView zoom to local storage:", error);
+  }
+  renderWebviewZoomControls();
+  if (persist) persistDisplayPreference({ ui_webview_zoom: zoom });
+}
+
+document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const action = button.dataset.webviewZoom;
+    const nextZoom = action === "reset"
+      ? 1.0
+      : editorWebviewZoom + (action === "in" ? EDITOR_WEBVIEW_ZOOM_STEP : -EDITOR_WEBVIEW_ZOOM_STEP);
+    try {
+      await applyEditorWebviewZoom(nextZoom);
+    } catch (error) {
+      console.error("Could not change WebView zoom:", error);
+      showToast(`Could not change WebView zoom: ${error.message || error}`);
+    }
+  });
+});
 
 function persistDisplayPreference(patch) {
   fetch("/api/ui-preferences", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
-  }).catch(() => {});
+  })
+    .then((response) => {
+      if (!response.ok) throw new Error(`Preference save failed (${response.status}).`);
+    })
+    .catch((error) => {
+      console.error("Could not save UI preferences:", error);
+    });
 }
 
 async function loadUiPreferences() {
@@ -2567,11 +2628,15 @@ async function loadUiPreferences() {
   const histInp = document.getElementById("undoHistoryLimitInput");
   let val = 0;
   let histLimit = 50;
-  let uiScale = "100";
   let uiTheme = "midnight";
+  let webviewZoom = 1.0;
   try {
     const cached = localStorage.getItem("taikolab-hit-click-offset-ms");
     if (cached !== null && cached !== "") val = Math.round(Number(cached) || 0);
+  } catch (_e) {}
+  try {
+    const cachedZoom = Number(localStorage.getItem("taikolab-webview-zoom"));
+    if (Number.isFinite(cachedZoom) && cachedZoom > 0) webviewZoom = cachedZoom;
   } catch (_e) {}
   try {
     const res = await fetch("/api/ui-preferences");
@@ -2583,8 +2648,8 @@ async function loadUiPreferences() {
       if (typeof data.undo_history_limit === "number") {
         histLimit = Math.max(5, Math.min(100, Math.round(data.undo_history_limit)));
       }
-      if (typeof data.ui_scale === "string") uiScale = data.ui_scale;
       if (typeof data.ui_theme === "string") uiTheme = data.ui_theme;
+      if (typeof data.ui_webview_zoom === "number") webviewZoom = data.ui_webview_zoom;
     }
   } catch (_e) {}
   val = Math.max(-250, Math.min(250, val));
@@ -2592,21 +2657,19 @@ async function loadUiPreferences() {
   state.maxEditHistory = histLimit;
   if (inp) inp.value = String(val);
   if (histInp) histInp.value = String(histLimit);
-  applyUiScaleAndTheme(uiScale, uiTheme);
+  applyUiTheme(uiTheme);
+  try {
+    await applyEditorWebviewZoom(webviewZoom, false);
+  } catch (error) {
+    console.error("Could not restore WebView zoom:", error);
+    showToast(`Could not restore WebView zoom: ${error.message || error}`);
+  }
   updateUndoButtons();
 }
 
-document.getElementById("uiScaleSelect")?.addEventListener("change", (e) => {
-  const s = e.target.value;
-  applyUiScaleAndTheme(s, document.body.dataset.theme || "taiko-dark");
-  localStorage.setItem("taikolab-scale", s);
-  persistDisplayPreference({ ui_scale: s });
-  showToast(`UI Scale: ${e.target.options[e.target.selectedIndex].text}`);
-});
-
 document.getElementById("uiThemeSelect")?.addEventListener("change", (e) => {
   const t = e.target.value;
-  applyUiScaleAndTheme(document.body.dataset.scale || "100", t);
+  applyUiTheme(t);
   localStorage.setItem("taikolab-theme", t);
   persistDisplayPreference({ ui_theme: t });
   showToast(`Theme: ${e.target.options[e.target.selectedIndex].text}`);
@@ -3405,6 +3468,10 @@ function setRollSpan(start, end, code, existingRoll = null) {
     showToast("A roll needs a visible start and end. Drag across at least one grid step.");
     return;
   }
+  if (start.key === end.key) {
+    showToast("Roll start and end must land on different grid slots.");
+    return;
+  }
   const course = getActiveCourse();
   const { rolls } = computeFlattenedEvents(course);
   const offset = state.importId ? 0.0 : (state.data.overrides.global_offset_ms || 0) / 1000;
@@ -3455,7 +3522,13 @@ function setRollSpan(start, end, code, existingRoll = null) {
     const counts = getEffectiveBalloonCounts(course, difficulty);
     if (!existingRoll) {
       const insertIdx = rolls.filter((roll) => isPopRoll(roll) && roll.start < start.time - 1e-6).length;
-      counts.splice(insertIdx, 0, Number(document.getElementById("balloonCount").value || "10"));
+      const countInput = document.getElementById("balloonCount");
+      const rawCount = Number(countInput.value || "10");
+      const balloonCount = Number.isFinite(rawCount)
+        ? Math.max(1, Math.min(1000, Math.round(rawCount)))
+        : 10;
+      countInput.value = String(balloonCount);
+      counts.splice(insertIdx, 0, balloonCount);
       state.data.overrides.balloon_counts_by_course[difficulty] = counts;
     } else if (isPopRoll(existingRoll.roll)) {
       const oldIdx = orderedBalloonKeys(course).indexOf(existingRoll.startKey);
@@ -6282,10 +6355,10 @@ document.getElementById("tjaFileInput")?.addEventListener("change", async (e) =>
   }
 });
 init();
-// Two-Way Sync for Direct Topbar Theme & Scale
+// Keep the topbar and Settings theme controls synchronized.
 document.getElementById("topThemeSelect")?.addEventListener("change", (e) => {
   const t = e.target.value;
-  applyUiScaleAndTheme(document.body.dataset.scale || "100", t);
+  applyUiTheme(t);
   localStorage.setItem("taikolab-theme", t);
   const mSel = document.getElementById("uiThemeSelect");
   if (mSel && [...mSel.options].some((o) => o.value === t)) mSel.value = t;
@@ -6293,22 +6366,9 @@ document.getElementById("topThemeSelect")?.addEventListener("change", (e) => {
   showToast(`Theme: ${e.target.options[e.target.selectedIndex].text}`);
 });
 
-document.getElementById("topScaleSelect")?.addEventListener("change", (e) => {
-  const s = e.target.value;
-  applyUiScaleAndTheme(s, document.body.dataset.theme || "taiko-dark");
-  localStorage.setItem("taikolab-scale", s);
-  const mSel = document.getElementById("uiScaleSelect");
-  if (mSel) mSel.value = s;
-  persistDisplayPreference({ ui_scale: s });
-  showToast(`UI Scale: ${e.target.options[e.target.selectedIndex].text}`);
-});
-
-// Sync initial values from localStorage
+// Sync initial theme value from localStorage.
 (function syncTopDisplayControls() {
   const savedT = localStorage.getItem("taikolab-theme") || "taiko-dark";
-  const savedS = localStorage.getItem("taikolab-scale") || "100";
   const tSel = document.getElementById("topThemeSelect");
-  const sSel = document.getElementById("topScaleSelect");
   if (tSel && [...tSel.options].some((o) => o.value === savedT)) tSel.value = savedT;
-  if (sSel && [...sSel.options].some((o) => o.value === savedS)) sSel.value = savedS;
 })();

@@ -18,25 +18,29 @@ async function initWizard() {
 
 async function loadDisplayPrefs() {
   let theme = normalizeTheme(localStorage.getItem("taikolab-theme"));
-  let scale = normalizeScale(localStorage.getItem("taikolab-scale"));
+  let webviewZoom = normalizeWebviewZoom(localStorage.getItem("taikolab-webview-zoom"));
   try {
     const response = await fetch("/api/ui-preferences");
     if (response.ok) {
       const prefs = await response.json();
       theme = normalizeTheme(prefs.ui_theme);
-      scale = normalizeScale(prefs.ui_scale);
+      if (typeof prefs.ui_webview_zoom === "number") {
+        webviewZoom = normalizeWebviewZoom(prefs.ui_webview_zoom);
+      }
     }
   } catch (error) {
     console.error("Could not load shared display preferences:", error);
   }
   document.body.dataset.theme = theme;
-  document.body.dataset.scale = scale;
   localStorage.setItem("taikolab-theme", theme);
-  localStorage.setItem("taikolab-scale", scale);
   const themeSel = document.getElementById("themeSelect");
-  const scaleSel = document.getElementById("scaleSelect");
   if (themeSel) themeSel.value = theme;
-  if (scaleSel) scaleSel.value = scale;
+  try {
+    await applyWizardWebviewZoom(webviewZoom, false);
+  } catch (error) {
+    console.error("Could not restore WebView zoom:", error);
+    window.alert(`Could not restore WebView zoom: ${error.message || error}`);
+  }
 }
 
 function normalizeTheme(theme) {
@@ -46,9 +50,50 @@ function normalizeTheme(theme) {
     : "taiko-dark";
 }
 
-function normalizeScale(scale) {
-  const value = String(scale || "100");
-  return ["60", "80", "100", "120", "140"].includes(value) ? value : "100";
+let wizardWebviewZoom = 1.0;
+const MIN_WEBVIEW_ZOOM = 0.25;
+const MAX_WEBVIEW_ZOOM = 5.0;
+const WEBVIEW_ZOOM_STEP = 0.1;
+
+function normalizeWebviewZoom(value) {
+  if (value === null || value === "") return 1.0;
+  const numericValue = Number(value);
+  if (!Number.isFinite(numericValue) || numericValue <= 0) return 1.0;
+  return Math.max(MIN_WEBVIEW_ZOOM, Math.min(MAX_WEBVIEW_ZOOM, numericValue));
+}
+
+function renderWizardWebviewZoom() {
+  document.querySelectorAll(".webview-zoom-level").forEach((output) => {
+    output.textContent = `${Math.round(wizardWebviewZoom * 100)}%`;
+  });
+  document.querySelectorAll('[data-webview-zoom="out"]').forEach((button) => {
+    button.disabled = wizardWebviewZoom <= MIN_WEBVIEW_ZOOM;
+  });
+  document.querySelectorAll('[data-webview-zoom="in"]').forEach((button) => {
+    button.disabled = wizardWebviewZoom >= MAX_WEBVIEW_ZOOM;
+  });
+}
+
+async function applyWizardWebviewZoom(value, persist = true) {
+  const zoom = normalizeWebviewZoom(value);
+  if (typeof window.taikolabSetZoomFactor === "function") {
+    const bridgeResponse = await window.taikolabSetZoomFactor(zoom);
+    const result = Array.isArray(bridgeResponse) ? bridgeResponse[0] : bridgeResponse;
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || "The embedded WebView did not confirm the zoom change.");
+    }
+    document.documentElement.style.zoom = "";
+  } else {
+    document.documentElement.style.zoom = `${zoom * 100}%`;
+  }
+  wizardWebviewZoom = zoom;
+  try {
+    localStorage.setItem("taikolab-webview-zoom", String(zoom));
+  } catch (error) {
+    console.error("Could not save WebView zoom to local storage:", error);
+  }
+  renderWizardWebviewZoom();
+  if (persist) persistDisplayPreference({ ui_webview_zoom: zoom });
 }
 
 function persistDisplayPreference(patch) {
@@ -66,10 +111,19 @@ document.getElementById("themeSelect")?.addEventListener("change", (e) => {
   localStorage.setItem("taikolab-theme", e.target.value);
   persistDisplayPreference({ ui_theme: e.target.value });
 });
-document.getElementById("scaleSelect")?.addEventListener("change", (e) => {
-  document.body.dataset.scale = e.target.value;
-  localStorage.setItem("taikolab-scale", e.target.value);
-  persistDisplayPreference({ ui_scale: e.target.value });
+document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const action = button.dataset.webviewZoom;
+    const nextZoom = action === "reset"
+      ? 1.0
+      : wizardWebviewZoom + (action === "in" ? WEBVIEW_ZOOM_STEP : -WEBVIEW_ZOOM_STEP);
+    try {
+      await applyWizardWebviewZoom(nextZoom);
+    } catch (error) {
+      console.error("Could not change WebView zoom:", error);
+      window.alert(`Could not change WebView zoom: ${error.message || error}`);
+    }
+  });
 });
 
 async function loadWizardSettings() {

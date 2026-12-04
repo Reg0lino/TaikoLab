@@ -59,6 +59,7 @@ try {
         "incoming_midi",
         ".taikolab_patch_backup",
         "deployment-backups",
+        "staging-for-delete",
         ".tools",
         ".python",
         ".uv-cache",
@@ -75,10 +76,6 @@ try {
         "songs_to_download.txt",
         "HANDOVER.md",
         "githubcopilotmem.md",
-        "Create-TaikoLab-Deployment.ps1",
-        "Fix-TaikoLab-Deployment.ps1",
-        "Fix-CUDA-Index.ps1",
-        "Integrate-Deployment-Changes.ps1",
         "/NFL",
         "/NDL",
         "/NP"
@@ -99,10 +96,12 @@ try {
         "UPDATE_TAIKOLAB.bat",
         "scripts\setup_deployment.ps1",
         "scripts\update_deployment.ps1",
-        "scripts\run_wizard.ps1",
+        "scripts\run_desktop.ps1",
+        "launch.ps1",
+        "scripts\create_taikolab_shortcut.ps1",
         "deployment\gpu-constraints.txt",
         "deployment\check_env.ps1",
-        "src\taikolab\ui\wizard.py"
+        "src\taikolab\ui\static\assets\icon.ico"
     )
 
     foreach ($RelativePath in $RequiredFiles) {
@@ -138,6 +137,7 @@ try {
             '(^|/)\.taikolab_patch_backup(/|$)',
             '(^|/)deployment-backups(/|$)',
             '(^|/)deployment-logs(/|$)',
+            '(^|/)staging-for-delete(/|$)',
             '(^|/)(githubcopilotmem\.md|songs_to_download\.txt|HANDOVER\.md)$'
         )
         foreach ($Entry in $Entries) {

@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body data-theme="taiko-dark" data-scale="100">
+<body class="wizard-page" data-theme="taiko-dark" data-scale="100">
   <main class="wizard-layout">
     <!-- Header Banner -->
     <header class="wizard-header-banner">
@@ -29,15 +29,13 @@
             <option value="emerald">Emerald Studio</option>
           </select>
         </label>
-        <label>Scale
-          <select id="scaleSelect">
-            <option value="100" selected>100%</option>
-            <option value="120">120%</option>
-            <option value="140">140%</option>
-            <option value="80">80%</option>
-            <option value="60">60%</option>
-          </select>
-        </label>
+        <div class="top-zoom-control" aria-label="WebView zoom controls">
+          <span class="label-sm">Zoom</span>
+          <button type="button" class="btn-xs" data-webview-zoom="out" title="Zoom out">−</button>
+          <output class="webview-zoom-level mono">100%</output>
+          <button type="button" class="btn-xs" data-webview-zoom="in" title="Zoom in">+</button>
+          <button type="button" class="btn-xs" data-webview-zoom="reset" title="Reset zoom to 100%">Reset</button>
+        </div>
         <button type="button" id="btnOpenConsole" class="btn-primary" title="Jump straight into the Customization Console without running a new build.">Open Customization Console &rarr;</button>
       </div>
     </header>
@@ -144,7 +142,7 @@
                 </label>
               </div>
               <label>Scene (YataiDON Skin)
-                <select id="scenePresetSelect">
+                <select id="scenePresetSelect" class="scene-preset-select">
                   <option value="MARIO" selected>MARIO</option>
                   <option value="(Auto / None)">(Auto / None)</option>
                   <option value="TOHO">TOHO</option>
@@ -720,6 +718,7 @@
     </div>
   </div>
 
+  <script src="/static/scene-presets.js"></script>
   <script src="/static/wizard.js"></script>
 </body>
 </html>

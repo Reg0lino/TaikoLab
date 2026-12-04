@@ -153,21 +153,21 @@ body[data-theme="emerald"] {
   --canvas-bg: #0c1210;
 }
 
-body[data-scale="100"] { --ui-font: 13px; --canvas-h: 260px; --mascot-h: 56px; --title-h: 48px; --badge-sz: 20px; }
-body[data-scale="120"] { --ui-font: 15.5px; --canvas-h: 310px; --mascot-h: 65px; --title-h: 58px; --badge-sz: 23px; }
-body[data-scale="140"] { --ui-font: 18px; --canvas-h: 360px; --mascot-h: 74px; --title-h: 68px; --badge-sz: 26px; }
-body[data-scale="80"] { --ui-font: 11px; --canvas-h: 205px; --mascot-h: 46px; --title-h: 40px; --badge-sz: 17px; }
-body[data-scale="60"] { --ui-font: 9.5px; --canvas-h: 155px; --mascot-h: 38px; --title-h: 32px; --badge-sz: 14px; }
+body.wizard-page[data-scale="100"] { --ui-font: 13px; --canvas-h: 260px; --mascot-h: 56px; --title-h: 48px; --badge-sz: 20px; }
+body.wizard-page[data-scale="120"] { --ui-font: 15.5px; --canvas-h: 310px; --mascot-h: 65px; --title-h: 58px; --badge-sz: 23px; }
+body.wizard-page[data-scale="140"] { --ui-font: 18px; --canvas-h: 360px; --mascot-h: 74px; --title-h: 68px; --badge-sz: 26px; }
+body.wizard-page[data-scale="80"] { --ui-font: 11px; --canvas-h: 205px; --mascot-h: 46px; --title-h: 40px; --badge-sz: 17px; }
+body.wizard-page[data-scale="60"] { --ui-font: 9.5px; --canvas-h: 155px; --mascot-h: 38px; --title-h: 32px; --badge-sz: 14px; }
 
-body[data-scale="140"] .card { padding: 13px 16px; }
-body[data-scale="140"] button, body[data-scale="140"] select, body[data-scale="140"] input { padding: 7px 11px; font-size: 15px; }
-body[data-scale="120"] .card { padding: 11px 14px; }
-body[data-scale="120"] button, body[data-scale="120"] select, body[data-scale="120"] input { padding: 6px 9px; font-size: 13px; }
-body[data-scale="80"] .card { padding: 7px 10px; }
-body[data-scale="80"] button, body[data-scale="80"] select, body[data-scale="80"] input { padding: 4px 7px; font-size: 11px; }
-body[data-scale="60"] .card { padding: 5px 8px; }
-body[data-scale="60"] .layout, body[data-scale="60"] .wizard-layout { padding: 6px 10px; gap: 6px; }
-body[data-scale="60"] button, body[data-scale="60"] select, body[data-scale="60"] input { padding: 3px 5px; font-size: 10px; }
+body.wizard-page[data-scale="140"] .card { padding: 13px 16px; }
+body.wizard-page[data-scale="140"] button, body.wizard-page[data-scale="140"] select, body.wizard-page[data-scale="140"] input { padding: 7px 11px; font-size: 15px; }
+body.wizard-page[data-scale="120"] .card { padding: 11px 14px; }
+body.wizard-page[data-scale="120"] button, body.wizard-page[data-scale="120"] select, body.wizard-page[data-scale="120"] input { padding: 6px 9px; font-size: 13px; }
+body.wizard-page[data-scale="80"] .card { padding: 7px 10px; }
+body.wizard-page[data-scale="80"] button, body.wizard-page[data-scale="80"] select, body.wizard-page[data-scale="80"] input { padding: 4px 7px; font-size: 11px; }
+body.wizard-page[data-scale="60"] .card { padding: 5px 8px; }
+body.wizard-page[data-scale="60"] .layout, body.wizard-page[data-scale="60"] .wizard-layout { padding: 6px 10px; gap: 6px; }
+body.wizard-page[data-scale="60"] button, body.wizard-page[data-scale="60"] select, body.wizard-page[data-scale="60"] input { padding: 3px 5px; font-size: 10px; }
 
 * { box-sizing: border-box; }
 body {
@@ -763,6 +763,11 @@ body.imported-tja #songModeBadge { display: none; }
 .menu-settings-dropdown { min-width: 270px; padding: 10px 12px; gap: 8px; }
 .menu-setting-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .menu-setting-row label { flex-direction: row; align-items: center; color: var(--text); font-size: 12px; }
+.webview-zoom-controls, .top-zoom-control { display: flex; align-items: center; gap: 5px; }
+.webview-zoom-level { min-width: 46px; text-align: center; color: var(--text); font-size: 11px; }
+.top-zoom-control { color: var(--muted); font-size: 11px; }
+.scene-preset-select { width: 220px; max-width: 100%; }
+.custom-scene-preset-input { width: 220px; max-width: 100%; }
 .menu-status-hint { margin-left: auto; color: var(--muted); font-size: 11px; }
 body.imported-tja #menuDeleteChart,
 body.imported-tja #menuToggleSliders,

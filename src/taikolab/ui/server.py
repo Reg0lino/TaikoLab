@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -38,6 +39,7 @@ from taikolab.schemas import (
     SectionOverride,
     SongAnalysis,
     SongOverrides,
+    TaikoChart,
     TaikoNote,
 )
 from taikolab.ui.audio_edit import AudioEditError, render_tail_audio
@@ -78,6 +80,18 @@ def _render_trimmed_audio(
 def _effective_offset_delta_ms(base_offset_sec: float, global_offset_ms: float) -> float:
     requested_offset_sec = global_offset_ms / 1000.0
     return (max(0.0, base_offset_sec + requested_offset_sec) - base_offset_sec) * 1000.0
+
+
+def _set_imported_wave_filename(document: TjaDocument, chart: TaikoChart, filename: str) -> None:
+    chart.wave_filename = filename
+    document.chart.wave_filename = filename
+    if document.wave_line is not None:
+        line = document.lines[document.wave_line]
+        prefix, separator, _ = line.partition(":")
+        document.lines[document.wave_line] = f"{prefix}{separator or ':'}{filename}"
+    else:
+        document.wave_line = min(len(document.lines), document.first_course_line)
+        document.lines.insert(document.wave_line, f"WAVE:{filename}")
 
 
 class ArrangeResponse(BaseModel):
@@ -148,7 +162,7 @@ def _imported_chart_payload(
             "drum_hits": 0,
             "vocal_events": 0,
             "guitar_events": 0,
-            "simulator_dir": "",
+            "simulator_dir": load_config().settings.opentaiko_songs_dir,
         },
         overrides=overrides,
         chart=chart.model_dump(),
@@ -489,6 +503,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
 def create_app() -> FastAPI:
     app = FastAPI(title="TaikoLab Director's Console")
     imported_tja: dict[str, TjaDocument] = {}
+    uploaded_tja_ids: set[str] = set()
     build_jobs: dict[str, dict] = {}
     build_jobs_lock = threading.Lock()
 
@@ -1111,6 +1126,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         import_id = uuid.uuid4().hex
         imported_tja[import_id] = document
+        uploaded_tja_ids.add(import_id)
         return {
             "import_id": import_id,
             "title": document.chart.title,
@@ -1160,6 +1176,53 @@ def create_app() -> FastAPI:
         try:
             chart = apply_tja_edits(document, overrides)
             _validate_manual_rolls(chart)
+            cfg = load_config()
+            songs_dir_value = cfg.settings.opentaiko_songs_dir.strip()
+            songs_root = None
+            if songs_dir_value:
+                songs_dir = Path(songs_dir_value).expanduser()
+                if not songs_dir.is_absolute():
+                    songs_dir = cfg.root_dir / songs_dir
+                songs_root = songs_dir.resolve()
+            source_path = document.path.resolve()
+            source_in_songs = False
+            if songs_root is not None:
+                try:
+                    source_path.relative_to(songs_root)
+                    source_in_songs = True
+                except ValueError:
+                    pass
+
+            target_path = source_path
+            export_to_songs = import_id in uploaded_tja_ids
+            if import_id in uploaded_tja_ids or (songs_root is not None and not source_in_songs):
+                if songs_root is None or not cfg.settings.opentaiko_songs_dir.strip():
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Choose the OpenTaiko / YataiDON Songs folder in Auto Builder settings before exporting an uploaded TJA.",
+                    )
+                folder_name = re.sub(
+                    r"[^a-z0-9._-]+",
+                    "-",
+                    source_path.stem.strip().lower(),
+                ).strip("-") or "imported-chart"
+                target_dir = resolve_opentaiko_box_dir(str(songs_root))
+                if target_dir is None:
+                    raise HTTPException(status_code=422, detail="The configured Songs folder is invalid.")
+                existing_target = target_dir / folder_name / source_path.name
+                target_path = existing_target
+                export_to_songs = True
+                if existing_target.is_file():
+                    backup_path = existing_target.with_suffix(existing_target.suffix + ".bak")
+                    if not backup_path.exists():
+                        shutil.copy2(existing_target, backup_path)
+                    else:
+                        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                        shutil.copy2(
+                            existing_target,
+                            existing_target.with_name(f"{existing_target.name}.bak.{stamp}"),
+                        )
+
             if document.audio_path is not None:
                 audio_path = _render_trimmed_audio(
                     document.audio_path,
@@ -1169,17 +1232,37 @@ def create_app() -> FastAPI:
                         document.chart.offset_sec,
                         overrides.global_offset_ms or 0.0,
                     ),
-                    output_dir=document.path.parent,
+                    output_dir=target_path.parent,
                 )
-                chart.wave_filename = audio_path.name
+                if audio_path.resolve().parent != target_path.parent.resolve():
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    copied_audio = target_path.parent / audio_path.name
+                    if audio_path.resolve() != copied_audio.resolve():
+                        shutil.copy2(audio_path, copied_audio)
+                    audio_path = copied_audio
+                _set_imported_wave_filename(document, chart, audio_path.name)
             elif overrides.audio_fade_duration_sec is not None:
                 raise HTTPException(
                     status_code=422,
                     detail="Audio fade was requested, but no source audio is available.",
                 )
+
+            if export_to_songs:
+                target = export_to_opentaiko(
+                    source_path,
+                    None,
+                    str(songs_root),
+                    folder_name=folder_name,
+                )
+                if target is None:
+                    raise HTTPException(status_code=422, detail="Could not resolve the configured Songs folder.")
+                target_path = target
+
+            document.path = target_path
             path = save_tja_edits(document, chart, overrides=overrides)
             document = load_tja(path)
             imported_tja[import_id] = document
+            uploaded_tja_ids.discard(import_id)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         saved_overrides = SongOverrides(
@@ -1653,6 +1736,12 @@ def create_app() -> FastAPI:
         ui_scale = scale_map.get(raw_scale, raw_scale)
         if ui_scale not in ("60", "80", "100", "120", "140"):
             ui_scale = "100"
+        try:
+            webview_zoom = float(prefs.get("ui_webview_zoom", int(ui_scale) / 100))
+        except (TypeError, ValueError):
+            webview_zoom = 1.0
+        if not 0.25 <= webview_zoom <= 5.0:
+            webview_zoom = 1.0
         ui_theme = prefs.get("ui_theme", "taiko-dark")
         if ui_theme == "midnight":
             ui_theme = "taiko-dark"
@@ -1662,6 +1751,7 @@ def create_app() -> FastAPI:
             "hit_click_offset_ms": max(-250.0, min(250.0, offset_ms)),
             "undo_history_limit": max(5, min(100, history_limit)),
             "ui_scale": ui_scale,
+            "ui_webview_zoom": webview_zoom,
             "ui_theme": ui_theme,
         }
 
@@ -1671,6 +1761,7 @@ def create_app() -> FastAPI:
         offset_ms = None
         history_limit = None
         ui_scale = None
+        webview_zoom = None
         ui_theme = None
         if "hit_click_offset_ms" in payload:
             try:
@@ -1687,6 +1778,16 @@ def create_app() -> FastAPI:
             if cand_scale not in ("60", "80", "100", "120", "140"):
                 raise HTTPException(status_code=422, detail="Invalid ui_scale (expected 60, 80, 100, 120, or 140)")
             ui_scale = cand_scale
+        if "ui_webview_zoom" in payload:
+            try:
+                webview_zoom = float(payload["ui_webview_zoom"])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail="ui_webview_zoom must be a number")
+            if not 0.25 <= webview_zoom <= 5.0:
+                raise HTTPException(
+                    status_code=422,
+                    detail="ui_webview_zoom must be between 0.25 and 5.0",
+                )
         if "ui_theme" in payload:
             cand_theme = str(payload["ui_theme"])
             if cand_theme == "midnight":
@@ -1699,6 +1800,7 @@ def create_app() -> FastAPI:
             hit_click_offset_ms=offset_ms,
             undo_history_limit=history_limit,
             ui_scale=ui_scale,
+            ui_webview_zoom=webview_zoom,
             ui_theme=ui_theme,
         )
         return get_ui_preferences()

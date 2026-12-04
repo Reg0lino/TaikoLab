@@ -2,6 +2,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from taikolab.config import load_config
 from taikolab.schemas import SongOverrides, TaikoNote
 from taikolab.ui.server import create_app
 from taikolab.ui.tja_editor import apply_tja_edits, load_tja, render_tja_edits, save_tja_edits
@@ -64,7 +65,15 @@ def test_tja_import_edit_save_preserves_source_and_backs_it_up(tmp_path: Path):
     assert hard.balloon_counts == [7]
 
 
-def test_imported_tja_api_edits_and_saves_without_analysis_json(tmp_path: Path):
+def test_imported_tja_api_edits_and_saves_without_analysis_json(tmp_path: Path, monkeypatch):
+    cfg = load_config("punk_gallop")
+    cfg.root_dir = tmp_path / "project"
+    cfg.settings.opentaiko_songs_dir = ""
+    monkeypatch.setattr(
+        "taikolab.ui.server.load_config",
+        lambda preset=None: cfg.model_copy(deep=True),
+    )
+
     path = tmp_path / "existing-chart.tja"
     _write_tja(path)
     client = TestClient(create_app())
@@ -93,6 +102,74 @@ def test_imported_tja_api_edits_and_saves_without_analysis_json(tmp_path: Path):
     assert path.with_suffix(".tja.bak").exists()
     reopened = client.get(f"/api/imported/{import_id}")
     assert reopened.json()["chart"]["courses"][0]["measures"][0]["notes"][1] == TaikoNote.BIG_DON.value
+
+
+def test_uploaded_tja_exports_to_songs_folder_with_original_backup(tmp_path: Path, monkeypatch):
+    cfg = load_config("punk_gallop")
+    cfg.root_dir = tmp_path / "project"
+    cfg.settings.opentaiko_songs_dir = str(tmp_path / "game" / "Songs")
+    monkeypatch.setattr(
+        "taikolab.ui.server.load_config",
+        lambda preset=None: cfg.model_copy(deep=True),
+    )
+
+    original = _TJA_TEXT.encode("utf-8")
+    client = TestClient(create_app())
+    uploaded = client.post(
+        "/api/upload-tja?filename=Imported%20Chart.tja",
+        content=original,
+    )
+    assert uploaded.status_code == 200
+    import_id = uploaded.json()["import_id"]
+    source_path = Path(client.get(f"/api/imported/{import_id}").json()["analysis_summary"]["source_tja_path"])
+    attached = client.post(
+        f"/api/imported/{import_id}/upload-audio?filename=attached.wav",
+        content=b"audio bytes",
+    )
+    assert attached.status_code == 200
+
+    overrides = SongOverrides(
+        song_id=import_id,
+        note_edits={"hard:0:p1/16": TaikoNote.BIG_DON.value},
+    ).model_dump()
+    saved = client.post(f"/api/imported/{import_id}/export", json=overrides)
+
+    assert saved.status_code == 200
+    exported_path = Path(saved.json()["exported_path"])
+    expected_dir = (
+        Path(cfg.settings.opentaiko_songs_dir)
+        / "00 _TaikoLab AutoCharts"
+        / "imported-chart"
+    )
+    assert exported_path == expected_dir / "Imported Chart.tja"
+    assert exported_path.with_suffix(".tja.bak").read_bytes() == original
+    assert "1300000000000000," in exported_path.read_text(encoding="utf-8")
+    assert "WAVE:attached.wav" in exported_path.read_text(encoding="utf-8")
+    assert (exported_path.parent / "attached.wav").read_bytes() == b"audio bytes"
+    assert source_path.read_bytes() == original
+
+
+def test_uploaded_tja_requires_songs_folder_instead_of_saving_to_temp(tmp_path: Path, monkeypatch):
+    cfg = load_config("punk_gallop")
+    cfg.root_dir = tmp_path / "project"
+    cfg.settings.opentaiko_songs_dir = ""
+    monkeypatch.setattr(
+        "taikolab.ui.server.load_config",
+        lambda preset=None: cfg.model_copy(deep=True),
+    )
+    client = TestClient(create_app())
+    uploaded = client.post("/api/upload-tja?filename=No%20Folder.tja", content=_TJA_TEXT.encode("utf-8"))
+    assert uploaded.status_code == 200
+    import_id = uploaded.json()["import_id"]
+    source_path = Path(client.get(f"/api/imported/{import_id}").json()["analysis_summary"]["source_tja_path"])
+    overrides = SongOverrides(song_id=import_id).model_dump()
+
+    saved = client.post(f"/api/imported/{import_id}/export", json=overrides)
+
+    assert saved.status_code == 422
+    assert "Songs folder" in saved.json()["detail"]
+    assert source_path.read_bytes() == _TJA_TEXT.encode("utf-8")
+    assert not source_path.with_suffix(".tja.bak").exists()
 
 
 def test_tja_import_rejects_branching_charts(tmp_path: Path):

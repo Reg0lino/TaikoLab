@@ -3,7 +3,7 @@ param()
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Branch = "feat/gaming-pc-deployment"
+$Branch = "main"
 $ArchiveUri = "https://github.com/Reg0lino/TaikoLab/archive/refs/heads/$Branch.zip"
 $TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("TaikoLab-Update-" + [guid]::NewGuid())
 $ArchivePath = Join-Path $TempRoot "TaikoLab.zip"
@@ -30,6 +30,8 @@ try {
         "requirements.txt",
         "START_TAIKOLAB.bat",
         "scripts\setup_deployment.ps1",
+        "scripts\run_desktop.ps1",
+        "scripts\create_taikolab_shortcut.ps1",
         "deployment\gpu-constraints.txt"
     )) {
         if (-not (Test-Path -LiteralPath (Join-Path $SourceRoot.FullName $Required) -PathType Leaf)) {
@@ -56,6 +58,7 @@ try {
         "incoming_midi",
         ".taikolab_patch_backup",
         "deployment-backups",
+        "staging-for-delete",
         ".tools",
         ".python",
         ".uv-cache",

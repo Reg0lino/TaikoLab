@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-import os
-import sys
+import logging
 import tkinter as tk
+from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image
 from tkwebview import TkWebview
 
 from taikolab.ui.embedded_server import EmbeddedEditorServer
+from taikolab.ui.webview_zoom import set_webview_zoom_factor, validate_webview_zoom_factor
+
+logger = logging.getLogger(__name__)
 
 
 def ensure_ico_exists(assets_dir: Path) -> Path | None:
@@ -47,6 +50,26 @@ def main() -> None:
 
     webview = TkWebview(root)
     webview.pack(fill="both", expand=True)
+
+    def set_zoom_from_page(resolve: Callable[..., None], factor: float) -> None:
+        try:
+            zoom_factor = validate_webview_zoom_factor(factor)
+        except (TypeError, ValueError) as exc:
+            resolve({"ok": False, "error": str(exc)})
+            return
+
+        def apply_zoom() -> None:
+            try:
+                set_webview_zoom_factor(webview.webview, zoom_factor)
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.exception("Could not apply native WebView zoom.")
+                resolve({"ok": False, "error": str(exc)})
+                return
+            resolve({"ok": True, "zoom": zoom_factor})
+
+        webview.dispatch(apply_zoom)
+
+    webview.bindjs("taikolabSetZoomFactor", set_zoom_from_page, is_async_return=True)
     webview.navigate(base_url)
 
     def on_closing() -> None:

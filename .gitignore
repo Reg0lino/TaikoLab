@@ -36,10 +36,11 @@ Thumbs.db
 /deployment-logs/
 /.taikolab-managed-venv
 /deployment-backups/
-/Integrate-Deployment-Changes.ps1
-/Create-TaikoLab-Deployment.ps1
-/Fix-TaikoLab-Deployment.ps1
-/Fix-CUDA-Index.ps1
+/staging-for-delete/
+
+# Optional legacy UI launchers
+/scripts/run_ui.ps1
+/scripts/run_wizard.ps1
 
 songs_to_download.txt
 
