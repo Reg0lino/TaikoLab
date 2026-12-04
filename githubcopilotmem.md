@@ -2,7 +2,7 @@
 
 ## Current task
 
-Implement an undoable tail trim in TaikoLab's custom chart editor. One cutoff must apply to every difficulty, appear near Song Sections, optionally fade the audio to silence, and leave the original audio and section metadata intact. Clean up the Section Inspector layout while retaining its controls and compatibility with the 60%, 80%, and 100% UI scales.
+The tail-trim feature described below is implemented and verified. The latest uncommitted iteration adds native editor WebView zoom controls and routes imported-TJA exports to the configured Songs area with backups and companion audio. See the latest handover addendum for implementation details, test results, deployment state, and next-sprint requirements.
 
 ## User requirements and decisions
 
@@ -182,3 +182,101 @@ The user approved implementing the lane speed visualization and explicitly defer
 - The reported Sum 41 build failed while decoding `audio.flac`: libsndfile reported “flac decoder lost sync,” librosa's fallback had no backend, and no ffmpeg fallback succeeded. This points to damaged/truncated audio or a decoder/format issue; it does not prove which without testing the source file.
 - Added a typed `AudioDecodeError` and narrow CLI handling for the import-tab pipeline. It now exits cleanly with an `INPUT AUDIO ERROR` explaining the likely cause, whether ffmpeg was available, how to replace/re-encode the input, and that chart generation stopped, rather than dumping a Python traceback. Other exceptions remain unchanged and visible.
 - Added regression tests for lost-sync messaging and traceback-free CLI output. Focused audio tests passed (8 tests); full suite passed (**200 passed**, three existing audioread deprecation warnings).
+
+## Handover addendum: deployment, editor refinements, zoom, and imported TJA saving
+
+### Branch and deployment package
+
+- Active branch is `feat/gaming-pc-deployment`, at pushed commit `597242d` (`Explain audio decode failures clearly`). The earlier `feat/section-editor-tail-trim` branch remains the preserved prior build; do not overwrite it.
+- The latest verified gaming-PC package is `C:\!CODE\TaikoLab-Deployment-20261204-101348.zip`. It includes the current editor and Auto Builder zoom controls, friendly scene labels, imported-TJA export fixes, and the Windows taskbar icon configuration. The package builder verified that `src/taikolab/ui/static/assets/icon.ico` matches the workspace asset.
+- Deployment support files are `requirements.txt`, `deployment/gpu-constraints.txt`, `scripts/create_deployment_zip.ps1`, `scripts/setup_deployment.ps1`, and `scripts/update_deployment.ps1`. The installer uses a project-local `uv`, Python 3.12, and a managed `.venv`; it installs declared requirements, checks WebView2, and runs environment diagnostics. The updater downloads the deployment branch and preserves local workspaces, settings, and unmanaged environments.
+- The ZIP builder stages a clean copy, verifies required files, and excludes Git metadata, virtual environments, workspace/input data, settings, handover files, backups, logs, and secrets. Rebuild the ZIP before deploying these latest changes; the handover file itself is intentionally not packaged.
+
+### Recent UI and workflow refinements already on the branch
+
+- The Auto Builder build monitor runs builds in the background and streams console output as the pipeline proceeds. Export opens the console, and replacement builds retain the archive/replace prompt and backup workflow.
+- The custom editor's Song Sections and Section Inspector layout is balanced at `0.88fr / 1.12fr` with 360px/520px minimum widths. Sensitivity headings and value badges use a single header row to prevent the fragmented wrapping seen earlier. The section heading is larger, and “Max NPS” is labeled “Max Notes/Second.”
+- Builder sliders and last-selected audio/MIDI/Guitar Pro paths persist between sessions. Editor controls and viewport position persist per song or imported TJA in local storage.
+- The first barline can be dragged left to correct charts whose timing does not start at the song's absolute beginning. The audio decode failure is now a clear stop message rather than an unexplained Python traceback.
+- These refinements are recorded in the preceding follow-ups; restart TaikoLab after deployment to load changed files.
+
+### Current uncommitted implementation
+
+- Replaced the custom editor's fixed Scale dropdowns with − / + / Reset WebView zoom controls in the header and Settings menu. The Auto Builder now has the same controls and reads/writes the same `ui_webview_zoom` preference, so zoom is shared across both pages and app restarts. The old Builder scale dropdown is removed.
+- The embedded desktop bridge updates WebView2's native `ICoreWebView2Controller.ZoomFactor` on the WebView UI thread and returns success/failure to JavaScript. Use controller vtable slot 8 for `put_ZoomFactor` (slots 0–2 are `IUnknown`; `get_ZoomFactor` is slot 7; slot 9 is `add_ZoomFactorChanged`). The supported range is 0.25–5.0. Standalone-browser mode falls back to CSS zoom.
+- Imported TJA exports now go to the configured OpenTaiko/YataiDON Songs area rather than remaining in the upload temp directory. Uploaded or external charts are placed under `00 _TaikoLab AutoCharts/<sanitized source filename>/`; TJA files already inside the configured Songs root are saved in place. A new destination gets `.tja.bak` containing the imported original; when replacing an existing destination, its prior revision is preserved as `.bak` or as a timestamped backup if `.bak` already exists. Attached/trimmed audio is copied beside the exported chart and the TJA `WAVE` reference is updated. An uploaded TJA cannot be exported when no Songs folder is configured; the API gives a clear 422 instead of silently saving the edited result to temp.
+- Imported-chart button text now says “Export to OpenTaiko / YataiDON” when a Songs folder is configured. Without one, it remains “Save TJA” for direct local-file saves.
+
+### Verification and remaining validation
+
+- Full suite: **210 passed**, with three pre-existing `audioread` deprecation warnings. Focused TJA/zoom tests and changed-file Ruff checks passed; `node --check` and `git diff --check` passed.
+- Browser fallback validation on `/console`: clicking + changed 100% to 110% and stored `1.1`; Reset restored 100% and stored `1`. API writes were intercepted during this check, so no user preference was changed.
+- A fake COM controller test verifies that the native setter invokes WebView2's `put_ZoomFactor` slot. A live TkWebview/WebView2 controller probe successfully set zoom to 1.2 and read back 1.2 (HRESULT 0). This verified the native setter path; restart TaikoLab to load the corrected implementation.
+- Imported-TJA regression tests verify the Songs-folder destination, `.bak` contents, attached-audio copy and WAVE reference, unchanged uploaded source, and the missing-Songs-folder error.
+- Current worktree contains the above uncommitted application/test changes. Preserve unrelated user edits to the UI assets (`banner1.png`, header images, `icon.ico`, `vs_robot.png`, and the added `vs_robot .png`). Do not stage, revert, or package them unintentionally without checking with the user.
+
+### Shared zoom and scene labels (current uncommitted changes)
+
+- The Auto Builder (`/wizard`) now uses the same − / + / Reset controls as `/console`. Both pages load and persist `ui_webview_zoom` using the shared preferences API and the `taikolab-webview-zoom` local-storage key; the old `ui_scale` dropdown is no longer used by the Auto Builder. WebView2 imposes a 25–500% range, so literal unlimited zoom is not available.
+- The deployment launcher starts `taikolab.ui.wizard`; its Tk root now applies `static/assets/icon.ico` as both its window icon and default icon. The ZIP packager requires the icon file and verifies that it is present in the archive.
+- Friendly scene labels now apply on both pages while the original scene tag values remain unchanged. Both Auto / None options display as `Auto / Default`; the editor Custom option displays as `Custom`. Both scene dropdowns and the editor's custom tag input have wider styles.
+- The requested display-label mapping is:
+
+  | Existing value | Display label |
+  | --- | --- |
+  | `(Auto / None)` / empty | Auto / Default |
+  | `MARIO` | Super Mario |
+  | `TOHO` | Touhou Project |
+  | `MIKU` | Hatsune Miku |
+  | `IA` | Virtual Singer IA |
+  | `GUMI` | GUMI Vocaloid |
+  | `IMAS` | THE iDOLM@STER |
+  | `IMAS_CG` | iDOLiM@STER Cinderella Girls |
+  | `IMAS_ML` | iDOLiM@STER Million Live |
+  | `IMAS_SIDEM` | iDOLiM@STER SideM |
+  | `LOVELIVE` | Love Live Franchise |
+  | `YOKAI` | Yo-kai Watch |
+  | `YOKAI_MATSURI` | Yo-kai Festival |
+  | `YOKAI_HATSUKOI` | Yo-kai Hatsukoi |
+  | `YOKAI_TOKOROTEN` | Yo-kai Tokoroten |
+  | `YOKAI_YOUGOTA` | Yo-kai Yougota |
+  | `MH3RD` | Monster Hunter Portable 3rd |
+  | `MH3G` | Monster Hunter 3G |
+  | `DQ10` | Dragon Quest X |
+  | `PZD` | Puzzle & Dragons |
+  | `BUTTOBURST` | Buttoburst Battle |
+  | `TONKATSUDJ` | Tonkatsu DJ Agetarou |
+  | `TOUKEN` | Touken Ranbu |
+  | `TT` | Taiko TT |
+  | `YMCK` | YMCK Chiptune |
+  | `I7ID7` | IDOLiSH7 Unit |
+  | `I7NATSU` | IDOLiSH7 Natsu |
+  | `I7REV` | Re:vale Unit |
+  | `I7TRI` | TRIGGER Unit |
+  | `OSHIRI` | Butt Detective |
+  | `GB` | Granblue / GB |
+  | `CLOUDS` | Sky & Clouds |
+  | `__custom__` / `Custom...` | Custom |
+
+- Current dropdowns also contain `ANIMAL`, `FUNASSYI`, `KUMAMON`, `KOBAYASHI`, `MOMOCLO`, `GMT`, and `A3`. Do not remove these extras unless their availability is checked against the supported YataiDON/OpenTaiko scene tags; add friendly labels if they remain.
+- Useful Ctrl+F landmarks:
+  - `src/taikolab/ui/static/scene-presets.js`: search `SCENE_PRESET_LABELS` to update the display-name mapping. The shared script updates captions on both pages and does not change option values.
+  - `src/taikolab/ui/static/wizard.html`: search `data-webview-zoom="out"` for the Auto Builder's zoom controls; search `id="scenePresetSelect"` for its scene option values.
+  - `src/taikolab/ui/static/wizard.js`: search `loadDisplayPrefs`, `normalizeWebviewZoom`, and `applyWizardWebviewZoom` for Auto Builder zoom loading, native/browser zoom application, and persistence. Search `loadWizardSettings` for restoring the selected scene.
+  - `src/taikolab/ui/static/index.html`: search `id="scenePresetInput"` for the editor's scene options; search `id="customScenePresetInput"` for the custom scene tag field.
+  - `src/taikolab/ui/static/app.js`: search `applyEditorWebviewZoom`, `MIN_EDITOR_WEBVIEW_ZOOM`, and `taikolab-webview-zoom` for editor zoom behavior/persistence; search `setScenePresetControl` and `currentScenePresetValue` for scene selection semantics.
+  - `src/taikolab/ui/static/styles.css`: search `.scene-preset-select` for the widened scene controls and `.top-zoom-control` for zoom button styling.
+  - `src/taikolab/ui/server.py` and `src/taikolab/config.py`: search `ui_webview_zoom` for shared preference API validation and persistence. `src/taikolab/ui/wizard.py`: search `_SCENE_PRESETS` (around line 126) and `values=_SCENE_PRESETS` (around line 825) if the legacy Tkinter scene control also needs matching labels.
+- No commit, push, or deployment ZIP rebuild has been made for the current uncommitted changes.
+
+### Manual balloon 422 follow-up
+
+- The reported server logs contained only HTTP status codes, not the 422 response `detail`, so the exact failing validator remains unconfirmed. The local saved Oni chart had three balloon starts and three matching hit counts; a read-only reproduction added another manual balloon with Oni fill-roll density at 0% and passed validation. The Auto Builder density is not a cap on manual highway edits.
+- In `src/taikolab/ui/static/app.js`, `setRollSpan` now rejects spans whose snapped start/end keys are identical. Its previous 30 ms duration threshold could still allow both endpoints to snap to one slot, causing the end marker to overwrite the start. New balloon hit counts are also rounded/clamped to the schema's 1–1000 range before sending.
+- Focused UI tests passed (9 total), including three manually edited balloons at 0% auto density and rejection of an unclosed balloon. The Dec 4 deployment ZIP predates this latest guard; rebuild it if deploying this fix.
+
+### Launcher cleanup and taskbar shortcut
+
+- `run_app.bat`, root `launch.ps1`, and deployment setup now route through `scripts/run_desktop.ps1` to `python -m taikolab.ui.desktop`. `desktop.py` creates the native TkWebview container and loads `/`, which serves the current web Auto Builder (`wizard.html`); this is not the legacy Tkinter `taikolab.ui.wizard` screen and does not open an external browser.
+- Deployment setup creates/refreshes a per-user `TaikoLab.lnk` targeting `.venv\Scripts\pythonw.exe -m taikolab.ui.desktop`, with the packaged `icon.ico`. It removes the previous `TaikoLab Wizard.lnk` when it still targets the legacy wizard. Users can pin `TaikoLab.lnk` to the taskbar. The desktop shortcut target is verified; visual taskbar rendering still needs user confirmation.
+- The unused `launch_desktop.ps1` and four obsolete root deployment/repair scripts were moved into ignored `staging-for-delete/`; ZIP creation and deployment updates exclude that folder. The Windows AppUserModelID now applies in `desktop.py`, the embedded desktop entry point.
