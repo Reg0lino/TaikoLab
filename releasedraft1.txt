@@ -1,0 +1,28 @@
+
+TaikoLab 0.1.0 — Initial Release
+
+TaikoLab 0.1.0 is now live! Build, edit, and export multi-difficulty .tja charts for OpenTaiko and YataiDON straight from your Windows PC.
+Drop in any audio track—and optionally pair it with a MIDI or Guitar Pro tab for spot-on musical timing—to generate playable Easy, Normal, Hard, and Oni charts, then fine-tune them in the visual highway editor before exporting directly to your Songs folder.
+
+What's Included in 0.1.0
+
+• Auto Builder: Generates .tja charts from .mp3, .ogg, .wav, or .flac audio, with optional .mid/.midi and Guitar Pro (.gp, .gpx, .gp5) support for accurate rhythm and structure.
+• Customization Console: Full visual highway editor with audio playback, Don/Ka note placement, drumrolls, balloons, Grid barline alignment, section editing, and standard keyboard shortcuts (Ctrl+Z/Y/S/A).
+• Direct Simulator Integration: Auto-locates your Songs folder from your OpenTaiko or YataiDON executable and supports scene selection and reusable chart-control profiles.
+• Self-Contained Launcher & Updater: Runs locally via Python 3.12 to keep full access to your GPU and audio pipeline without needing to pre-install Python.
+
+Quick Start (Windows)
+
+1. Download the TaikoLab deployment ZIP attached below and extract it to a permanent folder (do not run it from inside the ZIP).
+2. Double-click START_TAIKOLAB.bat.
+3. Let the first-time setup download its local Python 3.12 environment and required packages (internet connection required; prompts for Microsoft Edge WebView2 Runtime if not already installed).
+4. Once setup finishes, TaikoLab launches automatically. Use the desktop shortcut or run_app.bat for future sessions.
+To update later without losing your workspace or settings, close the app and run UPDATE_TAIKOLAB.bat.
+
+Support & Feedback
+
+• Found a bug or have a feature idea? Open an issue in the repository.
+• Want to support the project? TaikoLab is completely free—if it helped you get your favorite tracks into Taiko, feel free to leave a tip on Ko-fi.
+If you'd like to customize the release notes further, let me know:
+• The exact filename of your deployment ZIP (e.g., TaikoLab-0.1.0-win64.zip)
+• Any known limitations or hardware tips (like NVIDIA CUDA support or CPU fallback notes) you want highlighted at the bottom

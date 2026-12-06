@@ -277,6 +277,52 @@ The user approved implementing the lane speed visualization and explicitly defer
 
 ### Launcher cleanup and taskbar shortcut
 
-- `run_app.bat`, root `launch.ps1`, and deployment setup now route through `scripts/run_desktop.ps1` to `python -m taikolab.ui.desktop`. `desktop.py` creates the native TkWebview container and loads `/`, which serves the current web Auto Builder (`wizard.html`); this is not the legacy Tkinter `taikolab.ui.wizard` screen and does not open an external browser.
-- Deployment setup creates/refreshes a per-user `TaikoLab.lnk` targeting `.venv\Scripts\pythonw.exe -m taikolab.ui.desktop`, with the packaged `icon.ico`. It removes the previous `TaikoLab Wizard.lnk` when it still targets the legacy wizard. Users can pin `TaikoLab.lnk` to the taskbar. The desktop shortcut target is verified; visual taskbar rendering still needs user confirmation.
-- The unused `launch_desktop.ps1` and four obsolete root deployment/repair scripts were moved into ignored `staging-for-delete/`; ZIP creation and deployment updates exclude that folder. The Windows AppUserModelID now applies in `desktop.py`, the embedded desktop entry point.
+- `run_app.bat`, root `launch.ps1`, and deployment setup route through `scripts/run_desktop.ps1` to `python -m taikolab.ui.desktop`. `desktop.py` creates the native TkWebview container and loads `/`, which serves the current web Auto Builder (`wizard.html`); this is distinct from the legacy Tkinter `taikolab.ui.wizard` screen and does not open an external browser.
+- The taskbar icon was not successfully resolved. The release shortcut intentionally does not set a custom `IconLocation`; do not claim that Windows taskbar branding works. `desktop.py` still contains its pre-existing Tk window-icon behavior. The user explicitly asked to stop icon work.
+- The unused `launch_desktop.ps1` and four obsolete root deployment/repair scripts were moved into ignored `staging-for-delete/`; ZIP creation and deployment updates exclude that folder.
+
+## Final handover: v0.1.0 release and current repository state (2026-12-06)
+
+This section is the current source of truth where older sections above describe earlier branch states or say work is uncommitted. Do not treat those historical statuses as current.
+
+### Published Git state
+
+- Release commit: `e336350` (`Prepare TaikoLab v0.1.0 release`).
+- `origin/main` points to `e336350`; annotated tag `v0.1.0` points to that same commit.
+- GitHub's default branch was still `master` (`origin/HEAD -> origin/master`) at last verification. Publishing `main` did not change the default branch and did not create a GitHub Release.
+- The local/current working branch is `feat/gaming-pc-deployment` at `4644eeb` (`fixed gitignore for release`), pushed to its matching remote. It contains two later commits: `80e557f` (`icon problems`) and `4644eeb`; those are not on `main`/`v0.1.0`. `80e557f` only changed `icon.ico`; `4644eeb` added `githubcopilotmem.md` to `.gitignore`.
+- The release README and app version in `pyproject.toml` say `0.1.0`. `CHANGELOG.md` already has later `0.2.0`/`0.2.1` entries and duplicate version sections; this mismatch was noted, not reconciled for release.
+- At last status check the tracked worktree was clean. Two untracked user files, `README2.md` and `releasedraft1.txt`, exist at repository root; preserve them and do not stage or overwrite them without instruction.
+
+### What is in the published release
+
+- The custom editor includes the Select All button and `Ctrl+A` selection handling for notes/rolls in the active course; Ctrl+A no longer falls through to selecting the page text when the editor handles it. Existing edit shortcuts include undo/redo, copy/paste, delete, flip Don/Ka, lane zoom, and grid tools.
+- Both web pages have WebView zoom controls. The desktop bridge applies `ICoreWebView2Controller.ZoomFactor` via `src/taikolab/ui/webview_zoom.py`; the setter is controller vtable slot 8 (`put_ZoomFactor`), with validation from 0.25 to 5.0. Browser fallback uses CSS zoom. Zoom preference is shared/persisted through `ui_webview_zoom`.
+- Friendly scene captions are provided by `src/taikolab/ui/static/scene-presets.js`, retaining original scene tag values in generated/exported charts. The dropdowns were widened.
+- Manual balloon drawing rejects spans whose endpoints snap to the same chart slot, preventing the end marker from replacing the start marker. Balloon hit counts are rounded and clamped to 1–1000. The Automatic fill-roll density does not cap manual edits; server-side validation checks marker pairing and `BALLOON:` counts.
+- Imported TJA exports use the configured Songs folder and preserve the original using `.bak`/timestamped backups. Attached audio is copied beside the output and the TJA `WAVE` reference is updated. Existing project drafts and source files are preserved as described in the implementation tests.
+- Auto Builder sliders and last-selected audio/MIDI/GP paths persist. Editor slider/viewport state persists per song/import. First-barline movement to the left, live build-monitor output, and clearer audio decode failure messaging are also included.
+- Section Inspector wrapping/layout, larger section headers, clearer “Max Notes/Second” wording, pipeline scene selection, and other UI refinements from earlier handovers are part of the release.
+
+### Launch and deployment routes
+
+- Main desktop route: `run_app.bat` -> `scripts/run_desktop.ps1` -> `.venv\Scripts\python.exe -m taikolab.ui.desktop`. `launch.ps1` also delegates to `scripts/run_desktop.ps1`. The embedded server serves `/` as the web Auto Builder; `/console` is the Customization Console.
+- `scripts/run_wizard.ps1` and `scripts/run_ui.ps1` remain in the repository as fallback launchers. `.gitignore` now lists them, but they are already tracked, so the rules alone do not untrack/delete them.
+- `START_TAIKOLAB.bat` invokes `scripts/setup_deployment.ps1`, which installs local `uv`, Python 3.12 and a managed `.venv`, installs `requirements.txt`, checks WebView2 and runs environment diagnostics. It launches the embedded desktop app. The setup also creates/refreshes a per-user `TaikoLab.lnk` targeting `pythonw.exe -m taikolab.ui.desktop`; a prior legacy `TaikoLab Wizard.lnk` is removed if it matches the legacy target.
+- The custom icon did not display as expected and was explicitly deferred. The release shortcut does not set a custom shortcut icon. Do not spend further time on branding unless the user reopens the request.
+- `UPDATE_TAIKOLAB.bat` invokes `scripts/update_deployment.ps1`. It downloads the `main` branch archive, copies updated files while preserving local workspace/settings/environment data, and updates requirements. It does not delete obsolete files from an existing install.
+- The only deployment ZIP builder is `scripts/create_deployment_zip.ps1`. It packages the current working tree (not a Git fetch/pull), excludes `.git`, `.venv`, workspace/media, caches, backups, logs, `staging-for-delete/`, and local handovers, then validates required paths and excluded archive entries. Therefore update/checkout the desired commit before packaging; any non-excluded uncommitted edits are included. `v0.1.0` is the known release commit to package.
+- The release ZIP was not built by this handover task. The user intends to create and upload it independently.
+
+### Verification
+
+- Before publishing `v0.1.0`, the full test suite passed: **211 passed**, with three pre-existing `audioread` deprecation warnings.
+- Changed Python lint checks passed when excluding known pre-existing Ruff findings (`S110`, `BLE001`, `SIM102`, `RUF015`). PowerShell scripts parsed successfully, and `git diff --check` passed.
+- Release checks confirmed `origin/main` and `v0.1.0` resolve to `e336350`. No app launch on the other PC or visual taskbar-icon validation is claimed.
+
+### Suggested next steps for Gemini
+
+1. Treat `origin/main` at `v0.1.0` as the published release; the local feature branch is later and is not the release ZIP source unless explicitly promoted.
+2. Keep `README2.md` and `releasedraft1.txt` untouched unless the user requests adopting them as public-facing copy.
+3. If preparing a release ZIP, check out/fetch `main` at the intended commit and run `.\scripts\create_deployment_zip.ps1`; inspect the generated archive before uploading.
+4. Do not delete the ignored fallback launchers or staged files as part of routine cleanup. The user asked to ignore fallbacks, not delete them.
