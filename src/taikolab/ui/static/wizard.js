@@ -2,6 +2,7 @@
 
 let wizardState = {
   profiles: {},
+  builtinProfiles: {},
   building: false,
   directories: {},
 };
@@ -39,7 +40,6 @@ async function loadDisplayPrefs() {
     await applyWizardWebviewZoom(webviewZoom, false);
   } catch (error) {
     console.error("Could not restore WebView zoom:", error);
-    window.alert(`Could not restore WebView zoom: ${error.message || error}`);
   }
 }
 
@@ -146,6 +146,7 @@ async function loadWizardSettings() {
     };
     applyChartControls(data.chart_controls || {});
     wizardState.profiles = data.slider_profiles || {};
+    wizardState.builtinProfiles = data.builtin_profiles || {};
     populateProfiles();
   } catch (err) {
     console.error("Failed to load wizard settings:", err);
@@ -158,12 +159,32 @@ function populateProfiles() {
   const sel = document.getElementById("sliderProfileSelect");
   if (!sel) return;
   sel.innerHTML = '<option value="">-- Choose Profile --</option>';
-  Object.keys(wizardState.profiles).sort().forEach((name) => {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  });
+
+  const builtins = Object.keys(wizardState.builtinProfiles || {});
+  if (builtins.length > 0) {
+    const grpBuilt = document.createElement("optgroup");
+    grpBuilt.label = "Built-In Presets (Descriptive)";
+    builtins.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = `__builtin__:${name}`;
+      opt.textContent = name;
+      grpBuilt.appendChild(opt);
+    });
+    sel.appendChild(grpBuilt);
+  }
+
+  const saved = Object.keys(wizardState.profiles || {}).sort();
+  if (saved.length > 0) {
+    const grpSaved = document.createElement("optgroup");
+    grpSaved.label = "My Saved Profiles";
+    saved.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      grpSaved.appendChild(opt);
+    });
+    sel.appendChild(grpSaved);
+  }
 }
 
 function setControlValue(id, value, multiplier = 1) {
@@ -184,6 +205,32 @@ function setControlValue(id, value, multiplier = 1) {
 function setCheckbox(id, value) {
   const control = document.getElementById(id);
   if (control && value != null) control.checked = Boolean(value);
+}
+
+function resetStudioControlsToDefaults() {
+  document.querySelectorAll("button[data-reset]").forEach((btn) => btn.click());
+  setControlValue("blendStyleSelect", "simultaneous");
+  setControlValue("leadSourceSelect", "auto");
+  setCheckbox("chkSelectivePhrase", false);
+  setControlValue("tripleStyleSelect", "pockets");
+  setControlValue("quietBehaviorSelect", "downbeat");
+  setControlValue("rideModeSelect", "accents_and_solo");
+  setCheckbox("chkAutoSection", true);
+  setCheckbox("chkBigNotes", true);
+  setCheckbox("chkFoldBlasts", false);
+  setControlValue("followEasySelect", "vocals");
+  setControlValue("followNormalSelect", "vocals");
+  setControlValue("followHardSelect", "drums");
+  setControlValue("followOniSelect", "hybrid");
+}
+
+function setProfileStatus(msg) {
+  const spinner = document.getElementById("buildSpinner");
+  if (spinner && !wizardState.building) {
+    spinner.textContent = msg;
+    spinner.style.borderColor = "var(--accent)";
+  }
+  appendBuildLog(`[Profile] ${msg}`);
 }
 
 function applyChartControls(controls) {
@@ -410,18 +457,28 @@ function setupEventListeners() {
 
   // Reset All Studio Sliders
   document.getElementById("btnResetAllStudio")?.addEventListener("click", () => {
-    document.querySelectorAll("button[data-reset]").forEach((btn) => btn.click());
-    alert("Reset all Chart Controls Studio sliders to defaults!");
+    resetStudioControlsToDefaults();
+    saveWizardSession();
+    setProfileStatus("Reset all Chart Controls Studio sliders to defaults.");
   });
 
   document.getElementById("sliderProfileSelect")?.addEventListener("change", (event) => {
     const nameInput = document.getElementById("sliderProfileNameInput");
-    if (nameInput && event.target.value) nameInput.value = event.target.value;
+    const val = event.target.value || "";
+    if (!nameInput || !val) return;
+    nameInput.value = val.startsWith("__builtin__:") ? val.slice("__builtin__:".length) : val;
   });
+
   document.getElementById("btnSaveProfile")?.addEventListener("click", async () => {
-    const name = document.getElementById("sliderProfileNameInput").value.trim();
+    const nameInput = document.getElementById("sliderProfileNameInput");
+    const sel = document.getElementById("sliderProfileSelect");
+    let name = (nameInput?.value || "").trim();
+    if (!name && sel?.value && !sel.value.startsWith("__builtin__:")) {
+      name = sel.value.trim();
+    }
     if (!name) {
-      alert("Enter a profile name before saving.");
+      setProfileStatus("Enter a profile name in the 'Profile name' box first.");
+      nameInput?.focus();
       return;
     }
     try {
@@ -434,39 +491,56 @@ function setupEventListeners() {
       if (!res.ok) throw new Error(data.detail || "Could not save slider profile.");
       wizardState.profiles = data.profiles || {};
       populateProfiles();
-      document.getElementById("sliderProfileSelect").value = data.name;
-      document.getElementById("sliderProfileNameInput").value = data.name;
-      alert(`Saved slider profile "${data.name}".`);
+      if (sel) sel.value = data.name;
+      if (nameInput) nameInput.value = data.name;
+      setProfileStatus(`Saved profile "${data.name}".`);
     } catch (err) {
-      alert(err.message);
+      setProfileStatus(`Save failed: ${err.message}`);
     }
   });
+
   document.getElementById("btnLoadProfile")?.addEventListener("click", () => {
-    const name = document.getElementById("sliderProfileSelect").value;
-    const profile = wizardState.profiles[name];
-    if (!name || !profile) {
-      alert("Select a saved slider profile to load.");
+    const val = document.getElementById("sliderProfileSelect")?.value || "";
+    let profile = null;
+    let displayName = val;
+    if (val.startsWith("__builtin__:")) {
+      displayName = val.slice("__builtin__:".length);
+      profile = wizardState.builtinProfiles[displayName];
+    } else if (val) {
+      profile = wizardState.profiles[val];
+    }
+    if (!val || !profile) {
+      setProfileStatus("Select a preset or saved profile to load.");
       return;
     }
+    resetStudioControlsToDefaults();
     applyChartControls(profile);
-    document.getElementById("sliderProfileNameInput").value = name;
+    saveWizardSession();
+    const nameInput = document.getElementById("sliderProfileNameInput");
+    if (nameInput) nameInput.value = displayName;
+    setProfileStatus(`Loaded profile "${displayName}".`);
   });
+
   document.getElementById("btnDeleteProfile")?.addEventListener("click", async () => {
-    const name = document.getElementById("sliderProfileSelect").value;
-    if (!name) {
-      alert("Select a saved slider profile to delete.");
+    const val = document.getElementById("sliderProfileSelect")?.value || "";
+    if (!val) {
+      setProfileStatus("Select a saved slider profile to delete.");
       return;
     }
-    if (!window.confirm(`Delete slider profile "${name}"?`)) return;
+    if (val.startsWith("__builtin__:")) {
+      setProfileStatus("Built-in presets cannot be deleted (save a copy with a custom name instead).");
+      return;
+    }
     try {
-      const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
+      const res = await fetch(`/api/slider-profiles/${encodeURIComponent(val)}`, { method: "DELETE" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Could not delete slider profile.");
       wizardState.profiles = data.profiles || {};
       populateProfiles();
       document.getElementById("sliderProfileNameInput").value = "";
+      setProfileStatus(`Deleted profile "${val}".`);
     } catch (err) {
-      alert(err.message);
+      setProfileStatus(`Delete failed: ${err.message}`);
     }
   });
 
@@ -505,7 +579,7 @@ function setupEventListeners() {
     const key = document.getElementById("apiKeyInput").value.trim();
     const status = document.getElementById("lblMetaStatus");
     if (!artist && !title) { alert("Enter title or artist first."); return; }
-    status.textContent = "Searching Audiometa over HTTPS...";
+    if (status) status.textContent = "Searching Audiometa over HTTPS...";
     try {
       const res = await fetch("/api/wizard/search-metadata", {
         method: "POST",
@@ -530,12 +604,12 @@ function setupEventListeners() {
           document.getElementById("artistInput").value = chosen.artist;
           updatePreview();
         };
-        status.textContent = `Found ${data.results.length} Audiometa tracks!`;
+        if (status) status.textContent = `Found ${data.results.length} Audiometa tracks!`;
       } else {
-        status.textContent = "No Audiometa tracks found.";
+        if (status) status.textContent = "No Audiometa tracks found.";
       }
     } catch (_e) {
-      status.textContent = "Could not reach Audiometa.";
+      if (status) status.textContent = "Could not reach Audiometa.";
     }
   });
 
@@ -575,7 +649,7 @@ function setupEventListeners() {
   document.getElementById("btnCopyLog")?.addEventListener("click", () => {
     const text = document.getElementById("consoleLog").textContent;
     navigator.clipboard.writeText(text);
-    alert("Log copied to clipboard!");
+    setProfileStatus("Log copied to clipboard.");
   });
   document.getElementById("btnClearLog")?.addEventListener("click", () => {
     document.getElementById("consoleLog").textContent = "Log cleared.";

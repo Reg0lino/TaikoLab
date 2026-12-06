@@ -54,6 +54,154 @@ from taikolab.ui.tja_editor import (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
+BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
+    "Pure Drums - Zero Triples - Fast Scroll": {
+        "target_highway_speed": 215.0,
+        "big_note_threshold": 0.94,
+        "quiet_guitar_rms_threshold": 0.35,
+        "quiet_guitar_behavior": "empty",
+        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.35, "hard": 0.0, "oni": 0.0},
+        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
+        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
+        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.0, "oni": 0.0},
+        "groove_triple_style": "pockets",
+        "kusudama_density": 0.0,
+        "enable_big_notes": True,
+        "fold_blasts_to_rolls": False,
+        "cymbal_sensitivity": 0.85,
+        "ride_cymbal_mode": "accents_and_solo",
+        "difficulty_overrides": {
+            "easy": {"follow_mode": "auto", "density_scale": 0.90, "phrase_variation": 0.0},
+            "normal": {"follow_mode": "auto", "density_scale": 0.95, "phrase_variation": 0.0},
+            "hard": {"follow_mode": "drums", "density_scale": 1.00, "phrase_variation": 0.0},
+            "oni": {"follow_mode": "drums", "density_scale": 1.20, "phrase_variation": 0.0},
+        },
+    },
+    "Mid-Tempo Surf & Punk - Don Triples": {
+        "target_highway_speed": 175.0,
+        "big_note_threshold": 0.90,
+        "quiet_guitar_rms_threshold": 0.30,
+        "quiet_guitar_behavior": "downbeat",
+        "fill_roll_density_by_course": {"easy": 0.60, "normal": 0.40, "hard": 0.10, "oni": 0.0},
+        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.45, "oni": 0.65},
+        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.10},
+        "groove_triple_complexity_by_course": {"normal": 0.05, "hard": 0.15, "oni": 0.25},
+        "groove_triple_style": "pockets",
+        "groove_triple_max_bpm": 250.0,
+        "groove_triple_ramp": 0.60,
+        "groove_triple_max_hits": 6,
+        "kusudama_density": 0.15,
+        "enable_big_notes": True,
+        "fold_blasts_to_rolls": False,
+        "cymbal_sensitivity": 0.90,
+        "ride_cymbal_mode": "accents_and_solo",
+        "difficulty_overrides": {
+            "easy": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
+            "normal": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
+            "hard": {"follow_mode": "drums", "density_scale": 1.00, "phrase_variation": 0.0},
+            "oni": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
+        },
+    },
+    "Active Triples + Turnaround Doubles - High Speed": {
+        "target_highway_speed": 205.0,
+        "big_note_threshold": 0.94,
+        "quiet_guitar_rms_threshold": 0.35,
+        "quiet_guitar_behavior": "empty",
+        "fill_roll_density_by_course": {"easy": 0.70, "normal": 0.50, "hard": 0.15, "oni": 0.0},
+        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.20, "hard": 0.55, "oni": 0.80},
+        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.35},
+        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.25, "oni": 0.55},
+        "groove_triple_style": "hybrid",
+        "groove_triple_max_bpm": 280.0,
+        "groove_triple_ramp": 0.70,
+        "groove_triple_max_hits": 8,
+        "kusudama_density": 0.25,
+        "enable_big_notes": True,
+        "fold_blasts_to_rolls": False,
+        "cymbal_sensitivity": 0.90,
+        "ride_cymbal_mode": "accents_and_solo",
+        "difficulty_overrides": {
+            "easy": {"follow_mode": "hybrid", "density_scale": 0.90, "phrase_variation": 0.0},
+            "normal": {"follow_mode": "drums_vocals", "density_scale": 0.95, "phrase_variation": 0.0},
+            "hard": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
+            "oni": {"follow_mode": "drums", "density_scale": 1.15, "phrase_variation": 0.10},
+        },
+    },
+    "Balanced Multi-Stem - High Rolls & Balloons": {
+        "target_highway_speed": 155.0,
+        "big_note_threshold": 0.88,
+        "quiet_guitar_rms_threshold": 0.25,
+        "quiet_guitar_behavior": "downbeat",
+        "default_blend_style": "adaptive",
+        "default_phrasing_lead": "auto",
+        "selective_phrase_parts": True,
+        "section_phrase_variety": 0.45,
+        "fill_roll_density_by_course": {"easy": 0.80, "normal": 0.80, "hard": 0.50, "oni": 0.40},
+        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.35, "oni": 0.50},
+        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.05, "oni": 0.15},
+        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.20, "oni": 0.40},
+        "groove_triple_style": "hybrid",
+        "kusudama_density": 0.40,
+        "enable_big_notes": True,
+        "fold_blasts_to_rolls": False,
+        "difficulty_overrides": {
+            "easy": {"follow_mode": "all_balanced", "density_scale": 0.90, "phrase_variation": 0.0},
+            "normal": {"follow_mode": "all_balanced", "density_scale": 0.95, "phrase_variation": 0.0},
+            "hard": {"follow_mode": "all_balanced", "density_scale": 1.05, "phrase_variation": 0.05},
+            "oni": {"follow_mode": "all_balanced", "density_scale": 1.15, "phrase_variation": 0.10},
+        },
+    },
+    "Vocal & Melodic Lead - Sparse Triples": {
+        "target_highway_speed": 145.0,
+        "big_note_threshold": 0.86,
+        "quiet_guitar_rms_threshold": 0.30,
+        "quiet_guitar_behavior": "downbeat",
+        "default_blend_style": "alt_4bar",
+        "default_phrasing_lead": "vocals",
+        "selective_phrase_parts": True,
+        "vocal_min_strength": 0.30,
+        "guitar_min_strength": 0.50,
+        "fill_roll_density_by_course": {"easy": 0.85, "normal": 0.65, "hard": 0.25, "oni": 0.15},
+        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.25},
+        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
+        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.10, "oni": 0.20},
+        "groove_triple_style": "pockets",
+        "kusudama_density": 0.20,
+        "enable_big_notes": True,
+        "fold_blasts_to_rolls": False,
+        "difficulty_overrides": {
+            "easy": {"follow_mode": "vocals", "density_scale": 0.90, "phrase_variation": 0.0},
+            "normal": {"follow_mode": "vocals", "density_scale": 0.95, "phrase_variation": 0.0},
+            "hard": {"follow_mode": "drums_vocals", "density_scale": 1.00, "phrase_variation": 0.0},
+            "oni": {"follow_mode": "drums_vocals", "density_scale": 1.10, "phrase_variation": 0.05},
+        },
+    },
+    "High Density - Full Cymbals & Complex Streams": {
+        "target_highway_speed": 190.0,
+        "big_note_threshold": 0.92,
+        "cymbal_sensitivity": 1.25,
+        "ride_cymbal_mode": "full_kat",
+        "vocal_min_strength": 0.40,
+        "guitar_min_strength": 0.45,
+        "fill_roll_density_by_course": {"easy": 0.40, "normal": 0.35, "hard": 0.10, "oni": 0.0},
+        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.20, "hard": 0.60, "oni": 0.85},
+        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.20, "oni": 0.45},
+        "groove_triple_complexity_by_course": {"normal": 0.20, "hard": 0.50, "oni": 0.85},
+        "groove_triple_style": "full_phrases",
+        "groove_triple_max_hits": 10,
+        "groove_triple_max_bpm": 290.0,
+        "kusudama_density": 0.30,
+        "enable_big_notes": True,
+        "fold_blasts_to_rolls": False,
+        "difficulty_overrides": {
+            "easy": {"follow_mode": "hybrid", "density_scale": 1.00, "phrase_variation": 0.0},
+            "normal": {"follow_mode": "drums_vocals", "density_scale": 1.05, "phrase_variation": 0.0},
+            "hard": {"follow_mode": "drums", "density_scale": 1.20, "phrase_variation": 0.10},
+            "oni": {"follow_mode": "all_balanced", "density_scale": 1.35, "phrase_variation": 0.20},
+        },
+    },
+}
+
 
 def _render_trimmed_audio(
     source_path: Path,
@@ -543,6 +691,7 @@ def create_app() -> FastAPI:
             "append_version_tag": prefs.get("append_version_tag", True),
             "title_append_text": prefs.get("title_append_text", "v1"),
             "slider_profiles": prefs.get("slider_profiles", {}),
+            "builtin_profiles": BUILTIN_SLIDER_PROFILES,
         }
 
     @app.get("/api/wizard/browse")
@@ -1692,7 +1841,7 @@ def create_app() -> FastAPI:
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
         profiles = prefs.get("slider_profiles") or {}
-        return {"profiles": profiles if isinstance(profiles, dict) else {}}
+        return {"profiles": profiles if isinstance(profiles, dict) else {}, "builtin_profiles": BUILTIN_SLIDER_PROFILES}
 
     @app.post("/api/slider-profiles/{name}")
     def save_slider_profile(name: str, controls: dict):

@@ -351,6 +351,19 @@ def build_course(
         effective_analysis = analysis
 
     plans = build_measure_plans(slots, effective_analysis, effective_rule_diff, cfg, overrides)
+    if any(p.free_timing for p in plans):
+        slots = [
+            MeasureSlot(
+                measure_idx=s.measure_idx,
+                start_sec=s.start_sec,
+                end_sec=s.end_sec,
+                bpm=s.bpm,
+                numerator=s.numerator,
+                denominator=s.denominator,
+                grid_size=240 if plans[i].free_timing else s.grid_size,
+            )
+            for i, s in enumerate(slots)
+        ]
 
     drum_cands = map_drum_hits(drum_hits, slots, plans, cfg, overrides=overrides)
     vocal_cands = map_vocal_cadence(vocal_events, drum_hits, slots, plans, cfg, overrides=overrides)
@@ -447,21 +460,40 @@ def build_course(
             base_length = base_lengths[m_idx]
             expanded_length = lcm(base_length, *denominators)
             if expanded_length > 4096:
-                raise ValueError(f"Manual edit grid for measure {m_idx} exceeds 4096 slots")
+                if all(960 % d == 0 for d in denominators):
+                    expanded_length = 960
+                else:
+                    raise ValueError(f"Manual edit grid for measure {m_idx} exceeds 4096 slots")
             if expanded_length != base_length:
                 expanded = [TaikoNote.REST.value] * expanded_length
                 for slot_idx, note in enumerate(measure.notes):
-                    expanded[slot_idx * (expanded_length // base_length)] = note
+                    if note == TaikoNote.REST.value:
+                        continue
+                    target_slot = (
+                        slot_idx * (expanded_length // base_length)
+                        if expanded_length % base_length == 0
+                        else min(expanded_length - 1, round((slot_idx / base_length) * expanded_length))
+                    )
+                    expanded[target_slot] = note
                 measure.notes = expanded
 
         for m_idx, s_idx, code in base_edits:
-            resolution = len(measures[m_idx].notes) // base_lengths[m_idx]
-            measures[m_idx].notes[s_idx * resolution] = code
+            cur_len = len(measures[m_idx].notes)
+            base_len = base_lengths[m_idx]
+            target_slot = (
+                s_idx * (cur_len // base_len)
+                if cur_len % base_len == 0
+                else min(cur_len - 1, round((s_idx / base_len) * cur_len))
+            )
+            measures[m_idx].notes[target_slot] = code
 
         for m_idx, numerator, denominator, code in positioned_edits:
             resolution = len(measures[m_idx].notes)
             if resolution % denominator == 0:
                 measures[m_idx].notes[numerator * (resolution // denominator)] = code
+            else:
+                target_slot = min(resolution - 1, round((numerator / denominator) * resolution))
+                measures[m_idx].notes[target_slot] = code
 
     stars = estimate_star_rating(effective_rule_diff, measures)
     if overrides and difficulty in overrides.difficulty_overrides:

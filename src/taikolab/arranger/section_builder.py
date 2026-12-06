@@ -59,6 +59,7 @@ class MeasurePlan:
     quiet_guitar_rms_threshold: float | None = None
     gogo_time: bool = False
     barline_off: bool = False
+    free_timing: bool = False
 
 
 def _default_mode_for_difficulty(difficulty: DifficultyLevel, cfg: AppConfig) -> FollowMode:
@@ -192,17 +193,22 @@ def build_measure_plans(
 
     if overrides and difficulty in overrides.groove_triple_density_by_course:
         groove_triple_density = overrides.groove_triple_density_by_course[difficulty]
+    elif overrides and difficulty == "ura" and "oni" in overrides.groove_triple_density_by_course:
+        groove_triple_density = overrides.groove_triple_density_by_course["oni"]
     elif overrides and difficulty in overrides.groove_triples_by_course:
         max_groove_triples = overrides.groove_triples_by_course[difficulty]
+    elif overrides and difficulty == "ura" and "oni" in overrides.groove_triples_by_course:
+        max_groove_triples = overrides.groove_triples_by_course["oni"]
     else:
         groove_triple_density = default_triple_density
 
     default_double_density = {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.35, "ura": 0.40}.get(difficulty, 0.0)
-    groove_double_density = (
-        overrides.groove_double_density_by_course[difficulty]
-        if overrides and difficulty in overrides.groove_double_density_by_course
-        else default_double_density
-    )
+    if overrides and difficulty in overrides.groove_double_density_by_course:
+        groove_double_density = overrides.groove_double_density_by_course[difficulty]
+    elif overrides and difficulty == "ura" and "oni" in overrides.groove_double_density_by_course:
+        groove_double_density = overrides.groove_double_density_by_course["oni"]
+    else:
+        groove_double_density = default_double_density
     kusudama_density = (
         overrides.kusudama_density
         if overrides and overrides.kusudama_density is not None
@@ -345,6 +351,7 @@ def build_measure_plans(
         sec_invert_colors = False
         sec_gogo = False
         sec_barline_off = False
+        sec_free_timing = False
         sec_blend: BlendStyle = "simultaneous"
         sec_lead: PhrasingLead = "auto"
         sec_triple_style: GrooveTripleStyle = "pockets"
@@ -394,6 +401,7 @@ def build_measure_plans(
             sec_invert_colors = bool(rule_obj.invert_colors)
             sec_gogo = bool(getattr(rule_obj, "gogo_time", False) or getattr(ov, "gogo_time", False))
             sec_barline_off = bool(getattr(rule_obj, "barline_off", False) or getattr(ov, "barline_off", False))
+            sec_free_timing = bool(getattr(rule_obj, "free_timing", False) or getattr(ov, "free_timing", False))
             sec_blend = getattr(rule_obj, "blend_style", "simultaneous")
             sec_lead = getattr(rule_obj, "phrasing_lead", "auto")
             sec_triple_style = (
@@ -424,8 +432,8 @@ def build_measure_plans(
                 low_energy_guitar=low_energy_guitar and mode in ("guitar", "hybrid"),
                 quiet_guitar_behavior=sec_quiet_beh,
                 max_fill_rolls=max_fill_rolls,
-                groove_triple_density=sec_triple_density,
-                max_groove_triples=max_groove_triples,
+                groove_triple_density=(0.0 if sec_free_timing else sec_triple_density),
+                max_groove_triples=(None if (sec_triple_density is not None and sec_triple_density <= 0.0) else max_groove_triples),
                 groove_triple_complexity=sec_triple_comp,
                 groove_triple_ramp=groove_triple_ramp,
                 groove_triple_max_bpm=sec_triple_max_bpm,
@@ -440,7 +448,7 @@ def build_measure_plans(
                 blend_style=sec_blend,
                 phrasing_lead=sec_lead,
                 groove_triple_style=sec_triple_style,
-                groove_double_density=sec_double_density,
+                groove_double_density=(0.0 if sec_free_timing else sec_double_density),
                 kusudama_density=sec_kusudama_density,
                 fill_roll_density=sec_fill_roll_density,
                 big_note_threshold=sec_big_thresh,
@@ -449,6 +457,7 @@ def build_measure_plans(
                 quiet_guitar_rms_threshold=eff_quiet_thresh,
                 gogo_time=sec_gogo,
                 barline_off=sec_barline_off,
+                free_timing=sec_free_timing,
             )
         )
 

@@ -468,21 +468,42 @@ def apply_tja_edits(document: TjaDocument, overrides: SongOverrides) -> TaikoCha
             base_length = base_lengths[measure_idx]
             expanded_length = lcm(base_length, *fractions)
             if expanded_length > 4096:
-                raise ValueError(f"Manual edit grid for measure {measure_idx} exceeds 4096 slots.")
+                if all(960 % d == 0 for d in fractions):
+                    expanded_length = 960
+                else:
+                    raise ValueError(f"Manual edit grid for measure {measure_idx} exceeds 4096 slots.")
             if expanded_length != base_length:
                 expanded = [TaikoNote.REST.value] * expanded_length
                 for slot_idx, note in enumerate(measure.notes):
-                    expanded[slot_idx * (expanded_length // base_length)] = note
+                    if note == TaikoNote.REST.value:
+                        continue
+                    target_slot = (
+                        slot_idx * (expanded_length // base_length)
+                        if expanded_length % base_length == 0
+                        else min(expanded_length - 1, round((slot_idx / base_length) * expanded_length))
+                    )
+                    expanded[target_slot] = note
                 measure.notes = expanded
 
         for measure_idx, slot_idx, code in direct:
-            resolution = len(course.measures[measure_idx].notes) // base_lengths[measure_idx]
-            course.measures[measure_idx].notes[slot_idx * resolution] = code
+            cur_len = len(course.measures[measure_idx].notes)
+            base_len = base_lengths[measure_idx]
+            target_slot = (
+                slot_idx * (cur_len // base_len)
+                if cur_len % base_len == 0
+                else min(cur_len - 1, round((slot_idx / base_len) * cur_len))
+            )
+            course.measures[measure_idx].notes[target_slot] = code
         for measure_idx, numerator, denominator, code in positioned:
             measure = course.measures[measure_idx]
-            if len(measure.notes) % denominator:
+            cur_len = len(measure.notes)
+            if cur_len % denominator == 0:
+                measure.notes[numerator * (cur_len // denominator)] = code
+            elif 960 % denominator == 0 or cur_len == 960:
+                target_slot = min(cur_len - 1, round((numerator / denominator) * cur_len))
+                measure.notes[target_slot] = code
+            else:
                 raise ValueError(f"Manual edit grid cannot represent note position in measure {measure_idx}.")
-            measure.notes[numerator * (len(measure.notes) // denominator)] = code
 
         if course.difficulty in overrides.balloon_counts_by_course:
             course.balloon_counts = list(overrides.balloon_counts_by_course[course.difficulty])

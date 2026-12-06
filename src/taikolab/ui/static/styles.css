@@ -1130,3 +1130,10 @@ body.imported-tja #menuSectionMatrix { display: none; }
   gap: 10px;
   flex-wrap: wrap;
 }
+#btnFreePlacement.active {
+  background: var(--don);
+  color: #ffffff;
+  border-color: #ff7b63;
+  font-weight: 700;
+  box-shadow: 0 0 8px rgba(247, 72, 40, 0.45);
+}

@@ -416,7 +416,7 @@ def map_drum_hits(
                     continue
 
             # Measure backbeat slams on strong quarter beats
-            if s_idx > 0 and enable_big and "drum:kick" in pair and "drum:snare" in pair:
+            if not plan.free_timing and s_idx > 0 and enable_big and "drum:kick" in pair and "drum:snare" in pair:
                 is_strong_beat = (s_idx % beat_step) == 0
                 if is_strong_beat and (hit.velocity >= eff_big_thresh or existing.priority >= 0.85):
                     existing.note_type = TaikoNote.BIG_DON

@@ -75,6 +75,8 @@ let state = {
   gridPreviewTimes: null,
   gridStatusText: "",
   activeTool: "select",
+  hoverX: null,
+  hoverY: null,
   drag: null,
   editUndo: [],
   editRedo: [],
@@ -1390,19 +1392,25 @@ function applyOptimisticNotePatch(patch) {
     if (!measure || !Number.isInteger(n) || !Number.isInteger(d) || d <= 0) continue;
 
     if (measure.notes.length % d !== 0) {
-      const targetLen = lcm(measure.notes.length, d);
-      if (targetLen <= 4096) {
-        const expanded = new Array(targetLen).fill(0);
-        const factor = targetLen / measure.notes.length;
-        for (let i = 0; i < measure.notes.length; i++) {
-          expanded[i * factor] = measure.notes[i];
-        }
-        measure.notes = expanded;
-      } else {
-        continue;
+      let targetLen = lcm(measure.notes.length, d);
+      if (targetLen > 4096) {
+        if (960 % d === 0) targetLen = 960;
+        else continue;
       }
+      const expanded = new Array(targetLen).fill(0);
+      const exactDiv = targetLen % measure.notes.length === 0;
+      for (let i = 0; i < measure.notes.length; i++) {
+        if (!measure.notes[i]) continue;
+        const dest = exactDiv
+          ? i * (targetLen / measure.notes.length)
+          : Math.min(targetLen - 1, Math.round((i / measure.notes.length) * targetLen));
+        expanded[dest] = measure.notes[i];
+      }
+      measure.notes = expanded;
     }
-    const slotIdx = n * (measure.notes.length / d);
+    const slotIdx = measure.notes.length % d === 0
+      ? n * (measure.notes.length / d)
+      : Math.min(measure.notes.length - 1, Math.round((n / d) * measure.notes.length));
     if (slotIdx >= 0 && slotIdx < measure.notes.length) {
       measure.notes[slotIdx] = code;
     }
@@ -1933,7 +1941,7 @@ function populateInspector() {
   document.getElementById("secShiftMs").value = sec.offset_shift_ms || 0;
   document.getElementById("secBpm").value = sec.bpm || "";
   document.getElementById("secBpmMult").value = String(sec.bpm_multiplier || 1);
-  document.getElementById("secMeter").value = sec.numerator && sec.denominator ? `${sec.numerator}/${sec.denominator}` : "auto";
+  document.getElementById("secMeter").value = (activeRule.free_timing || sec.free_timing) ? "free" : (sec.numerator && sec.denominator ? `${sec.numerator}/${sec.denominator}` : "auto");
   document.getElementById("secDrumSens").value = activeRule.drum_sensitivity || 1.0;
   document.getElementById("lblDrumSens").textContent = `${Number(activeRule.drum_sensitivity || 1.0).toFixed(2)}x`;
   const vocalSensitivityInput = document.getElementById("secVocalSens");
@@ -2067,6 +2075,7 @@ function buildSectionRuleFromInspector() {
     invert_colors: Boolean(document.getElementById("secInvertColors")?.checked),
     gogo_time: Boolean(document.getElementById("secGogoTime")?.checked),
     barline_off: Boolean(document.getElementById("secBarlineOff")?.checked),
+    free_timing: document.getElementById("secMeter")?.value === "free",
   };
 }
 
@@ -2080,7 +2089,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.bpm = bpmStr ? Math.max(30, Math.min(380, parseFloat(bpmStr))) : null;
   sec.bpm_multiplier = parseFloat(document.getElementById("secBpmMult").value || "1");
   const meterVal = document.getElementById("secMeter").value;
-  if (meterVal === "auto") {
+  if (meterVal === "auto" || meterVal === "free") {
     sec.numerator = null;
     sec.denominator = null;
   } else {
@@ -2088,12 +2097,13 @@ function readInspectorIntoSelected(targetDifficulties = null) {
     sec.numerator = n;
     sec.denominator = d;
   }
+  sec.free_timing = meterVal === "free";
 
   const rule = buildSectionRuleFromInspector();
   if (Array.isArray(targetDifficulties) && targetDifficulties.length > 0) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
-      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && rule.groove_triple_density === null && rule.groove_double_density === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
+      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && rule.groove_triple_density === null && rule.groove_double_density === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
         delete sec.difficulty_rules[d];
       } else {
         sec.difficulty_rules[d] = { ...rule };
@@ -2130,6 +2140,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.invert_colors = rule.invert_colors;
   sec.gogo_time = rule.gogo_time;
   sec.barline_off = rule.barline_off;
+  sec.free_timing = rule.free_timing;
 }
 
 function applySectionHighwaySpeedOnly() {
@@ -2966,39 +2977,42 @@ function drawLoop() {
         grid: m.notes.length,
         numerator: m.numerator,
         denominator: m.denominator,
+        free_timing: Boolean(m.free_timing),
       };
       state.measureScreenItems.push(screenMeasure);
       screenMeasures.set(m.measure_idx, screenMeasure);
 
       const L = m.notes.length;
       const mDur = mEnd - mStart;
-      const subdivisions = snapOn
-        ? (gridChoice === "chart" ? L : Math.max(1, Math.round(m.numerator * Number(gridChoice) / m.denominator)))
-        : 64;
-      const stepPx = (xEnd - xBar) / subdivisions;
-      const beatEvery = Math.max(1, Math.round(subdivisions / Math.max(1, m.numerator)));
+      if (snapOn && !m.free_timing) {
+        const subdivisions = gridChoice === "chart"
+          ? L
+          : Math.max(1, Math.round(m.numerator * Number(gridChoice) / m.denominator));
+        const stepPx = (xEnd - xBar) / subdivisions;
+        const beatEvery = Math.max(1, Math.round(subdivisions / Math.max(1, m.numerator)));
 
-      if (Math.abs(stepPx) >= 6) {
-        for (let s = 1; s < subdivisions; s++) {
-          const sx = xBar + s * stepPx;
-          const isBeat = (s % beatEvery) === 0;
-          ctx.strokeStyle = isBeat ? "#2b3342" : "#1c222e";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(sx, 42);
-          ctx.lineTo(sx, ghostY - 38);
-          ctx.stroke();
-        }
-      } else {
-        const beatStepPx = (xEnd - xBar) / Math.max(1, m.numerator);
-        for (let b = 1; b < m.numerator; b++) {
-          const bx = xBar + b * beatStepPx;
-          ctx.strokeStyle = "#2b3342";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(bx, 42);
-          ctx.lineTo(bx, ghostY - 38);
-          ctx.stroke();
+        if (Math.abs(stepPx) >= 6) {
+          for (let s = 1; s < subdivisions; s++) {
+            const sx = xBar + s * stepPx;
+            const isBeat = (s % beatEvery) === 0;
+            ctx.strokeStyle = isBeat ? "#2b3342" : "#1c222e";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(sx, 42);
+            ctx.lineTo(sx, ghostY - 38);
+            ctx.stroke();
+          }
+        } else {
+          const beatStepPx = (xEnd - xBar) / Math.max(1, m.numerator);
+          for (let b = 1; b < m.numerator; b++) {
+            const bx = xBar + b * beatStepPx;
+            ctx.strokeStyle = "#2b3342";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(bx, 42);
+            ctx.lineTo(bx, ghostY - 38);
+            ctx.stroke();
+          }
         }
       }
 
@@ -3037,7 +3051,7 @@ function drawLoop() {
       ctx.fillStyle = isPinned ? "#3ddc84" : "#8b95a8";
       ctx.font = "11px monospace";
       ctx.fillText(
-        `#${m.measure_idx} ${Math.round(displayBpm)}bpm ${m.numerator}/${m.denominator}${isPinned ? " [PIN]" : ""}`,
+        `#${m.measure_idx} ${m.free_timing ? "FREE (OFF-GRID)" : `${Math.round(displayBpm)}bpm ${m.numerator}/${m.denominator}`}${isPinned ? " [PIN]" : ""}`,
         xBar + 6,
         18
       );
@@ -3177,9 +3191,23 @@ function drawLoop() {
       });
     }
 
-    ctx.fillStyle = "#b5c1d3";
-    ctx.font = "11px sans-serif";
-    ctx.fillText("PLAYABLE CHART", 12, 45);
+    ctx.fillStyle = snapOn ? "#b5c1d3" : "#F74828";
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillText(snapOn ? "PLAYABLE CHART" : "PLAYABLE CHART — OFF-GRID (FREE PLACEMENT)", 12, 45);
+    if (!snapOn && state.hoverX !== null && state.hoverY !== null && state.hoverY >= 32 && state.hoverY <= ghostY - 38 && !state.drag && !["select", "erase", "grid"].includes(state.activeTool)) {
+      const hp = pointFromPointer(state.hoverX);
+      if (hp) {
+        const hx = xForTime(hp.time);
+        ctx.strokeStyle = "rgba(104, 192, 192, 0.75)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(hx, 38);
+        ctx.lineTo(hx, ghostY - 38);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
     ctx.fillStyle = "#8895a8";
     ctx.fillText("MIDI GHOST REFERENCE", 12, ghostY - 30);
     for (const hit of state.referenceHits) {
@@ -3273,7 +3301,7 @@ function drawLoop() {
 function subdivisionsForMeasure(measure) {
   const snap = document.getElementById("snapToggle").checked;
   const gridValue = document.getElementById("editGrid").value;
-  if (!snap) return 64;
+  if (!snap || measure.free_timing) return 240;
   const nativeGrid = measure.grid ?? measure.notes?.length ?? 16;
   return gridValue === "chart"
     ? nativeGrid
@@ -4271,6 +4299,8 @@ function handleCanvasPointerMove(event) {
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
+  state.hoverX = x;
+  state.hoverY = y;
 
   if (!state.drag) {
     if (state.activeTool === "grid") {
@@ -4368,6 +4398,7 @@ function handleCanvasContextMenu(event) {
 const taikoCanvas = document.getElementById("taikoCanvas");
 taikoCanvas.addEventListener("pointerdown", handleCanvasPointerDown);
 taikoCanvas.addEventListener("pointermove", handleCanvasPointerMove);
+taikoCanvas.addEventListener("pointerleave", () => { state.hoverX = null; state.hoverY = null; });
 taikoCanvas.addEventListener("pointerup", finishCanvasEdit);
 taikoCanvas.addEventListener("pointercancel", () => {
   state.drag = null;
@@ -4684,17 +4715,40 @@ let cachedSliderProfiles = {};
 async function refreshSliderProfiles() {
   const res = await fetch("/api/slider-profiles");
   if (!res.ok) return;
-  const { profiles } = await res.json();
-  cachedSliderProfiles = profiles || {};
+  const data = await res.json();
+  const userProfiles = data.profiles || {};
+  const builtins = data.builtin_profiles || {};
+  cachedSliderProfiles = { ...builtins, ...userProfiles };
   const sel = document.getElementById("sliderProfileSelect");
   const prev = sel.value;
   sel.innerHTML = '<option value="">-- Select Profile --</option>';
-  Object.keys(cachedSliderProfiles).sort().forEach((name) => {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  });
+
+  const bKeys = Object.keys(builtins);
+  if (bKeys.length > 0) {
+    const grpB = document.createElement("optgroup");
+    grpB.label = "Built-In Presets (Descriptive)";
+    bKeys.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      grpB.appendChild(opt);
+    });
+    sel.appendChild(grpB);
+  }
+
+  const uKeys = Object.keys(userProfiles).sort();
+  if (uKeys.length > 0) {
+    const grpU = document.createElement("optgroup");
+    grpU.label = "My Saved Profiles";
+    uKeys.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      grpU.appendChild(opt);
+    });
+    sel.appendChild(grpU);
+  }
+
   if (cachedSliderProfiles[prev]) sel.value = prev;
 }
 
@@ -4990,13 +5044,26 @@ document.getElementById("btnHelp").addEventListener("click", () => {
   document.getElementById("shortcutPanel").classList.toggle("hidden");
 });
 
+function syncFreePlacementUI() {
+  const snapOn = document.getElementById("snapToggle").checked;
+  document.getElementById("editGrid").disabled = !snapOn;
+  const freeBtn = document.getElementById("btnFreePlacement");
+  if (freeBtn) freeBtn.classList.toggle("active", !snapOn);
+}
 document.getElementById("snapToggle").checked =
   localStorage.getItem("taikolab-editor-snap") !== "false";
 document.getElementById("snapToggle").addEventListener("change", (e) => {
   localStorage.setItem("taikolab-editor-snap", String(e.target.checked));
-  document.getElementById("editGrid").disabled = !e.target.checked;
+  syncFreePlacementUI();
+  showToast(e.target.checked ? "Grid Snap: ON" : "Off-Grid (Free Placement): ON");
 });
-document.getElementById("editGrid").disabled = !document.getElementById("snapToggle").checked;
+document.getElementById("btnFreePlacement")?.addEventListener("click", (e) => {
+  const snap = document.getElementById("snapToggle");
+  snap.checked = !snap.checked;
+  snap.dispatchEvent(new Event("change"));
+  e.currentTarget.blur();
+});
+syncFreePlacementUI();
 setEditorTool("select");
 
 // Tap Studio Buttons
@@ -5096,7 +5163,8 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
 });
 
 ["secBpmMult", "secMeter"].forEach((id) => {
-  document.getElementById(id).addEventListener("change", () => {
+  document.getElementById(id).addEventListener("change", (ev) => {
+    if (id === "secMeter" && ev.target.value === "free") { const bo = document.getElementById("secBarlineOff"); if (bo) bo.checked = true; }
     readInspectorIntoSelected(null);
     if (id === "secMeter" && state.data?.overrides?.custom_downbeats?.length) {
       const sec = state.data.overrides.sections[state.selectedSectionIdx];

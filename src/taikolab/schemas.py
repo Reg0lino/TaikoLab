@@ -161,6 +161,7 @@ class SectionDifficultyRule(BaseModel):
     invert_colors: bool = False
     gogo_time: bool = False
     barline_off: bool = False
+    free_timing: bool = False
     blend_style: BlendStyle = "simultaneous"
     phrasing_lead: PhrasingLead = "auto"
 
@@ -199,6 +200,7 @@ class SectionOverride(BaseModel):
     invert_colors: bool = False
     gogo_time: bool = False
     barline_off: bool = False
+    free_timing: bool = False
     blend_style: BlendStyle = "simultaneous"
     phrasing_lead: PhrasingLead = "auto"
     groove_triple_style: GrooveTripleStyle = "pockets"
@@ -349,6 +351,7 @@ class ChartMeasure(BaseModel):
     scroll: float = Field(default=1.0, gt=0.0, le=10.0)
     gogo: bool = False
     barline_off: bool = False
+    free_timing: bool = False
     notes: list[int] = Field(default_factory=list)
 
     @model_validator(mode="after")
