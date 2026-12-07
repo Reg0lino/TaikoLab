@@ -426,7 +426,7 @@ def build_ergonomic_measures_with_balloons(
         num_m, den_m = slots[m_idx].numerator, slots[m_idx].denominator
         for s_idx, cand in bar_dict.items():
             t = _slot_time(slots[m_idx], s_idx)
-            beat_bonus = 0.50 if _is_on_strong_subdivision(s_idx, grid_sz, num_m, den_m) else 0.0
+            beat_bonus = 0.0 if plans[m_idx].free_timing else (0.50 if _is_on_strong_subdivision(s_idx, grid_sz, num_m, den_m) else 0.0)
             items.append((cand.priority + beat_bonus, t, m_idx, s_idx, cand))
 
     items.sort(key=lambda x: (-x[0], x[1]))
@@ -472,7 +472,7 @@ def build_ergonomic_measures_with_balloons(
         while len(bar_dict) > max_notes:
             worst_key = min(
                 bar_dict.keys(),
-                key=lambda s: bar_dict[s].priority + (0.5 if _is_on_strong_subdivision(s, slot.grid_size, slot.numerator, slot.denominator) else 0.0),
+                key=lambda s: bar_dict[s].priority + (0.0 if plan.free_timing else (0.5 if _is_on_strong_subdivision(s, slot.grid_size, slot.numerator, slot.denominator) else 0.0)),
             )
             del bar_dict[worst_key]
 
@@ -504,6 +504,7 @@ def build_ergonomic_measures_with_balloons(
                 scroll=round(max(0.10, min(5.0, plans[m_idx].scroll_multiplier)), 4),
                 gogo=plans[m_idx].gogo_time,
                 barline_off=plans[m_idx].barline_off,
+                free_timing=plans[m_idx].free_timing,
                 notes=grid,
             )
         )

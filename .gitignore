@@ -1,4 +1,4 @@
-﻿.venv/
+.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -47,11 +47,14 @@ songs_to_download.txt
 # Local development and patch backups
 /.taikolab_patch_backup/
 
-# Local handover notes
+# Local handover notes and scratch documentation
 /handover12-6.md
-
-# Local-only asset (exclude only if not intended for distribution)
-src/taikolab/ui/static/assets/mario.png
+README2.md
 TODO.md
 githubcopilotmem.md
 
+# Local-only asset
+src/taikolab/ui/static/assets/mario.png
+
+# Local release announcement draft
+/releasedraft1.txt

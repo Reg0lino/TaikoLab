@@ -16,6 +16,8 @@ _COURSE_MAP: dict[DifficultyLevel, str] = {
 }
 _MAX_MEASURE_TIMING_DRIFT_SEC = 0.100
 _MAX_SIMULATED_DRIFT_BEFORE_BPM_CHANGE_SEC = 0.018
+_MIN_TJA_BPM = 20.5
+_MAX_TJA_BPM = 495.0
 
 
 def measure_duration_sec(numerator: int, denominator: int, bpm: float) -> float:
@@ -95,7 +97,7 @@ def render_course_tja(
     active_den = course.measures[0].denominator
     lines.append(f"#MEASURE {active_num}/{active_den}")
 
-    active_bpm = round(initial_bpm, 3)
+    active_bpm = round(max(_MIN_TJA_BPM, min(_MAX_TJA_BPM, initial_bpm)), 3)
     active_gogo = False
     active_barline_off = False
     sim_clock = course.measures[0].start_sec
@@ -114,14 +116,21 @@ def render_course_tja(
         # Positive drift means the chart is late, so shorten this measure to catch up.
         nudge = max(-0.025, min(0.025, drift * 0.25))
         effective_dur = max(0.10, dur - nudge)
-        bar_bpm = max(30.0, min(380.0, 240.0 * active_num / (active_den * effective_dur)))
+        raw_bpm = 240.0 * active_num / (active_den * effective_dur)
+        bar_bpm = max(_MIN_TJA_BPM, min(_MAX_TJA_BPM, raw_bpm))
+        min_bpm_dur = measure_duration_sec(active_num, active_den, _MIN_TJA_BPM)
+        extra_delay = 0.0
+        if raw_bpm < _MIN_TJA_BPM and effective_dur > min_bpm_dur + 0.005:
+            extra_delay = round(effective_dur - min_bpm_dur, 3)
+
         projected_end_drift = (
-            sim_clock + measure_duration_sec(active_num, active_den, active_bpm) - m.end_sec
+            sim_clock + measure_duration_sec(active_num, active_den, active_bpm) + extra_delay - m.end_sec
         )
 
         if (
             idx == 0
             or meter_changed
+            or extra_delay > 0.0
             or abs(bar_bpm - active_bpm) >= bpm_deadzone
             or abs(projected_end_drift) > _MAX_SIMULATED_DRIFT_BEFORE_BPM_CHANGE_SEC
         ):
@@ -151,10 +160,19 @@ def render_course_tja(
             lines.append("#BARLINEON")
             active_barline_off = False
 
+        has_downbeat_note = bool(grid and grid[0] != TaikoNote.REST.value)
+        if extra_delay > 0.0 and not has_downbeat_note:
+            lines.append(f"#DELAY {extra_delay:.3f}")
+            sim_clock += extra_delay
+
         sim_clock += measure_duration_sec(active_num, active_den, active_bpm)
 
         row_str = "".join(str(int(n)) for n in grid)
         lines.append(f"{row_str},")
+
+        if extra_delay > 0.0 and has_downbeat_note:
+            lines.append(f"#DELAY {extra_delay:.3f}")
+            sim_clock += extra_delay
 
     if active_gogo:
         lines.append("#GOGOEND")

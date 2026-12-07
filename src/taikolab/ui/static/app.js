@@ -1,3 +1,9 @@
+function updateBuilderBackLink(songId) {
+  const btn = document.getElementById("btnBackToBuilder");
+  if (btn && songId) {
+    btn.href = `/wizard?song=${encodeURIComponent(songId)}`;
+  }
+}
 // Forward uncaught UI/JS errors to the command window for instant debugging
 window.addEventListener("error", (ev) => {
   const msg = `${ev.message || "JS Error"} (${ev.filename || "app.js"}:${ev.lineno || 0}:${ev.colno || 0})`;
@@ -75,6 +81,8 @@ let state = {
   gridPreviewTimes: null,
   gridStatusText: "",
   activeTool: "select",
+  hoverX: null,
+  hoverY: null,
   drag: null,
   editUndo: [],
   editRedo: [],
@@ -600,17 +608,23 @@ function getSharedTailTrimCutoffs() {
 
 function getTailTrimInfo(cutoffSec) {
   const courses = state.data?.chart?.courses || [];
+  let barIdx = -1;
   const removedByCourse = courses.map((course) => {
     const times = getBaseBarlinesForCourse(course);
     const boundaryIdx = times.findIndex(
       (timeSec, idx) => idx > 0 && Math.abs(timeSec - cutoffSec) <= 0.025
     );
+    if (barIdx < 0 && boundaryIdx > 0) {
+      barIdx = boundaryIdx;
+    }
     return {
       difficulty: course.difficulty,
       removed: boundaryIdx < 0 ? 0 : Math.max(0, course.measures.length - boundaryIdx),
     };
   });
   return {
+    barIdx,
+    lastKeptBar: barIdx > 0 ? barIdx - 1 : -1,
     removedMeasures: removedByCourse.reduce((sum, course) => sum + course.removed, 0),
     courseCount: removedByCourse.filter((course) => course.removed > 0).length,
   };
@@ -640,7 +654,10 @@ function refreshTailTrimControls() {
     const info = getTailTrimInfo(cutoffSec);
     const option = document.createElement("option");
     option.value = cutoffSec.toFixed(3);
-    option.textContent = `After ${fmtTime(cutoffSec)} · remove ${info.removedMeasures} measures`;
+    const barLabel = info.barIdx > 0
+      ? `After Bar #${info.lastKeptBar} (at #${info.barIdx})`
+      : `After ${fmtTime(cutoffSec)}`;
+    option.textContent = `${barLabel} \u00b7 remove ${info.removedMeasures} measures`;
     select.appendChild(option);
   }
 
@@ -681,8 +698,12 @@ function refreshTailTrimControls() {
   if (summary) {
     if (hasCurrentCutoff) {
       const courseCount = state.data?.chart?.courses?.length || 0;
+      const curInfo = getTailTrimInfo(currentCutoff);
+      const curLabel = curInfo.barIdx > 0
+        ? `Bar #${curInfo.lastKeptBar} (at #${curInfo.barIdx})`
+        : fmtTime(currentCutoff);
       summary.textContent =
-        `Currently trimmed after ${fmtTime(currentCutoff)} across ${courseCount} difficulties. ` +
+        `Currently trimmed after ${curLabel} across ${courseCount} difficulties. ` +
         "Original section data is retained; Undo restores the previous chart and audio.";
     } else {
       summary.textContent =
@@ -998,6 +1019,7 @@ function updateSelectionUI() {
 const DEFAULT_ROLL_DENSITY = { easy: 15, normal: 35, hard: 0, oni: 0, ura: 0 };
 const DEFAULT_GROOVE_TRIPLE_DENSITY = { easy: 0, normal: 15, hard: 45, oni: 70, ura: 75 };
 const DEFAULT_GROOVE_DOUBLE_DENSITY = { easy: 0, normal: 0, hard: 0, oni: 35, ura: 40 };
+const DEFAULT_GROOVE_QUAD_DENSITY = { easy: 0, normal: 0, hard: 0, oni: 0, ura: 0 };
 const DEFAULT_TRIPLE_COMPLEXITY = { easy: 0, normal: 15, hard: 25, oni: 80, ura: 85 };
 
 function setScenePresetControl(value) {
@@ -1105,6 +1127,32 @@ function populateChartControls() {
     dblLbl.textContent = `${doubleDenPct}%`;
   }
 
+  const quadDenRaw = ov.groove_quad_density_by_course?.[diff];
+  const quadDenPct = quadDenRaw !== undefined && quadDenRaw !== null
+    ? Math.round(quadDenRaw * 100)
+    : (DEFAULT_GROOVE_QUAD_DENSITY[diff] ?? 0);
+  const quadInp = document.getElementById("ctrlCourseQuads");
+  const quadLbl = document.getElementById("lblCtrlQuads");
+  if (quadInp && quadLbl) {
+    quadInp.value = String(quadDenPct);
+    quadLbl.textContent = `${quadDenPct}%`;
+  }
+
+  const cadenceSel = document.getElementById("ctrlPhraseCadence");
+  if (cadenceSel) cadenceSel.value = ov.groove_phrase_cadence || "classic_4bar";
+  const snareUpPct = Math.round((ov.snare_upbeat_triple_chance ?? 0.15) * 100);
+  const snareUpInp = document.getElementById("ctrlSnareUpbeat");
+  const snareUpLbl = document.getElementById("lblCtrlSnareUpbeat");
+  if (snareUpInp && snareUpLbl) { snareUpInp.value = String(snareUpPct); snareUpLbl.textContent = `${snareUpPct}%`; }
+  const syncPct = Math.round((ov.groove_syncopation_variety ?? 0.25) * 100);
+  const syncInp = document.getElementById("ctrlSyncopation");
+  const syncLbl = document.getElementById("lblCtrlSyncopation");
+  if (syncInp && syncLbl) { syncInp.value = String(syncPct); syncLbl.textContent = `${syncPct}%`; }
+  const dkPct = Math.round((ov.groove_don_kat_balance ?? 0.35) * 100);
+  const dkInp = document.getElementById("ctrlDonKatBalance");
+  const dkLbl = document.getElementById("lblCtrlDonKatBalance");
+  if (dkInp && dkLbl) { dkInp.value = String(dkPct); dkLbl.textContent = `${dkPct}%`; }
+
   const kusuPct = Math.round((ov.kusudama_density ?? 0.0) * 100);
   const kusuInp = document.getElementById("ctrlKusudamaDensity");
   const kusuLbl = document.getElementById("lblCtrlKusudama");
@@ -1188,6 +1236,16 @@ function applyChartControlsToOverrides() {
   if (!ov.groove_double_density_by_course) ov.groove_double_density_by_course = {};
   const dblEl = document.getElementById("ctrlCourseDoubles");
   if (dblEl) ov.groove_double_density_by_course[diff] = parseFloat(dblEl.value) / 100.0;
+  if (!ov.groove_quad_density_by_course) ov.groove_quad_density_by_course = {};
+  const quadEl = document.getElementById("ctrlCourseQuads");
+  if (quadEl) ov.groove_quad_density_by_course[diff] = parseFloat(quadEl.value) / 100.0;
+  ov.groove_phrase_cadence = document.getElementById("ctrlPhraseCadence")?.value || "classic_4bar";
+  const snEl = document.getElementById("ctrlSnareUpbeat");
+  if (snEl) ov.snare_upbeat_triple_chance = parseFloat(snEl.value) / 100.0;
+  const syEl = document.getElementById("ctrlSyncopation");
+  if (syEl) ov.groove_syncopation_variety = parseFloat(syEl.value) / 100.0;
+  const dkEl = document.getElementById("ctrlDonKatBalance");
+  if (dkEl) ov.groove_don_kat_balance = parseFloat(dkEl.value) / 100.0;
 
   const kusuEl = document.getElementById("ctrlKusudamaDensity");
   if (kusuEl) ov.kusudama_density = parseFloat(kusuEl.value) / 100.0;
@@ -1245,6 +1303,26 @@ function setEditorTool(value) {
   updateGridUI();
 }
 
+function sanitizeOverridesForClone(overrides) {
+  for (const sec of overrides?.sections || []) {
+    if (sec?.difficulty_rules && typeof sec.difficulty_rules === "object") {
+      for (const rule of Object.values(sec.difficulty_rules)) {
+        if (rule && typeof rule === "object" && "difficulty_rules" in rule) {
+          delete rule.difficulty_rules;
+        }
+      }
+    }
+  }
+  const seen = new WeakSet();
+  return JSON.parse(JSON.stringify(overrides || {}, (k, v) => {
+    if (v && typeof v === "object") {
+      if (seen.has(v)) return undefined;
+      seen.add(v);
+    }
+    return v;
+  }));
+}
+
 function cloneEditState(actionLabel = "Edit") {
   const diff = document.getElementById("diffSelect")?.value || "hard";
   return {
@@ -1252,7 +1330,7 @@ function cloneEditState(actionLabel = "Edit") {
     activeDifficulty: diff,
     selectedKeys: [...state.selectedKeys],
     selectedRollKeys: [...state.selectedRollKeys],
-    overrides: JSON.parse(JSON.stringify(state.data?.overrides || {})),
+    overrides: sanitizeOverridesForClone(state.data?.overrides || {}),
     coursesSnapshot: JSON.parse(JSON.stringify(state.data?.chart?.courses || [])),
   };
 }
@@ -1390,19 +1468,25 @@ function applyOptimisticNotePatch(patch) {
     if (!measure || !Number.isInteger(n) || !Number.isInteger(d) || d <= 0) continue;
 
     if (measure.notes.length % d !== 0) {
-      const targetLen = lcm(measure.notes.length, d);
-      if (targetLen <= 4096) {
-        const expanded = new Array(targetLen).fill(0);
-        const factor = targetLen / measure.notes.length;
-        for (let i = 0; i < measure.notes.length; i++) {
-          expanded[i * factor] = measure.notes[i];
-        }
-        measure.notes = expanded;
-      } else {
-        continue;
+      let targetLen = lcm(measure.notes.length, d);
+      if (targetLen > 4096) {
+        if (960 % d === 0) targetLen = 960;
+        else continue;
       }
+      const expanded = new Array(targetLen).fill(0);
+      const exactDiv = targetLen % measure.notes.length === 0;
+      for (let i = 0; i < measure.notes.length; i++) {
+        if (!measure.notes[i]) continue;
+        const dest = exactDiv
+          ? i * (targetLen / measure.notes.length)
+          : Math.min(targetLen - 1, Math.round((i / measure.notes.length) * targetLen));
+        expanded[dest] = measure.notes[i];
+      }
+      measure.notes = expanded;
     }
-    const slotIdx = n * (measure.notes.length / d);
+    const slotIdx = measure.notes.length % d === 0
+      ? n * (measure.notes.length / d)
+      : Math.min(measure.notes.length - 1, Math.round((n / d) * measure.notes.length));
     if (slotIdx >= 0 && slotIdx < measure.notes.length) {
       measure.notes[slotIdx] = code;
     }
@@ -1933,7 +2017,7 @@ function populateInspector() {
   document.getElementById("secShiftMs").value = sec.offset_shift_ms || 0;
   document.getElementById("secBpm").value = sec.bpm || "";
   document.getElementById("secBpmMult").value = String(sec.bpm_multiplier || 1);
-  document.getElementById("secMeter").value = sec.numerator && sec.denominator ? `${sec.numerator}/${sec.denominator}` : "auto";
+  document.getElementById("secMeter").value = (activeRule.free_timing || sec.free_timing) ? "free" : (sec.numerator && sec.denominator ? `${sec.numerator}/${sec.denominator}` : "auto");
   document.getElementById("secDrumSens").value = activeRule.drum_sensitivity || 1.0;
   document.getElementById("lblDrumSens").textContent = `${Number(activeRule.drum_sensitivity || 1.0).toFixed(2)}x`;
   const vocalSensitivityInput = document.getElementById("secVocalSens");
@@ -1953,6 +2037,10 @@ function populateInspector() {
   const secTStyle = document.getElementById("secTripleStyle");
   if (secTStyle) {
     secTStyle.value = activeRule.groove_triple_style || "";
+  }
+  const secCad = document.getElementById("secPhraseCadence");
+  if (secCad) {
+    secCad.value = activeRule.groove_phrase_cadence || "";
   }
   const secTDen = document.getElementById("secTripleDensity");
   const lblSecT = document.getElementById("lblSecTriples");
@@ -2000,6 +2088,10 @@ function populateInspector() {
   setAutoRange("secGuitarMin", "lblSecGuitarMin", activeRule.guitar_min_strength, 0.17, (v) => Number(v).toFixed(2));
   setAutoRange("secCymbalSens", "lblSecCymSens", activeRule.cymbal_sensitivity !== null && activeRule.cymbal_sensitivity !== undefined ? Math.round(activeRule.cymbal_sensitivity * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secQuietThresh", "lblSecQuietThresh", activeRule.quiet_guitar_rms_threshold, 0.05, (v) => Number(v).toFixed(2));
+  setAutoRange("secQuadDensity", "lblSecQuads", activeRule.groove_quad_density !== null && activeRule.groove_quad_density !== undefined ? Math.round(activeRule.groove_quad_density * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secSnareUpbeat", "lblSecSnareUpbeat", activeRule.snare_upbeat_triple_chance !== null && activeRule.snare_upbeat_triple_chance !== undefined ? Math.round(activeRule.snare_upbeat_triple_chance * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secSyncopation", "lblSecSyncopation", activeRule.groove_syncopation_variety !== null && activeRule.groove_syncopation_variety !== undefined ? Math.round(activeRule.groove_syncopation_variety * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secDonKatBalance", "lblSecDonKatBalance", activeRule.groove_don_kat_balance !== null && activeRule.groove_don_kat_balance !== undefined ? Math.round(activeRule.groove_don_kat_balance * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secTripleComp", "lblSecTripleComp", activeRule.groove_triple_complexity !== null && activeRule.groove_triple_complexity !== undefined ? Math.round(activeRule.groove_triple_complexity * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secTripleMaxHits", "lblSecTripleMaxHits", activeRule.groove_triple_max_hits, 3, (v) => String(Math.round(v)));
   setAutoRange("secTripleMaxBpm", "lblSecTripleMaxBpm", activeRule.groove_triple_max_bpm, 115, (v) => String(Math.round(v)));
@@ -2023,8 +2115,13 @@ function buildSectionRuleFromInspector() {
   const vocalSensitivityInput = document.getElementById("secVocalSens");
   const maxNpsStr = document.getElementById("secMaxNps").value.trim();
   const tStyleVal = document.getElementById("secTripleStyle")?.value || "";
+  const cadenceVal = document.getElementById("secPhraseCadence")?.value || "";
   const tDenRaw = parseFloat(document.getElementById("secTripleDensity")?.value ?? "-5");
   const dDenRaw = parseFloat(document.getElementById("secDoubleDensity")?.value ?? "-5");
+  const qDenRaw = parseFloat(document.getElementById("secQuadDensity")?.value ?? "-5");
+  const snUpRaw = parseFloat(document.getElementById("secSnareUpbeat")?.value ?? "-5");
+  const syncRaw = parseFloat(document.getElementById("secSyncopation")?.value ?? "-5");
+  const dkBalRaw = parseFloat(document.getElementById("secDonKatBalance")?.value ?? "-5");
   const rollRaw = parseFloat(document.getElementById("secFillRollDensity")?.value ?? "-5");
   const kusuRaw = parseFloat(document.getElementById("secKusudamaDensity")?.value ?? "-5");
   const bigRaw = parseFloat(document.getElementById("secBigNoteThresh")?.value ?? "0.58");
@@ -2057,8 +2154,13 @@ function buildSectionRuleFromInspector() {
     blend_style: document.getElementById("secBlendStyle")?.value || "simultaneous",
     phrasing_lead: document.getElementById("secPhrasingLead")?.value || "auto",
     groove_triple_style: tStyleVal || null,
+    groove_phrase_cadence: cadenceVal || null,
     groove_triple_density: tDenRaw >= 0 ? tDenRaw / 100.0 : null,
     groove_double_density: dDenRaw >= 0 ? dDenRaw / 100.0 : null,
+    groove_quad_density: qDenRaw >= 0 ? qDenRaw / 100.0 : null,
+    snare_upbeat_triple_chance: snUpRaw >= 0 ? snUpRaw / 100.0 : null,
+    groove_syncopation_variety: syncRaw >= 0 ? syncRaw / 100.0 : null,
+    groove_don_kat_balance: dkBalRaw >= 0 ? dkBalRaw / 100.0 : null,
     groove_triple_complexity: compRaw >= 0 ? compRaw / 100.0 : null,
     groove_triple_max_hits: hitsRaw >= 4 ? hitsRaw : null,
     groove_triple_max_bpm: bpmRaw >= 120 ? bpmRaw : null,
@@ -2067,6 +2169,7 @@ function buildSectionRuleFromInspector() {
     invert_colors: Boolean(document.getElementById("secInvertColors")?.checked),
     gogo_time: Boolean(document.getElementById("secGogoTime")?.checked),
     barline_off: Boolean(document.getElementById("secBarlineOff")?.checked),
+    free_timing: document.getElementById("secMeter")?.value === "free",
   };
 }
 
@@ -2080,7 +2183,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.bpm = bpmStr ? Math.max(30, Math.min(380, parseFloat(bpmStr))) : null;
   sec.bpm_multiplier = parseFloat(document.getElementById("secBpmMult").value || "1");
   const meterVal = document.getElementById("secMeter").value;
-  if (meterVal === "auto") {
+  if (meterVal === "auto" || meterVal === "free") {
     sec.numerator = null;
     sec.denominator = null;
   } else {
@@ -2088,12 +2191,13 @@ function readInspectorIntoSelected(targetDifficulties = null) {
     sec.numerator = n;
     sec.denominator = d;
   }
+  sec.free_timing = meterVal === "free";
 
   const rule = buildSectionRuleFromInspector();
   if (Array.isArray(targetDifficulties) && targetDifficulties.length > 0) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
-      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && rule.groove_triple_density === null && rule.groove_double_density === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
+      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
         delete sec.difficulty_rules[d];
       } else {
         sec.difficulty_rules[d] = { ...rule };
@@ -2119,9 +2223,14 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.ride_cymbal_mode = rule.ride_cymbal_mode;
   sec.quiet_guitar_rms_threshold = rule.quiet_guitar_rms_threshold;
   sec.quiet_guitar_behavior = rule.quiet_guitar_behavior;
-  sec.groove_triple_style = rule.groove_triple_style || "pockets";
+  sec.groove_triple_style = rule.groove_triple_style || null;
+  sec.groove_phrase_cadence = rule.groove_phrase_cadence || null;
   sec.groove_triple_density = rule.groove_triple_density;
   sec.groove_double_density = rule.groove_double_density;
+  sec.groove_quad_density = rule.groove_quad_density;
+  sec.snare_upbeat_triple_chance = rule.snare_upbeat_triple_chance;
+  sec.groove_syncopation_variety = rule.groove_syncopation_variety;
+  sec.groove_don_kat_balance = rule.groove_don_kat_balance;
   sec.groove_triple_complexity = rule.groove_triple_complexity;
   sec.groove_triple_max_hits = rule.groove_triple_max_hits;
   sec.groove_triple_max_bpm = rule.groove_triple_max_bpm;
@@ -2130,6 +2239,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.invert_colors = rule.invert_colors;
   sec.gogo_time = rule.gogo_time;
   sec.barline_off = rule.barline_off;
+  sec.free_timing = rule.free_timing;
 }
 
 function applySectionHighwaySpeedOnly() {
@@ -2353,7 +2463,7 @@ function recordNumpadTap() {
   }
 }
 
-async function loadSong(songId) {
+async function loadSong(songId, { skipSessionRestore = false } = {}) {
   scheduleEditorSliderSessionSave(true);
   state.importId = null;
   state.sourceTjaPath = null;
@@ -2368,6 +2478,7 @@ async function loadSong(songId) {
   document.getElementById("presetSelect").disabled = false;
   document.getElementById("btnExport").textContent = "Export to OpenTaiko / YataiDON";
   state.songId = songId;
+  updateBuilderBackLink(songId);
   const res = await fetch(`/api/songs/${songId}`);
   if (!res.ok) {
     showToast(`Could not load song: ${songId}`);
@@ -2409,7 +2520,7 @@ async function loadSong(songId) {
   populateChartControls();
   updateSongModeBadge();
   initWaveSurfer(getEditorAudioUrl("mix"));
-  await restoreEditorSliderSession();
+  if (!skipSessionRestore) await restoreEditorSliderSession();
 }
 
 async function loadImportedTja(importId, sourcePath = null) {
@@ -2966,39 +3077,42 @@ function drawLoop() {
         grid: m.notes.length,
         numerator: m.numerator,
         denominator: m.denominator,
+        free_timing: Boolean(m.free_timing),
       };
       state.measureScreenItems.push(screenMeasure);
       screenMeasures.set(m.measure_idx, screenMeasure);
 
       const L = m.notes.length;
       const mDur = mEnd - mStart;
-      const subdivisions = snapOn
-        ? (gridChoice === "chart" ? L : Math.max(1, Math.round(m.numerator * Number(gridChoice) / m.denominator)))
-        : 64;
-      const stepPx = (xEnd - xBar) / subdivisions;
-      const beatEvery = Math.max(1, Math.round(subdivisions / Math.max(1, m.numerator)));
+      if (snapOn && !m.free_timing) {
+        const subdivisions = gridChoice === "chart"
+          ? L
+          : Math.max(1, Math.round(m.numerator * Number(gridChoice) / m.denominator));
+        const stepPx = (xEnd - xBar) / subdivisions;
+        const beatEvery = Math.max(1, Math.round(subdivisions / Math.max(1, m.numerator)));
 
-      if (Math.abs(stepPx) >= 6) {
-        for (let s = 1; s < subdivisions; s++) {
-          const sx = xBar + s * stepPx;
-          const isBeat = (s % beatEvery) === 0;
-          ctx.strokeStyle = isBeat ? "#2b3342" : "#1c222e";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(sx, 42);
-          ctx.lineTo(sx, ghostY - 38);
-          ctx.stroke();
-        }
-      } else {
-        const beatStepPx = (xEnd - xBar) / Math.max(1, m.numerator);
-        for (let b = 1; b < m.numerator; b++) {
-          const bx = xBar + b * beatStepPx;
-          ctx.strokeStyle = "#2b3342";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(bx, 42);
-          ctx.lineTo(bx, ghostY - 38);
-          ctx.stroke();
+        if (Math.abs(stepPx) >= 6) {
+          for (let s = 1; s < subdivisions; s++) {
+            const sx = xBar + s * stepPx;
+            const isBeat = (s % beatEvery) === 0;
+            ctx.strokeStyle = isBeat ? "#2b3342" : "#1c222e";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(sx, 42);
+            ctx.lineTo(sx, ghostY - 38);
+            ctx.stroke();
+          }
+        } else {
+          const beatStepPx = (xEnd - xBar) / Math.max(1, m.numerator);
+          for (let b = 1; b < m.numerator; b++) {
+            const bx = xBar + b * beatStepPx;
+            ctx.strokeStyle = "#2b3342";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(bx, 42);
+            ctx.lineTo(bx, ghostY - 38);
+            ctx.stroke();
+          }
         }
       }
 
@@ -3037,7 +3151,7 @@ function drawLoop() {
       ctx.fillStyle = isPinned ? "#3ddc84" : "#8b95a8";
       ctx.font = "11px monospace";
       ctx.fillText(
-        `#${m.measure_idx} ${Math.round(displayBpm)}bpm ${m.numerator}/${m.denominator}${isPinned ? " [PIN]" : ""}`,
+        `#${m.measure_idx} ${m.free_timing ? "FREE (OFF-GRID)" : `${Math.round(displayBpm)}bpm ${m.numerator}/${m.denominator}`}${isPinned ? " [PIN]" : ""}`,
         xBar + 6,
         18
       );
@@ -3177,9 +3291,23 @@ function drawLoop() {
       });
     }
 
-    ctx.fillStyle = "#b5c1d3";
-    ctx.font = "11px sans-serif";
-    ctx.fillText("PLAYABLE CHART", 12, 45);
+    ctx.fillStyle = snapOn ? "#b5c1d3" : "#F74828";
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillText(snapOn ? "PLAYABLE CHART" : "PLAYABLE CHART — OFF-GRID (FREE PLACEMENT)", 12, 45);
+    if (!snapOn && state.hoverX !== null && state.hoverY !== null && state.hoverY >= 32 && state.hoverY <= ghostY - 38 && !state.drag && !["select", "erase", "grid"].includes(state.activeTool)) {
+      const hp = pointFromPointer(state.hoverX);
+      if (hp) {
+        const hx = xForTime(hp.time);
+        ctx.strokeStyle = "rgba(104, 192, 192, 0.75)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(hx, 38);
+        ctx.lineTo(hx, ghostY - 38);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
     ctx.fillStyle = "#8895a8";
     ctx.fillText("MIDI GHOST REFERENCE", 12, ghostY - 30);
     for (const hit of state.referenceHits) {
@@ -3273,7 +3401,7 @@ function drawLoop() {
 function subdivisionsForMeasure(measure) {
   const snap = document.getElementById("snapToggle").checked;
   const gridValue = document.getElementById("editGrid").value;
-  if (!snap) return 64;
+  if (!snap || measure.free_timing) return 240;
   const nativeGrid = measure.grid ?? measure.notes?.length ?? 16;
   return gridValue === "chart"
     ? nativeGrid
@@ -4271,6 +4399,8 @@ function handleCanvasPointerMove(event) {
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
+  state.hoverX = x;
+  state.hoverY = y;
 
   if (!state.drag) {
     if (state.activeTool === "grid") {
@@ -4368,6 +4498,7 @@ function handleCanvasContextMenu(event) {
 const taikoCanvas = document.getElementById("taikoCanvas");
 taikoCanvas.addEventListener("pointerdown", handleCanvasPointerDown);
 taikoCanvas.addEventListener("pointermove", handleCanvasPointerMove);
+taikoCanvas.addEventListener("pointerleave", () => { state.hoverX = null; state.hoverY = null; });
 taikoCanvas.addEventListener("pointerup", finishCanvasEdit);
 taikoCanvas.addEventListener("pointercancel", () => {
   state.drag = null;
@@ -4651,6 +4782,16 @@ bindSliderPair(
   "btnResetCtrlDoubles"
 );
 bindSliderPair(
+  "ctrlCourseQuads",
+  "lblCtrlQuads",
+  (v) => `${Math.round(v)}%`,
+  () => DEFAULT_GROOVE_QUAD_DENSITY[document.getElementById("diffSelect").value] ?? 0,
+  "btnResetCtrlQuads"
+);
+bindSliderPair("ctrlSnareUpbeat", "lblCtrlSnareUpbeat", (v) => `${Math.round(v)}%`, 15, "btnResetCtrlSnareUpbeat");
+bindSliderPair("ctrlSyncopation", "lblCtrlSyncopation", (v) => `${Math.round(v)}%`, 25, "btnResetCtrlSyncopation");
+bindSliderPair("ctrlDonKatBalance", "lblCtrlDonKatBalance", (v) => `${Math.round(v)}%`, 35, "btnResetCtrlDonKatBalance");
+bindSliderPair(
   "ctrlKusudamaDensity",
   "lblCtrlKusudama",
   (v) => `${Math.round(v)}%`,
@@ -4671,7 +4812,7 @@ bindSliderPair("ctrlSectionVariety", "lblCtrlSecVariety", (v) => `${Math.round(v
 bindSliderPair("ctrlVocalMin", "lblCtrlVocalMin", (v) => v.toFixed(2), 0.36, "btnResetCtrlVocalMin");
 bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => v.toFixed(2), 0.58, "btnResetCtrlGuitarMin");
 bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlCymbalSens");
-["ctrlTripleStyle", "ctrlRideMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
+["ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRideMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
     saveUndoPoint("Chart Control");
     applyChartControlsToOverrides();
@@ -4684,17 +4825,40 @@ let cachedSliderProfiles = {};
 async function refreshSliderProfiles() {
   const res = await fetch("/api/slider-profiles");
   if (!res.ok) return;
-  const { profiles } = await res.json();
-  cachedSliderProfiles = profiles || {};
+  const data = await res.json();
+  const userProfiles = data.profiles || {};
+  const builtins = data.builtin_profiles || {};
+  cachedSliderProfiles = { ...builtins, ...userProfiles };
   const sel = document.getElementById("sliderProfileSelect");
   const prev = sel.value;
   sel.innerHTML = '<option value="">-- Select Profile --</option>';
-  Object.keys(cachedSliderProfiles).sort().forEach((name) => {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  });
+
+  const bKeys = Object.keys(builtins);
+  if (bKeys.length > 0) {
+    const grpB = document.createElement("optgroup");
+    grpB.label = "Built-In Presets (Descriptive)";
+    bKeys.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      grpB.appendChild(opt);
+    });
+    sel.appendChild(grpB);
+  }
+
+  const uKeys = Object.keys(userProfiles).sort();
+  if (uKeys.length > 0) {
+    const grpU = document.createElement("optgroup");
+    grpU.label = "My Saved Profiles";
+    uKeys.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      grpU.appendChild(opt);
+    });
+    sel.appendChild(grpU);
+  }
+
   if (cachedSliderProfiles[prev]) sel.value = prev;
 }
 
@@ -4990,13 +5154,26 @@ document.getElementById("btnHelp").addEventListener("click", () => {
   document.getElementById("shortcutPanel").classList.toggle("hidden");
 });
 
+function syncFreePlacementUI() {
+  const snapOn = document.getElementById("snapToggle").checked;
+  document.getElementById("editGrid").disabled = !snapOn;
+  const freeBtn = document.getElementById("btnFreePlacement");
+  if (freeBtn) freeBtn.classList.toggle("active", !snapOn);
+}
 document.getElementById("snapToggle").checked =
   localStorage.getItem("taikolab-editor-snap") !== "false";
 document.getElementById("snapToggle").addEventListener("change", (e) => {
   localStorage.setItem("taikolab-editor-snap", String(e.target.checked));
-  document.getElementById("editGrid").disabled = !e.target.checked;
+  syncFreePlacementUI();
+  showToast(e.target.checked ? "Grid Snap: ON" : "Off-Grid (Free Placement): ON");
 });
-document.getElementById("editGrid").disabled = !document.getElementById("snapToggle").checked;
+document.getElementById("btnFreePlacement")?.addEventListener("click", (e) => {
+  const snap = document.getElementById("snapToggle");
+  snap.checked = !snap.checked;
+  snap.dispatchEvent(new Event("change"));
+  e.currentTarget.blur();
+});
+syncFreePlacementUI();
 setEditorTool("select");
 
 // Tap Studio Buttons
@@ -5096,7 +5273,8 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
 });
 
 ["secBpmMult", "secMeter"].forEach((id) => {
-  document.getElementById(id).addEventListener("change", () => {
+  document.getElementById(id).addEventListener("change", (ev) => {
+    if (id === "secMeter" && ev.target.value === "free") { const bo = document.getElementById("secBarlineOff"); if (bo) bo.checked = true; }
     readInspectorIntoSelected(null);
     if (id === "secMeter" && state.data?.overrides?.custom_downbeats?.length) {
       const sec = state.data.overrides.sections[state.selectedSectionIdx];
@@ -5247,6 +5425,22 @@ document.getElementById("secDoubleDensity")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
   document.getElementById("lblSecDoubles").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
 });
+document.getElementById("secQuadDensity")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecQuads").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secSnareUpbeat")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecSnareUpbeat").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secSyncopation")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecSyncopation").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secDonKatBalance")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecDonKatBalance").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
 document.getElementById("btnSnapLaneZoom100")?.addEventListener("click", (e) => {
   document.getElementById("laneZoom").value = "340";
   e.currentTarget.blur();
@@ -5379,8 +5573,11 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
   const fadeText = fadeDurationSec
     ? `\nFade the final ${fadeDurationSec} seconds of audio to silence.`
     : "\nKeep the audio volume unchanged.";
+  const confirmLabel = info.barIdx > 0
+    ? `Bar #${info.lastKeptBar} (at #${info.barIdx})`
+    : fmtTime(cutoffSec);
   if (!window.confirm(
-    `Trim every difficulty after ${fmtTime(cutoffSec)} and remove ${info.removedMeasures} measures across ${info.courseCount} courses?` +
+    `Trim every difficulty after ${confirmLabel} and remove ${info.removedMeasures} measures across ${info.courseCount} courses?` +
     `${fadeText}\n\nThe original audio and section metadata will be kept. You can Undo this operation.`
   )) return;
 
@@ -5743,7 +5940,7 @@ async function loadSavedProject(projectId) {
     if ([...songSel.options].some((o) => o.value === project.song_id)) {
       songSel.value = project.song_id;
     }
-    await loadSong(project.song_id);
+    await loadSong(project.song_id, { skipSessionRestore: true });
   }
 
   state.activeProjectName = project.project_name;
@@ -5854,6 +6051,23 @@ function renderSectionMatrixModal() {
     const dblVal = (rule.groove_double_density !== null && rule.groove_double_density !== undefined)
       ? String(Math.round(rule.groove_double_density * 100))
       : "";
+    const quadVal = (rule.groove_quad_density !== null && rule.groove_quad_density !== undefined)
+      ? String(Math.round(rule.groove_quad_density * 100))
+      : "";
+    const compVal = (rule.groove_triple_complexity !== null && rule.groove_triple_complexity !== undefined)
+      ? String(Math.round(rule.groove_triple_complexity * 100))
+      : "";
+    const syncVal = (rule.groove_syncopation_variety !== null && rule.groove_syncopation_variety !== undefined)
+      ? String(Math.round(rule.groove_syncopation_variety * 100))
+      : "";
+    const snUpVal = (rule.snare_upbeat_triple_chance !== null && rule.snare_upbeat_triple_chance !== undefined)
+      ? String(Math.round(rule.snare_upbeat_triple_chance * 100))
+      : "";
+    const dkVal = (rule.groove_don_kat_balance !== null && rule.groove_don_kat_balance !== undefined)
+      ? String(Math.round(rule.groove_don_kat_balance * 100))
+      : "";
+    const tStyleVal = rule.groove_triple_style || "";
+    const cadenceVal = rule.groove_phrase_cadence || "";
     const rollVal = (rule.fill_roll_density !== null && rule.fill_roll_density !== undefined)
       ? String(Math.round(rule.fill_roll_density * 100))
       : "";
@@ -5905,10 +6119,42 @@ function renderSectionMatrixModal() {
           </select>
         </div>
       </td>
+      <td>
+        <div class="matrix-blend-cell">
+          <select class="mx-tstyle" title="Groove Phrase Style">
+            <option value="" ${tStyleVal === "" ? "selected" : ""}>Style: Auto</option>
+            <option value="pockets" ${tStyleVal === "pockets" ? "selected" : ""}>Pockets Only</option>
+            <option value="full_phrases" ${tStyleVal === "full_phrases" ? "selected" : ""}>Full Phrases</option>
+            <option value="hybrid" ${tStyleVal === "hybrid" ? "selected" : ""}>Hybrid / Both</option>
+            <option value="universal" ${tStyleVal === "universal" ? "selected" : ""}>Universal</option>
+          </select>
+          <select class="mx-cadence" title="Multi-Bar Cadence">
+            <option value="" ${cadenceVal === "" ? "selected" : ""}>Cadence: Auto</option>
+            <option value="classic_4bar" ${cadenceVal === "classic_4bar" ? "selected" : ""}>Classic 4-Bar</option>
+            <option value="turnaround" ${cadenceVal === "turnaround" ? "selected" : ""}>Turnaround</option>
+            <option value="escalate_4bar" ${cadenceVal === "escalate_4bar" ? "selected" : ""}>4-Bar Escalation</option>
+            <option value="call_resp_8bar" ${cadenceVal === "call_resp_8bar" ? "selected" : ""}>8-Bar Call &amp; Resp</option>
+            <option value="asymmetric" ${cadenceVal === "asymmetric" ? "selected" : ""}>Asymmetric</option>
+          </select>
+        </div>
+      </td>
       <td><input type="number" class="matrix-num mx-speed" min="0.10" max="5.00" step="0.05" value="${speedVal}" title="Relative highway speed multiplier (0.10x crawl to 5.00x hyper)" /> x</td>
-      <td><input type="number" class="matrix-num mx-density" min="30" max="150" step="5" value="${densPct}" title="Section note density %" /> %</td>
+      <td><input type="number" class="matrix-num mx-density" min="30" max="250" step="5" value="${densPct}" title="Section note density %" /> %</td>
       <td><input type="number" class="matrix-num mx-triples" min="0" max="100" step="5" value="${triVal}" placeholder="Auto" title="Blank = inherit global/course triple %" /> %</td>
       <td><input type="number" class="matrix-num mx-doubles" min="0" max="100" step="5" value="${dblVal}" placeholder="Auto" title="Blank = inherit global/course double %" /> %</td>
+      <td><input type="number" class="matrix-num mx-quads" min="0" max="100" step="5" value="${quadVal}" placeholder="Auto" title="Blank = inherit global/course quad &amp; stream %" /> %</td>
+      <td>
+        <div class="matrix-blend-cell" style="min-width:110px;">
+          <label class="inline-check">Cpx <input type="number" class="matrix-num mx-comp" min="0" max="100" step="5" value="${compVal}" placeholder="Auto" /> %</label>
+          <label class="inline-check">Syn <input type="number" class="matrix-num mx-syncopation" min="0" max="100" step="5" value="${syncVal}" placeholder="Auto" /> %</label>
+        </div>
+      </td>
+      <td>
+        <div class="matrix-blend-cell" style="min-width:110px;">
+          <label class="inline-check">Snr <input type="number" class="matrix-num mx-snare-up" min="0" max="100" step="5" value="${snUpVal}" placeholder="Auto" /> %</label>
+          <label class="inline-check">D/K <input type="number" class="matrix-num mx-donkat" min="0" max="100" step="5" value="${dkVal}" placeholder="Auto" /> %</label>
+        </div>
+      </td>
       <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /> %</td>
       <td><input type="number" class="matrix-num mx-kusu" min="0" max="100" step="5" value="${kusuVal}" placeholder="Auto" title="Blank = inherit global Shaking Ball %" /> %</td>
       <td><input type="number" class="matrix-num mx-maxhits" min="4" max="10" step="1" value="${hitsVal}" placeholder="Auto" title="Max hits per bar eligible for triples (4-10)" /></td>
@@ -5948,7 +6194,7 @@ function renderSectionMatrixModal() {
       selLead.disabled = selBlend.value === "simultaneous";
       markDirty();
     });
-    tr.querySelectorAll(".mx-lead, .mx-speed, .mx-density, .mx-triples, .mx-doubles, .mx-rolls, .mx-kusu, .mx-maxhits, .mx-invert, .mx-gogo, .mx-baroff").forEach((el) => {
+    tr.querySelectorAll(".mx-lead, .mx-tstyle, .mx-cadence, .mx-speed, .mx-density, .mx-triples, .mx-doubles, .mx-quads, .mx-comp, .mx-syncopation, .mx-snare-up, .mx-donkat, .mx-rolls, .mx-kusu, .mx-maxhits, .mx-invert, .mx-gogo, .mx-baroff").forEach((el) => {
       el.addEventListener("change", markDirty);
     });
     tr.querySelector(".mx-jump").addEventListener("click", () => {
@@ -5983,11 +6229,23 @@ function applySectionMatrixToOverrides() {
 
     const mode = tr.querySelector(".mx-follow").value;
     const scrollMult = Math.max(0.10, Math.min(5.0, parseFloat(tr.querySelector(".mx-speed").value || "1") || 1.0));
-    const densScale = Math.max(0.30, Math.min(1.50, (parseFloat(tr.querySelector(".mx-density").value || "100") || 100) / 100.0));
+    const densScale = Math.max(0.30, Math.min(2.50, (parseFloat(tr.querySelector(".mx-density").value || "100") || 100) / 100.0));
     const triRaw = tr.querySelector(".mx-triples").value.trim();
     const triDen = triRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(triRaw) / 100.0)) : null;
     const dblRaw = tr.querySelector(".mx-doubles").value.trim();
     const dblDen = dblRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(dblRaw) / 100.0)) : null;
+    const quadRaw = tr.querySelector(".mx-quads").value.trim();
+    const quadDen = quadRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(quadRaw) / 100.0)) : null;
+    const compRaw = tr.querySelector(".mx-comp").value.trim();
+    const compVal = compRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(compRaw) / 100.0)) : null;
+    const syncRaw = tr.querySelector(".mx-syncopation").value.trim();
+    const syncVal = syncRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(syncRaw) / 100.0)) : null;
+    const snUpRaw = tr.querySelector(".mx-snare-up").value.trim();
+    const snUpVal = snUpRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(snUpRaw) / 100.0)) : null;
+    const dkRaw = tr.querySelector(".mx-donkat").value.trim();
+    const dkVal = dkRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(dkRaw) / 100.0)) : null;
+    const tStyleVal = tr.querySelector(".mx-tstyle").value || null;
+    const cadenceVal = tr.querySelector(".mx-cadence").value || null;
     const rollRaw = tr.querySelector(".mx-rolls").value.trim();
     const rollDen = rollRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(rollRaw) / 100.0)) : null;
     const kusuRaw = tr.querySelector(".mx-kusu").value.trim();
@@ -6000,14 +6258,32 @@ function applySectionMatrixToOverrides() {
     const blendStyle = tr.querySelector(".mx-blend").value;
     const phrasingLead = tr.querySelector(".mx-lead").value;
 
-    const baseRule = baselineRuleForSection(sec);
+    const {
+      difficulty_rules: _dropRules,
+      start_sec: _dropStart,
+      end_sec: _dropEnd,
+      label: _dropLabel,
+      bpm: _dropBpm,
+      bpm_multiplier: _dropBpmMult,
+      offset_shift_ms: _dropShift,
+      numerator: _dropNum,
+      denominator: _dropDen,
+      ...baseRule
+    } = baselineRuleForSection(sec) || {};
     const newRule = {
       ...baseRule,
       follow_mode: mode,
       scroll_multiplier: scrollMult,
       density_scale: densScale,
+      groove_triple_style: tStyleVal,
+      groove_phrase_cadence: cadenceVal,
       groove_triple_density: triDen,
       groove_double_density: dblDen,
+      groove_quad_density: quadDen,
+      groove_triple_complexity: compVal,
+      groove_syncopation_variety: syncVal,
+      snare_upbeat_triple_chance: snUpVal,
+      groove_don_kat_balance: dkVal,
       fill_roll_density: rollDen,
       kusudama_density: kusuDen,
       groove_triple_max_hits: maxHits,
@@ -6023,8 +6299,15 @@ function applySectionMatrixToOverrides() {
       sec.follow_mode = mode;
       sec.scroll_multiplier = scrollMult;
       sec.density_scale = densScale;
+      sec.groove_triple_style = tStyleVal;
+      sec.groove_phrase_cadence = cadenceVal;
       sec.groove_triple_density = triDen;
       sec.groove_double_density = dblDen;
+      sec.groove_quad_density = quadDen;
+      sec.groove_triple_complexity = compVal;
+      sec.groove_syncopation_variety = syncVal;
+      sec.snare_upbeat_triple_chance = snUpVal;
+      sec.groove_don_kat_balance = dkVal;
       sec.fill_roll_density = rollDen;
       sec.kusudama_density = kusuDen;
       sec.groove_triple_max_hits = maxHits;
@@ -6066,8 +6349,15 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
   (state.data.overrides.sections || []).forEach((sec) => {
     sec.scroll_multiplier = 1.0;
     sec.density_scale = 1.0;
+    sec.groove_triple_style = null;
+    sec.groove_phrase_cadence = null;
     sec.groove_triple_density = null;
     sec.groove_double_density = null;
+    sec.groove_quad_density = null;
+    sec.groove_triple_complexity = null;
+    sec.groove_syncopation_variety = null;
+    sec.snare_upbeat_triple_chance = null;
+    sec.groove_don_kat_balance = null;
     sec.fill_roll_density = null;
     sec.kusudama_density = null;
     sec.groove_triple_max_hits = null;

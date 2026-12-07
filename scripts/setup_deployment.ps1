@@ -167,10 +167,35 @@ try {
         throw "Environment diagnostics failed."
     }
 
-    $ShortcutScript = Join-Path $Root "scripts\create_taikolab_shortcut.ps1"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ShortcutScript
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not create the TaikoLab desktop shortcut."
+    # Ask whether the user wants a desktop shortcut.
+    $CreateShortcut = $false
+    $ValidShortcutAnswer = $false
+
+    while (-not $ValidShortcutAnswer) {
+        $ShortcutAnswer = Read-Host "Create a TaikoLab desktop shortcut? (Y/N)"
+
+        if ($ShortcutAnswer.Trim() -match '^(y|yes)$') {
+            $CreateShortcut = $true
+            $ValidShortcutAnswer = $true
+        }
+        elseif ($ShortcutAnswer.Trim() -match '^(n|no)$') {
+            $ValidShortcutAnswer = $true
+        }
+        else {
+            Write-Host "Please enter Y or N." -ForegroundColor Yellow
+        }
+    }
+
+    if ($CreateShortcut) {
+        $ShortcutScript = Join-Path $Root "scripts\create_taikolab_shortcut.ps1"
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ShortcutScript
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not create the TaikoLab desktop shortcut."
+        }
+    }
+    else {
+        Write-Host "Skipping desktop shortcut creation." -ForegroundColor Yellow
     }
 
     # Launch the embedded desktop Auto Builder.

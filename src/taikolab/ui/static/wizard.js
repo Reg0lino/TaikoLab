@@ -1,7 +1,34 @@
+async function checkUrlSongParam() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const songParam = urlParams.get("song");
+  if (!songParam) return;
+  try {
+    const res = await fetch(`/api/songs/${encodeURIComponent(songParam)}`);
+    if (!res.ok) return;
+    const songData = await res.json();
+    if (songData.analysis_summary) {
+      const summary = songData.analysis_summary;
+      if (summary.title) document.getElementById("titleInput").value = summary.title;
+      if (summary.artist) document.getElementById("artistInput").value = summary.artist;
+      if (summary.source_audio_path) {
+        document.getElementById("audioPathInput").value = summary.source_audio_path;
+      }
+      if (summary.source_midi_path) {
+        document.getElementById("midiPathInput").value = summary.source_midi_path;
+      }
+      if (summary.source_gp_path) {
+        document.getElementById("gpPathInput").value = summary.source_gp_path;
+      }
+      saveWizardSession();
+      updatePreview();
+    }
+  } catch (_e) {}
+}
 // TaikoLab Web Wizard Frontend Controller
 
 let wizardState = {
   profiles: {},
+  builtinProfiles: {},
   building: false,
   directories: {},
 };
@@ -13,6 +40,7 @@ async function initWizard() {
   await loadDisplayPrefs();
   setupEventListeners();
   await loadWizardSettings();
+  await checkUrlSongParam();
   updatePreview();
 }
 
@@ -39,7 +67,6 @@ async function loadDisplayPrefs() {
     await applyWizardWebviewZoom(webviewZoom, false);
   } catch (error) {
     console.error("Could not restore WebView zoom:", error);
-    window.alert(`Could not restore WebView zoom: ${error.message || error}`);
   }
 }
 
@@ -146,6 +173,7 @@ async function loadWizardSettings() {
     };
     applyChartControls(data.chart_controls || {});
     wizardState.profiles = data.slider_profiles || {};
+    wizardState.builtinProfiles = data.builtin_profiles || {};
     populateProfiles();
   } catch (err) {
     console.error("Failed to load wizard settings:", err);
@@ -158,12 +186,32 @@ function populateProfiles() {
   const sel = document.getElementById("sliderProfileSelect");
   if (!sel) return;
   sel.innerHTML = '<option value="">-- Choose Profile --</option>';
-  Object.keys(wizardState.profiles).sort().forEach((name) => {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  });
+
+  const builtins = Object.keys(wizardState.builtinProfiles || {});
+  if (builtins.length > 0) {
+    const grpBuilt = document.createElement("optgroup");
+    grpBuilt.label = "Built-In Presets (Descriptive)";
+    builtins.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = `__builtin__:${name}`;
+      opt.textContent = name;
+      grpBuilt.appendChild(opt);
+    });
+    sel.appendChild(grpBuilt);
+  }
+
+  const saved = Object.keys(wizardState.profiles || {}).sort();
+  if (saved.length > 0) {
+    const grpSaved = document.createElement("optgroup");
+    grpSaved.label = "My Saved Profiles";
+    saved.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      grpSaved.appendChild(opt);
+    });
+    sel.appendChild(grpSaved);
+  }
 }
 
 function setControlValue(id, value, multiplier = 1) {
@@ -186,6 +234,33 @@ function setCheckbox(id, value) {
   if (control && value != null) control.checked = Boolean(value);
 }
 
+function resetStudioControlsToDefaults() {
+  document.querySelectorAll("button[data-reset]").forEach((btn) => btn.click());
+  setControlValue("blendStyleSelect", "simultaneous");
+  setControlValue("leadSourceSelect", "auto");
+  setCheckbox("chkSelectivePhrase", false);
+  setControlValue("tripleStyleSelect", "pockets");
+  setControlValue("phraseCadenceSelect", "classic_4bar");
+  setControlValue("quietBehaviorSelect", "downbeat");
+  setControlValue("rideModeSelect", "accents_and_solo");
+  setCheckbox("chkAutoSection", true);
+  setCheckbox("chkBigNotes", true);
+  setCheckbox("chkFoldBlasts", false);
+  setControlValue("followEasySelect", "vocals");
+  setControlValue("followNormalSelect", "vocals");
+  setControlValue("followHardSelect", "drums");
+  setControlValue("followOniSelect", "hybrid");
+}
+
+function setProfileStatus(msg) {
+  const spinner = document.getElementById("buildSpinner");
+  if (spinner && !wizardState.building) {
+    spinner.textContent = msg;
+    spinner.style.borderColor = "var(--accent)";
+  }
+  appendBuildLog(`[Profile] ${msg}`);
+}
+
 function applyChartControls(controls) {
   if (!controls || typeof controls !== "object") return;
   const scalarControls = [
@@ -195,6 +270,10 @@ function applyChartControls(controls) {
     ["quietBehaviorSelect", controls.quiet_guitar_behavior],
     ["secVarietyInput", controls.section_phrase_variety, 100],
     ["tripleStyleSelect", controls.groove_triple_style],
+    ["phraseCadenceSelect", controls.groove_phrase_cadence],
+    ["snareUpbeatInput", controls.snare_upbeat_triple_chance, 100],
+    ["syncopationInput", controls.groove_syncopation_variety, 100],
+    ["donKatBalanceInput", controls.groove_don_kat_balance, 100],
     ["tripleBpmInput", controls.groove_triple_max_bpm],
     ["tripleHitsInput", controls.groove_triple_max_hits],
     ["tripleRampInput", controls.groove_triple_ramp, 100],
@@ -227,6 +306,10 @@ function applyChartControls(controls) {
     ["normal", "doublesNormalInput", controls.groove_double_density_by_course],
     ["hard", "doublesHardInput", controls.groove_double_density_by_course],
     ["oni", "doublesOniInput", controls.groove_double_density_by_course],
+    ["easy", "quadsEasyInput", controls.groove_quad_density_by_course],
+    ["normal", "quadsNormalInput", controls.groove_quad_density_by_course],
+    ["hard", "quadsHardInput", controls.groove_quad_density_by_course],
+    ["oni", "quadsOniInput", controls.groove_quad_density_by_course],
     ["normal", "compNormalInput", controls.groove_triple_complexity_by_course],
     ["hard", "compHardInput", controls.groove_triple_complexity_by_course],
     ["oni", "compOniInput", controls.groove_triple_complexity_by_course],
@@ -282,7 +365,12 @@ function collectChartControls() {
     fill_roll_density_by_course: byCourse("rolls", ["easy", "normal", "hard", "oni"]),
     groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni"]),
     groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni"]),
+    groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni"]),
     groove_triple_complexity_by_course: byCourse("comp", ["normal", "hard", "oni"]),
+    groove_phrase_cadence: selectValue("phraseCadenceSelect", "classic_4bar"),
+    snare_upbeat_triple_chance: number("snareUpbeatInput", 100),
+    groove_syncopation_variety: number("syncopationInput", 100),
+    groove_don_kat_balance: number("donKatBalanceInput", 100),
     kusudama_density: number("kusudamaInput", 100),
     scene_preset: document.getElementById("scenePresetSelect").value,
     groove_triple_ramp: number("tripleRampInput", 100),
@@ -345,6 +433,13 @@ function setupEventListeners() {
   bindSlider("doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`);
   bindSlider("doublesHardInput", "lblDoublesHard", (v) => `${v}%`);
   bindSlider("doublesOniInput", "lblDoublesOni", (v) => `${v}%`);
+  bindSlider("quadsEasyInput", "lblQuadsEasy", (v) => `${v}%`);
+  bindSlider("quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`);
+  bindSlider("quadsHardInput", "lblQuadsHard", (v) => `${v}%`);
+  bindSlider("quadsOniInput", "lblQuadsOni", (v) => `${v}%`);
+  bindSlider("snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`);
+  bindSlider("syncopationInput", "lblSyncopation", (v) => `${v}%`);
+  bindSlider("donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`);
   bindSlider("compNormalInput", "lblCompNormal", (v) => `${v}%`);
   bindSlider("compHardInput", "lblCompHard", (v) => `${v}%`);
   bindSlider("compOniInput", "lblCompOni", (v) => `${v}%`);
@@ -384,6 +479,13 @@ function setupEventListeners() {
         doublesNormal: ["doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`],
         doublesHard: ["doublesHardInput", "lblDoublesHard", (v) => `${v}%`],
         doublesOni: ["doublesOniInput", "lblDoublesOni", (v) => `${v}%`],
+        quadsEasy: ["quadsEasyInput", "lblQuadsEasy", (v) => `${v}%`],
+        quadsNormal: ["quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`],
+        quadsHard: ["quadsHardInput", "lblQuadsHard", (v) => `${v}%`],
+        quadsOni: ["quadsOniInput", "lblQuadsOni", (v) => `${v}%`],
+        snareUpbeat: ["snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`],
+        syncopation: ["syncopationInput", "lblSyncopation", (v) => `${v}%`],
+        donKatBalance: ["donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`],
         compNormal: ["compNormalInput", "lblCompNormal", (v) => `${v}%`],
         compHard: ["compHardInput", "lblCompHard", (v) => `${v}%`],
         compOni: ["compOniInput", "lblCompOni", (v) => `${v}%`],
@@ -410,18 +512,28 @@ function setupEventListeners() {
 
   // Reset All Studio Sliders
   document.getElementById("btnResetAllStudio")?.addEventListener("click", () => {
-    document.querySelectorAll("button[data-reset]").forEach((btn) => btn.click());
-    alert("Reset all Chart Controls Studio sliders to defaults!");
+    resetStudioControlsToDefaults();
+    saveWizardSession();
+    setProfileStatus("Reset all Chart Controls Studio sliders to defaults.");
   });
 
   document.getElementById("sliderProfileSelect")?.addEventListener("change", (event) => {
     const nameInput = document.getElementById("sliderProfileNameInput");
-    if (nameInput && event.target.value) nameInput.value = event.target.value;
+    const val = event.target.value || "";
+    if (!nameInput || !val) return;
+    nameInput.value = val.startsWith("__builtin__:") ? val.slice("__builtin__:".length) : val;
   });
+
   document.getElementById("btnSaveProfile")?.addEventListener("click", async () => {
-    const name = document.getElementById("sliderProfileNameInput").value.trim();
+    const nameInput = document.getElementById("sliderProfileNameInput");
+    const sel = document.getElementById("sliderProfileSelect");
+    let name = (nameInput?.value || "").trim();
+    if (!name && sel?.value && !sel.value.startsWith("__builtin__:")) {
+      name = sel.value.trim();
+    }
     if (!name) {
-      alert("Enter a profile name before saving.");
+      setProfileStatus("Enter a profile name in the 'Profile name' box first.");
+      nameInput?.focus();
       return;
     }
     try {
@@ -434,39 +546,56 @@ function setupEventListeners() {
       if (!res.ok) throw new Error(data.detail || "Could not save slider profile.");
       wizardState.profiles = data.profiles || {};
       populateProfiles();
-      document.getElementById("sliderProfileSelect").value = data.name;
-      document.getElementById("sliderProfileNameInput").value = data.name;
-      alert(`Saved slider profile "${data.name}".`);
+      if (sel) sel.value = data.name;
+      if (nameInput) nameInput.value = data.name;
+      setProfileStatus(`Saved profile "${data.name}".`);
     } catch (err) {
-      alert(err.message);
+      setProfileStatus(`Save failed: ${err.message}`);
     }
   });
+
   document.getElementById("btnLoadProfile")?.addEventListener("click", () => {
-    const name = document.getElementById("sliderProfileSelect").value;
-    const profile = wizardState.profiles[name];
-    if (!name || !profile) {
-      alert("Select a saved slider profile to load.");
+    const val = document.getElementById("sliderProfileSelect")?.value || "";
+    let profile = null;
+    let displayName = val;
+    if (val.startsWith("__builtin__:")) {
+      displayName = val.slice("__builtin__:".length);
+      profile = wizardState.builtinProfiles[displayName];
+    } else if (val) {
+      profile = wizardState.profiles[val];
+    }
+    if (!val || !profile) {
+      setProfileStatus("Select a preset or saved profile to load.");
       return;
     }
+    resetStudioControlsToDefaults();
     applyChartControls(profile);
-    document.getElementById("sliderProfileNameInput").value = name;
+    saveWizardSession();
+    const nameInput = document.getElementById("sliderProfileNameInput");
+    if (nameInput) nameInput.value = displayName;
+    setProfileStatus(`Loaded profile "${displayName}".`);
   });
+
   document.getElementById("btnDeleteProfile")?.addEventListener("click", async () => {
-    const name = document.getElementById("sliderProfileSelect").value;
-    if (!name) {
-      alert("Select a saved slider profile to delete.");
+    const val = document.getElementById("sliderProfileSelect")?.value || "";
+    if (!val) {
+      setProfileStatus("Select a saved slider profile to delete.");
       return;
     }
-    if (!window.confirm(`Delete slider profile "${name}"?`)) return;
+    if (val.startsWith("__builtin__:")) {
+      setProfileStatus("Built-in presets cannot be deleted (save a copy with a custom name instead).");
+      return;
+    }
     try {
-      const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
+      const res = await fetch(`/api/slider-profiles/${encodeURIComponent(val)}`, { method: "DELETE" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Could not delete slider profile.");
       wizardState.profiles = data.profiles || {};
       populateProfiles();
       document.getElementById("sliderProfileNameInput").value = "";
+      setProfileStatus(`Deleted profile "${val}".`);
     } catch (err) {
-      alert(err.message);
+      setProfileStatus(`Delete failed: ${err.message}`);
     }
   });
 
@@ -505,7 +634,7 @@ function setupEventListeners() {
     const key = document.getElementById("apiKeyInput").value.trim();
     const status = document.getElementById("lblMetaStatus");
     if (!artist && !title) { alert("Enter title or artist first."); return; }
-    status.textContent = "Searching Audiometa over HTTPS...";
+    if (status) status.textContent = "Searching Audiometa over HTTPS...";
     try {
       const res = await fetch("/api/wizard/search-metadata", {
         method: "POST",
@@ -530,12 +659,12 @@ function setupEventListeners() {
           document.getElementById("artistInput").value = chosen.artist;
           updatePreview();
         };
-        status.textContent = `Found ${data.results.length} Audiometa tracks!`;
+        if (status) status.textContent = `Found ${data.results.length} Audiometa tracks!`;
       } else {
-        status.textContent = "No Audiometa tracks found.";
+        if (status) status.textContent = "No Audiometa tracks found.";
       }
     } catch (_e) {
-      status.textContent = "Could not reach Audiometa.";
+      if (status) status.textContent = "Could not reach Audiometa.";
     }
   });
 
@@ -575,7 +704,7 @@ function setupEventListeners() {
   document.getElementById("btnCopyLog")?.addEventListener("click", () => {
     const text = document.getElementById("consoleLog").textContent;
     navigator.clipboard.writeText(text);
-    alert("Log copied to clipboard!");
+    setProfileStatus("Log copied to clipboard.");
   });
   document.getElementById("btnClearLog")?.addEventListener("click", () => {
     document.getElementById("consoleLog").textContent = "Log cleared.";
@@ -587,11 +716,12 @@ function setupEventListeners() {
 function handleWizardSessionInput(event) {
   const control = event.target;
   if (
-    (control instanceof HTMLInputElement && control.type === "range") ||
-    ["audioPathInput", "midiPathInput", "gpPathInput"].includes(control.id)
+    control instanceof HTMLInputElement ||
+    control instanceof HTMLSelectElement
   ) {
+    if (control.id === "sliderProfileSelect" || control.id === "themeSelect" || control.id === "metaSuggestionsSelect") return;
     clearTimeout(wizardSessionSaveTimer);
-    wizardSessionSaveTimer = setTimeout(saveWizardSession, 250);
+    wizardSessionSaveTimer = setTimeout(saveWizardSession, 150);
   }
 }
 
@@ -602,11 +732,28 @@ function saveWizardSession() {
       control.value,
     ]),
   );
+  const selects = Object.fromEntries(
+    [...document.querySelectorAll("select[id]")]
+      .filter((el) => !["sliderProfileSelect", "themeSelect", "metaSuggestionsSelect"].includes(el.id))
+      .map((control) => [control.id, control.value]),
+  );
+  const checkboxes = Object.fromEntries(
+    [...document.querySelectorAll('input[type="checkbox"][id]')].map((control) => [
+      control.id,
+      control.checked,
+    ]),
+  );
   const session = {
     sliders,
-    audio_path: document.getElementById("audioPathInput").value,
-    midi_path: document.getElementById("midiPathInput").value,
-    gp_path: document.getElementById("gpPathInput").value,
+    selects,
+    checkboxes,
+    audio_path: document.getElementById("audioPathInput")?.value || "",
+    midi_path: document.getElementById("midiPathInput")?.value || "",
+    gp_path: document.getElementById("gpPathInput")?.value || "",
+    title: document.getElementById("titleInput")?.value || "",
+    artist: document.getElementById("artistInput")?.value || "",
+    title_append: document.getElementById("titleAppendInput")?.value ?? "",
+    songs_dir: document.getElementById("songsDirInput")?.value || "",
   };
   try {
     localStorage.setItem(WIZARD_SESSION_KEY, JSON.stringify(session));
@@ -631,12 +778,34 @@ function restoreWizardSession() {
     control.value = String(Math.max(Number(control.min), Math.min(Number(control.max), numericValue)));
     control.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  for (const [id, value] of Object.entries(session.selects || {})) {
+    const control = document.getElementById(id);
+    if (control instanceof HTMLSelectElement && typeof value === "string" && [...control.options].some((o) => o.value === value)) {
+      control.value = value;
+    }
+  }
+  for (const [id, checked] of Object.entries(session.checkboxes || {})) {
+    const control = document.getElementById(id);
+    if (control instanceof HTMLInputElement && control.type === "checkbox" && typeof checked === "boolean") {
+      control.checked = checked;
+    }
+  }
   for (const [id, value] of [
     ["audioPathInput", session.audio_path],
     ["midiPathInput", session.midi_path],
     ["gpPathInput", session.gp_path],
+    ["titleInput", session.title],
+    ["artistInput", session.artist],
+    ["songsDirInput", session.songs_dir],
   ]) {
-    if (typeof value === "string") document.getElementById(id).value = value;
+    if (typeof value === "string" && value) {
+      const el = document.getElementById(id);
+      if (el) el.value = value;
+    }
+  }
+  if (typeof session.title_append === "string") {
+    const tagEl = document.getElementById("titleAppendInput");
+    if (tagEl) tagEl.value = session.title_append;
   }
 }
 

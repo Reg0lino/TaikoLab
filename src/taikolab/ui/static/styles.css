@@ -284,9 +284,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
 .lane-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 10px; flex-wrap: wrap; }
 .section-list-header strong {
-  font-family: 'DomCasual', 'Segoe UI', system-ui, sans-serif;
-  letter-spacing: 0.3px;
-  font-size: 28px;
+  font-family: inherit;
+  letter-spacing: 0.2px;
+  font-size: 14px;
 }
 .lane-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .lane-tools label { flex-direction: row; align-items: center; gap: 6px; }
@@ -479,9 +479,9 @@ kbd {
 .section-item.active { border-color: var(--kat); background: #162432; }
 .section-item > div:first-child { min-width: 0; flex: 1; }
 .section-item > div:first-child > div:first-child > strong {
-  font-family: 'DomCasual', 'Segoe UI', system-ui, sans-serif;
-  font-size: 26px;
-  line-height: 1.1;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.25;
 }
 .section-item > .badge { flex: 0 1 48%; white-space: normal; text-align: right; overflow-wrap: anywhere; }
 .section-item .sec-meta { color: var(--muted); font-size: 11px; }
@@ -1129,4 +1129,11 @@ body.imported-tja #menuSectionMatrix { display: none; }
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+#btnFreePlacement.active {
+  background: var(--don);
+  color: #ffffff;
+  border-color: #ff7b63;
+  font-weight: 700;
+  box-shadow: 0 0 8px rgba(247, 72, 40, 0.45);
 }

@@ -82,7 +82,7 @@
     <span id="menuStatusHint" class="menu-status-hint mono"></span>
   </nav>
   <header class="console-header-banner">
-    <a href="/wizard" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-weight:700; padding:6px 12px; font-size:12px;">&larr; Auto Builder</a>
+    <a href="/wizard" id="btnBackToBuilder" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-weight:700; padding:6px 12px; font-size:12px;">&larr; Auto Builder</a>
     <img src="/static/assets/header_left.png" class="banner-mascot-slot" alt="" onerror="this.style.visibility='hidden'" />
     <div class="banner-center-box">
       <img src="/static/assets/header_title.png" class="banner-title-img" alt="TaikoLab" onerror="this.style.display='none'" />
@@ -244,7 +244,7 @@
         <div class="ctrl-item">
           <label>Course Max Density (<span id="lblCtrlDensity">100%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseDensity" min="50" max="150" step="5" value="100" />
+              <input type="range" id="ctrlCourseDensity" min="50" max="250" step="5" value="100" />
               <button type="button" class="btn-xs" id="btnResetCtrlDensity">Reset</button>
             </div>
           </label>
@@ -276,6 +276,17 @@
           </label>
         </div>
         <div class="ctrl-item">
+          <label>Multi-Bar Cadence
+            <select id="ctrlPhraseCadence">
+              <option value="classic_4bar" selected>Classic 4-Bar</option>
+              <option value="turnaround">Turnaround / Compact</option>
+              <option value="escalate_4bar">4-Bar Escalation</option>
+              <option value="call_resp_8bar">8-Bar Call &amp; Response</option>
+              <option value="asymmetric">Asymmetric / Staggered</option>
+            </select>
+          </label>
+        </div>
+        <div class="ctrl-item">
           <label>Groove Triples Density (<span id="lblCtrlTriples">45%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlCourseTriples" min="0" max="100" step="5" value="45" />
@@ -292,6 +303,14 @@
           </label>
         </div>
         <div class="ctrl-item">
+          <label>Quads &amp; Mini-Streams (<span id="lblCtrlQuads">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCourseQuads" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlQuads">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
           <label>Shaking Ball (9) Share (<span id="lblCtrlKusudama">0%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlKusudamaDensity" min="0" max="100" step="5" value="0" />
@@ -300,7 +319,31 @@
           </label>
         </div>
         <div class="ctrl-item">
-          <label>Groove Triple Complexity (<span id="lblCtrlTripleComp">35%</span>)
+          <label>Snare-Upbeat Triple % (<span id="lblCtrlSnareUpbeat">15%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlSnareUpbeat" min="0" max="100" step="5" value="15" />
+              <button type="button" class="btn-xs" id="btnResetCtrlSnareUpbeat">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Gallop / Syncopation % (<span id="lblCtrlSyncopation">25%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlSyncopation" min="0" max="100" step="5" value="25" />
+              <button type="button" class="btn-xs" id="btnResetCtrlSyncopation">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Don / Kat Balance (<span id="lblCtrlDonKatBalance">35%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlDonKatBalance" min="0" max="100" step="5" value="35" />
+              <button type="button" class="btn-xs" id="btnResetCtrlDonKatBalance">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Phrase Complexity (<span id="lblCtrlTripleComp">35%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlTripleComp" min="0" max="100" step="5" value="35" />
               <button type="button" class="btn-xs" id="btnResetCtrlTripleComp">Reset</button>
@@ -465,15 +508,18 @@
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
           <label title="Adjust global in-game highway scroll speed (#SCROLL) after initial pipeline build.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (global speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
-          <label class="inline-check" title="On: snap edits to the selected musical grid. Off: use a 1/64-measure placement grid; exported TJA still requires representable measure subdivisions.">
+          <label class="inline-check" title="On: snap edits to the selected musical grid. Off: free off-grid millisecond placement (240 micro-slots/bar) across any time signature.">
             <input type="checkbox" id="snapToggle" checked /> Snap
           </label>
+          <button type="button" id="btnFreePlacement" class="btn-xs" title="Toggle true off-grid free placement (ignores time-signature subdivisions, ~6-8ms precision) (S)">Off-Grid (Free)</button>
           <label title="Subdivision used when Snap is on. Auto uses the generated chart grid.">
             Grid
             <select id="editGrid">
               <option value="chart" selected>Auto</option>
               <option value="8">1/8</option>
+              <option value="12">1/12 (Triplet)</option>
               <option value="16">1/16</option>
+              <option value="24">1/24 (Triplet)</option>
               <option value="32">1/32</option>
               <option value="64">1/64</option>
             </select>
@@ -721,6 +767,7 @@
                 <label>Time Signature
                   <select id="secMeter">
                     <option value="auto">Keep Auto / Score</option>
+                    <option value="free">Free / Off-Grid (Ignore Time Sig)</option>
                     <optgroup label="Quarter-note meters">
                       <option value="2/4">2/4</option>
                       <option value="3/4">3/4</option>
@@ -734,6 +781,17 @@
                       <option value="5/8">5/8</option>
                       <option value="6/8">6/8</option>
                       <option value="7/8">7/8</option>
+                      <option value="8/8">8/8</option>
+                      <option value="9/8">9/8</option>
+                      <option value="10/8">10/8</option>
+                      <option value="11/8">11/8</option>
+                      <option value="12/8">12/8</option>
+                      <option value="13/8">13/8</option>
+                      <option value="14/8">14/8</option>
+                      <option value="15/8">15/8</option>
+                      <option value="16/8">16/8</option>
+                      <option value="17/8">17/8</option>
+                      <option value="19/8">19/8</option>
                     </optgroup>
                   </select>
                 </label>
@@ -756,15 +814,27 @@
             <div class="inspector-group">
               <strong><img src="/static/assets/ball.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Pattern &amp; Density</strong>
               <div class="inspector-group-grid">
-                <label>Phrase Style
-                  <select id="secTripleStyle">
-                    <option value="">Course / Default</option>
-                    <option value="pockets">Pockets Only</option>
-                    <option value="full_phrases">Full Phrases</option>
-                    <option value="hybrid">Hybrid / Both</option>
-                    <option value="universal">Universal (Any Beat)</option>
-                  </select>
-                </label>
+                <div class="row-inline">
+                  <label style="flex:1">Phrase Style
+                    <select id="secTripleStyle">
+                      <option value="">Course / Default</option>
+                      <option value="pockets">Pockets Only</option>
+                      <option value="full_phrases">Full Phrases</option>
+                      <option value="hybrid">Hybrid / Both</option>
+                      <option value="universal">Universal (Any Beat)</option>
+                    </select>
+                  </label>
+                  <label style="flex:1">Cadence
+                    <select id="secPhraseCadence">
+                      <option value="">Auto</option>
+                      <option value="classic_4bar">Classic 4-Bar</option>
+                      <option value="turnaround">Turnaround</option>
+                      <option value="escalate_4bar">4-Bar Escalation</option>
+                      <option value="call_resp_8bar">8-Bar Call &amp; Resp</option>
+                      <option value="asymmetric">Asymmetric</option>
+                    </select>
+                  </label>
+                </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Section Triples %</span>
@@ -781,10 +851,17 @@
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
+                    <span>Section Quads / Streams %</span>
+                    <span id="lblSecQuads" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secQuadDensity" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
                     <span>Section Density</span>
                     <span id="lblSecDensityScale" class="slider-badge">100%</span>
                   </div>
-                  <input type="range" id="secDensityScale" min="30" max="150" step="5" value="100" />
+                  <input type="range" id="secDensityScale" min="30" max="250" step="5" value="100" />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
@@ -809,10 +886,27 @@
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
-                    <span>Triple Complexity</span>
+                    <span>Phrase Complexity</span>
                     <span id="lblSecTripleComp" class="slider-badge">Auto</span>
                   </div>
                   <input type="range" id="secTripleComp" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="row-inline">
+                  <div class="slider-field" style="flex:1">
+                    <div class="slider-header-row"><span>Snare-Upbeat %</span><span id="lblSecSnareUpbeat" class="slider-badge">Auto</span></div>
+                    <input type="range" id="secSnareUpbeat" min="-5" max="100" step="5" value="-5" />
+                  </div>
+                  <div class="slider-field" style="flex:1">
+                    <div class="slider-header-row"><span>Syncopation %</span><span id="lblSecSyncopation" class="slider-badge">Auto</span></div>
+                    <input type="range" id="secSyncopation" min="-5" max="100" step="5" value="-5" />
+                  </div>
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Don / Kat Balance</span>
+                    <span id="lblSecDonKatBalance" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secDonKatBalance" min="-5" max="100" step="5" value="-5" />
                 </div>
                 <div class="row-inline">
                   <div class="slider-field" style="flex:1">
@@ -1013,10 +1107,14 @@
               <th>Section &amp; Timing</th>
               <th>Rhythm Focus (Clear Sources)</th>
               <th>Phrasing / Blend</th>
+              <th>Phrase Style &amp; Cadence</th>
               <th>Relative Speed</th>
               <th>Density</th>
               <th>Triples %</th>
               <th>Doubles %</th>
+              <th>Quads %</th>
+              <th>Complexity / Syncopation</th>
+              <th>Snare Upbeat / Don-Kat</th>
               <th>Rolls %</th>
               <th>Ball (9) %</th>
               <th>Triple Max Hits</th>
