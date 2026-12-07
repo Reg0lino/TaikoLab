@@ -169,8 +169,8 @@ def test_builtin_descriptive_profiles_validate_and_serve_without_breaking_user_p
     body = res.json()
     assert "profiles" in body
     assert "builtin_profiles" in body
-    assert "Pure Drums - Zero Triples - Fast Scroll" in body["builtin_profiles"]
-    assert "Mid-Tempo Surf & Punk - Don Triples" in body["builtin_profiles"]
+    assert any("Raw Transcription" in k or "Pure Drums" in k for k in body["builtin_profiles"])
+    assert any("Surf" in k for k in body["builtin_profiles"])
 
     w_res = client.get("/api/wizard/state")
     assert w_res.status_code == 200

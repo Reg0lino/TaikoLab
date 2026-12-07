@@ -447,3 +447,33 @@ def test_matrix_no_circular_difficulty_rules_and_trimmed_barline_warps():
     assert warped[1].end_sec == 2.9
     assert warped[2].end_sec == 4.5
     assert warped[3].start_sec == 4.5
+
+
+def test_list_songs_excludes_saved_projects_draft_tja(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from taikolab.ui import server as srv
+
+    cfg_root = tmp_path / "repo"
+    ws = cfg_root / "workspace"
+    (ws / "saved_projects").mkdir(parents=True)
+    (ws / "saved_projects" / "my-song.draft.tja").write_text("TITLE:Draft\n", encoding="utf-8")
+    (ws / "_backups" / "old").mkdir(parents=True)
+    (ws / "_backups" / "old" / "old.tja").write_text("TITLE:Old\n", encoding="utf-8")
+    (ws / "real-song").mkdir(parents=True)
+    (ws / "real-song" / "analysis.json").write_text("{}", encoding="utf-8")
+
+    class _Settings:
+        workspace_dir = str(ws)
+        opentaiko_songs_dir = ""
+
+    class _Cfg:
+        root_dir = cfg_root
+        settings = _Settings()
+
+    monkeypatch.setattr(srv, "load_config", lambda *a, **kw: _Cfg())
+    client = TestClient(srv.create_app())
+    resp = client.get("/api/songs")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert [s["song_id"] for s in data["songs"]] == ["real-song"]
+    assert data["tja_charts"] == []

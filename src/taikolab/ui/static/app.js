@@ -2463,7 +2463,7 @@ function recordNumpadTap() {
   }
 }
 
-async function loadSong(songId) {
+async function loadSong(songId, { skipSessionRestore = false } = {}) {
   scheduleEditorSliderSessionSave(true);
   state.importId = null;
   state.sourceTjaPath = null;
@@ -2520,7 +2520,7 @@ async function loadSong(songId) {
   populateChartControls();
   updateSongModeBadge();
   initWaveSurfer(getEditorAudioUrl("mix"));
-  await restoreEditorSliderSession();
+  if (!skipSessionRestore) await restoreEditorSliderSession();
 }
 
 async function loadImportedTja(importId, sourcePath = null) {
@@ -5940,7 +5940,7 @@ async function loadSavedProject(projectId) {
     if ([...songSel.options].some((o) => o.value === project.song_id)) {
       songSel.value = project.song_id;
     }
-    await loadSong(project.song_id);
+    await loadSong(project.song_id, { skipSessionRestore: true });
   }
 
   state.activeProjectName = project.project_name;
