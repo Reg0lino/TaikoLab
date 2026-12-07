@@ -191,14 +191,17 @@ def test_deployment_auto_builder_shortcut_uses_current_ui():
     assert r'"scripts\run_desktop.ps1"' in package_script
     assert r'"src\taikolab\ui\static\assets\icon.ico"' in package_script
     assert r'"scripts\create_taikolab_shortcut.ps1"' in package_script
-    assert "pythonw.exe" in shortcut_script
-    assert "-m taikolab.ui.desktop" in shortcut_script
-    assert "TaikoLab Wizard.lnk" in shortcut_script
-    assert "Remove-Item -LiteralPath $LegacyShortcutPath" in shortcut_script
-    assert "IconLocation" not in shortcut_script
+    assert "run_app.bat" in shortcut_script
+    assert '$Shortcut.TargetPath = $Launcher' in shortcut_script
+    assert 'Replace it? (Y/N)' in shortcut_script
+    assert "Existing shortcut left unchanged." in shortcut_script
+    assert "IconLocation" in shortcut_script
     assert "create_taikolab_shortcut.ps1" in setup_script
+    assert "Create a TaikoLab desktop shortcut? (Y/N)" in setup_script
+    assert "Skipping desktop shortcut creation." in setup_script
+    assert "if ($CreateShortcut)" in setup_script
     assert 'Join-Path $Root "scripts\\run_desktop.ps1"' in setup_script
-    assert '$Branch = "main"' in update_script
+    assert '$Branch = "master"' in update_script
     assert '"scripts\\run_desktop.ps1"' in update_script
     assert "-m taikolab.ui.desktop" in desktop_launcher
     assert "scripts\\run_desktop.ps1" in root_launcher

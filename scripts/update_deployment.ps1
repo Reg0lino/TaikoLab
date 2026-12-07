@@ -3,7 +3,7 @@ param()
 $ErrorActionPreference = "Stop"
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Branch = "main"
+$Branch = "master"
 $ArchiveUri = "https://github.com/Reg0lino/TaikoLab/archive/refs/heads/$Branch.zip"
 $TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("TaikoLab-Update-" + [guid]::NewGuid())
 $ArchivePath = Join-Path $TempRoot "TaikoLab.zip"
