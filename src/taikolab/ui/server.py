@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -65,6 +66,11 @@ BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
         "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
         "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.0, "oni": 0.0},
         "groove_triple_style": "pockets",
+        "groove_phrase_cadence": "turnaround",
+        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
+        "snare_upbeat_triple_chance": 0.0,
+        "groove_syncopation_variety": 0.10,
+        "groove_don_kat_balance": 0.20,
         "kusudama_density": 0.0,
         "enable_big_notes": True,
         "fold_blasts_to_rolls": False,
@@ -87,6 +93,11 @@ BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
         "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.10},
         "groove_triple_complexity_by_course": {"normal": 0.05, "hard": 0.15, "oni": 0.25},
         "groove_triple_style": "pockets",
+        "groove_phrase_cadence": "escalate_4bar",
+        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.15},
+        "snare_upbeat_triple_chance": 0.35,
+        "groove_syncopation_variety": 0.25,
+        "groove_don_kat_balance": 0.20,
         "groove_triple_max_bpm": 250.0,
         "groove_triple_ramp": 0.60,
         "groove_triple_max_hits": 6,
@@ -112,6 +123,11 @@ BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
         "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.35},
         "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.25, "oni": 0.55},
         "groove_triple_style": "hybrid",
+        "groove_phrase_cadence": "call_resp_8bar",
+        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.20, "oni": 0.45},
+        "snare_upbeat_triple_chance": 0.20,
+        "groove_syncopation_variety": 0.45,
+        "groove_don_kat_balance": 0.35,
         "groove_triple_max_bpm": 280.0,
         "groove_triple_ramp": 0.70,
         "groove_triple_max_hits": 8,
@@ -141,6 +157,11 @@ BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
         "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.05, "oni": 0.15},
         "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.20, "oni": 0.40},
         "groove_triple_style": "hybrid",
+        "groove_phrase_cadence": "escalate_4bar",
+        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
+        "snare_upbeat_triple_chance": 0.15,
+        "groove_syncopation_variety": 0.30,
+        "groove_don_kat_balance": 0.40,
         "kusudama_density": 0.40,
         "enable_big_notes": True,
         "fold_blasts_to_rolls": False,
@@ -166,6 +187,11 @@ BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
         "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
         "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.10, "oni": 0.20},
         "groove_triple_style": "pockets",
+        "groove_phrase_cadence": "turnaround",
+        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
+        "snare_upbeat_triple_chance": 0.05,
+        "groove_syncopation_variety": 0.15,
+        "groove_don_kat_balance": 0.45,
         "kusudama_density": 0.20,
         "enable_big_notes": True,
         "fold_blasts_to_rolls": False,
@@ -188,6 +214,11 @@ BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
         "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.20, "oni": 0.45},
         "groove_triple_complexity_by_course": {"normal": 0.20, "hard": 0.50, "oni": 0.85},
         "groove_triple_style": "full_phrases",
+        "groove_phrase_cadence": "asymmetric",
+        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.35, "oni": 0.70},
+        "snare_upbeat_triple_chance": 0.25,
+        "groove_syncopation_variety": 0.75,
+        "groove_don_kat_balance": 0.50,
         "groove_triple_max_hits": 10,
         "groove_triple_max_bpm": 290.0,
         "kusudama_density": 0.30,
@@ -619,6 +650,22 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
     if analysis.stems.instruments and Path(analysis.stems.instruments).exists():
         stems_avail.append("instruments")
 
+    manifest = {}
+    manifest_path = song_dir / "build_manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            manifest = {}
+    source_audio_path = manifest.get("audio_source_path") or ""
+    if not source_audio_path and manifest.get("audio_source_name"):
+        prefs = load_wizard_preferences(cfg.root_dir)
+        last_dir = str(prefs.get("last_audio_directory") or "").strip()
+        if last_dir:
+            cand_src = Path(last_dir) / str(manifest["audio_source_name"])
+            if cand_src.is_file():
+                source_audio_path = str(cand_src)
+
     return ArrangeResponse(
         song_id=song_id,
         analysis_summary={
@@ -626,6 +673,9 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "artist": analysis.artist,
             "duration_sec": analysis.duration_sec,
             "audio_path": analysis.audio_path,
+            "source_audio_path": source_audio_path,
+            "source_midi_path": manifest.get("midi_source_path") or "",
+            "source_gp_path": manifest.get("gp_source_path") or "",
             "stems_available": stems_avail,
             "drum_hits": len(analysis.drum_hits),
             "vocal_events": len(analysis.vocal_events),

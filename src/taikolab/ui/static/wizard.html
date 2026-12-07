@@ -16,7 +16,7 @@
       <div class="banner-center-box">
         <img src="/static/assets/header_title.png" class="banner-title-img" alt="TaikoLab" onerror="this.style.display='none'" />
         <h1>TaikoLab Auto Chart Builder</h1>
-        <span class="banner-sub">Stage 1 Pipeline: Microsecond Audio Ingest, Phrasing, &amp; Simulator Staging</span>
+        <span class="banner-sub">Stage 1 Pipeline: Audio Ingest, Phrasing, &amp; Simulator Staging</span>
       </div>
       <img src="/static/assets/header_right.png" class="banner-mascot-slot" alt="Kat Mascot" onerror="this.style.visibility='hidden'" />
       <div class="banner-controls">
@@ -240,7 +240,7 @@
             </button>
             <button type="button" class="studio-tab-btn" data-tab="tabTriples">
               <img src="/static/assets/ball.png" class="studio-tab-icon" alt="" />
-              <span>Groove Triples, Doubles &amp; Rolls</span>
+              <span>Taiko Phrases &amp; Rolls</span>
             </button>
             <button type="button" class="studio-tab-btn" data-tab="tabThresholds">
               <img src="/static/assets/char_tamb.png" class="studio-tab-icon" alt="" />
@@ -443,12 +443,23 @@
           <div id="tabTriples" class="studio-tab-content">
             <div class="studio-slider-grid">
               <div class="slider-field">
-                <label>Triple Phrase Style
+                <label>Phrase Style
                   <select id="tripleStyleSelect">
                     <option value="pockets" selected>Single Accents (Pockets)</option>
                     <option value="full_phrases">Full-Measure Phrases (Rhythmic)</option>
                     <option value="hybrid">Hybrid / Both (Phrases + Pockets)</option>
                     <option value="universal">Universal (Any Repeating Beat)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="slider-field">
+                <label>Multi-Bar Cadence / Escalation
+                  <select id="phraseCadenceSelect">
+                    <option value="classic_4bar" selected>Classic 4-Bar</option>
+                    <option value="turnaround">Turnaround / Compact (Bar 4/8)</option>
+                    <option value="escalate_4bar">4-Bar Escalation (Bar 2 &rarr; Bar 4)</option>
+                    <option value="call_resp_8bar">8-Bar Call &amp; Response</option>
+                    <option value="asymmetric">Asymmetric / Staggered</option>
                   </select>
                 </label>
               </div>
@@ -562,8 +573,40 @@
               </div>
             </div>
 
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Quad &amp; Mini-Stream Density by Course:</strong>
+            <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Easy Quads/Streams</span><span id="lblQuadsEasy" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="quadsEasy" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="quadsEasyInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Normal Quads/Streams</span><span id="lblQuadsNormal" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="quadsNormal" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="quadsNormalInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Hard Quads/Streams</span><span id="lblQuadsHard" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="quadsHard" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="quadsHardInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Oni Quads/Streams</span><span id="lblQuadsOni" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="quadsOni" data-default="0">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="quadsOniInput" min="0" max="100" step="5" value="0" /></div>
+              </div>
+            </div>
+
             <!-- All 3 Complexities Restored! -->
-            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Groove Triple Complexity by Course:</strong>
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Phrase Complexity by Course:</strong>
             <div class="studio-slider-grid">
               <div class="slider-field">
                 <div class="slider-header-row">
@@ -588,8 +631,29 @@
               </div>
             </div>
 
-            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Triple Mechanics &amp; Limits:</strong>
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Phrase Mechanics, Expression &amp; Limits:</strong>
             <div class="studio-slider-grid">
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Snare-Upbeat Triple Chance</span><span id="lblSnareUpbeat" class="slider-badge">15%</span></div>
+                  <button type="button" class="btn-xs" data-reset="snareUpbeat" data-default="15">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="snareUpbeatInput" min="0" max="100" step="5" value="15" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Gallop / Syncopation Variety</span><span id="lblSyncopation" class="slider-badge">25%</span></div>
+                  <button type="button" class="btn-xs" data-reset="syncopation" data-default="25">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="syncopationInput" min="0" max="100" step="5" value="25" /></div>
+              </div>
+              <div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Don / Kat Balance (0=Don, 100=Kat)</span><span id="lblDonKatBalance" class="slider-badge">35%</span></div>
+                  <button type="button" class="btn-xs" data-reset="donKatBalance" data-default="35">Reset</button>
+                </div>
+                <div class="slider-row"><input type="range" id="donKatBalanceInput" min="0" max="100" step="5" value="35" /></div>
+              </div>
               <div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Triple Max BPM</span><span id="lblTripleBpm" class="slider-badge">235</span></div>

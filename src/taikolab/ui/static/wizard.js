@@ -7,9 +7,18 @@ async function checkUrlSongParam() {
     if (!res.ok) return;
     const songData = await res.json();
     if (songData.analysis_summary) {
-      if (songData.analysis_summary.title) document.getElementById("titleInput").value = songData.analysis_summary.title;
-      if (songData.analysis_summary.artist) document.getElementById("artistInput").value = songData.analysis_summary.artist;
-      if (songData.analysis_summary.audio_path) document.getElementById("audioPathInput").value = songData.analysis_summary.audio_path;
+      const summary = songData.analysis_summary;
+      if (summary.title) document.getElementById("titleInput").value = summary.title;
+      if (summary.artist) document.getElementById("artistInput").value = summary.artist;
+      if (summary.source_audio_path) {
+        document.getElementById("audioPathInput").value = summary.source_audio_path;
+      }
+      if (summary.source_midi_path) {
+        document.getElementById("midiPathInput").value = summary.source_midi_path;
+      }
+      if (summary.source_gp_path) {
+        document.getElementById("gpPathInput").value = summary.source_gp_path;
+      }
       saveWizardSession();
       updatePreview();
     }
@@ -231,6 +240,7 @@ function resetStudioControlsToDefaults() {
   setControlValue("leadSourceSelect", "auto");
   setCheckbox("chkSelectivePhrase", false);
   setControlValue("tripleStyleSelect", "pockets");
+  setControlValue("phraseCadenceSelect", "classic_4bar");
   setControlValue("quietBehaviorSelect", "downbeat");
   setControlValue("rideModeSelect", "accents_and_solo");
   setCheckbox("chkAutoSection", true);
@@ -260,6 +270,10 @@ function applyChartControls(controls) {
     ["quietBehaviorSelect", controls.quiet_guitar_behavior],
     ["secVarietyInput", controls.section_phrase_variety, 100],
     ["tripleStyleSelect", controls.groove_triple_style],
+    ["phraseCadenceSelect", controls.groove_phrase_cadence],
+    ["snareUpbeatInput", controls.snare_upbeat_triple_chance, 100],
+    ["syncopationInput", controls.groove_syncopation_variety, 100],
+    ["donKatBalanceInput", controls.groove_don_kat_balance, 100],
     ["tripleBpmInput", controls.groove_triple_max_bpm],
     ["tripleHitsInput", controls.groove_triple_max_hits],
     ["tripleRampInput", controls.groove_triple_ramp, 100],
@@ -292,6 +306,10 @@ function applyChartControls(controls) {
     ["normal", "doublesNormalInput", controls.groove_double_density_by_course],
     ["hard", "doublesHardInput", controls.groove_double_density_by_course],
     ["oni", "doublesOniInput", controls.groove_double_density_by_course],
+    ["easy", "quadsEasyInput", controls.groove_quad_density_by_course],
+    ["normal", "quadsNormalInput", controls.groove_quad_density_by_course],
+    ["hard", "quadsHardInput", controls.groove_quad_density_by_course],
+    ["oni", "quadsOniInput", controls.groove_quad_density_by_course],
     ["normal", "compNormalInput", controls.groove_triple_complexity_by_course],
     ["hard", "compHardInput", controls.groove_triple_complexity_by_course],
     ["oni", "compOniInput", controls.groove_triple_complexity_by_course],
@@ -347,7 +365,12 @@ function collectChartControls() {
     fill_roll_density_by_course: byCourse("rolls", ["easy", "normal", "hard", "oni"]),
     groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni"]),
     groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni"]),
+    groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni"]),
     groove_triple_complexity_by_course: byCourse("comp", ["normal", "hard", "oni"]),
+    groove_phrase_cadence: selectValue("phraseCadenceSelect", "classic_4bar"),
+    snare_upbeat_triple_chance: number("snareUpbeatInput", 100),
+    groove_syncopation_variety: number("syncopationInput", 100),
+    groove_don_kat_balance: number("donKatBalanceInput", 100),
     kusudama_density: number("kusudamaInput", 100),
     scene_preset: document.getElementById("scenePresetSelect").value,
     groove_triple_ramp: number("tripleRampInput", 100),
@@ -410,6 +433,13 @@ function setupEventListeners() {
   bindSlider("doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`);
   bindSlider("doublesHardInput", "lblDoublesHard", (v) => `${v}%`);
   bindSlider("doublesOniInput", "lblDoublesOni", (v) => `${v}%`);
+  bindSlider("quadsEasyInput", "lblQuadsEasy", (v) => `${v}%`);
+  bindSlider("quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`);
+  bindSlider("quadsHardInput", "lblQuadsHard", (v) => `${v}%`);
+  bindSlider("quadsOniInput", "lblQuadsOni", (v) => `${v}%`);
+  bindSlider("snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`);
+  bindSlider("syncopationInput", "lblSyncopation", (v) => `${v}%`);
+  bindSlider("donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`);
   bindSlider("compNormalInput", "lblCompNormal", (v) => `${v}%`);
   bindSlider("compHardInput", "lblCompHard", (v) => `${v}%`);
   bindSlider("compOniInput", "lblCompOni", (v) => `${v}%`);
@@ -449,6 +479,13 @@ function setupEventListeners() {
         doublesNormal: ["doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`],
         doublesHard: ["doublesHardInput", "lblDoublesHard", (v) => `${v}%`],
         doublesOni: ["doublesOniInput", "lblDoublesOni", (v) => `${v}%`],
+        quadsEasy: ["quadsEasyInput", "lblQuadsEasy", (v) => `${v}%`],
+        quadsNormal: ["quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`],
+        quadsHard: ["quadsHardInput", "lblQuadsHard", (v) => `${v}%`],
+        quadsOni: ["quadsOniInput", "lblQuadsOni", (v) => `${v}%`],
+        snareUpbeat: ["snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`],
+        syncopation: ["syncopationInput", "lblSyncopation", (v) => `${v}%`],
+        donKatBalance: ["donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`],
         compNormal: ["compNormalInput", "lblCompNormal", (v) => `${v}%`],
         compHard: ["compHardInput", "lblCompHard", (v) => `${v}%`],
         compOni: ["compOniInput", "lblCompOni", (v) => `${v}%`],
@@ -679,11 +716,12 @@ function setupEventListeners() {
 function handleWizardSessionInput(event) {
   const control = event.target;
   if (
-    (control instanceof HTMLInputElement && control.type === "range") ||
-    ["audioPathInput", "midiPathInput", "gpPathInput"].includes(control.id)
+    control instanceof HTMLInputElement ||
+    control instanceof HTMLSelectElement
   ) {
+    if (control.id === "sliderProfileSelect" || control.id === "themeSelect" || control.id === "metaSuggestionsSelect") return;
     clearTimeout(wizardSessionSaveTimer);
-    wizardSessionSaveTimer = setTimeout(saveWizardSession, 250);
+    wizardSessionSaveTimer = setTimeout(saveWizardSession, 150);
   }
 }
 
@@ -694,13 +732,28 @@ function saveWizardSession() {
       control.value,
     ]),
   );
+  const selects = Object.fromEntries(
+    [...document.querySelectorAll("select[id]")]
+      .filter((el) => !["sliderProfileSelect", "themeSelect", "metaSuggestionsSelect"].includes(el.id))
+      .map((control) => [control.id, control.value]),
+  );
+  const checkboxes = Object.fromEntries(
+    [...document.querySelectorAll('input[type="checkbox"][id]')].map((control) => [
+      control.id,
+      control.checked,
+    ]),
+  );
   const session = {
     sliders,
+    selects,
+    checkboxes,
     audio_path: document.getElementById("audioPathInput")?.value || "",
     midi_path: document.getElementById("midiPathInput")?.value || "",
     gp_path: document.getElementById("gpPathInput")?.value || "",
     title: document.getElementById("titleInput")?.value || "",
     artist: document.getElementById("artistInput")?.value || "",
+    title_append: document.getElementById("titleAppendInput")?.value ?? "",
+    songs_dir: document.getElementById("songsDirInput")?.value || "",
   };
   try {
     localStorage.setItem(WIZARD_SESSION_KEY, JSON.stringify(session));
@@ -725,17 +778,34 @@ function restoreWizardSession() {
     control.value = String(Math.max(Number(control.min), Math.min(Number(control.max), numericValue)));
     control.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  for (const [id, value] of Object.entries(session.selects || {})) {
+    const control = document.getElementById(id);
+    if (control instanceof HTMLSelectElement && typeof value === "string" && [...control.options].some((o) => o.value === value)) {
+      control.value = value;
+    }
+  }
+  for (const [id, checked] of Object.entries(session.checkboxes || {})) {
+    const control = document.getElementById(id);
+    if (control instanceof HTMLInputElement && control.type === "checkbox" && typeof checked === "boolean") {
+      control.checked = checked;
+    }
+  }
   for (const [id, value] of [
     ["audioPathInput", session.audio_path],
     ["midiPathInput", session.midi_path],
     ["gpPathInput", session.gp_path],
     ["titleInput", session.title],
     ["artistInput", session.artist],
+    ["songsDirInput", session.songs_dir],
   ]) {
     if (typeof value === "string" && value) {
       const el = document.getElementById(id);
       if (el) el.value = value;
     }
+  }
+  if (typeof session.title_append === "string") {
+    const tagEl = document.getElementById("titleAppendInput");
+    if (tagEl) tagEl.value = session.title_append;
   }
 }
 

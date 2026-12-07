@@ -276,6 +276,17 @@
           </label>
         </div>
         <div class="ctrl-item">
+          <label>Multi-Bar Cadence
+            <select id="ctrlPhraseCadence">
+              <option value="classic_4bar" selected>Classic 4-Bar</option>
+              <option value="turnaround">Turnaround / Compact</option>
+              <option value="escalate_4bar">4-Bar Escalation</option>
+              <option value="call_resp_8bar">8-Bar Call &amp; Response</option>
+              <option value="asymmetric">Asymmetric / Staggered</option>
+            </select>
+          </label>
+        </div>
+        <div class="ctrl-item">
           <label>Groove Triples Density (<span id="lblCtrlTriples">45%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlCourseTriples" min="0" max="100" step="5" value="45" />
@@ -292,6 +303,14 @@
           </label>
         </div>
         <div class="ctrl-item">
+          <label>Quads &amp; Mini-Streams (<span id="lblCtrlQuads">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCourseQuads" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlQuads">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
           <label>Shaking Ball (9) Share (<span id="lblCtrlKusudama">0%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlKusudamaDensity" min="0" max="100" step="5" value="0" />
@@ -300,7 +319,31 @@
           </label>
         </div>
         <div class="ctrl-item">
-          <label>Groove Triple Complexity (<span id="lblCtrlTripleComp">35%</span>)
+          <label>Snare-Upbeat Triple % (<span id="lblCtrlSnareUpbeat">15%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlSnareUpbeat" min="0" max="100" step="5" value="15" />
+              <button type="button" class="btn-xs" id="btnResetCtrlSnareUpbeat">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Gallop / Syncopation % (<span id="lblCtrlSyncopation">25%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlSyncopation" min="0" max="100" step="5" value="25" />
+              <button type="button" class="btn-xs" id="btnResetCtrlSyncopation">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Don / Kat Balance (<span id="lblCtrlDonKatBalance">35%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlDonKatBalance" min="0" max="100" step="5" value="35" />
+              <button type="button" class="btn-xs" id="btnResetCtrlDonKatBalance">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Phrase Complexity (<span id="lblCtrlTripleComp">35%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlTripleComp" min="0" max="100" step="5" value="35" />
               <button type="button" class="btn-xs" id="btnResetCtrlTripleComp">Reset</button>
@@ -771,15 +814,27 @@
             <div class="inspector-group">
               <strong><img src="/static/assets/ball.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Pattern &amp; Density</strong>
               <div class="inspector-group-grid">
-                <label>Phrase Style
-                  <select id="secTripleStyle">
-                    <option value="">Course / Default</option>
-                    <option value="pockets">Pockets Only</option>
-                    <option value="full_phrases">Full Phrases</option>
-                    <option value="hybrid">Hybrid / Both</option>
-                    <option value="universal">Universal (Any Beat)</option>
-                  </select>
-                </label>
+                <div class="row-inline">
+                  <label style="flex:1">Phrase Style
+                    <select id="secTripleStyle">
+                      <option value="">Course / Default</option>
+                      <option value="pockets">Pockets Only</option>
+                      <option value="full_phrases">Full Phrases</option>
+                      <option value="hybrid">Hybrid / Both</option>
+                      <option value="universal">Universal (Any Beat)</option>
+                    </select>
+                  </label>
+                  <label style="flex:1">Cadence
+                    <select id="secPhraseCadence">
+                      <option value="">Auto</option>
+                      <option value="classic_4bar">Classic 4-Bar</option>
+                      <option value="turnaround">Turnaround</option>
+                      <option value="escalate_4bar">4-Bar Escalation</option>
+                      <option value="call_resp_8bar">8-Bar Call &amp; Resp</option>
+                      <option value="asymmetric">Asymmetric</option>
+                    </select>
+                  </label>
+                </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Section Triples %</span>
@@ -793,6 +848,13 @@
                     <span id="lblSecDoubles" class="slider-badge">Auto</span>
                   </div>
                   <input type="range" id="secDoubleDensity" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Section Quads / Streams %</span>
+                    <span id="lblSecQuads" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secQuadDensity" min="-5" max="100" step="5" value="-5" />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
@@ -824,10 +886,27 @@
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
-                    <span>Triple Complexity</span>
+                    <span>Phrase Complexity</span>
                     <span id="lblSecTripleComp" class="slider-badge">Auto</span>
                   </div>
                   <input type="range" id="secTripleComp" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="row-inline">
+                  <div class="slider-field" style="flex:1">
+                    <div class="slider-header-row"><span>Snare-Upbeat %</span><span id="lblSecSnareUpbeat" class="slider-badge">Auto</span></div>
+                    <input type="range" id="secSnareUpbeat" min="-5" max="100" step="5" value="-5" />
+                  </div>
+                  <div class="slider-field" style="flex:1">
+                    <div class="slider-header-row"><span>Syncopation %</span><span id="lblSecSyncopation" class="slider-badge">Auto</span></div>
+                    <input type="range" id="secSyncopation" min="-5" max="100" step="5" value="-5" />
+                  </div>
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Don / Kat Balance</span>
+                    <span id="lblSecDonKatBalance" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secDonKatBalance" min="-5" max="100" step="5" value="-5" />
                 </div>
                 <div class="row-inline">
                   <div class="slider-field" style="flex:1">
@@ -1028,10 +1107,14 @@
               <th>Section &amp; Timing</th>
               <th>Rhythm Focus (Clear Sources)</th>
               <th>Phrasing / Blend</th>
+              <th>Phrase Style &amp; Cadence</th>
               <th>Relative Speed</th>
               <th>Density</th>
               <th>Triples %</th>
               <th>Doubles %</th>
+              <th>Quads %</th>
+              <th>Complexity / Syncopation</th>
+              <th>Snare Upbeat / Don-Kat</th>
               <th>Rolls %</th>
               <th>Ball (9) %</th>
               <th>Triple Max Hits</th>

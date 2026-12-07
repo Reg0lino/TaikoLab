@@ -12,6 +12,7 @@ DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
 GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal"]
+PhraseCadence = Literal["classic_4bar", "turnaround", "escalate_4bar", "call_resp_8bar", "asymmetric"]
 FollowMode = Literal[
     "auto",
     "drums",
@@ -156,6 +157,11 @@ class SectionDifficultyRule(BaseModel):
     groove_triple_max_hits: int | None = Field(default=None, ge=4, le=10)
     groove_triple_max_bpm: float | None = Field(default=None, ge=120.0, le=300.0)
     groove_triple_style: GrooveTripleStyle | None = None
+    groove_phrase_cadence: PhraseCadence | None = None
+    groove_quad_density: float | None = Field(default=None, ge=0.0, le=1.0)
+    snare_upbeat_triple_chance: float | None = Field(default=None, ge=0.0, le=1.0)
+    groove_syncopation_variety: float | None = Field(default=None, ge=0.0, le=1.0)
+    groove_don_kat_balance: float | None = Field(default=None, ge=0.0, le=1.0)
     fill_roll_density: float | None = Field(default=None, ge=0.0, le=1.0)
     kusudama_density: float | None = Field(default=None, ge=0.0, le=1.0)
     invert_colors: bool = False
@@ -203,7 +209,12 @@ class SectionOverride(BaseModel):
     free_timing: bool = False
     blend_style: BlendStyle = "simultaneous"
     phrasing_lead: PhrasingLead = "auto"
-    groove_triple_style: GrooveTripleStyle = "pockets"
+    groove_triple_style: GrooveTripleStyle | None = None
+    groove_phrase_cadence: PhraseCadence | None = None
+    groove_quad_density: float | None = Field(default=None, ge=0.0, le=1.0)
+    snare_upbeat_triple_chance: float | None = Field(default=None, ge=0.0, le=1.0)
+    groove_syncopation_variety: float | None = Field(default=None, ge=0.0, le=1.0)
+    groove_don_kat_balance: float | None = Field(default=None, ge=0.0, le=1.0)
     difficulty_rules: dict[DifficultyLevel, SectionDifficultyRule] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -258,6 +269,11 @@ class ChartControlSettings(BaseModel):
     default_phrasing_lead: PhrasingLead | None = None
     selective_phrase_parts: bool | None = None
     groove_triple_style: GrooveTripleStyle | None = None
+    groove_phrase_cadence: PhraseCadence | None = None
+    groove_quad_density_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
+    snare_upbeat_triple_chance: float | None = Field(default=None, ge=0.0, le=1.0)
+    groove_syncopation_variety: float | None = Field(default=None, ge=0.0, le=1.0)
+    groove_don_kat_balance: float | None = Field(default=None, ge=0.0, le=1.0)
     kusudama_density: float | None = Field(default=None, ge=0.0, le=1.0)
     scene_preset: str | None = None
     difficulty_overrides: dict[DifficultyLevel, DifficultyRuleOverride] = Field(
@@ -290,6 +306,11 @@ class ChartControlSettings(BaseModel):
             if not 0.0 <= density <= 1.0:
                 raise ValueError(
                     f"Groove-double density for {difficulty} must be between 0.0 and 1.0"
+                )
+        for difficulty, density in self.groove_quad_density_by_course.items():
+            if not 0.0 <= density <= 1.0:
+                raise ValueError(
+                    f"Groove-quad density for {difficulty} must be between 0.0 and 1.0"
                 )
         for difficulty, comp in self.groove_triple_complexity_by_course.items():
             if not 0.0 <= comp <= 1.0:

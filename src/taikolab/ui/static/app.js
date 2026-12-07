@@ -608,17 +608,23 @@ function getSharedTailTrimCutoffs() {
 
 function getTailTrimInfo(cutoffSec) {
   const courses = state.data?.chart?.courses || [];
+  let barIdx = -1;
   const removedByCourse = courses.map((course) => {
     const times = getBaseBarlinesForCourse(course);
     const boundaryIdx = times.findIndex(
       (timeSec, idx) => idx > 0 && Math.abs(timeSec - cutoffSec) <= 0.025
     );
+    if (barIdx < 0 && boundaryIdx > 0) {
+      barIdx = boundaryIdx;
+    }
     return {
       difficulty: course.difficulty,
       removed: boundaryIdx < 0 ? 0 : Math.max(0, course.measures.length - boundaryIdx),
     };
   });
   return {
+    barIdx,
+    lastKeptBar: barIdx > 0 ? barIdx - 1 : -1,
     removedMeasures: removedByCourse.reduce((sum, course) => sum + course.removed, 0),
     courseCount: removedByCourse.filter((course) => course.removed > 0).length,
   };
@@ -648,7 +654,10 @@ function refreshTailTrimControls() {
     const info = getTailTrimInfo(cutoffSec);
     const option = document.createElement("option");
     option.value = cutoffSec.toFixed(3);
-    option.textContent = `After ${fmtTime(cutoffSec)} · remove ${info.removedMeasures} measures`;
+    const barLabel = info.barIdx > 0
+      ? `After Bar #${info.lastKeptBar} (at #${info.barIdx})`
+      : `After ${fmtTime(cutoffSec)}`;
+    option.textContent = `${barLabel} \u00b7 remove ${info.removedMeasures} measures`;
     select.appendChild(option);
   }
 
@@ -689,8 +698,12 @@ function refreshTailTrimControls() {
   if (summary) {
     if (hasCurrentCutoff) {
       const courseCount = state.data?.chart?.courses?.length || 0;
+      const curInfo = getTailTrimInfo(currentCutoff);
+      const curLabel = curInfo.barIdx > 0
+        ? `Bar #${curInfo.lastKeptBar} (at #${curInfo.barIdx})`
+        : fmtTime(currentCutoff);
       summary.textContent =
-        `Currently trimmed after ${fmtTime(currentCutoff)} across ${courseCount} difficulties. ` +
+        `Currently trimmed after ${curLabel} across ${courseCount} difficulties. ` +
         "Original section data is retained; Undo restores the previous chart and audio.";
     } else {
       summary.textContent =
@@ -1006,6 +1019,7 @@ function updateSelectionUI() {
 const DEFAULT_ROLL_DENSITY = { easy: 15, normal: 35, hard: 0, oni: 0, ura: 0 };
 const DEFAULT_GROOVE_TRIPLE_DENSITY = { easy: 0, normal: 15, hard: 45, oni: 70, ura: 75 };
 const DEFAULT_GROOVE_DOUBLE_DENSITY = { easy: 0, normal: 0, hard: 0, oni: 35, ura: 40 };
+const DEFAULT_GROOVE_QUAD_DENSITY = { easy: 0, normal: 0, hard: 0, oni: 0, ura: 0 };
 const DEFAULT_TRIPLE_COMPLEXITY = { easy: 0, normal: 15, hard: 25, oni: 80, ura: 85 };
 
 function setScenePresetControl(value) {
@@ -1113,6 +1127,32 @@ function populateChartControls() {
     dblLbl.textContent = `${doubleDenPct}%`;
   }
 
+  const quadDenRaw = ov.groove_quad_density_by_course?.[diff];
+  const quadDenPct = quadDenRaw !== undefined && quadDenRaw !== null
+    ? Math.round(quadDenRaw * 100)
+    : (DEFAULT_GROOVE_QUAD_DENSITY[diff] ?? 0);
+  const quadInp = document.getElementById("ctrlCourseQuads");
+  const quadLbl = document.getElementById("lblCtrlQuads");
+  if (quadInp && quadLbl) {
+    quadInp.value = String(quadDenPct);
+    quadLbl.textContent = `${quadDenPct}%`;
+  }
+
+  const cadenceSel = document.getElementById("ctrlPhraseCadence");
+  if (cadenceSel) cadenceSel.value = ov.groove_phrase_cadence || "classic_4bar";
+  const snareUpPct = Math.round((ov.snare_upbeat_triple_chance ?? 0.15) * 100);
+  const snareUpInp = document.getElementById("ctrlSnareUpbeat");
+  const snareUpLbl = document.getElementById("lblCtrlSnareUpbeat");
+  if (snareUpInp && snareUpLbl) { snareUpInp.value = String(snareUpPct); snareUpLbl.textContent = `${snareUpPct}%`; }
+  const syncPct = Math.round((ov.groove_syncopation_variety ?? 0.25) * 100);
+  const syncInp = document.getElementById("ctrlSyncopation");
+  const syncLbl = document.getElementById("lblCtrlSyncopation");
+  if (syncInp && syncLbl) { syncInp.value = String(syncPct); syncLbl.textContent = `${syncPct}%`; }
+  const dkPct = Math.round((ov.groove_don_kat_balance ?? 0.35) * 100);
+  const dkInp = document.getElementById("ctrlDonKatBalance");
+  const dkLbl = document.getElementById("lblCtrlDonKatBalance");
+  if (dkInp && dkLbl) { dkInp.value = String(dkPct); dkLbl.textContent = `${dkPct}%`; }
+
   const kusuPct = Math.round((ov.kusudama_density ?? 0.0) * 100);
   const kusuInp = document.getElementById("ctrlKusudamaDensity");
   const kusuLbl = document.getElementById("lblCtrlKusudama");
@@ -1196,6 +1236,16 @@ function applyChartControlsToOverrides() {
   if (!ov.groove_double_density_by_course) ov.groove_double_density_by_course = {};
   const dblEl = document.getElementById("ctrlCourseDoubles");
   if (dblEl) ov.groove_double_density_by_course[diff] = parseFloat(dblEl.value) / 100.0;
+  if (!ov.groove_quad_density_by_course) ov.groove_quad_density_by_course = {};
+  const quadEl = document.getElementById("ctrlCourseQuads");
+  if (quadEl) ov.groove_quad_density_by_course[diff] = parseFloat(quadEl.value) / 100.0;
+  ov.groove_phrase_cadence = document.getElementById("ctrlPhraseCadence")?.value || "classic_4bar";
+  const snEl = document.getElementById("ctrlSnareUpbeat");
+  if (snEl) ov.snare_upbeat_triple_chance = parseFloat(snEl.value) / 100.0;
+  const syEl = document.getElementById("ctrlSyncopation");
+  if (syEl) ov.groove_syncopation_variety = parseFloat(syEl.value) / 100.0;
+  const dkEl = document.getElementById("ctrlDonKatBalance");
+  if (dkEl) ov.groove_don_kat_balance = parseFloat(dkEl.value) / 100.0;
 
   const kusuEl = document.getElementById("ctrlKusudamaDensity");
   if (kusuEl) ov.kusudama_density = parseFloat(kusuEl.value) / 100.0;
@@ -1253,6 +1303,26 @@ function setEditorTool(value) {
   updateGridUI();
 }
 
+function sanitizeOverridesForClone(overrides) {
+  for (const sec of overrides?.sections || []) {
+    if (sec?.difficulty_rules && typeof sec.difficulty_rules === "object") {
+      for (const rule of Object.values(sec.difficulty_rules)) {
+        if (rule && typeof rule === "object" && "difficulty_rules" in rule) {
+          delete rule.difficulty_rules;
+        }
+      }
+    }
+  }
+  const seen = new WeakSet();
+  return JSON.parse(JSON.stringify(overrides || {}, (k, v) => {
+    if (v && typeof v === "object") {
+      if (seen.has(v)) return undefined;
+      seen.add(v);
+    }
+    return v;
+  }));
+}
+
 function cloneEditState(actionLabel = "Edit") {
   const diff = document.getElementById("diffSelect")?.value || "hard";
   return {
@@ -1260,7 +1330,7 @@ function cloneEditState(actionLabel = "Edit") {
     activeDifficulty: diff,
     selectedKeys: [...state.selectedKeys],
     selectedRollKeys: [...state.selectedRollKeys],
-    overrides: JSON.parse(JSON.stringify(state.data?.overrides || {})),
+    overrides: sanitizeOverridesForClone(state.data?.overrides || {}),
     coursesSnapshot: JSON.parse(JSON.stringify(state.data?.chart?.courses || [])),
   };
 }
@@ -1968,6 +2038,10 @@ function populateInspector() {
   if (secTStyle) {
     secTStyle.value = activeRule.groove_triple_style || "";
   }
+  const secCad = document.getElementById("secPhraseCadence");
+  if (secCad) {
+    secCad.value = activeRule.groove_phrase_cadence || "";
+  }
   const secTDen = document.getElementById("secTripleDensity");
   const lblSecT = document.getElementById("lblSecTriples");
   if (secTDen && lblSecT) {
@@ -2014,6 +2088,10 @@ function populateInspector() {
   setAutoRange("secGuitarMin", "lblSecGuitarMin", activeRule.guitar_min_strength, 0.17, (v) => Number(v).toFixed(2));
   setAutoRange("secCymbalSens", "lblSecCymSens", activeRule.cymbal_sensitivity !== null && activeRule.cymbal_sensitivity !== undefined ? Math.round(activeRule.cymbal_sensitivity * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secQuietThresh", "lblSecQuietThresh", activeRule.quiet_guitar_rms_threshold, 0.05, (v) => Number(v).toFixed(2));
+  setAutoRange("secQuadDensity", "lblSecQuads", activeRule.groove_quad_density !== null && activeRule.groove_quad_density !== undefined ? Math.round(activeRule.groove_quad_density * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secSnareUpbeat", "lblSecSnareUpbeat", activeRule.snare_upbeat_triple_chance !== null && activeRule.snare_upbeat_triple_chance !== undefined ? Math.round(activeRule.snare_upbeat_triple_chance * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secSyncopation", "lblSecSyncopation", activeRule.groove_syncopation_variety !== null && activeRule.groove_syncopation_variety !== undefined ? Math.round(activeRule.groove_syncopation_variety * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secDonKatBalance", "lblSecDonKatBalance", activeRule.groove_don_kat_balance !== null && activeRule.groove_don_kat_balance !== undefined ? Math.round(activeRule.groove_don_kat_balance * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secTripleComp", "lblSecTripleComp", activeRule.groove_triple_complexity !== null && activeRule.groove_triple_complexity !== undefined ? Math.round(activeRule.groove_triple_complexity * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secTripleMaxHits", "lblSecTripleMaxHits", activeRule.groove_triple_max_hits, 3, (v) => String(Math.round(v)));
   setAutoRange("secTripleMaxBpm", "lblSecTripleMaxBpm", activeRule.groove_triple_max_bpm, 115, (v) => String(Math.round(v)));
@@ -2037,8 +2115,13 @@ function buildSectionRuleFromInspector() {
   const vocalSensitivityInput = document.getElementById("secVocalSens");
   const maxNpsStr = document.getElementById("secMaxNps").value.trim();
   const tStyleVal = document.getElementById("secTripleStyle")?.value || "";
+  const cadenceVal = document.getElementById("secPhraseCadence")?.value || "";
   const tDenRaw = parseFloat(document.getElementById("secTripleDensity")?.value ?? "-5");
   const dDenRaw = parseFloat(document.getElementById("secDoubleDensity")?.value ?? "-5");
+  const qDenRaw = parseFloat(document.getElementById("secQuadDensity")?.value ?? "-5");
+  const snUpRaw = parseFloat(document.getElementById("secSnareUpbeat")?.value ?? "-5");
+  const syncRaw = parseFloat(document.getElementById("secSyncopation")?.value ?? "-5");
+  const dkBalRaw = parseFloat(document.getElementById("secDonKatBalance")?.value ?? "-5");
   const rollRaw = parseFloat(document.getElementById("secFillRollDensity")?.value ?? "-5");
   const kusuRaw = parseFloat(document.getElementById("secKusudamaDensity")?.value ?? "-5");
   const bigRaw = parseFloat(document.getElementById("secBigNoteThresh")?.value ?? "0.58");
@@ -2071,8 +2154,13 @@ function buildSectionRuleFromInspector() {
     blend_style: document.getElementById("secBlendStyle")?.value || "simultaneous",
     phrasing_lead: document.getElementById("secPhrasingLead")?.value || "auto",
     groove_triple_style: tStyleVal || null,
+    groove_phrase_cadence: cadenceVal || null,
     groove_triple_density: tDenRaw >= 0 ? tDenRaw / 100.0 : null,
     groove_double_density: dDenRaw >= 0 ? dDenRaw / 100.0 : null,
+    groove_quad_density: qDenRaw >= 0 ? qDenRaw / 100.0 : null,
+    snare_upbeat_triple_chance: snUpRaw >= 0 ? snUpRaw / 100.0 : null,
+    groove_syncopation_variety: syncRaw >= 0 ? syncRaw / 100.0 : null,
+    groove_don_kat_balance: dkBalRaw >= 0 ? dkBalRaw / 100.0 : null,
     groove_triple_complexity: compRaw >= 0 ? compRaw / 100.0 : null,
     groove_triple_max_hits: hitsRaw >= 4 ? hitsRaw : null,
     groove_triple_max_bpm: bpmRaw >= 120 ? bpmRaw : null,
@@ -2109,7 +2197,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   if (Array.isArray(targetDifficulties) && targetDifficulties.length > 0) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
-      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && rule.groove_triple_density === null && rule.groove_double_density === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
+      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
         delete sec.difficulty_rules[d];
       } else {
         sec.difficulty_rules[d] = { ...rule };
@@ -2135,9 +2223,14 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.ride_cymbal_mode = rule.ride_cymbal_mode;
   sec.quiet_guitar_rms_threshold = rule.quiet_guitar_rms_threshold;
   sec.quiet_guitar_behavior = rule.quiet_guitar_behavior;
-  sec.groove_triple_style = rule.groove_triple_style || "pockets";
+  sec.groove_triple_style = rule.groove_triple_style || null;
+  sec.groove_phrase_cadence = rule.groove_phrase_cadence || null;
   sec.groove_triple_density = rule.groove_triple_density;
   sec.groove_double_density = rule.groove_double_density;
+  sec.groove_quad_density = rule.groove_quad_density;
+  sec.snare_upbeat_triple_chance = rule.snare_upbeat_triple_chance;
+  sec.groove_syncopation_variety = rule.groove_syncopation_variety;
+  sec.groove_don_kat_balance = rule.groove_don_kat_balance;
   sec.groove_triple_complexity = rule.groove_triple_complexity;
   sec.groove_triple_max_hits = rule.groove_triple_max_hits;
   sec.groove_triple_max_bpm = rule.groove_triple_max_bpm;
@@ -4689,6 +4782,16 @@ bindSliderPair(
   "btnResetCtrlDoubles"
 );
 bindSliderPair(
+  "ctrlCourseQuads",
+  "lblCtrlQuads",
+  (v) => `${Math.round(v)}%`,
+  () => DEFAULT_GROOVE_QUAD_DENSITY[document.getElementById("diffSelect").value] ?? 0,
+  "btnResetCtrlQuads"
+);
+bindSliderPair("ctrlSnareUpbeat", "lblCtrlSnareUpbeat", (v) => `${Math.round(v)}%`, 15, "btnResetCtrlSnareUpbeat");
+bindSliderPair("ctrlSyncopation", "lblCtrlSyncopation", (v) => `${Math.round(v)}%`, 25, "btnResetCtrlSyncopation");
+bindSliderPair("ctrlDonKatBalance", "lblCtrlDonKatBalance", (v) => `${Math.round(v)}%`, 35, "btnResetCtrlDonKatBalance");
+bindSliderPair(
   "ctrlKusudamaDensity",
   "lblCtrlKusudama",
   (v) => `${Math.round(v)}%`,
@@ -4709,7 +4812,7 @@ bindSliderPair("ctrlSectionVariety", "lblCtrlSecVariety", (v) => `${Math.round(v
 bindSliderPair("ctrlVocalMin", "lblCtrlVocalMin", (v) => v.toFixed(2), 0.36, "btnResetCtrlVocalMin");
 bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => v.toFixed(2), 0.58, "btnResetCtrlGuitarMin");
 bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlCymbalSens");
-["ctrlTripleStyle", "ctrlRideMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
+["ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRideMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
     saveUndoPoint("Chart Control");
     applyChartControlsToOverrides();
@@ -5322,6 +5425,22 @@ document.getElementById("secDoubleDensity")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
   document.getElementById("lblSecDoubles").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
 });
+document.getElementById("secQuadDensity")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecQuads").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secSnareUpbeat")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecSnareUpbeat").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secSyncopation")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecSyncopation").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
+document.getElementById("secDonKatBalance")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("lblSecDonKatBalance").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
+});
 document.getElementById("btnSnapLaneZoom100")?.addEventListener("click", (e) => {
   document.getElementById("laneZoom").value = "340";
   e.currentTarget.blur();
@@ -5454,8 +5573,11 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
   const fadeText = fadeDurationSec
     ? `\nFade the final ${fadeDurationSec} seconds of audio to silence.`
     : "\nKeep the audio volume unchanged.";
+  const confirmLabel = info.barIdx > 0
+    ? `Bar #${info.lastKeptBar} (at #${info.barIdx})`
+    : fmtTime(cutoffSec);
   if (!window.confirm(
-    `Trim every difficulty after ${fmtTime(cutoffSec)} and remove ${info.removedMeasures} measures across ${info.courseCount} courses?` +
+    `Trim every difficulty after ${confirmLabel} and remove ${info.removedMeasures} measures across ${info.courseCount} courses?` +
     `${fadeText}\n\nThe original audio and section metadata will be kept. You can Undo this operation.`
   )) return;
 
@@ -5929,6 +6051,23 @@ function renderSectionMatrixModal() {
     const dblVal = (rule.groove_double_density !== null && rule.groove_double_density !== undefined)
       ? String(Math.round(rule.groove_double_density * 100))
       : "";
+    const quadVal = (rule.groove_quad_density !== null && rule.groove_quad_density !== undefined)
+      ? String(Math.round(rule.groove_quad_density * 100))
+      : "";
+    const compVal = (rule.groove_triple_complexity !== null && rule.groove_triple_complexity !== undefined)
+      ? String(Math.round(rule.groove_triple_complexity * 100))
+      : "";
+    const syncVal = (rule.groove_syncopation_variety !== null && rule.groove_syncopation_variety !== undefined)
+      ? String(Math.round(rule.groove_syncopation_variety * 100))
+      : "";
+    const snUpVal = (rule.snare_upbeat_triple_chance !== null && rule.snare_upbeat_triple_chance !== undefined)
+      ? String(Math.round(rule.snare_upbeat_triple_chance * 100))
+      : "";
+    const dkVal = (rule.groove_don_kat_balance !== null && rule.groove_don_kat_balance !== undefined)
+      ? String(Math.round(rule.groove_don_kat_balance * 100))
+      : "";
+    const tStyleVal = rule.groove_triple_style || "";
+    const cadenceVal = rule.groove_phrase_cadence || "";
     const rollVal = (rule.fill_roll_density !== null && rule.fill_roll_density !== undefined)
       ? String(Math.round(rule.fill_roll_density * 100))
       : "";
@@ -5980,10 +6119,42 @@ function renderSectionMatrixModal() {
           </select>
         </div>
       </td>
+      <td>
+        <div class="matrix-blend-cell">
+          <select class="mx-tstyle" title="Groove Phrase Style">
+            <option value="" ${tStyleVal === "" ? "selected" : ""}>Style: Auto</option>
+            <option value="pockets" ${tStyleVal === "pockets" ? "selected" : ""}>Pockets Only</option>
+            <option value="full_phrases" ${tStyleVal === "full_phrases" ? "selected" : ""}>Full Phrases</option>
+            <option value="hybrid" ${tStyleVal === "hybrid" ? "selected" : ""}>Hybrid / Both</option>
+            <option value="universal" ${tStyleVal === "universal" ? "selected" : ""}>Universal</option>
+          </select>
+          <select class="mx-cadence" title="Multi-Bar Cadence">
+            <option value="" ${cadenceVal === "" ? "selected" : ""}>Cadence: Auto</option>
+            <option value="classic_4bar" ${cadenceVal === "classic_4bar" ? "selected" : ""}>Classic 4-Bar</option>
+            <option value="turnaround" ${cadenceVal === "turnaround" ? "selected" : ""}>Turnaround</option>
+            <option value="escalate_4bar" ${cadenceVal === "escalate_4bar" ? "selected" : ""}>4-Bar Escalation</option>
+            <option value="call_resp_8bar" ${cadenceVal === "call_resp_8bar" ? "selected" : ""}>8-Bar Call &amp; Resp</option>
+            <option value="asymmetric" ${cadenceVal === "asymmetric" ? "selected" : ""}>Asymmetric</option>
+          </select>
+        </div>
+      </td>
       <td><input type="number" class="matrix-num mx-speed" min="0.10" max="5.00" step="0.05" value="${speedVal}" title="Relative highway speed multiplier (0.10x crawl to 5.00x hyper)" /> x</td>
-      <td><input type="number" class="matrix-num mx-density" min="30" max="150" step="5" value="${densPct}" title="Section note density %" /> %</td>
+      <td><input type="number" class="matrix-num mx-density" min="30" max="250" step="5" value="${densPct}" title="Section note density %" /> %</td>
       <td><input type="number" class="matrix-num mx-triples" min="0" max="100" step="5" value="${triVal}" placeholder="Auto" title="Blank = inherit global/course triple %" /> %</td>
       <td><input type="number" class="matrix-num mx-doubles" min="0" max="100" step="5" value="${dblVal}" placeholder="Auto" title="Blank = inherit global/course double %" /> %</td>
+      <td><input type="number" class="matrix-num mx-quads" min="0" max="100" step="5" value="${quadVal}" placeholder="Auto" title="Blank = inherit global/course quad &amp; stream %" /> %</td>
+      <td>
+        <div class="matrix-blend-cell" style="min-width:110px;">
+          <label class="inline-check">Cpx <input type="number" class="matrix-num mx-comp" min="0" max="100" step="5" value="${compVal}" placeholder="Auto" /> %</label>
+          <label class="inline-check">Syn <input type="number" class="matrix-num mx-syncopation" min="0" max="100" step="5" value="${syncVal}" placeholder="Auto" /> %</label>
+        </div>
+      </td>
+      <td>
+        <div class="matrix-blend-cell" style="min-width:110px;">
+          <label class="inline-check">Snr <input type="number" class="matrix-num mx-snare-up" min="0" max="100" step="5" value="${snUpVal}" placeholder="Auto" /> %</label>
+          <label class="inline-check">D/K <input type="number" class="matrix-num mx-donkat" min="0" max="100" step="5" value="${dkVal}" placeholder="Auto" /> %</label>
+        </div>
+      </td>
       <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /> %</td>
       <td><input type="number" class="matrix-num mx-kusu" min="0" max="100" step="5" value="${kusuVal}" placeholder="Auto" title="Blank = inherit global Shaking Ball %" /> %</td>
       <td><input type="number" class="matrix-num mx-maxhits" min="4" max="10" step="1" value="${hitsVal}" placeholder="Auto" title="Max hits per bar eligible for triples (4-10)" /></td>
@@ -6023,7 +6194,7 @@ function renderSectionMatrixModal() {
       selLead.disabled = selBlend.value === "simultaneous";
       markDirty();
     });
-    tr.querySelectorAll(".mx-lead, .mx-speed, .mx-density, .mx-triples, .mx-doubles, .mx-rolls, .mx-kusu, .mx-maxhits, .mx-invert, .mx-gogo, .mx-baroff").forEach((el) => {
+    tr.querySelectorAll(".mx-lead, .mx-tstyle, .mx-cadence, .mx-speed, .mx-density, .mx-triples, .mx-doubles, .mx-quads, .mx-comp, .mx-syncopation, .mx-snare-up, .mx-donkat, .mx-rolls, .mx-kusu, .mx-maxhits, .mx-invert, .mx-gogo, .mx-baroff").forEach((el) => {
       el.addEventListener("change", markDirty);
     });
     tr.querySelector(".mx-jump").addEventListener("click", () => {
@@ -6063,6 +6234,18 @@ function applySectionMatrixToOverrides() {
     const triDen = triRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(triRaw) / 100.0)) : null;
     const dblRaw = tr.querySelector(".mx-doubles").value.trim();
     const dblDen = dblRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(dblRaw) / 100.0)) : null;
+    const quadRaw = tr.querySelector(".mx-quads").value.trim();
+    const quadDen = quadRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(quadRaw) / 100.0)) : null;
+    const compRaw = tr.querySelector(".mx-comp").value.trim();
+    const compVal = compRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(compRaw) / 100.0)) : null;
+    const syncRaw = tr.querySelector(".mx-syncopation").value.trim();
+    const syncVal = syncRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(syncRaw) / 100.0)) : null;
+    const snUpRaw = tr.querySelector(".mx-snare-up").value.trim();
+    const snUpVal = snUpRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(snUpRaw) / 100.0)) : null;
+    const dkRaw = tr.querySelector(".mx-donkat").value.trim();
+    const dkVal = dkRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(dkRaw) / 100.0)) : null;
+    const tStyleVal = tr.querySelector(".mx-tstyle").value || null;
+    const cadenceVal = tr.querySelector(".mx-cadence").value || null;
     const rollRaw = tr.querySelector(".mx-rolls").value.trim();
     const rollDen = rollRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(rollRaw) / 100.0)) : null;
     const kusuRaw = tr.querySelector(".mx-kusu").value.trim();
@@ -6075,14 +6258,32 @@ function applySectionMatrixToOverrides() {
     const blendStyle = tr.querySelector(".mx-blend").value;
     const phrasingLead = tr.querySelector(".mx-lead").value;
 
-    const baseRule = baselineRuleForSection(sec);
+    const {
+      difficulty_rules: _dropRules,
+      start_sec: _dropStart,
+      end_sec: _dropEnd,
+      label: _dropLabel,
+      bpm: _dropBpm,
+      bpm_multiplier: _dropBpmMult,
+      offset_shift_ms: _dropShift,
+      numerator: _dropNum,
+      denominator: _dropDen,
+      ...baseRule
+    } = baselineRuleForSection(sec) || {};
     const newRule = {
       ...baseRule,
       follow_mode: mode,
       scroll_multiplier: scrollMult,
       density_scale: densScale,
+      groove_triple_style: tStyleVal,
+      groove_phrase_cadence: cadenceVal,
       groove_triple_density: triDen,
       groove_double_density: dblDen,
+      groove_quad_density: quadDen,
+      groove_triple_complexity: compVal,
+      groove_syncopation_variety: syncVal,
+      snare_upbeat_triple_chance: snUpVal,
+      groove_don_kat_balance: dkVal,
       fill_roll_density: rollDen,
       kusudama_density: kusuDen,
       groove_triple_max_hits: maxHits,
@@ -6098,8 +6299,15 @@ function applySectionMatrixToOverrides() {
       sec.follow_mode = mode;
       sec.scroll_multiplier = scrollMult;
       sec.density_scale = densScale;
+      sec.groove_triple_style = tStyleVal;
+      sec.groove_phrase_cadence = cadenceVal;
       sec.groove_triple_density = triDen;
       sec.groove_double_density = dblDen;
+      sec.groove_quad_density = quadDen;
+      sec.groove_triple_complexity = compVal;
+      sec.groove_syncopation_variety = syncVal;
+      sec.snare_upbeat_triple_chance = snUpVal;
+      sec.groove_don_kat_balance = dkVal;
       sec.fill_roll_density = rollDen;
       sec.kusudama_density = kusuDen;
       sec.groove_triple_max_hits = maxHits;
@@ -6141,8 +6349,15 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
   (state.data.overrides.sections || []).forEach((sec) => {
     sec.scroll_multiplier = 1.0;
     sec.density_scale = 1.0;
+    sec.groove_triple_style = null;
+    sec.groove_phrase_cadence = null;
     sec.groove_triple_density = null;
     sec.groove_double_density = null;
+    sec.groove_quad_density = null;
+    sec.groove_triple_complexity = null;
+    sec.groove_syncopation_variety = null;
+    sec.snare_upbeat_triple_chance = null;
+    sec.groove_don_kat_balance = null;
     sec.fill_roll_density = null;
     sec.kusudama_density = null;
     sec.groove_triple_max_hits = null;

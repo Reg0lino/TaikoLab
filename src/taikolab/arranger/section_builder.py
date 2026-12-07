@@ -9,6 +9,7 @@ from taikolab.config import AppConfig
 from taikolab.schemas import (
     BlendStyle,
     GrooveTripleStyle,
+    PhraseCadence,
     DifficultyLevel,
     FollowMode,
     PhrasingLead,
@@ -50,7 +51,12 @@ class MeasurePlan:
     blend_style: BlendStyle = "simultaneous"
     phrasing_lead: PhrasingLead = "auto"
     groove_triple_style: GrooveTripleStyle = "pockets"
+    groove_phrase_cadence: PhraseCadence = "classic_4bar"
     groove_double_density: float = 0.0
+    groove_quad_density: float = 0.0
+    snare_upbeat_triple_chance: float = 0.15
+    groove_syncopation_variety: float = 0.25
+    groove_don_kat_balance: float = 0.35
     kusudama_density: float = 0.0
     fill_roll_density: float | None = None
     big_note_threshold: float | None = None
@@ -209,6 +215,12 @@ def build_measure_plans(
         groove_double_density = overrides.groove_double_density_by_course["oni"]
     else:
         groove_double_density = default_double_density
+    if overrides and difficulty in overrides.groove_quad_density_by_course:
+        groove_quad_density = overrides.groove_quad_density_by_course[difficulty]
+    elif overrides and difficulty == "ura" and "oni" in overrides.groove_quad_density_by_course:
+        groove_quad_density = overrides.groove_quad_density_by_course["oni"]
+    else:
+        groove_quad_density = 0.0
     kusudama_density = (
         overrides.kusudama_density
         if overrides and overrides.kusudama_density is not None
@@ -223,6 +235,7 @@ def build_measure_plans(
             if max_groove_triples is not None:
                 max_groove_triples = int(round(max_groove_triples * d_scale))
             groove_double_density = groove_double_density * d_scale
+            groove_quad_density = groove_quad_density * d_scale
     default_triple_comp = {"easy": 0.0, "normal": 0.15, "hard": 0.25, "oni": 0.80, "ura": 0.85}.get(difficulty, 0.35)
     if overrides and difficulty in overrides.groove_triple_complexity_by_course:
         groove_triple_complexity = overrides.groove_triple_complexity_by_course[difficulty]
@@ -245,6 +258,26 @@ def build_measure_plans(
         overrides.groove_triple_max_hits
         if overrides and overrides.groove_triple_max_hits is not None
         else 6
+    )
+    base_phrase_cadence: PhraseCadence = (
+        overrides.groove_phrase_cadence
+        if overrides and overrides.groove_phrase_cadence is not None
+        else "classic_4bar"
+    )
+    base_snare_upbeat = (
+        overrides.snare_upbeat_triple_chance
+        if overrides and overrides.snare_upbeat_triple_chance is not None
+        else 0.15
+    )
+    base_syncopation = (
+        overrides.groove_syncopation_variety
+        if overrides and overrides.groove_syncopation_variety is not None
+        else 0.25
+    )
+    base_don_kat_balance = (
+        overrides.groove_don_kat_balance
+        if overrides and overrides.groove_don_kat_balance is not None
+        else 0.35
     )
     quiet_guitar_threshold = cfg.settings.quiet_guitar_rms_threshold
     quiet_guitar_behavior = "downbeat"
@@ -337,6 +370,11 @@ def build_measure_plans(
         sec_density_scale = 1.0
         sec_triple_density = groove_triple_density
         sec_double_density = groove_double_density
+        sec_quad_density = groove_quad_density
+        sec_phrase_cadence = base_phrase_cadence
+        sec_snare_upbeat = base_snare_upbeat
+        sec_syncopation = base_syncopation
+        sec_don_kat_balance = base_don_kat_balance
         sec_triple_comp = groove_triple_complexity
         sec_triple_max_bpm = groove_triple_max_bpm
         sec_triple_max_hits = base_triple_max_hits
@@ -354,7 +392,7 @@ def build_measure_plans(
         sec_free_timing = False
         sec_blend: BlendStyle = "simultaneous"
         sec_lead: PhrasingLead = "auto"
-        sec_triple_style: GrooveTripleStyle = "pockets"
+        sec_triple_style: GrooveTripleStyle | None = None
 
         if ov is not None:
             diff_rule = ov.difficulty_rules.get(difficulty)
@@ -376,6 +414,26 @@ def build_measure_plans(
                 sec_triple_density = rule_obj.groove_triple_density
             if getattr(rule_obj, "groove_double_density", None) is not None:
                 sec_double_density = rule_obj.groove_double_density
+            if getattr(rule_obj, "groove_quad_density", None) is not None:
+                sec_quad_density = rule_obj.groove_quad_density
+            elif getattr(ov, "groove_quad_density", None) is not None:
+                sec_quad_density = ov.groove_quad_density
+            if getattr(rule_obj, "groove_phrase_cadence", None) is not None:
+                sec_phrase_cadence = rule_obj.groove_phrase_cadence
+            elif getattr(ov, "groove_phrase_cadence", None) is not None:
+                sec_phrase_cadence = ov.groove_phrase_cadence
+            if getattr(rule_obj, "snare_upbeat_triple_chance", None) is not None:
+                sec_snare_upbeat = rule_obj.snare_upbeat_triple_chance
+            elif getattr(ov, "snare_upbeat_triple_chance", None) is not None:
+                sec_snare_upbeat = ov.snare_upbeat_triple_chance
+            if getattr(rule_obj, "groove_syncopation_variety", None) is not None:
+                sec_syncopation = rule_obj.groove_syncopation_variety
+            elif getattr(ov, "groove_syncopation_variety", None) is not None:
+                sec_syncopation = ov.groove_syncopation_variety
+            if getattr(rule_obj, "groove_don_kat_balance", None) is not None:
+                sec_don_kat_balance = rule_obj.groove_don_kat_balance
+            elif getattr(ov, "groove_don_kat_balance", None) is not None:
+                sec_don_kat_balance = ov.groove_don_kat_balance
             if getattr(rule_obj, "groove_triple_complexity", None) is not None:
                 sec_triple_comp = rule_obj.groove_triple_complexity
             if getattr(rule_obj, "groove_triple_max_bpm", None) is not None:
@@ -407,15 +465,18 @@ def build_measure_plans(
             sec_triple_style = (
                 getattr(rule_obj, "groove_triple_style", None)
                 or getattr(ov, "groove_triple_style", None)
-                or "pockets"
             )
 
         if sec_blend == "simultaneous" and overrides and overrides.default_blend_style:
             sec_blend = overrides.default_blend_style
         if sec_lead == "auto" and overrides and overrides.default_phrasing_lead:
             sec_lead = overrides.default_phrasing_lead
-        if sec_triple_style == "pockets" and overrides and overrides.groove_triple_style:
-            sec_triple_style = overrides.groove_triple_style
+        if sec_triple_style is None:
+            sec_triple_style = (
+                overrides.groove_triple_style
+                if overrides and overrides.groove_triple_style
+                else "pockets"
+            )
 
         plans.append(
             MeasurePlan(
@@ -448,7 +509,12 @@ def build_measure_plans(
                 blend_style=sec_blend,
                 phrasing_lead=sec_lead,
                 groove_triple_style=sec_triple_style,
+                groove_phrase_cadence=sec_phrase_cadence,
                 groove_double_density=(0.0 if sec_free_timing else sec_double_density),
+                groove_quad_density=(0.0 if sec_free_timing else sec_quad_density),
+                snare_upbeat_triple_chance=sec_snare_upbeat,
+                groove_syncopation_variety=sec_syncopation,
+                groove_don_kat_balance=sec_don_kat_balance,
                 kusudama_density=sec_kusudama_density,
                 fill_roll_density=sec_fill_roll_density,
                 big_note_threshold=sec_big_thresh,

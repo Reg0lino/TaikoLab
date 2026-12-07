@@ -264,14 +264,21 @@ def _apply_barline_times_to_slots(
     slots: list[MeasureSlot],
     overrides: SongOverrides | None,
 ) -> list[MeasureSlot]:
-    if not slots or not overrides or len(overrides.barline_times) != len(slots) + 1:
+    if not slots or not overrides or len(overrides.barline_times) < 2:
         return slots
     times = overrides.barline_times
-    for i in range(len(slots)):
+    if len(times) != len(slots) + 1:
+        if not (overrides.trim_end_sec is not None and len(times) <= len(slots) + 1):
+            return slots
+    limit = len(times) - 1
+    for i in range(limit):
         if times[i + 1] - times[i] < 0.12:
             return slots
     out: list[MeasureSlot] = []
     for i, slot in enumerate(slots):
+        if i >= limit:
+            out.append(slot)
+            continue
         start = float(times[i])
         end = float(times[i + 1])
         dur = end - start

@@ -96,7 +96,7 @@ def test_web_ui_themes_scales_and_verbiage():
     assert 'for="secVocalMin"' in html
     assert 'for="secCymbalSens"' in html
     assert ".section-list-header strong {" in css
-    assert "font-size: 28px;" in css
+    assert "font-size: 14px;" in css
     assert 'id="topThemeSelect"' in html
     assert 'class="wizard-page"' in wizard_html
     assert 'id="scaleSelect"' not in wizard_html
