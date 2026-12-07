@@ -77,6 +77,8 @@ try {
         "songs_to_download.txt",
         "HANDOVER.md",
         "githubcopilotmem.md",
+        "releasedraft1.txt",
+        "README2.md",
         "TODO.md",
         "handover12-6.md",
         "mario.png",
@@ -116,6 +118,14 @@ try {
         "src\taikolab\ui\static\assets\icon.ico"
     )
 
+    $EnvExampleSource = Join-Path $Root ".env.example"
+    if (Test-Path -LiteralPath $EnvExampleSource -PathType Leaf) {
+        Copy-Item -LiteralPath $EnvExampleSource `
+            -Destination (Join-Path $Stage ".env.example") -Force
+        $RequiredFiles += ".env.example"
+        Write-Host "Included .env.example template."
+    }
+
     foreach ($RelativePath in $RequiredFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $Stage $RelativePath) -PathType Leaf)) {
             throw "Required deployment file is missing: $RelativePath"
@@ -150,6 +160,9 @@ try {
             '(^|/)deployment-backups(/|$)',
             '(^|/)deployment-logs(/|$)',
             '(^|/)staging-for-delete(/|$)',
+            '(^|/)\.env$',
+            '(^|/)\.env\.(?!example$)[^/]+$',
+            '(^|/)(releasedraft1\.txt|README2\.md)$',
             '(^|/)TODO\.md$',
             '(^|/)handover12-6\.md$',
             '(^|/)mario\.png$',

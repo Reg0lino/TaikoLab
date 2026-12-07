@@ -200,6 +200,12 @@ def test_deployment_auto_builder_shortcut_uses_current_ui():
     assert "Create a TaikoLab desktop shortcut? (Y/N)" in setup_script
     assert "Skipping desktop shortcut creation." in setup_script
     assert "if ($CreateShortcut)" in setup_script
+    assert "if (-not $Update)" in setup_script
+    assert "Skipping desktop shortcut prompt during dependency update." in setup_script
+    assert "releasedraft1.txt" in package_script
+    assert "README2.md" in package_script
+    assert '.env.example' in package_script
+    assert "(?!example$)" in package_script
     assert 'Join-Path $Root "scripts\\run_desktop.ps1"' in setup_script
     assert '$Branch = "master"' in update_script
     assert '"scripts\\run_desktop.ps1"' in update_script
