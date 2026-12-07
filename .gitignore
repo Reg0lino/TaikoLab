@@ -43,3 +43,7 @@ Thumbs.db
 
 songs_to_download.txt
 
+handover12-6.md
+.gitignore
+src/taikolab/ui/static/assets/mario.png
+/staging-for-delete
