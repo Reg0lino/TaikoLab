@@ -1,6 +1,9 @@
 
 TaikoLab 0.1.0
 
+<img width="1469" height="1015" alt="image" src="https://github.com/user-attachments/assets/4ba26227-94a8-42d4-933b-e1ee88e7a38b" />
+<img width="2555" height="1417" alt="image" src="https://github.com/user-attachments/assets/766ecb9c-aa49-42ca-bddc-4c7763a0e0d5" />
+
 
 Turn any song in your music library into a playable .tja chart for OpenTaiko and YataiDON.
 Most custom Taiko packs stick to J-Pop, anime, and Vocaloid tracks, leaving huge gaps if you want to drum along to Western rock, jazz, metal, or indie music. TaikoLab is a local Windows desktop app built to bridge that gap. Drop in an audio file, optionally feed it a MIDI or Guitar Pro tab for spot-on timing and musical structure, and let the pipeline generate full multi-difficulty charts. From there, you can tweak note placements, adjust barlines, and export straight into your simulator's Songs folder.
