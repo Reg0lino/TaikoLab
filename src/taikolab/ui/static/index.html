@@ -3,23 +3,116 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TaikoLab — Director's Console</title>
+
+  <link rel="icon" type="image/png" href="/static/assets/icon.png" />
+  <link rel="shortcut icon" href="/static/assets/icon.ico" />
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="/static/vendor/wavesurfer.min.js"></script>
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="dot-don"></span><span class="dot-kat"></span>
-      <h1>TaikoLab</h1>
-      <span class="sub">Director's Console</span>
+<body class="editor-page">
+  <nav class="menubar" aria-label="Editor Menu">
+    <div class="menu-group">
+      <button type="button" class="menu-trigger" data-menu="menuFile">File</button>
+      <div id="menuFile" class="menu-dropdown hidden">
+        <button type="button" id="menuSaveProject">Save Project Draft&hellip;</button>
+        <button type="button" id="menuOpenProject">Open Project Draft&hellip;</button>
+        <button type="button" id="menuOpenTja">Open Existing TJA&hellip;</button>
+        <button type="button" id="menuExportChart">Export / Save Chart <span class="menu-kbd">Ctrl+S</span></button>
+        <button type="button" id="menuAttachAudio" class="hidden">Attach Audio&hellip;</button>
+        <hr class="menu-sep" />
+        <button type="button" id="menuDeleteChart" class="menu-danger">Delete Current Chart&hellip;</button>
+      </div>
     </div>
-    <div class="top-controls">
-      <label>Song
-        <select id="songSelect" title="Choose an analyzed song or ★ Draft Project.">
+    <div class="menu-group">
+      <button type="button" class="menu-trigger" data-menu="menuEdit">Edit</button>
+      <div id="menuEdit" class="menu-dropdown hidden">
+        <button type="button" id="menuUndo" disabled>Undo <span class="menu-kbd">Ctrl+Z</span></button>
+        <button type="button" id="menuRedo" disabled>Redo <span class="menu-kbd">Ctrl+Y</span></button>
+        <hr class="menu-sep" />
+        <button type="button" id="menuCopy" disabled>Copy Selection <span class="menu-kbd">Ctrl+C</span></button>
+        <button type="button" id="menuPaste" disabled>Paste at Playhead <span class="menu-kbd">Ctrl+V</span></button>
+        <button type="button" id="menuFlip" disabled>Flip Don / Ka <span class="menu-kbd">F</span></button>
+        <button type="button" id="menuDeleteSel" disabled>Delete Selection <span class="menu-kbd">Del</span></button>
+        <hr class="menu-sep" />
+        <button type="button" id="menuResetCourse">Reset Active Course Edits</button>
+      </div>
+    </div>
+    <div class="menu-group">
+      <button type="button" class="menu-trigger" data-menu="menuView">View</button>
+      <div id="menuView" class="menu-dropdown hidden">
+        <button type="button" id="menuToggleSliders">Toggle Chart Sliders</button>
+        <button type="button" id="menuSectionMatrix">Customize Sections Matrix&hellip;</button>
+        <hr class="menu-sep" />
+        <button type="button" id="menuZoomIn">Zoom Lane In <span class="menu-kbd">+</span></button>
+        <button type="button" id="menuZoomOut">Zoom Lane Out <span class="menu-kbd">-</span></button>
+        <button type="button" id="menuWaveFit">Fit Waveform</button>
+        <button type="button" id="menuShortcuts">Keyboard Shortcuts</button>
+      </div>
+    </div>
+    <div class="menu-group">
+      <button type="button" class="menu-trigger" data-menu="menuSettings">Settings</button>
+      <div id="menuSettings" class="menu-dropdown menu-settings-dropdown hidden">
+        <div class="menu-setting-row">
+          <label for="undoHistoryLimitInput">Undo History (5–100)</label>
+          <input type="number" id="undoHistoryLimitInput" min="5" max="100" step="1" value="50" style="width:62px" />
+        </div>
+        <div class="menu-setting-row">
+          <label>WebView Zoom</label>
+          <div class="webview-zoom-controls">
+            <button type="button" class="btn-xs" data-webview-zoom="out" title="Zoom out">−</button>
+            <output class="webview-zoom-level mono">100%</output>
+            <button type="button" class="btn-xs" data-webview-zoom="in" title="Zoom in">+</button>
+            <button type="button" class="btn-xs" data-webview-zoom="reset" title="Reset zoom to 100%">Reset</button>
+          </div>
+        </div>
+        <div class="menu-setting-row">
+          <label for="uiThemeSelect">Theme</label>
+          <select id="uiThemeSelect">
+            <option value="taiko-dark" selected>Taiko Dark</option>
+            <option value="taiko-light">Taiko Light</option>
+            <option value="obsidian">Obsidian Slate</option>
+            <option value="crimson">Crimson Arcade</option>
+            <option value="emerald">Emerald Studio</option>
+          </select>
+        </div>
+      </div>
+    </div>
+    <span id="menuStatusHint" class="menu-status-hint mono"></span>
+  </nav>
+  <header class="console-header-banner">
+    <a href="/wizard" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-weight:700; padding:6px 12px; font-size:12px;">&larr; Auto Builder</a>
+    <img src="/static/assets/header_left.png" class="banner-mascot-slot" alt="" onerror="this.style.visibility='hidden'" />
+    <div class="banner-center-box">
+      <img src="/static/assets/header_title.png" class="banner-title-img" alt="TaikoLab" onerror="this.style.display='none'" />
+      <h1>Customization Console</h1>
+    </div>
+    <img src="/static/assets/header_right.png" class="banner-mascot-slot" alt="" onerror="this.style.visibility='hidden'" />
+    <div class="banner-controls">
+      <label>Theme
+        <select id="topThemeSelect">
+          <option value="taiko-dark" selected>Taiko Dark</option>
+          <option value="taiko-light">Taiko Light</option>
+          <option value="obsidian">Obsidian</option>
+          <option value="crimson">Crimson</option>
+          <option value="emerald">Emerald</option>
         </select>
+      </label>
+      <div class="top-zoom-control" aria-label="WebView zoom controls">
+        <span class="label-sm">Zoom</span>
+        <button type="button" class="btn-xs" data-webview-zoom="out" title="Zoom out">−</button>
+        <output class="webview-zoom-level mono">100%</output>
+        <button type="button" class="btn-xs" data-webview-zoom="in" title="Zoom in">+</button>
+        <button type="button" class="btn-xs" data-webview-zoom="reset" title="Reset zoom to 100%">Reset</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="card topbar-controls-card">
+    <div class="top-controls" style="width:100%; justify-content:space-between;">
+      <label>Song
+        <select id="songSelect" title="Choose an analyzed song or ★ Draft Project."></select>
       </label>
       <span id="songModeBadge" class="badge mode-badge-live">LIVE</span>
       <label>Stem Audio
@@ -37,18 +130,64 @@
         </select>
       </label>
       <label title="Editable star difficulty (LEVEL 1-12) for the active course.">&#9733;
-        <input type="number" id="courseStarsInput" min="1" max="12" step="1" value="5" style="width:54px" />
+        <input type="number" id="courseStarsInput" min="1" max="12" step="1" value="5" style="width:50px" />
       </label>
-      <button type="button" id="btnManageCourses" title="Copy, move, or remove difficulties across Easy/Normal/Hard/Oni.">Courses&hellip;</button>
-      <button type="button" id="btnToggleChartControls" title="Show or hide chart speed, sensitivity, density, and repeat-variation sliders.">Chart Sliders</button>
-      <button type="button" id="btnSaveProject" title="Save work-in-progress to workspace/saved_projects/ without overwriting the live game TJA.">Save Project</button>
-      <button type="button" id="btnOpenProject" title="Resume a saved project from workspace/saved_projects/.">Open Project&hellip;</button>
+      <label title="OpenTaiko / YataiDON SCENEPRESET tag.">Scene
+        <select id="scenePresetInput" class="scene-preset-select">
+          <option value="">(Auto / None)</option>
+          <option value="MARIO">MARIO</option>
+          <option value="TOHO">TOHO</option>
+          <option value="MIKU">MIKU</option>
+          <option value="IA">IA</option>
+          <option value="GUMI">GUMI</option>
+          <option value="IMAS">IMAS</option>
+          <option value="IMAS_CG">IMAS_CG</option>
+          <option value="IMAS_ML">IMAS_ML</option>
+          <option value="IMAS_SIDEM">IMAS_SIDEM</option>
+          <option value="LOVELIVE">LOVELIVE</option>
+          <option value="YOKAI">YOKAI</option>
+          <option value="YOKAI_MATSURI">YOKAI_MATSURI</option>
+          <option value="YOKAI_HATSUKOI">YOKAI_HATSUKOI</option>
+          <option value="YOKAI_TOKOROTEN">YOKAI_TOKOROTEN</option>
+          <option value="YOKAI_YOUGOTA">YOKAI_YOUGOTA</option>
+          <option value="MH3RD">MH3RD</option>
+          <option value="MH3G">MH3G</option>
+          <option value="DQ10">DQ10</option>
+          <option value="PZD">PZD</option>
+          <option value="ANIMAL">ANIMAL</option>
+          <option value="FUNASSYI">FUNASSYI</option>
+          <option value="KUMAMON">KUMAMON</option>
+          <option value="KOBAYASHI">KOBAYASHI</option>
+          <option value="MOMOCLO">MOMOCLO</option>
+          <option value="GMT">GMT</option>
+          <option value="A3">A3</option>
+          <option value="BUTTOBURST">BUTTOBURST</option>
+          <option value="TONKATSUDJ">TONKATSUDJ</option>
+          <option value="TOUKEN">TOUKEN</option>
+          <option value="TT">TT</option>
+          <option value="YMCK">YMCK</option>
+          <option value="I7ID7">I7ID7</option>
+          <option value="I7NATSU">I7NATSU</option>
+          <option value="I7REV">I7REV</option>
+          <option value="I7TRI">I7TRI</option>
+          <option value="OSHIRI">OSHIRI</option>
+          <option value="GB">GB</option>
+          <option value="CLOUDS">CLOUDS</option>
+          <option value="__custom__">Custom...</option>
+        </select>
+        <input type="text" id="customScenePresetInput" class="hidden custom-scene-preset-input" placeholder="Custom SCENEPRESET" />
+      </label>
+      <button type="button" id="btnManageCourses">Courses&hellip;</button>
+      <button type="button" id="btnToggleChartControls">Chart Sliders</button>
+      <button type="button" id="btnSaveProject">Save Project</button>
+      <button type="button" id="btnOpenProject">Open Project&hellip;</button>
+      <input type="file" id="tjaFileInput" accept=".tja" class="hidden" />
       <input type="file" id="tjaAudioFileInput" accept=".ogg,.wav,.mp3,.flac" class="hidden" />
-      <button type="button" id="btnAttachTjaAudio" class="btn-warn hidden" title="Attach or replace the audio file for this imported TJA chart.">Attach Audio&hellip;</button>
-      <button type="button" id="btnDeleteSong" class="btn-danger" title="Remove this chart from workspace and YataiDON Songs (archives safely to _backups).">Delete Chart</button>
-      <button id="btnExport" class="btn-primary">Export to YataiDON</button>
+      <button type="button" id="btnAttachTjaAudio" class="btn-warn hidden">Attach Audio&hellip;</button>
+      <button type="button" id="btnDeleteSong" class="btn-danger">Delete Chart</button>
+      <button id="btnExport" class="btn-primary">Export to OpenTaiko / YataiDON</button>
     </div>
-  </header>
+  </section>
 
   <main class="layout">
     <!-- Collapsible Chart & Course Control Sliders -->
@@ -119,11 +258,21 @@
           </label>
         </div>
         <div class="ctrl-item">
-          <label>Course Fill-Roll Cap (<span id="lblCtrlRolls">0</span>)
+          <label>Fill-Roll &amp; Balloon Density (<span id="lblCtrlRolls">0%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseRolls" min="0" max="12" step="1" value="0" />
+              <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" />
               <button type="button" class="btn-xs" id="btnResetCtrlRolls">Reset</button>
             </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Groove Phrase Style
+            <select id="ctrlTripleStyle">
+              <option value="pockets">Single Accents (Pockets)</option>
+              <option value="full_phrases">Full-Measure Phrases (Rhythmic)</option>
+              <option value="hybrid" selected>Hybrid / Both (Phrases + Pockets)</option>
+              <option value="universal">Universal (Any Repeating Beat)</option>
+            </select>
           </label>
         </div>
         <div class="ctrl-item">
@@ -131,6 +280,22 @@
             <div class="ctrl-row">
               <input type="range" id="ctrlCourseTriples" min="0" max="100" step="5" value="45" />
               <button type="button" class="btn-xs" id="btnResetCtrlTriples">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Groove Doubles Frequency (<span id="lblCtrlDoubles">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCourseDoubles" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlDoubles">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div class="ctrl-item">
+          <label>Shaking Ball (9) Share (<span id="lblCtrlKusudama">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlKusudamaDensity" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlKusudama">Reset</button>
             </div>
           </label>
         </div>
@@ -288,40 +453,6 @@
       </div>
     </section>
 
-    <!-- Numpad 0 Tap-Tempo & Downbeat Studio Bar -->
-    <section class="card tap-bar">
-      <div class="tap-left">
-        <button id="btnArmTap" class="btn-rec" title="Record song bar downbeats with Numpad 0. Tap the first beat of each measure, then click again to finish.">Record Downbeats [Numpad 0]</button>
-        <label class="inline-check" title="Replace only bars inside your new tap window instead of wiping the whole song">
-          <input type="checkbox" id="chkPunchIn" checked /> Punch-In Overdub
-        </label>
-        <span id="tapStatus" class="mono badge">Taps: 0 (Auto Grid)</span>
-        <span id="tapFlash" class="tap-flash">TAP!</span>
-      </div>
-      <div class="tap-right">
-        <label class="mixer-lbl">Tap Offset
-          <input type="number" id="tapLatencyInput" value="-20" step="5" style="width:62px" />
-          <span class="label-sm">ms</span>
-        </label>
-        <button id="btnSeedTaps" title="Copy current chart barlines into the downbeat editor so you can adjust only the bars that are wrong.">Seed from Current Bars</button>
-        <button id="btnSnapTaps" class="btn-warn" title="Move each tapped downbeat to the strongest nearby drum or guitar transient, within 45 ms. This changes timing markers, not chart-note editing snap.">Magnet-Snap (&plusmn;45ms)</button>
-        <button id="btnStraightenTaps" title="Flatten small human jitter inside steady sections into clean constant BPM">Straighten Steady BPM</button>
-        <button id="btnFillGaps" title="Split any 2x bar gap where you skipped one tap">Fill 2x Gaps</button>
-        <label class="mixer-lbl">Bar Meter
-          <select id="barMeterSelect" title="Change Time Signature of the bar currently at the playhead">
-            <option value="">-- Bar --</option>
-            <option value="4/4">4/4</option>
-            <option value="6/8">6/8</option>
-            <option value="3/4">3/4</option>
-            <option value="2/4">2/4</option>
-            <option value="5/8">5/8</option>
-            <option value="7/8">7/8</option>
-          </select>
-        </label>
-        <button id="btnClearTaps" class="btn-danger">Clear Taps</button>
-      </div>
-    </section>
-
     <!-- Live Real-Time Taiko Playfield Canvas -->
     <section class="card lane-card">
       <div class="lane-header">
@@ -330,8 +461,10 @@
           <span class="hint">Drag empty lane to box-select &bull; Shift+Click toggles &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
         </div>
         <div class="lane-tools">
-          <label title="Increase the horizontal time scale to edit a smaller passage; decrease it to see more of the song.">Lane Zoom <input type="range" id="laneZoom" min="180" max="620" value="340" /></label>
+          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" /></label>
+          <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
           <label title="Adjust global in-game highway scroll speed (#SCROLL) after initial pipeline build.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
+          <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (global speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
           <label class="inline-check" title="On: snap edits to the selected musical grid. Off: use a 1/64-measure placement grid; exported TJA still requires representable measure subdivisions.">
             <input type="checkbox" id="snapToggle" checked /> Snap
           </label>
@@ -357,7 +490,7 @@
           <button type="button" class="tool-btn active" data-tool="select" title="Select, box-select, move notes/groups, or drag roll edges (A)">
             <span class="tool-swatch swatch-select"></span>Select <span class="tool-key">A</span>
           </button>
-          <button type="button" class="tool-btn" data-tool="grid" title="Click a barline to pin stretch anchor; drag any barline to warp grid & BPM with notes locked (G)">
+          <button type="button" class="tool-btn" data-tool="grid" title="Click a barline to pin a stretch anchor; drag barlines to warp timing. Drag the final barline to extend the chart and last section toward the song end (G).">
             <span class="tool-swatch swatch-grid"></span>Grid <span class="tool-key">G</span>
           </button>
           <button type="button" class="tool-btn" data-tool="1" title="Place or replace Don note (D)">
@@ -381,6 +514,9 @@
           <button type="button" class="tool-btn" data-tool="7" title="Click-drag on the lane to draw a Balloon (B)">
             <span class="tool-swatch swatch-balloon"></span>Balloon <span class="tool-key">B</span>
           </button>
+          <button type="button" class="tool-btn" data-tool="9" title="Click-drag on the lane to draw a Shaking Ball / Kusudama (Shift+B)">
+            <span class="tool-swatch swatch-kusudama"></span>Ball <span class="tool-key">&#8679;B</span>
+          </button>
           <button type="button" class="tool-btn" data-tool="erase" title="Click a note or roll to delete it (E)">
             <span class="tool-swatch swatch-erase"></span>Erase <span class="tool-key">E</span>
           </button>
@@ -392,14 +528,16 @@
             <label class="inline-check" title="When dragging a barline, also shift all later barlines by the same amount instead of absorbing into the next bar (or hold Alt).">
               <input type="checkbox" id="chkShiftFollowing" /> Shift following
             </label>
+            <button type="button" id="btnAutoSyncPins" class="btn-primary" title="Pin a barline, place playhead at the end barline (or select notes), and auto-align bars to the audio transients between them.">Auto-Sync Between Pins</button>
             <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM.">Straighten Range</button>
             <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines & BPMs">Reset Grid</button>
           </div>
-          <label id="balloonCountControl" class="balloon-control hidden" title="Required hits to clear the new or currently selected balloon.">
-            Balloon hits
+          <label id="balloonCountControl" class="balloon-control hidden" title="Required hits to burst the new or currently selected Balloon / Shaking Ball.">
+            Pop hits
             <input id="balloonCount" type="number" min="1" max="1000" step="1" value="10" />
           </label>
           <span id="selectionBadge" class="mono badge">0 selected</span>
+          <button type="button" id="btnSelectAll" title="Select all notes and rolls in the active chart (Ctrl+A)" disabled>Select All</button>
           <button type="button" id="btnInchLeft" title="Move selected notes/rolls left by 1 active grid step ([ or Alt+Left)" disabled>&lsaquo; -1 Step</button>
           <button type="button" id="btnInchRight" title="Move selected notes/rolls right by 1 active grid step (] or Alt+Right)" disabled>+1 Step &rsaquo;</button>
           <button type="button" id="btnFlipSelection" title="Swap Don and Ka colors for the selected notes (F)" disabled>Flip Don/Ka</button>
@@ -416,6 +554,7 @@
         <span><kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo</span>
         <span><kbd>Ctrl</kbd>+<kbd>Y</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> Redo</span>
         <span><kbd>Ctrl</kbd>+<kbd>S</kbd> Save and export</span>
+        <span><kbd>Ctrl</kbd>+<kbd>A</kbd> Select all notes / rolls</span>
         <span><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> Copy / Paste selection</span>
         <span><kbd>Delete</kbd> Delete selected notes/rolls</span>
         <span><kbd>[</kbd> / <kbd>]</kbd> or <kbd>Alt</kbd>+<kbd>Left</kbd>/<kbd>Right</kbd> Inch selection left/right 1 step</span>
@@ -426,8 +565,8 @@
         <span><kbd>Wheel</kbd> on lane: scroll horizontally</span>
         <span><kbd>I</kbd> / <kbd>O</kbd> Mark section In/Out &bull; <kbd>Esc</kbd> Clear selection or cancel drag</span>
         <span><kbd>A</kbd> Select &bull; <kbd>G</kbd> Grid/Barlines &bull; <kbd>D</kbd> Don &bull; <kbd>K</kbd> Ka &bull; <kbd>Shift</kbd>+<kbd>D</kbd>/<kbd>K</kbd> Big Don/Ka</span>
-        <span><kbd>R</kbd> Roll &bull; <kbd>Shift</kbd>+<kbd>R</kbd> Big Roll &bull; <kbd>B</kbd> Balloon &bull; <kbd>E</kbd> Erase</span>
-        <span><kbd>S</kbd> Toggle grid snap &bull; <kbd>Numpad 0</kbd> Record downbeat</span>
+        <span><kbd>R</kbd> Roll &bull; <kbd>Shift</kbd>+<kbd>R</kbd> Big Roll &bull; <kbd>B</kbd> Balloon &bull; <kbd>Shift</kbd>+<kbd>B</kbd> Shaking Ball &bull; <kbd>E</kbd> Erase</span>
+        <span><kbd>S</kbd> Toggle grid snap</span>
         <span>Text fields keep their normal typing shortcuts.</span>
       </div>
       <canvas id="taikoCanvas" width="1600" height="260"></canvas>
@@ -476,6 +615,37 @@
           <button type="button" id="btnCreateMarkedSection" class="btn-primary" disabled>Create Section</button>
         </div>
         <div id="sectionList" class="section-list"></div>
+        <div class="tail-trim-card">
+          <div class="tail-trim-header">
+            <strong>Chart Tail</strong>
+            <span class="hint">One shared cutoff for every difficulty</span>
+          </div>
+          <div class="tail-trim-controls">
+            <label>Trim after shared barline
+              <select id="trimCutoffSelect">
+                <option value="">Choose a barline</option>
+              </select>
+            </label>
+            <label class="inline-check tail-trim-fade">
+              <input type="checkbox" id="chkTrimFade" />
+              Fade audio to silence
+            </label>
+            <label id="trimFadeDurationWrap" class="hidden">Fade length
+              <select id="trimFadeDurationSec">
+                <option value="1">1 second</option>
+                <option value="2">2 seconds</option>
+                <option value="3" selected>3 seconds</option>
+                <option value="5">5 seconds</option>
+                <option value="10">10 seconds</option>
+              </select>
+            </label>
+            <button type="button" id="btnApplyTailTrim" class="btn-warn" disabled>Trim Tail&hellip;</button>
+            <button type="button" id="btnClearTailTrim" class="btn-danger hidden">Clear Trim</button>
+          </div>
+          <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
+            Choose a barline to trim all difficulties together. Undo restores the previous chart and audio.
+          </div>
+        </div>
       </div>
 
       <div class="card" id="inspectorCard">
@@ -483,90 +653,261 @@
           <strong>Section Inspector</strong>
           <span id="secRangeBadge" class="mono badge"></span>
         </div>
-        <div id="inspectorBody" class="inspector-grid">
-          <label title="Short name shown in the section list.">Label
-            <input type="text" id="secLabel" />
-          </label>
-          <div class="sec-sources-box">
-            <span class="label-sm">Section Rhythm Sources (<span id="lblSecCourseScope">ALL / DEFAULT</span>)</span>
-            <div class="checks-row">
-              <label class="inline-check"><input type="checkbox" id="secSrcDrums" /> Drums</label>
-              <label class="inline-check"><input type="checkbox" id="secSrcVocals" /> Vocals</label>
-              <label class="inline-check"><input type="checkbox" id="secSrcGuitar" /> Instruments</label>
+        <div id="inspectorBody" class="inspector-groups">
+          <!-- COLUMN 1: Rhythm Focus & Timing -->
+          <div class="inspector-column">
+            <div class="inspector-group">
+              <strong><img src="/static/assets/char1.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Section &amp; Sources</strong>
+              <div class="inspector-group-grid">
+                <label>Label <input type="text" id="secLabel" /></label>
+                <div class="sec-sources-box">
+                  <span class="label-sm">Rhythm Sources (<span id="lblSecCourseScope">ALL / DEFAULT</span>)</span>
+                  <div class="checks-row">
+                    <label class="inline-check"><input type="checkbox" id="secSrcDrums" /> Drums</label>
+                    <label class="inline-check"><input type="checkbox" id="secSrcVocals" /> Vocals</label>
+                    <label class="inline-check"><input type="checkbox" id="secSrcGuitar" /> Inst</label>
+                  </div>
+                  <select id="secFollow">
+                    <option value="auto">Course Default (Untouched)</option>
+                    <option value="drums">Drums Only</option>
+                    <option value="vocals">Vocals Only</option>
+                    <option value="guitar">Instruments Only</option>
+                    <option value="drums_vocals">Drums + Vocals</option>
+                    <option value="hybrid">Drums + Instruments</option>
+                    <option value="vocals_guitar">Vocals + Instruments</option>
+                    <option value="all_balanced">All Balanced (Drums Lead)</option>
+                    <option value="chaos_roll">Chaos Drumroll</option>
+                  </select>
+                  <div class="row-inline">
+                    <select id="secBlendStyle">
+                      <option value="simultaneous">Blend: Simultaneous</option>
+                      <option value="alt_2bar">Blend: Alt 2-Bar</option>
+                      <option value="alt_4bar">Blend: Alt 4-Bar</option>
+                      <option value="adaptive">Blend: Adaptive</option>
+                    </select>
+                    <select id="secPhrasingLead">
+                      <option value="auto">Lead: Auto</option>
+                      <option value="vocals">Lead: Vocals</option>
+                      <option value="drums">Lead: Drums</option>
+                      <option value="instruments">Lead: Instruments</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
             </div>
-            <select id="secFollow">
-              <option value="auto">Course Default (Untouched)</option>
-              <option value="drums">Drums Only</option>
-              <option value="vocals">Vocals Only</option>
-              <option value="guitar">Instruments Only</option>
-              <option value="drums_vocals">Drums + Vocals</option>
-              <option value="hybrid">Drums + Instruments</option>
-              <option value="vocals_guitar">Vocals + Instruments</option>
-              <option value="all_balanced">All Balanced (Drums Lead)</option>
-              <option value="chaos_roll">Chaos Drumroll</option>
-            </select>
-            <div class="row-inline" style="margin-top:4px">
-              <select id="secBlendStyle" title="Simultaneous layered blend vs Alternating call-and-response">
-                <option value="simultaneous">Blend: Simultaneous</option>
-                <option value="alt_2bar">Blend: Alt 2-Bar</option>
-                <option value="alt_4bar">Blend: Alt 4-Bar</option>
-                <option value="adaptive">Blend: Adaptive</option>
-              </select>
-              <select id="secPhrasingLead" title="Which source takes the lead first when alternating">
-                <option value="auto">Lead: Auto</option>
-                <option value="vocals">Lead: Vocals</option>
-                <option value="drums">Lead: Drums</option>
-                <option value="instruments">Lead: Instruments</option>
-              </select>
+
+            <div class="inspector-group">
+              <strong><img src="/static/assets/drum.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Timing &amp; Meter</strong>
+              <div class="inspector-group-grid">
+                <label>Timing Shift (ms)
+                  <div class="row-inline">
+                    <button class="nudge-sec" data-ms="-20">-20</button>
+                    <button class="nudge-sec" data-ms="-5">-5</button>
+                    <input type="number" id="secShiftMs" step="5" value="0" />
+                    <button class="nudge-sec" data-ms="5">+5</button>
+                    <button class="nudge-sec" data-ms="20">+20</button>
+                  </div>
+                </label>
+                <div class="row-inline">
+                  <label style="flex:1">BPM <input type="number" id="secBpm" min="30" max="380" step="0.5" placeholder="Auto" /></label>
+                  <label style="flex:1">Multiplier
+                    <select id="secBpmMult">
+                      <option value="0.5">0.5x</option>
+                      <option value="1" selected>1.0x</option>
+                      <option value="2">2.0x</option>
+                    </select>
+                  </label>
+                </div>
+                <label>Time Signature
+                  <select id="secMeter">
+                    <option value="auto">Keep Auto / Score</option>
+                    <optgroup label="Quarter-note meters">
+                      <option value="2/4">2/4</option>
+                      <option value="3/4">3/4</option>
+                      <option value="4/4">4/4</option>
+                      <option value="5/4">5/4</option>
+                      <option value="6/4">6/4</option>
+                      <option value="7/4">7/4</option>
+                    </optgroup>
+                    <optgroup label="Eighth-note meters">
+                      <option value="3/8">3/8</option>
+                      <option value="5/8">5/8</option>
+                      <option value="6/8">6/8</option>
+                      <option value="7/8">7/8</option>
+                    </optgroup>
+                  </select>
+                </label>
+                <div class="section-speed-control">
+                  <label for="secScrollMult">Highway Speed (<span id="lblSecScrollMult">1.00x</span>)</label>
+                  <div class="row-inline inspector-speed-row">
+                    <input type="range" id="secScrollMult" min="0.10" max="5.00" step="0.05" value="1.00" />
+                    <button type="button" class="btn-xs sec-speed-preset" data-speed="0.20">0.2x</button>
+                    <button type="button" class="btn-xs sec-speed-preset" data-speed="1.00">1.0x</button>
+                    <button type="button" class="btn-xs sec-speed-preset" data-speed="2.50">2.5x</button>
+                    <button type="button" id="btnApplySectionSpeed" class="btn-xs">Apply</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-          <label>Section Timing Shift (ms)
-            <div class="row-inline">
-              <button class="nudge-sec" data-ms="-20">-20</button>
-              <button class="nudge-sec" data-ms="-5">-5</button>
-              <input type="number" id="secShiftMs" step="5" value="0" />
-              <button class="nudge-sec" data-ms="5">+5</button>
-              <button class="nudge-sec" data-ms="20">+20</button>
+
+          <!-- COLUMN 2: Pattern, Groove & Density -->
+          <div class="inspector-column">
+            <div class="inspector-group">
+              <strong><img src="/static/assets/ball.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Pattern &amp; Density</strong>
+              <div class="inspector-group-grid">
+                <label>Phrase Style
+                  <select id="secTripleStyle">
+                    <option value="">Course / Default</option>
+                    <option value="pockets">Pockets Only</option>
+                    <option value="full_phrases">Full Phrases</option>
+                    <option value="hybrid">Hybrid / Both</option>
+                    <option value="universal">Universal (Any Beat)</option>
+                  </select>
+                </label>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Section Triples %</span>
+                    <span id="lblSecTriples" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secTripleDensity" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Section Doubles %</span>
+                    <span id="lblSecDoubles" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secDoubleDensity" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Section Density</span>
+                    <span id="lblSecDensityScale" class="slider-badge">100%</span>
+                  </div>
+                  <input type="range" id="secDensityScale" min="30" max="150" step="5" value="100" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Fill-Roll %</span>
+                    <span id="lblSecRollDen" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Shaking Ball (9) %</span>
+                    <span id="lblSecKusuDen" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secKusudamaDensity" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Big-Note Threshold</span>
+                    <span id="lblSecBigThresh" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secBigNoteThresh" min="0.58" max="0.98" step="0.02" value="0.58" title="0.58 = Auto (inherit global)" />
+                </div>
+                <div class="slider-field">
+                  <div class="slider-header-row">
+                    <span>Triple Complexity</span>
+                    <span id="lblSecTripleComp" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secTripleComp" min="-5" max="100" step="5" value="-5" />
+                </div>
+                <div class="row-inline">
+                  <div class="slider-field" style="flex:1">
+                    <div class="slider-header-row"><span>Max Hits</span><span id="lblSecTripleMaxHits" class="slider-badge">Auto</span></div>
+                    <input type="range" id="secTripleMaxHits" min="3" max="10" step="1" value="3" />
+                  </div>
+                  <div class="slider-field" style="flex:1">
+                    <div class="slider-header-row"><span>Max BPM</span><span id="lblSecTripleMaxBpm" class="slider-badge">Auto</span></div>
+                    <input type="range" id="secTripleMaxBpm" min="115" max="300" step="5" value="115" />
+                  </div>
+                </div>
+              </div>
             </div>
-          </label>
-          <label title="Optional constant target BPM for this section (blank = keep detected or tapped barlines).">Section BPM (blank = auto)
-            <input type="number" id="secBpm" min="30" max="380" step="0.5" placeholder="Auto" />
-          </label>
-          <label>BPM Multiplier
-            <select id="secBpmMult">
-              <option value="0.5">0.5x (Half Speed)</option>
-              <option value="1" selected>1.0x (Original)</option>
-              <option value="2">2.0x (Double Speed)</option>
-            </select>
-          </label>
-          <label>Time Signature Override
-            <select id="secMeter">
-              <option value="auto">Keep Auto / Score</option>
-              <option value="4/4">4/4</option>
-              <option value="6/8">6/8</option>
-              <option value="3/4">3/4</option>
-              <option value="2/4">2/4</option>
-              <option value="5/8">5/8</option>
-              <option value="7/8">7/8</option>
-            </select>
-          </label>
-          <label>Drum Sensitivity (<span id="lblDrumSens">1.0</span>x)
-            <input type="range" id="secDrumSens" min="0.3" max="2.0" step="0.05" value="1.0" />
-          </label>
-          <label>Vocal Sensitivity (<span id="lblVocalSens">1.0</span>x)
-            <input type="range" id="secVocalSens" min="0.3" max="2.0" step="0.05" value="1.0" />
-          </label>
-          <label>Max NPS Override (blank = default)
-            <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" />
-          </label>
-          <div class="checks-row">
-            <label class="inline-check"><input type="checkbox" id="secBigNotes" checked /> Big Notes</label>
-            <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked /> Fold Blasts to Rolls</label>
           </div>
-          <div class="inspector-actions">
-            <button type="button" id="btnQuantizeSection" class="btn-warn" title="Straighten all barlines inside this section to one steady BPM while locking notes to their slots.">Straighten BPM</button>
-            <button id="btnApplySection" class="btn-accent" title="Apply section settings and regenerate the section while keeping saved manual note edits.">Rebuild Section</button>
-            <button id="btnDeleteSection" class="btn-danger">Merge With Previous</button>
+
+          <!-- COLUMN 3: Thresholds, Actions & Output -->
+          <div class="inspector-column">
+            <div class="inspector-group">
+              <strong><img src="/static/assets/char_tamb.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Source Sensitivity &amp; Thresholds</strong>
+              <div class="inspector-group-grid">
+                <div class="row-inline">
+                  <div class="inspector-slider-field" style="flex:1">
+                    <div class="slider-header-row">
+                      <label for="secDrumSens">Drums</label>
+                      <span id="lblDrumSens" class="slider-badge">1.00x</span>
+                    </div>
+                    <input type="range" id="secDrumSens" min="0.3" max="2.0" step="0.05" value="1.0" />
+                  </div>
+                  <label style="flex:1" title="Maximum notes per second. Leave blank to use the automatic limit.">Max Notes/Second <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" /></label>
+                </div>
+                <div class="row-inline">
+                  <div class="inspector-slider-field" style="flex:1">
+                    <div class="slider-header-row">
+                      <label for="secVocalMin">Vocal Min</label>
+                      <span id="lblSecVocalMin" class="slider-badge">Auto</span>
+                    </div>
+                    <input type="range" id="secVocalMin" min="0.12" max="0.85" step="0.03" value="0.12" />
+                  </div>
+                  <div class="inspector-slider-field" style="flex:1">
+                    <div class="slider-header-row">
+                      <label for="secGuitarMin">Guitar Min</label>
+                      <span id="lblSecGuitarMin" class="slider-badge">Auto</span>
+                    </div>
+                    <input type="range" id="secGuitarMin" min="0.17" max="0.90" step="0.03" value="0.17" />
+                  </div>
+                </div>
+                <div class="inspector-slider-field">
+                  <div class="slider-header-row">
+                    <label for="secCymbalSens">Cymbal Sensitivity</label>
+                    <span id="lblSecCymSens" class="slider-badge">Auto</span>
+                  </div>
+                  <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" />
+                </div>
+                <label>Ride Mode
+                  <select id="secRideMode">
+                    <option value="">Auto (Global)</option>
+                    <option value="accents_and_solo">Solo &amp; Phrase Accents</option>
+                    <option value="full_kat">Full Ride as Ka</option>
+                    <option value="ignore">Ignore Ride</option>
+                  </select>
+                </label>
+                <div class="row-inline">
+                  <div class="inspector-slider-field" style="flex:1">
+                    <div class="slider-header-row">
+                      <label for="secQuietThresh">Quiet-Guitar</label>
+                      <span id="lblSecQuietThresh" class="slider-badge">Auto</span>
+                    </div>
+                    <input type="range" id="secQuietThresh" min="0.05" max="0.80" step="0.05" value="0.05" />
+                  </div>
+                  <label style="flex:1">Quiet Behavior
+                    <select id="secQuietBehavior">
+                      <option value="">Auto</option>
+                      <option value="downbeat">Downbeat</option>
+                      <option value="empty">Empty</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="inspector-group">
+              <strong><img src="/static/assets/char2.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Output &amp; Actions</strong>
+              <div class="checks-row inspector-checks">
+                <label class="inline-check"><input type="checkbox" id="secBigNotes" checked /> Big Notes</label>
+                <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked /> Fold Blasts</label>
+                <label class="inline-check"><input type="checkbox" id="secInvertColors" /> Invert Don&harr;Ka</label>
+                <label class="inline-check" title="Emit #GOGOSTART / #GOGOEND around this section"><input type="checkbox" id="secGogoTime" /> Go-Go Time</label>
+                <label class="inline-check" title="Emit #BARLINEOFF / #BARLINEON around this section"><input type="checkbox" id="secBarlineOff" /> Hide Barlines</label>
+              </div>
+              <div class="inspector-actions">
+                <button type="button" id="btnQuantizeSection" class="btn-warn">Straighten BPM</button>
+                <button id="btnApplySection" class="btn-accent">Rebuild Section</button>
+                <button id="btnDeleteSection" class="btn-danger">Merge Prev</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -675,8 +1016,11 @@
               <th>Relative Speed</th>
               <th>Density</th>
               <th>Triples %</th>
+              <th>Doubles %</th>
+              <th>Rolls %</th>
+              <th>Ball (9) %</th>
               <th>Triple Max Hits</th>
-              <th>Flip Colors</th>
+              <th>Effects &amp; Colors</th>
               <th>Jump</th>
             </tr>
           </thead>
@@ -701,7 +1045,7 @@
         <strong>Save &amp; Export Sectioned Chart</strong>
         <button type="button" id="btnCloseSaveAsModal">Cancel</button>
       </div>
-      <div class="hint" style="margin-left:0">Choose whether to overwrite the current song or save a separate sectioned version (keeping the original intact in TaikoLab &amp; YataiDON).</div>
+      <div class="hint" style="margin-left:0">Choose whether to overwrite the current song or save a separate sectioned version (keeping the original intact in TaikoLab &amp; OpenTaiko / YataiDON).</div>
       <label>New In-Game Title (for Save as New)
         <input type="text" id="saveAsTitleInput" />
       </label>
@@ -719,7 +1063,7 @@
   <div id="exportDraftModal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
-        <strong>Export ★ Draft Project to YataiDON</strong>
+        <strong>Export ★ Draft Project to OpenTaiko / YataiDON</strong>
         <button type="button" id="btnCloseExportDraftModal">Cancel</button>
       </div>
       <div id="lblExportDraftNote" class="hint" style="margin-left:0"></div>
@@ -737,6 +1081,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/static/scene-presets.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

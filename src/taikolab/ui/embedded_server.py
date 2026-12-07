@@ -32,7 +32,7 @@ class EmbeddedEditorServer:
         listener.listen(128)
         listener.setblocking(False)
 
-        config = uvicorn.Config(create_app(), host="127.0.0.1", port=listener.getsockname()[1], log_level="error")
+        config = uvicorn.Config(create_app(), host="127.0.0.1", port=listener.getsockname()[1], log_level="info")
         server = uvicorn.Server(config)
         thread = threading.Thread(
             target=server.run,
@@ -84,6 +84,9 @@ class EmbeddedEditorServer:
         if not isinstance(import_id, str) or not import_id:
             raise RuntimeError("The editor server did not return a TJA import identifier")
         self.last_import_has_audio = bool(result.get("has_audio", False))
+        self.last_import_wave_matched = bool(result.get("wave_matched", False))
+        self.last_import_audio_path = result.get("audio_path")
+        self.last_import_candidates = [Path(p) for p in (result.get("candidate_audio_paths") or [])]
         return import_id
 
     def attach_tja_audio(self, import_id: str, audio_path: Path) -> bool:

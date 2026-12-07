@@ -6,7 +6,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
-from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time
+from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time, resolve_section_context_at_time, resolve_section_thresholds_at_time
 from taikolab.config import AppConfig
 from taikolab.schemas import DrumHit, SongOverrides, TaikoNote, TaikoTarget
 
@@ -27,7 +27,14 @@ class PlacedCandidate:
     pitch: int | None = None
 
 
-def _target_to_note(target: TaikoTarget, velocity: float, cfg: AppConfig, enable_big: bool) -> int:
+def _target_to_note(
+    target: TaikoTarget,
+    velocity: float,
+    cfg: AppConfig,
+    enable_big: bool,
+    big_threshold: float | None = None,
+) -> int:
+    thresh = big_threshold if big_threshold is not None else cfg.preset.big_note_threshold
     if target == "ignore":
         return TaikoNote.REST
     if target == "big_don":
@@ -35,11 +42,11 @@ def _target_to_note(target: TaikoTarget, velocity: float, cfg: AppConfig, enable
     if target == "big_kat":
         return TaikoNote.BIG_KAT if enable_big else TaikoNote.KAT
     if target == "don":
-        if enable_big and velocity >= min(0.98, cfg.preset.big_note_threshold + 0.08):
+        if enable_big and velocity >= min(0.98, thresh + 0.08):
             return TaikoNote.BIG_DON
         return TaikoNote.DON
     if target == "kat":
-        if enable_big and velocity >= min(0.98, cfg.preset.big_note_threshold + 0.08):
+        if enable_big and velocity >= min(0.98, thresh + 0.08):
             return TaikoNote.BIG_KAT
         return TaikoNote.KAT
     return TaikoNote.REST
@@ -53,6 +60,14 @@ def _effective_drum_target(hit: DrumHit, cfg: AppConfig) -> TaikoTarget:
         if hit.pitch in _LOW_TOM_PITCHES:
             return "don"
     return target
+
+
+def _strong_beat_step(slot: MeasureSlot) -> int:
+    if slot.numerator == 6 and slot.denominator == 8:
+        return max(1, slot.grid_size // 2)
+    if slot.numerator == 12 and slot.denominator == 8:
+        return max(1, slot.grid_size // 4)
+    return max(1, slot.grid_size // max(1, slot.numerator))
 
 
 def _drum_priority(hit: DrumHit) -> float:
@@ -259,7 +274,7 @@ def _rescue_solo_and_quiet_cymbals(
 
         bar_cores = core_count_by_bar.get(m_idx, 0)
         dist = _nearest_time_distance(core_times, hit.time_sec)
-        beat_step = max(1, slots[m_idx].grid_size // max(1, slots[m_idx].numerator))
+        beat_step = _strong_beat_step(slots[m_idx])
 
         if bar_cores <= 2:
             if eff_vel < 0.42 or dist < _QUIET_CYMBAL_CLEARANCE_SEC:
@@ -298,6 +313,25 @@ def _rescue_solo_and_quiet_cymbals(
         )
 
 
+
+def _find_fill_breakthrough_indices(clean_hits: list[DrumHit]) -> set[int]:
+    """Detect rapid snare/tom drum fills (>=4 hits in <=1.0s) so vocal/guitar breaks don't mute solo fills."""
+    core_idx = [i for i, h in enumerate(clean_hits) if h.drum_class in ("kick", "snare", "tom", "crash")]
+    breakthrough: set[int] = set()
+    for pos, start_i in enumerate(core_idx):
+        t0 = clean_hits[start_i].time_sec
+        cluster = [start_i]
+        for next_i in core_idx[pos + 1:]:
+            if clean_hits[next_i].time_sec - t0 > 1.0:
+                break
+            cluster.append(next_i)
+        if len(cluster) >= 4:
+            fill_voices = sum(1 for idx in cluster if clean_hits[idx].drum_class in ("snare", "tom"))
+            if fill_voices >= 2:
+                breakthrough.update(cluster)
+    return breakthrough
+
+
 def map_drum_hits(
     drum_hits: list[DrumHit],
     slots: list[MeasureSlot],
@@ -311,33 +345,53 @@ def map_drum_hits(
     ignored_cymbals: list[DrumHit] = []
     core_times: list[float] = []
 
-    for hit in clean_hits:
+    fill_breakthrough = _find_fill_breakthrough_indices(clean_hits)
+
+    for hit_idx, hit in enumerate(clean_hits):
         loc = time_to_measure_slot(hit.time_sec, slots)
         if loc is None:
             continue
         m_idx, s_idx = loc
         plan = plans[m_idx]
+        mid_t = 0.5 * (slots[m_idx].start_sec + slots[m_idx].end_sec)
+        eff_mode, drum_sens, _, enable_big = resolve_section_context_at_time(
+            hit.time_sec, plan, overrides, measure_mid_sec=mid_t
+        )
+        sec_thresh = resolve_section_thresholds_at_time(hit.time_sec, plan, overrides)
+        cym_sens = float(sec_thresh["cymbal_sensitivity"])
+        ride_mode = str(sec_thresh["ride_cymbal_mode"])
+        big_thresh = sec_thresh["big_note_threshold"]
+        eff_big_thresh = float(big_thresh) if big_thresh is not None else cfg.preset.big_note_threshold
 
-        if resolve_follow_mode_at_time(hit.time_sec, plan, overrides) in ("vocals", "guitar", "vocals_guitar"):
+        is_solo_fill = (hit_idx in fill_breakthrough and plan.difficulty != "easy" and plan.blend_style == "simultaneous")
+        if eff_mode in ("vocals", "guitar", "vocals_guitar") and not is_solo_fill:
             continue
 
-        if plan.cymbal_sensitivity <= 0.01:
+        if cym_sens <= 0.01:
             continue
-        eff_vel = min(1.0, hit.velocity * plan.drum_sensitivity * plan.cymbal_sensitivity)
-        if hit.drum_class in ("hihat", "ride") and cfg.preset.drum_mapping.get(hit.drum_class) == "ignore":
+        eff_vel = min(1.0, hit.velocity * drum_sens * cym_sens)
+        if hit.drum_class == "ride":
+            if ride_mode == "ignore":
+                ignored_cymbals.append(hit)
+                continue
+            if ride_mode == "accents_and_solo" and cfg.preset.drum_mapping.get("ride") == "ignore":
+                ignored_cymbals.append(hit)
+                continue
+        elif hit.drum_class == "hihat" and cfg.preset.drum_mapping.get("hihat") == "ignore":
             ignored_cymbals.append(hit)
             continue
         if eff_vel < 0.25:
             continue
 
-        target = _effective_drum_target(hit, cfg)
-        eff_vel_big = eff_vel + (0.12 if (plan.gp_accent and (s_idx % max(1, slots[m_idx].grid_size // 4)) == 0) else 0.0)
-        note = _target_to_note(target, min(1.0, eff_vel_big), cfg, plan.enable_big_notes)
+        target = "kat" if (hit.drum_class == "ride" and ride_mode == "full_kat") else _effective_drum_target(hit, cfg)
+        beat_step = _strong_beat_step(slots[m_idx])
+        eff_vel_big = eff_vel + (0.12 if (plan.gp_accent and (s_idx % beat_step) == 0) else 0.0)
+        note = _target_to_note(target, min(1.0, eff_vel_big), cfg, enable_big, big_threshold=eff_big_thresh)
         if note == TaikoNote.REST:
             continue
 
         core_times.append(hit.time_sec)
-        prio = _drum_priority(hit) * plan.drum_sensitivity
+        prio = _drum_priority(hit) * drum_sens
         key = (m_idx, s_idx)
         existing = placed.get(key)
 
@@ -354,17 +408,17 @@ def map_drum_hits(
         else:
             pair = {existing.source, f"drum:{hit.drum_class}"}
             # Measure downbeat (s_idx == 0): Kick + Crash / Snare favors Big Don
-            if s_idx == 0 and plan.enable_big_notes and "drum:kick" in pair and ("drum:crash" in pair or "drum:snare" in pair):
-                if hit.velocity >= cfg.preset.big_note_threshold or existing.priority >= 0.85:
+            if s_idx == 0 and enable_big and "drum:kick" in pair and ("drum:crash" in pair or "drum:snare" in pair):
+                if hit.velocity >= eff_big_thresh or existing.priority >= 0.85:
                     existing.note_type = TaikoNote.BIG_DON
                     existing.priority = max(existing.priority, prio) + 0.15
                     existing.source = "drum:slam"
                     continue
 
             # Measure backbeat slams on strong quarter beats
-            if s_idx > 0 and plan.enable_big_notes and "drum:kick" in pair and "drum:snare" in pair:
-                is_strong_beat = (s_idx % max(1, slots[m_idx].grid_size // 4)) == 0
-                if is_strong_beat and (hit.velocity >= cfg.preset.big_note_threshold or existing.priority >= 0.85):
+            if s_idx > 0 and enable_big and "drum:kick" in pair and "drum:snare" in pair:
+                is_strong_beat = (s_idx % beat_step) == 0
+                if is_strong_beat and (hit.velocity >= eff_big_thresh or existing.priority >= 0.85):
                     existing.note_type = TaikoNote.BIG_DON
                     existing.priority = max(existing.priority, prio) + 0.15
                     existing.source = "drum:slam"
@@ -380,7 +434,7 @@ def map_drum_hits(
 
             if s_idx == 0 and "drum:kick" in pair:
                 if existing.source != "drum:kick":
-                    existing.note_type = TaikoNote.BIG_DON if (plan.enable_big_notes and note in (TaikoNote.BIG_DON, TaikoNote.BIG_KAT)) else TaikoNote.DON
+                    existing.note_type = TaikoNote.BIG_DON if (enable_big and note in (TaikoNote.BIG_DON, TaikoNote.BIG_KAT)) else TaikoNote.DON
                     existing.source = "drum:kick"
                     existing.priority = max(existing.priority, prio)
                 continue

@@ -5,12 +5,19 @@ from __future__ import annotations
 import os
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import lcm
 from pathlib import Path
 
 from taikolab.exporters.tja_writer import render_course_tja
-from taikolab.schemas import ChartDifficulty, ChartMeasure, DifficultyLevel, SongOverrides, TaikoChart, TaikoNote
+from taikolab.schemas import (
+    ChartDifficulty,
+    ChartMeasure,
+    DifficultyLevel,
+    SongOverrides,
+    TaikoChart,
+    TaikoNote,
+)
 
 _COURSES: dict[str, DifficultyLevel] = {
     "easy": "easy",
@@ -18,12 +25,19 @@ _COURSES: dict[str, DifficultyLevel] = {
     "hard": "hard",
     "oni": "oni",
     "edit": "ura",
+    "0": "easy",
+    "1": "normal",
+    "2": "hard",
+    "3": "oni",
+    "4": "ura",
 }
 _COURSE_ORDER: tuple[DifficultyLevel, ...] = ("easy", "normal", "hard", "oni", "ura")
-_NOTE_ROW = re.compile(r"^(\s*)([0-8]*)(\s*,.*)$")
+_NOTE_ROW = re.compile(r"^(\s*)([0-9]*)(\s*,.*)$")
 _BALLOON_ROW = re.compile(r"^(\s*BALLOON\s*:\s*).*$", re.IGNORECASE)
+_WAVE_ROW = re.compile(r"^(\s*WAVE\s*:\s*).*$", re.IGNORECASE)
 _OFFSET_ROW = re.compile(r"^(\s*OFFSET\s*:\s*).*$", re.IGNORECASE)
 _LEVEL_ROW = re.compile(r"^(\s*LEVEL\s*:\s*).*$", re.IGNORECASE)
+_SCENE_ROW = re.compile(r"^(\s*SCENEPRESET\s*:\s*).*$", re.IGNORECASE)
 
 
 @dataclass
@@ -41,8 +55,12 @@ class TjaDocument:
     course_spans: dict[str, tuple[int, int]]
     level_lines: dict[str, int]
     offset_line: int | None
+    wave_line: int | None
     first_course_line: int
     audio_path: Path | None
+    candidate_audio_paths: list[Path] = field(default_factory=list)
+    wave_matched: bool = False
+    scene_preset_line: int | None = None
 
 
 def load_tja(path: Path) -> TjaDocument:
@@ -67,6 +85,8 @@ def load_tja(path: Path) -> TjaDocument:
     lines = text.splitlines()
     header: dict[str, str] = {}
     offset_line: int | None = None
+    wave_line: int | None = None
+    scene_preset_line: int | None = None
     first_course_line = len(lines)
     for line_idx, line in enumerate(lines):
         match = re.match(r"^\s*([A-Za-z_]+)\s*:(.*)$", line)
@@ -77,6 +97,10 @@ def load_tja(path: Path) -> TjaDocument:
                 break
             if key == "OFFSET":
                 offset_line = line_idx
+            elif key == "WAVE":
+                wave_line = line_idx
+            elif key == "SCENEPRESET":
+                scene_preset_line = line_idx
             header[key] = match.group(2).strip()
 
     try:
@@ -112,15 +136,22 @@ def load_tja(path: Path) -> TjaDocument:
     numerator = 4
     denominator = 4
     scroll = 0.5
+    gogo = False
+    barline_off = False
     clock = start_sec
     in_chart = False
+    pending_digits = ""
+
+    def _normalize_tja_note(ch: str) -> int:
+        return int(ch)
 
     for line_index, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("//"):
+        no_comment = line.split("//", 1)[0]
+        stripped = no_comment.strip()
+        if not stripped:
             continue
 
-        header_match = re.match(r"^\s*([A-Za-z_]+)\s*:(.*)$", line)
+        header_match = re.match(r"^\s*([A-Za-z_]+)\s*:(.*)$", no_comment)
         if not in_chart and header_match:
             key = header_match.group(1).upper()
             value = header_match.group(2).strip()
@@ -135,7 +166,7 @@ def load_tja(path: Path) -> TjaDocument:
                 course_header_line = line_index
             elif key == "LEVEL" and current_diff:
                 level_lines[current_diff] = line_index
-                clean_lvl = value.split("//", 1)[0].strip().lstrip("★☆").rstrip("+").strip()
+                clean_lvl = value.strip().lstrip("★☆").rstrip("+").strip()
                 if not clean_lvl:
                     current_level = 5
                 else:
@@ -146,11 +177,10 @@ def load_tja(path: Path) -> TjaDocument:
                     current_level = max(1, min(12, parsed_lvl))
             elif key == "BALLOON" and current_diff:
                 balloon_line = line_index
-                clean_b = value.split("//", 1)[0].strip()
                 try:
                     current_balloons = [
                         max(1, min(1000, int(float(item.strip()))))
-                        for item in clean_b.split(",")
+                        for item in value.split(",")
                         if item.strip()
                     ]
                 except ValueError as exc:
@@ -163,12 +193,15 @@ def load_tja(path: Path) -> TjaDocument:
             if current_diff is None or any(c.difficulty == current_diff for c in courses):
                 raise ValueError(f"Missing or duplicate COURSE before line {line_index + 1}.")
             in_chart = True
+            pending_digits = ""
             start_line = line_index
             course_starts[current_diff] = line_index
             measures = []
             bpm = base_bpm
             numerator = denominator = 4
             scroll = 0.5
+            gogo = False
+            barline_off = False
             clock = start_sec
             continue
 
@@ -191,6 +224,7 @@ def load_tja(path: Path) -> TjaDocument:
                 line_index,
             )
             in_chart = False
+            pending_digits = ""
             current_diff = None
             current_name = None
             course_header_line = None
@@ -212,23 +246,45 @@ def load_tja(path: Path) -> TjaDocument:
                     if not 1 <= numerator <= 32 or not 1 <= denominator <= 32:
                         raise ValueError
                 elif command == "SCROLL":
-                    scroll = float(value)
+                    # Support complex SCROLL like "1+0.5i" by grabbing real part
+                    real_part = re.split(r"[+-]\s*[0-9.]+i", value, maxsplit=1)[0].strip()
+                    scroll = abs(float(real_part)) if real_part else 1.0
                     if not 0.0 < scroll <= 10.0:
-                        raise ValueError
+                        scroll = max(0.05, min(10.0, scroll or 0.5))
                 elif command == "DELAY":
-                    clock += float(value)
-                    if clock < 0:
-                        raise ValueError
+                    clock = max(0.0, clock + float(value))
+                elif command == "GOGOSTART":
+                    gogo = True
+                elif command == "GOGOEND":
+                    gogo = False
+                elif command == "BARLINEOFF":
+                    barline_off = True
+                elif command == "BARLINEON":
+                    barline_off = False
             except ValueError as exc:
                 raise ValueError(f"Invalid #{command} value on line {line_index + 1}.") from exc
             continue
 
-        note_match = _NOTE_ROW.match(line)
-        if not note_match:
+        if "," not in no_comment:
+            # Multi-line measure continuation (digits before comma)
+            if re.fullmatch(r"[0-9A-Za-z\s]+", no_comment):
+                digits_only = "".join(ch if ch.isdigit() else "0" for ch in stripped if ch.isdigit() or ch in "ABF")
+                pending_digits += digits_only
+                continue
             raise ValueError(f"Unsupported TJA chart data on line {line_index + 1}.")
+
+        before_comma, comma_and_after = no_comment.split(",", 1)
+        clean_before = before_comma.strip()
+        if clean_before and not re.fullmatch(r"[0-9ABF\s]+", clean_before):
+            raise ValueError(f"Unsupported TJA chart data on line {line_index + 1}.")
+
+        line_digits = "".join(ch if ch.isdigit() else "0" for ch in clean_before if ch.isdigit() or ch in "ABF")
+        combined_digits = pending_digits + line_digits
+        had_multiline = bool(pending_digits)
+        pending_digits = ""
+
         assert current_diff is not None
-        prefix, note_text, suffix = note_match.groups()
-        notes = [int(char) for char in note_text] if note_text else [0] * 16
+        notes = [_normalize_tja_note(ch) for ch in combined_digits] if combined_digits else [0] * 16
         measure_idx = len(measures)
         duration = 240.0 * numerator / (denominator * bpm)
         measure = ChartMeasure(
@@ -239,11 +295,16 @@ def load_tja(path: Path) -> TjaDocument:
             numerator=numerator,
             denominator=denominator,
             scroll=scroll,
+            gogo=gogo,
+            barline_off=barline_off,
             notes=notes,
         )
         measures.append(measure)
         key = (current_diff, measure_idx)
-        rows[key] = (line_index, prefix, suffix)
+        if not had_multiline:
+            lead_ws = line[: len(line) - len(line.lstrip())]
+            trailing_comment = line[len(no_comment):]
+            rows[key] = (line_index, lead_ws, "," + comma_and_after + trailing_comment)
         original_notes[key] = list(notes)
         clock += duration
 
@@ -254,23 +315,24 @@ def load_tja(path: Path) -> TjaDocument:
 
     wave_filename = header.get("WAVE", "")
     audio_path = None
+    wave_matched = False
+    audio_cands = sorted(
+        [p.resolve() for p in path.parent.iterdir() if p.is_file() and p.suffix.lower() in (".ogg", ".wav", ".mp3", ".flac")]
+    )
     if wave_filename:
         candidate = (path.parent / wave_filename).resolve()
         if candidate.is_relative_to(path.parent) and candidate.is_file():
             audio_path = candidate
+            wave_matched = True
         else:
             wave_stem = Path(wave_filename).stem.lower()
             for ext in (".ogg", ".wav", ".mp3", ".flac"):
-                alt = next((p for p in path.parent.iterdir() if p.is_file() and p.suffix.lower() == ext and p.stem.lower() == wave_stem), None)
+                alt = next((p for p in audio_cands if p.suffix.lower() == ext and p.stem.lower() == wave_stem), None)
                 if alt is not None:
-                    audio_path = alt.resolve()
+                    audio_path = alt
                     break
-    if audio_path is None:
-        audio_cands = sorted(
-            [p for p in path.parent.iterdir() if p.is_file() and p.suffix.lower() in (".ogg", ".wav", ".mp3", ".flac")]
-        )
-        if len(audio_cands) == 1:
-            audio_path = audio_cands[0].resolve()
+    if audio_path is None and len(audio_cands) == 1:
+        audio_path = audio_cands[0]
 
     chart = TaikoChart(
         title=header.get("TITLE", path.stem),
@@ -280,6 +342,7 @@ def load_tja(path: Path) -> TjaDocument:
         demo_start_sec=demo_start,
         base_bpm=base_bpm,
         genre=header.get("GENRE", ""),
+        scene_preset=header.get("SCENEPRESET", ""),
         courses=courses,
     )
     return TjaDocument(
@@ -296,8 +359,12 @@ def load_tja(path: Path) -> TjaDocument:
         course_spans=course_spans,
         level_lines=level_lines,
         offset_line=offset_line,
+        wave_line=wave_line,
+        scene_preset_line=scene_preset_line,
         first_course_line=first_course_line,
         audio_path=audio_path,
+        candidate_audio_paths=audio_cands,
+        wave_matched=wave_matched,
     )
 
 
@@ -326,9 +393,11 @@ def apply_tja_edits(document: TjaDocument, overrides: SongOverrides) -> TaikoCha
             chart.offset_sec = max(0.0, chart.courses[0].measures[0].start_sec)
 
     delta_sec = (overrides.global_offset_ms or 0.0) / 1000.0
+    actual_delta_sec = 0.0
     if abs(delta_sec) > 1e-6:
         new_offset = max(0.0, chart.offset_sec + delta_sec)
         actual_delta = new_offset - chart.offset_sec
+        actual_delta_sec = actual_delta
         chart.offset_sec = new_offset
         for course in chart.courses:
             for measure in course.measures:
@@ -421,7 +490,52 @@ def apply_tja_edits(document: TjaDocument, overrides: SongOverrides) -> TaikoCha
         diff_ov = overrides.difficulty_overrides.get(course.difficulty)
         if diff_ov and diff_ov.star_rating is not None:
             course.level_stars = diff_ov.star_rating
+    if overrides.scene_preset is not None:
+        raw_sc = overrides.scene_preset.strip()
+        chart.scene_preset = "" if raw_sc.lower() in ("", "none", "auto", "(auto / none)") else raw_sc
+    if overrides.trim_end_sec is not None:
+        trim_chart_tail(chart, overrides.trim_end_sec + actual_delta_sec)
     return chart
+
+
+def trim_chart_tail(chart: TaikoChart, cutoff_sec: float) -> None:
+    """Keep complete measures through a shared cutoff, then close any crossing rolls."""
+    if cutoff_sec <= 0.0:
+        raise ValueError("The chart cutoff must be after the start of the song.")
+
+    kept_measure_counts: dict[str, int] = {}
+    for course in chart.courses:
+        kept_count = next(
+            (
+                idx + 1
+                for idx, measure in enumerate(course.measures)
+                if abs(measure.end_sec - cutoff_sec) <= 0.025
+            ),
+            0,
+        )
+        if kept_count == 0:
+            raise ValueError(
+                f"The cutoff must land on a barline shared by every difficulty "
+                f"({course.difficulty.title()} has no barline at {cutoff_sec:.3f}s)."
+            )
+        kept_measure_counts[course.difficulty] = kept_count
+
+    from taikolab.exporters.tja_writer import _sanitize_measures_rolls
+
+    for course in chart.courses:
+        course.measures = course.measures[: kept_measure_counts[course.difficulty]]
+        if not course.measures:
+            raise ValueError(f"The cutoff would remove every {course.difficulty.title()} measure.")
+        clean_grids = _sanitize_measures_rolls(course.measures)
+        for measure, notes in zip(course.measures, clean_grids):
+            measure.notes = notes
+        balloon_total = sum(
+            note in (TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value)
+            for measure in course.measures
+            for note in measure.notes
+        )
+        course.balloon_counts = course.balloon_counts[:balloon_total]
+        course.balloon_counts.extend([10] * (balloon_total - len(course.balloon_counts)))
 
 
 def _course_normalizes_scroll(measures: list[ChartMeasure]) -> float | None:
@@ -470,6 +584,27 @@ def render_tja_edits(
         else:
             before_inserts.setdefault(document.first_course_line, []).append(f"OFFSET:{tja_offset:.3f}")
 
+    if chart.wave_filename != document.chart.wave_filename:
+        if document.wave_line is not None:
+            match = _WAVE_ROW.match(document.lines[document.wave_line])
+            prefix = match.group(1) if match else "WAVE:"
+            replacements[document.wave_line] = f"{prefix}{chart.wave_filename}"
+        else:
+            before_inserts.setdefault(document.first_course_line, []).append(
+                f"WAVE:{chart.wave_filename}"
+            )
+
+    if chart.scene_preset != document.chart.scene_preset:
+        if chart.scene_preset:
+            if document.scene_preset_line is not None:
+                m_sc = _SCENE_ROW.match(document.lines[document.scene_preset_line])
+                p_sc = m_sc.group(1) if m_sc else "SCENEPRESET:"
+                replacements[document.scene_preset_line] = f"{p_sc}{chart.scene_preset}"
+            else:
+                before_inserts.setdefault(document.first_course_line, []).append(f"SCENEPRESET:{chart.scene_preset}")
+        elif document.scene_preset_line is not None:
+            deletions.add(document.scene_preset_line)
+
     orig_courses = {c.difficulty: c for c in document.chart.courses}
     active_courses = {c.difficulty: c for c in chart.courses}
     cloned_targets = {
@@ -502,6 +637,23 @@ def render_tja_edits(
                     appends.append("")
                 appends.extend(block_lines)
             continue
+
+        if orig_course and len(course.measures) < len(orig_course.measures):
+            if not course.measures:
+                raise ValueError(f"Cannot export a TJA with no {diff.title()} measures.")
+            span_end = document.course_spans[diff][1]
+            last_kept_line = document.rows.get((diff, course.measures[-1].measure_idx))
+            end_line = next(
+                (
+                    idx
+                    for idx in range((last_kept_line[0] + 1) if last_kept_line else span_end, span_end + 1)
+                    if document.lines[idx].strip().upper().startswith("#END")
+                ),
+                None,
+            )
+            if last_kept_line is None or end_line is None:
+                raise ValueError(f"Could not locate the trimmed {diff.title()} TJA tail.")
+            deletions.update(range(last_kept_line[0] + 1, end_line))
 
         if orig_course and course.level_stars != orig_course.level_stars:
             lvl_idx = document.level_lines.get(diff)

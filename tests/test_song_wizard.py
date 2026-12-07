@@ -35,12 +35,29 @@ def test_opening_editor_again_raises_existing_view():
         def lift(self):
             self.raised = True
 
+    class ExistingWebView:
+        url = None
+
+        def navigate(self, url):
+            self.url = url
+
+    class ExistingTitle:
+        text = None
+
+        def configure(self, **kwargs):
+            self.text = kwargs["text"]
+
     wizard = TaikoWizard.__new__(TaikoWizard)
     wizard.editor_view = ExistingEditor()
+    wizard.editor_webview = ExistingWebView()
+    wizard.editor_server = types.SimpleNamespace(url="http://127.0.0.1:1234")
+    wizard.editor_title_label = ExistingTitle()
 
-    wizard._show_editor("existing-song")
+    wizard._show_editor("new-song")
 
     assert wizard.editor_view.raised
+    assert wizard.editor_webview.url == "http://127.0.0.1:1234/?song=new-song"
+    assert wizard.editor_title_label.text == "Manual Chart Editor — new-song"
 
 
 def test_editor_can_open_without_building_a_new_song():

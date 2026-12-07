@@ -8,6 +8,7 @@ from taikolab.arranger.quantizer import MeasureSlot
 from taikolab.config import AppConfig
 from taikolab.schemas import (
     BlendStyle,
+    GrooveTripleStyle,
     DifficultyLevel,
     FollowMode,
     PhrasingLead,
@@ -48,6 +49,16 @@ class MeasurePlan:
     invert_colors: bool = False
     blend_style: BlendStyle = "simultaneous"
     phrasing_lead: PhrasingLead = "auto"
+    groove_triple_style: GrooveTripleStyle = "pockets"
+    groove_double_density: float = 0.0
+    kusudama_density: float = 0.0
+    fill_roll_density: float | None = None
+    big_note_threshold: float | None = None
+    vocal_min_strength: float | None = None
+    guitar_min_strength: float | None = None
+    quiet_guitar_rms_threshold: float | None = None
+    gogo_time: bool = False
+    barline_off: bool = False
 
 
 def _default_mode_for_difficulty(difficulty: DifficultyLevel, cfg: AppConfig) -> FollowMode:
@@ -58,19 +69,80 @@ def _default_mode_for_difficulty(difficulty: DifficultyLevel, cfg: AppConfig) ->
     return cfg.preset.oni_follow_mode
 
 
+def resolve_section_context_at_time(
+    time_sec: float,
+    plan: MeasurePlan,
+    overrides: SongOverrides | None,
+    measure_mid_sec: float | None = None,
+) -> tuple[FollowMode, float, float, bool]:
+    """Resolve (follow_mode, drum_sens, vocal_sens, enable_big) at exact hit timestamp."""
+    ov = _find_section_override(time_sec, overrides)
+    if ov is None:
+        return plan.follow_mode, plan.drum_sensitivity, plan.vocal_sensitivity, plan.enable_big_notes
+
+    rule = ov.difficulty_rules.get(plan.difficulty)
+    rule_obj = rule if rule is not None else ov
+    mode = rule_obj.follow_mode
+
+    # Only lock to plan.follow_mode (alternating assignment) if hit is inside the SAME section as the bar
+    mid_ov = _find_section_override(measure_mid_sec, overrides) if measure_mid_sec is not None else ov
+    same_section = (mid_ov is ov)
+    if same_section and plan.blend_style != "simultaneous":
+        eff_mode = plan.follow_mode
+    else:
+        eff_mode = mode if mode != "auto" else plan.follow_mode
+
+    return (
+        eff_mode,
+        rule_obj.drum_sensitivity,
+        rule_obj.vocal_sensitivity,
+        rule_obj.enable_big_notes,
+    )
+
+
+def resolve_section_thresholds_at_time(
+    time_sec: float,
+    plan: MeasurePlan,
+    overrides: SongOverrides | None,
+) -> dict[str, object]:
+    """Resolve per-section mapper thresholds at an exact hit timestamp."""
+    ov = _find_section_override(time_sec, overrides)
+    if ov is None:
+        return {
+            "big_note_threshold": plan.big_note_threshold,
+            "vocal_min_strength": plan.vocal_min_strength,
+            "guitar_min_strength": plan.guitar_min_strength,
+            "cymbal_sensitivity": plan.cymbal_sensitivity,
+            "ride_cymbal_mode": plan.ride_cymbal_mode,
+            "quiet_guitar_behavior": plan.quiet_guitar_behavior,
+        }
+    rule = ov.difficulty_rules.get(plan.difficulty)
+    rule_obj = rule if rule is not None else ov
+    return {
+        "big_note_threshold": getattr(rule_obj, "big_note_threshold", None) if getattr(rule_obj, "big_note_threshold", None) is not None else plan.big_note_threshold,
+        "vocal_min_strength": getattr(rule_obj, "vocal_min_strength", None) if getattr(rule_obj, "vocal_min_strength", None) is not None else plan.vocal_min_strength,
+        "guitar_min_strength": getattr(rule_obj, "guitar_min_strength", None) if getattr(rule_obj, "guitar_min_strength", None) is not None else plan.guitar_min_strength,
+        "cymbal_sensitivity": getattr(rule_obj, "cymbal_sensitivity", None) if getattr(rule_obj, "cymbal_sensitivity", None) is not None else plan.cymbal_sensitivity,
+        "ride_cymbal_mode": getattr(rule_obj, "ride_cymbal_mode", None) or plan.ride_cymbal_mode,
+        "quiet_guitar_behavior": getattr(rule_obj, "quiet_guitar_behavior", None) or plan.quiet_guitar_behavior,
+    }
+
+
 def resolve_follow_mode_at_time(
     time_sec: float,
     plan: MeasurePlan,
     overrides: SongOverrides | None,
 ) -> FollowMode:
     """Resolve section follow_mode at exact hit timestamp (supports mid-measure section splits & alternating phrases)."""
-    if plan.blend_style != "simultaneous":
-        return plan.follow_mode
     ov = _find_section_override(time_sec, overrides)
     if ov is None:
         return plan.follow_mode
     rule = ov.difficulty_rules.get(plan.difficulty)
-    mode = rule.follow_mode if rule is not None else ov.follow_mode
+    rule_obj = rule if rule is not None else ov
+    blend = getattr(rule_obj, "blend_style", "simultaneous")
+    if blend != "simultaneous" and plan.blend_style != "simultaneous":
+        return plan.follow_mode
+    mode = rule_obj.follow_mode
     return mode if mode != "auto" else plan.follow_mode
 
 
@@ -105,8 +177,12 @@ def build_measure_plans(
             base_max_nps *= diff_ov.density_scale
 
     max_fill_rolls = 3 if difficulty in ("easy", "normal") else 0
+    base_fill_roll_density: float | None = None
     if overrides and difficulty in overrides.fill_rolls_by_course:
         max_fill_rolls = overrides.fill_rolls_by_course[difficulty]
+    elif overrides and difficulty in overrides.fill_roll_density_by_course:
+        base_fill_roll_density = overrides.fill_roll_density_by_course[difficulty]
+        max_fill_rolls = 0
     elif overrides and overrides.fill_rolls_per_course is not None:
         max_fill_rolls = overrides.fill_rolls_per_course
 
@@ -121,6 +197,18 @@ def build_measure_plans(
     else:
         groove_triple_density = default_triple_density
 
+    default_double_density = {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.35, "ura": 0.40}.get(difficulty, 0.0)
+    groove_double_density = (
+        overrides.groove_double_density_by_course[difficulty]
+        if overrides and difficulty in overrides.groove_double_density_by_course
+        else default_double_density
+    )
+    kusudama_density = (
+        overrides.kusudama_density
+        if overrides and overrides.kusudama_density is not None
+        else 0.0
+    )
+
     if overrides and difficulty in overrides.difficulty_overrides:
         d_scale = overrides.difficulty_overrides[difficulty].density_scale
         if d_scale is not None and d_scale < 1.0:
@@ -128,6 +216,7 @@ def build_measure_plans(
                 groove_triple_density = groove_triple_density * d_scale
             if max_groove_triples is not None:
                 max_groove_triples = int(round(max_groove_triples * d_scale))
+            groove_double_density = groove_double_density * d_scale
     default_triple_comp = {"easy": 0.0, "normal": 0.15, "hard": 0.25, "oni": 0.80, "ura": 0.85}.get(difficulty, 0.35)
     if overrides and difficulty in overrides.groove_triple_complexity_by_course:
         groove_triple_complexity = overrides.groove_triple_complexity_by_course[difficulty]
@@ -185,12 +274,19 @@ def build_measure_plans(
             for point in analysis.energy_curve
             if s.start_sec <= point.time_sec < s.end_sec
         ]
+        ov = _find_section_override(mid, overrides)
+        sec_rule_pre = (ov.difficulty_rules.get(difficulty) or ov) if ov is not None else None
+        eff_quiet_thresh = (
+            getattr(sec_rule_pre, "quiet_guitar_rms_threshold", None)
+            if sec_rule_pre is not None and getattr(sec_rule_pre, "quiet_guitar_rms_threshold", None) is not None
+            else quiet_guitar_threshold
+        )
         low_energy_guitar = (
             bool(bar_guitars)
             and not bar_drums
             and bool(guitar_energy)
             and any(value > 0.0 for value in guitar_energy)
-            and sum(guitar_energy) / len(guitar_energy) < quiet_guitar_threshold
+            and sum(guitar_energy) / len(guitar_energy) < eff_quiet_thresh
         )
 
         drum_nps = len(bar_drums) / dur
@@ -217,7 +313,6 @@ def build_measure_plans(
             elif len(bar_vocals) >= 2 and len(bar_drums) == 0:
                 mode = "vocals"
 
-        ov = _find_section_override(mid, overrides)
         drum_sens = 1.0
         vocal_sens = 1.0
         base_big = (
@@ -235,10 +330,24 @@ def build_measure_plans(
         sec_scroll_mult = 1.0
         sec_density_scale = 1.0
         sec_triple_density = groove_triple_density
+        sec_double_density = groove_double_density
+        sec_triple_comp = groove_triple_complexity
+        sec_triple_max_bpm = groove_triple_max_bpm
         sec_triple_max_hits = base_triple_max_hits
+        sec_fill_roll_density = base_fill_roll_density
+        sec_kusudama_density = kusudama_density
+        sec_big_thresh = overrides.big_note_threshold if overrides else None
+        sec_vocal_min = overrides.vocal_min_strength if overrides else None
+        sec_guitar_min = overrides.guitar_min_strength if overrides else None
+        sec_cymbal_sens = overrides.cymbal_sensitivity if overrides and overrides.cymbal_sensitivity is not None else 1.0
+        sec_ride_mode = overrides.ride_cymbal_mode if overrides and overrides.ride_cymbal_mode else "accents_and_solo"
+        sec_quiet_beh = quiet_guitar_behavior
         sec_invert_colors = False
+        sec_gogo = False
+        sec_barline_off = False
         sec_blend: BlendStyle = "simultaneous"
         sec_lead: PhrasingLead = "auto"
+        sec_triple_style: GrooveTripleStyle = "pockets"
 
         if ov is not None:
             diff_rule = ov.difficulty_rules.get(difficulty)
@@ -258,16 +367,47 @@ def build_measure_plans(
                 max_nps = max(0.5, max_nps * sec_density_scale)
             if rule_obj.groove_triple_density is not None:
                 sec_triple_density = rule_obj.groove_triple_density
+            if getattr(rule_obj, "groove_double_density", None) is not None:
+                sec_double_density = rule_obj.groove_double_density
+            if getattr(rule_obj, "groove_triple_complexity", None) is not None:
+                sec_triple_comp = rule_obj.groove_triple_complexity
+            if getattr(rule_obj, "groove_triple_max_bpm", None) is not None:
+                sec_triple_max_bpm = rule_obj.groove_triple_max_bpm
             if rule_obj.groove_triple_max_hits is not None:
                 sec_triple_max_hits = rule_obj.groove_triple_max_hits
+            if getattr(rule_obj, "fill_roll_density", None) is not None:
+                sec_fill_roll_density = rule_obj.fill_roll_density
+            if getattr(rule_obj, "kusudama_density", None) is not None:
+                sec_kusudama_density = rule_obj.kusudama_density
+            if getattr(rule_obj, "big_note_threshold", None) is not None:
+                sec_big_thresh = rule_obj.big_note_threshold
+            if getattr(rule_obj, "vocal_min_strength", None) is not None:
+                sec_vocal_min = rule_obj.vocal_min_strength
+            if getattr(rule_obj, "guitar_min_strength", None) is not None:
+                sec_guitar_min = rule_obj.guitar_min_strength
+            if getattr(rule_obj, "cymbal_sensitivity", None) is not None:
+                sec_cymbal_sens = rule_obj.cymbal_sensitivity
+            if getattr(rule_obj, "ride_cymbal_mode", None) is not None:
+                sec_ride_mode = rule_obj.ride_cymbal_mode
+            if getattr(rule_obj, "quiet_guitar_behavior", None) is not None:
+                sec_quiet_beh = rule_obj.quiet_guitar_behavior
             sec_invert_colors = bool(rule_obj.invert_colors)
+            sec_gogo = bool(getattr(rule_obj, "gogo_time", False) or getattr(ov, "gogo_time", False))
+            sec_barline_off = bool(getattr(rule_obj, "barline_off", False) or getattr(ov, "barline_off", False))
             sec_blend = getattr(rule_obj, "blend_style", "simultaneous")
             sec_lead = getattr(rule_obj, "phrasing_lead", "auto")
+            sec_triple_style = (
+                getattr(rule_obj, "groove_triple_style", None)
+                or getattr(ov, "groove_triple_style", None)
+                or "pockets"
+            )
 
         if sec_blend == "simultaneous" and overrides and overrides.default_blend_style:
             sec_blend = overrides.default_blend_style
         if sec_lead == "auto" and overrides and overrides.default_phrasing_lead:
             sec_lead = overrides.default_phrasing_lead
+        if sec_triple_style == "pockets" and overrides and overrides.groove_triple_style:
+            sec_triple_style = overrides.groove_triple_style
 
         plans.append(
             MeasurePlan(
@@ -282,15 +422,15 @@ def build_measure_plans(
                 min_gap_ms=base_min_gap_ms,
                 is_blast_zone=is_blast,
                 low_energy_guitar=low_energy_guitar and mode in ("guitar", "hybrid"),
-                quiet_guitar_behavior=quiet_guitar_behavior,
+                quiet_guitar_behavior=sec_quiet_beh,
                 max_fill_rolls=max_fill_rolls,
                 groove_triple_density=sec_triple_density,
                 max_groove_triples=max_groove_triples,
-                groove_triple_complexity=groove_triple_complexity,
+                groove_triple_complexity=sec_triple_comp,
                 groove_triple_ramp=groove_triple_ramp,
-                groove_triple_max_bpm=groove_triple_max_bpm,
-                ride_cymbal_mode=(overrides.ride_cymbal_mode if overrides and overrides.ride_cymbal_mode else "accents_and_solo"),
-                cymbal_sensitivity=(overrides.cymbal_sensitivity if overrides and overrides.cymbal_sensitivity is not None else 1.0),
+                groove_triple_max_bpm=sec_triple_max_bpm,
+                ride_cymbal_mode=sec_ride_mode,
+                cymbal_sensitivity=sec_cymbal_sens,
                 gp_accent=bool(analysis.gp_hints and s.measure_idx in analysis.gp_hints.accent_bars),
                 gp_tremolo=bool(analysis.gp_hints and s.measure_idx in analysis.gp_hints.tremolo_bars),
                 scroll_multiplier=sec_scroll_mult,
@@ -299,6 +439,16 @@ def build_measure_plans(
                 invert_colors=sec_invert_colors,
                 blend_style=sec_blend,
                 phrasing_lead=sec_lead,
+                groove_triple_style=sec_triple_style,
+                groove_double_density=sec_double_density,
+                kusudama_density=sec_kusudama_density,
+                fill_roll_density=sec_fill_roll_density,
+                big_note_threshold=sec_big_thresh,
+                vocal_min_strength=sec_vocal_min,
+                guitar_min_strength=sec_guitar_min,
+                quiet_guitar_rms_threshold=eff_quiet_thresh,
+                gogo_time=sec_gogo,
+                barline_off=sec_barline_off,
             )
         )
 

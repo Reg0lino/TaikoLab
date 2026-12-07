@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
-from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time
+from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time, resolve_section_context_at_time, resolve_section_thresholds_at_time
 from taikolab.config import AppConfig
 from taikolab.schemas import DrumHit, OnsetEvent, SongOverrides, TaikoNote
 
@@ -31,14 +31,20 @@ def map_vocal_cadence(
             continue
         m_idx, s_idx = loc
         plan = plans[m_idx]
-        eff_mode = resolve_follow_mode_at_time(ev.time_sec, plan, overrides)
+        mid_t = 0.5 * (slots[m_idx].start_sec + slots[m_idx].end_sec)
+        eff_mode, _, vocal_sens, enable_big = resolve_section_context_at_time(
+            ev.time_sec, plan, overrides, measure_mid_sec=mid_t
+        )
         if eff_mode not in ("vocals", "vocals_guitar"):
             continue
         if plan.low_energy_guitar:
             continue
 
-        eff_str = min(1.0, ev.strength * plan.vocal_sensitivity)
-        if eff_str < cfg.preset.vocal_min_strength:
+        sec_thresh = resolve_section_thresholds_at_time(ev.time_sec, plan, overrides)
+        v_min = float(sec_thresh["vocal_min_strength"]) if sec_thresh["vocal_min_strength"] is not None else cfg.preset.vocal_min_strength
+        b_thresh = float(sec_thresh["big_note_threshold"]) if sec_thresh["big_note_threshold"] is not None else cfg.preset.big_note_threshold
+        eff_str = min(1.0, ev.strength * vocal_sens)
+        if eff_str < v_min:
             continue
 
         if ev.time_sec - last_time > 0.55:
@@ -51,7 +57,7 @@ def map_vocal_cadence(
         if ev.pitch_hz is not None:
             last_pitch = ev.pitch_hz
 
-        if plan.enable_big_notes and eff_str >= cfg.preset.big_note_threshold:
+        if enable_big and eff_str >= b_thresh:
             note = TaikoNote.BIG_DON if s_idx == 0 else TaikoNote.BIG_KAT
         else:
             note = TaikoNote.KAT if phrase_toggle else TaikoNote.DON
@@ -120,9 +126,11 @@ def weave_hybrid_vocal_hooks(
         if eff_mode not in ("hybrid", "drums_vocals", "all_balanced") or plan.low_energy_guitar:
             continue
 
+        sec_thresh = resolve_section_thresholds_at_time(ev.time_sec, plan, overrides)
+        v_min = float(sec_thresh["vocal_min_strength"]) if sec_thresh["vocal_min_strength"] is not None else cfg.preset.vocal_min_strength
         explicit_vocals = eff_mode in ("drums_vocals", "all_balanced")
         eff_str = min(1.0, ev.strength * plan.vocal_sensitivity)
-        min_str = max(0.42, cfg.preset.vocal_min_strength) if explicit_vocals else max(0.68, cfg.preset.vocal_min_strength + 0.25)
+        min_str = max(0.42, v_min) if explicit_vocals else max(0.68, v_min + 0.25)
         if eff_str < min_str:
             continue
 

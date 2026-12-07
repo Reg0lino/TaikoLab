@@ -1,0 +1,840 @@
+// TaikoLab Web Wizard Frontend Controller
+
+let wizardState = {
+  profiles: {},
+  building: false,
+  directories: {},
+};
+
+const WIZARD_SESSION_KEY = "taikolab-wizard-session-v1";
+let wizardSessionSaveTimer = null;
+
+async function initWizard() {
+  await loadDisplayPrefs();
+  setupEventListeners();
+  await loadWizardSettings();
+  updatePreview();
+}
+
+async function loadDisplayPrefs() {
+  let theme = normalizeTheme(localStorage.getItem("taikolab-theme"));
+  let webviewZoom = normalizeWebviewZoom(localStorage.getItem("taikolab-webview-zoom"));
+  try {
+    const response = await fetch("/api/ui-preferences");
+    if (response.ok) {
+      const prefs = await response.json();
+      theme = normalizeTheme(prefs.ui_theme);
+      if (typeof prefs.ui_webview_zoom === "number") {
+        webviewZoom = normalizeWebviewZoom(prefs.ui_webview_zoom);
+      }
+    }
+  } catch (error) {
+    console.error("Could not load shared display preferences:", error);
+  }
+  document.body.dataset.theme = theme;
+  localStorage.setItem("taikolab-theme", theme);
+  const themeSel = document.getElementById("themeSelect");
+  if (themeSel) themeSel.value = theme;
+  try {
+    await applyWizardWebviewZoom(webviewZoom, false);
+  } catch (error) {
+    console.error("Could not restore WebView zoom:", error);
+    window.alert(`Could not restore WebView zoom: ${error.message || error}`);
+  }
+}
+
+function normalizeTheme(theme) {
+  if (theme === "midnight") return "taiko-dark";
+  return ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"].includes(theme)
+    ? theme
+    : "taiko-dark";
+}
+
+let wizardWebviewZoom = 1.0;
+const MIN_WEBVIEW_ZOOM = 0.25;
+const MAX_WEBVIEW_ZOOM = 5.0;
+const WEBVIEW_ZOOM_STEP = 0.1;
+
+function normalizeWebviewZoom(value) {
+  if (value === null || value === "") return 1.0;
+  const numericValue = Number(value);
+  if (!Number.isFinite(numericValue) || numericValue <= 0) return 1.0;
+  return Math.max(MIN_WEBVIEW_ZOOM, Math.min(MAX_WEBVIEW_ZOOM, numericValue));
+}
+
+function renderWizardWebviewZoom() {
+  document.querySelectorAll(".webview-zoom-level").forEach((output) => {
+    output.textContent = `${Math.round(wizardWebviewZoom * 100)}%`;
+  });
+  document.querySelectorAll('[data-webview-zoom="out"]').forEach((button) => {
+    button.disabled = wizardWebviewZoom <= MIN_WEBVIEW_ZOOM;
+  });
+  document.querySelectorAll('[data-webview-zoom="in"]').forEach((button) => {
+    button.disabled = wizardWebviewZoom >= MAX_WEBVIEW_ZOOM;
+  });
+}
+
+async function applyWizardWebviewZoom(value, persist = true) {
+  const zoom = normalizeWebviewZoom(value);
+  if (typeof window.taikolabSetZoomFactor === "function") {
+    const bridgeResponse = await window.taikolabSetZoomFactor(zoom);
+    const result = Array.isArray(bridgeResponse) ? bridgeResponse[0] : bridgeResponse;
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || "The embedded WebView did not confirm the zoom change.");
+    }
+    document.documentElement.style.zoom = "";
+  } else {
+    document.documentElement.style.zoom = `${zoom * 100}%`;
+  }
+  wizardWebviewZoom = zoom;
+  try {
+    localStorage.setItem("taikolab-webview-zoom", String(zoom));
+  } catch (error) {
+    console.error("Could not save WebView zoom to local storage:", error);
+  }
+  renderWizardWebviewZoom();
+  if (persist) persistDisplayPreference({ ui_webview_zoom: zoom });
+}
+
+function persistDisplayPreference(patch) {
+  fetch("/api/ui-preferences", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  }).then((response) => {
+    if (!response.ok) throw new Error(`Display preferences save failed (${response.status}).`);
+  }).catch((error) => console.error("Could not save shared display preferences:", error));
+}
+
+document.getElementById("themeSelect")?.addEventListener("change", (e) => {
+  document.body.dataset.theme = e.target.value;
+  localStorage.setItem("taikolab-theme", e.target.value);
+  persistDisplayPreference({ ui_theme: e.target.value });
+});
+document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const action = button.dataset.webviewZoom;
+    const nextZoom = action === "reset"
+      ? 1.0
+      : wizardWebviewZoom + (action === "in" ? WEBVIEW_ZOOM_STEP : -WEBVIEW_ZOOM_STEP);
+    try {
+      await applyWizardWebviewZoom(nextZoom);
+    } catch (error) {
+      console.error("Could not change WebView zoom:", error);
+      window.alert(`Could not change WebView zoom: ${error.message || error}`);
+    }
+  });
+});
+
+async function loadWizardSettings() {
+  try {
+    const res = await fetch("/api/wizard/state");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.songs_dir) document.getElementById("songsDirInput").value = data.songs_dir;
+    if (data.scene_preset) document.getElementById("scenePresetSelect").value = data.scene_preset;
+    if (data.ingest_mode) document.getElementById("ingestModeSelect").value = data.ingest_mode;
+    if (data.demucs_model) document.getElementById("demucsModelSelect").value = data.demucs_model;
+    if (typeof data.append_version_tag === "boolean") {
+      document.getElementById("chkAppendVersion").checked = data.append_version_tag;
+    }
+    if (data.title_append_text) document.getElementById("titleAppendInput").value = data.title_append_text;
+    wizardState.directories = {
+      audio: data.audio_directory || "",
+      midi: data.midi_directory || "",
+      gp: data.gp_directory || "",
+    };
+    applyChartControls(data.chart_controls || {});
+    wizardState.profiles = data.slider_profiles || {};
+    populateProfiles();
+  } catch (err) {
+    console.error("Failed to load wizard settings:", err);
+  } finally {
+    restoreWizardSession();
+  }
+}
+
+function populateProfiles() {
+  const sel = document.getElementById("sliderProfileSelect");
+  if (!sel) return;
+  sel.innerHTML = '<option value="">-- Choose Profile --</option>';
+  Object.keys(wizardState.profiles).sort().forEach((name) => {
+    const opt = document.createElement("option");
+    opt.value = name;
+    opt.textContent = name;
+    sel.appendChild(opt);
+  });
+}
+
+function setControlValue(id, value, multiplier = 1) {
+  const control = document.getElementById(id);
+  if (!control || value == null) return;
+  if (control instanceof HTMLSelectElement) {
+    const selected = String(value);
+    if (![...control.options].some((option) => option.value === selected)) return;
+    control.value = selected;
+  } else {
+    const numericValue = Number(value) * multiplier;
+    if (!Number.isFinite(numericValue)) return;
+    control.value = String(numericValue);
+  }
+  control.dispatchEvent(new Event(control.type === "range" ? "input" : "change", { bubbles: true }));
+}
+
+function setCheckbox(id, value) {
+  const control = document.getElementById(id);
+  if (control && value != null) control.checked = Boolean(value);
+}
+
+function applyChartControls(controls) {
+  if (!controls || typeof controls !== "object") return;
+  const scalarControls = [
+    ["highwaySpeedInput", controls.target_highway_speed],
+    ["bigNoteInput", controls.big_note_threshold],
+    ["quietThreshInput", controls.quiet_guitar_rms_threshold],
+    ["quietBehaviorSelect", controls.quiet_guitar_behavior],
+    ["secVarietyInput", controls.section_phrase_variety, 100],
+    ["tripleStyleSelect", controls.groove_triple_style],
+    ["tripleBpmInput", controls.groove_triple_max_bpm],
+    ["tripleHitsInput", controls.groove_triple_max_hits],
+    ["tripleRampInput", controls.groove_triple_ramp, 100],
+    ["kusudamaInput", controls.kusudama_density, 100],
+    ["blendStyleSelect", controls.default_blend_style],
+    ["leadSourceSelect", controls.default_phrasing_lead],
+    ["vocalMinInput", controls.vocal_min_strength],
+    ["guitarMinInput", controls.guitar_min_strength],
+    ["cymbalSensInput", controls.cymbal_sensitivity, 100],
+    ["rideModeSelect", controls.ride_cymbal_mode],
+    ["scenePresetSelect", controls.scene_preset],
+  ];
+  scalarControls.forEach(([id, value, multiplier = 1]) => setControlValue(id, value, multiplier));
+
+  setCheckbox("chkAutoSection", controls.auto_section_on_build);
+  setCheckbox("chkBigNotes", controls.enable_big_notes);
+  setCheckbox("chkFoldBlasts", controls.fold_blasts_to_rolls);
+  setCheckbox("chkSelectivePhrase", controls.selective_phrase_parts);
+
+  const courseInputs = [
+    ["easy", "rollsEasyInput", controls.fill_roll_density_by_course],
+    ["normal", "rollsNormalInput", controls.fill_roll_density_by_course],
+    ["hard", "rollsHardInput", controls.fill_roll_density_by_course],
+    ["oni", "rollsOniInput", controls.fill_roll_density_by_course],
+    ["easy", "triplesEasyInput", controls.groove_triple_density_by_course],
+    ["normal", "triplesNormalInput", controls.groove_triple_density_by_course],
+    ["hard", "triplesHardInput", controls.groove_triple_density_by_course],
+    ["oni", "triplesOniInput", controls.groove_triple_density_by_course],
+    ["easy", "doublesEasyInput", controls.groove_double_density_by_course],
+    ["normal", "doublesNormalInput", controls.groove_double_density_by_course],
+    ["hard", "doublesHardInput", controls.groove_double_density_by_course],
+    ["oni", "doublesOniInput", controls.groove_double_density_by_course],
+    ["normal", "compNormalInput", controls.groove_triple_complexity_by_course],
+    ["hard", "compHardInput", controls.groove_triple_complexity_by_course],
+    ["oni", "compOniInput", controls.groove_triple_complexity_by_course],
+  ];
+  courseInputs.forEach(([difficulty, id, values]) => {
+    let value = values && values[difficulty];
+    if (id.startsWith("rolls") && value == null && controls.fill_rolls_by_course) {
+      value = Math.min(100, Number(controls.fill_rolls_by_course[difficulty] || 0) * 15) / 100;
+    }
+    setControlValue(id, value, 100);
+  });
+
+  const difficultyOverrides = controls.difficulty_overrides || {};
+  const variationInputs = { hard: "varHardInput", oni: "varOniInput" };
+  Object.keys(difficultyOverrides).forEach((difficulty) => {
+    const rule = difficultyOverrides[difficulty] || {};
+    const cap = difficulty[0].toUpperCase() + difficulty.slice(1);
+    setControlValue(`density${cap}Input`, rule.density_scale, 100);
+    if (variationInputs[difficulty]) setControlValue(variationInputs[difficulty], rule.phrase_variation, 100);
+    setControlValue(`follow${cap}Select`, rule.follow_mode);
+  });
+}
+
+function collectChartControls() {
+  const number = (id, divisor = 1) => Number(document.getElementById(id).value) / divisor;
+  const selectValue = (id, fallback) => {
+    const control = document.getElementById(id);
+    const value = control.value;
+    return value && [...control.options].some((option) => option.value === value) ? value : fallback;
+  };
+  const difficultyOverrides = {};
+  ["easy", "normal", "hard", "oni"].forEach((difficulty) => {
+    const cap = difficulty[0].toUpperCase() + difficulty.slice(1);
+    difficultyOverrides[difficulty] = {
+      follow_mode: selectValue(`follow${cap}Select`, { easy: "vocals", normal: "vocals", hard: "drums", oni: "hybrid" }[difficulty]),
+      density_scale: number(`density${cap}Input`, 100),
+      phrase_variation: ["hard", "oni"].includes(difficulty)
+        ? number(difficulty === "hard" ? "varHardInput" : "varOniInput", 100)
+        : 0,
+    };
+  });
+  const byCourse = (prefix, courses) => Object.fromEntries(
+    courses.map((difficulty) => [
+      difficulty,
+      number(`${prefix}${difficulty[0].toUpperCase()}${difficulty.slice(1)}Input`, 100),
+    ]),
+  );
+  return {
+    target_highway_speed: number("highwaySpeedInput"),
+    big_note_threshold: number("bigNoteInput"),
+    quiet_guitar_rms_threshold: number("quietThreshInput"),
+    quiet_guitar_behavior: selectValue("quietBehaviorSelect", "downbeat"),
+    fill_roll_density_by_course: byCourse("rolls", ["easy", "normal", "hard", "oni"]),
+    groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni"]),
+    groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni"]),
+    groove_triple_complexity_by_course: byCourse("comp", ["normal", "hard", "oni"]),
+    kusudama_density: number("kusudamaInput", 100),
+    scene_preset: document.getElementById("scenePresetSelect").value,
+    groove_triple_ramp: number("tripleRampInput", 100),
+    groove_triple_style: selectValue("tripleStyleSelect", "pockets"),
+    groove_triple_max_hits: number("tripleHitsInput"),
+    groove_triple_max_bpm: number("tripleBpmInput"),
+    section_phrase_variety: number("secVarietyInput", 100),
+    auto_section_on_build: document.getElementById("chkAutoSection").checked,
+    enable_big_notes: document.getElementById("chkBigNotes").checked,
+    fold_blasts_to_rolls: document.getElementById("chkFoldBlasts").checked,
+    ride_cymbal_mode: selectValue("rideModeSelect", "accents_and_solo"),
+    vocal_min_strength: number("vocalMinInput"),
+    guitar_min_strength: number("guitarMinInput"),
+    cymbal_sensitivity: number("cymbalSensInput", 100),
+    default_blend_style: selectValue("blendStyleSelect", "simultaneous"),
+    default_phrasing_lead: selectValue("leadSourceSelect", "auto"),
+    selective_phrase_parts: document.getElementById("chkSelectivePhrase").checked,
+    difficulty_overrides: difficultyOverrides,
+  };
+}
+
+function setupEventListeners() {
+  // Tab Switching
+  document.querySelectorAll(".studio-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".studio-tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".studio-tab-content").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      const target = document.getElementById(btn.dataset.tab);
+      if (target) target.classList.add("active");
+    });
+  });
+
+  // Slider readouts sync
+  const bindSlider = (id, lblId, fmt) => {
+    const el = document.getElementById(id);
+    const lbl = document.getElementById(lblId);
+    if (!el || !lbl) return;
+    el.addEventListener("input", () => { lbl.textContent = fmt(el.value); });
+  };
+  bindSlider("secVarietyInput", "lblSecVariety", (v) => `${v}%`);
+  bindSlider("highwaySpeedInput", "lblSpeed", (v) => Number(v).toFixed(0));
+  bindSlider("bigNoteInput", "lblBig", (v) => Number(v).toFixed(2));
+  bindSlider("densityEasyInput", "lblDensityEasy", (v) => `${v}%`);
+  bindSlider("densityNormalInput", "lblDensityNormal", (v) => `${v}%`);
+  bindSlider("densityHardInput", "lblDensityHard", (v) => `${v}%`);
+  bindSlider("densityOniInput", "lblDensityOni", (v) => `${v}%`);
+  bindSlider("varHardInput", "lblVarHard", (v) => `${v}%`);
+  bindSlider("varOniInput", "lblVarOni", (v) => `${v}%`);
+  bindSlider("kusudamaInput", "lblKusudama", (v) => `${v}%`);
+  bindSlider("rollsEasyInput", "lblRollsEasy", (v) => `${v}%`);
+  bindSlider("rollsNormalInput", "lblRollsNormal", (v) => `${v}%`);
+  bindSlider("rollsHardInput", "lblRollsHard", (v) => `${v}%`);
+  bindSlider("rollsOniInput", "lblRollsOni", (v) => `${v}%`);
+  bindSlider("triplesEasyInput", "lblTriplesEasy", (v) => `${v}%`);
+  bindSlider("triplesNormalInput", "lblTriplesNormal", (v) => `${v}%`);
+  bindSlider("triplesHardInput", "lblTriplesHard", (v) => `${v}%`);
+  bindSlider("triplesOniInput", "lblTriplesOni", (v) => `${v}%`);
+  bindSlider("doublesEasyInput", "lblDoublesEasy", (v) => `${v}%`);
+  bindSlider("doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`);
+  bindSlider("doublesHardInput", "lblDoublesHard", (v) => `${v}%`);
+  bindSlider("doublesOniInput", "lblDoublesOni", (v) => `${v}%`);
+  bindSlider("compNormalInput", "lblCompNormal", (v) => `${v}%`);
+  bindSlider("compHardInput", "lblCompHard", (v) => `${v}%`);
+  bindSlider("compOniInput", "lblCompOni", (v) => `${v}%`);
+  bindSlider("tripleBpmInput", "lblTripleBpm", (v) => v);
+  bindSlider("tripleRampInput", "lblTripleRamp", (v) => `${v}%`);
+  bindSlider("tripleHitsInput", "lblTripleHits", (v) => v);
+  bindSlider("quietThreshInput", "lblQuietThresh", (v) => Number(v).toFixed(2));
+  bindSlider("vocalMinInput", "lblVocalMin", (v) => Number(v).toFixed(2));
+  bindSlider("guitarMinInput", "lblGuitarMin", (v) => Number(v).toFixed(2));
+  bindSlider("cymbalSensInput", "lblCymbalSens", (v) => `${v}%`);
+
+  // Individual Slider Reset Buttons
+  document.querySelectorAll("button[data-reset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const resetKey = btn.dataset.reset;
+      const defVal = btn.dataset.default;
+      const inputMap = {
+        secVariety: ["secVarietyInput", "lblSecVariety", (v) => `${v}%`],
+        highwaySpeed: ["highwaySpeedInput", "lblSpeed", (v) => Number(v).toFixed(0)],
+        bigNote: ["bigNoteInput", "lblBig", (v) => Number(v).toFixed(2)],
+        densityEasy: ["densityEasyInput", "lblDensityEasy", (v) => `${v}%`],
+        densityNormal: ["densityNormalInput", "lblDensityNormal", (v) => `${v}%`],
+        densityHard: ["densityHardInput", "lblDensityHard", (v) => `${v}%`],
+        densityOni: ["densityOniInput", "lblDensityOni", (v) => `${v}%`],
+        varHard: ["varHardInput", "lblVarHard", (v) => `${v}%`],
+        varOni: ["varOniInput", "lblVarOni", (v) => `${v}%`],
+        kusudama: ["kusudamaInput", "lblKusudama", (v) => `${v}%`],
+        rollsEasy: ["rollsEasyInput", "lblRollsEasy", (v) => `${v}%`],
+        rollsNormal: ["rollsNormalInput", "lblRollsNormal", (v) => `${v}%`],
+        rollsHard: ["rollsHardInput", "lblRollsHard", (v) => `${v}%`],
+        rollsOni: ["rollsOniInput", "lblRollsOni", (v) => `${v}%`],
+        triplesEasy: ["triplesEasyInput", "lblTriplesEasy", (v) => `${v}%`],
+        triplesNormal: ["triplesNormalInput", "lblTriplesNormal", (v) => `${v}%`],
+        triplesHard: ["triplesHardInput", "lblTriplesHard", (v) => `${v}%`],
+        triplesOni: ["triplesOniInput", "lblTriplesOni", (v) => `${v}%`],
+        doublesEasy: ["doublesEasyInput", "lblDoublesEasy", (v) => `${v}%`],
+        doublesNormal: ["doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`],
+        doublesHard: ["doublesHardInput", "lblDoublesHard", (v) => `${v}%`],
+        doublesOni: ["doublesOniInput", "lblDoublesOni", (v) => `${v}%`],
+        compNormal: ["compNormalInput", "lblCompNormal", (v) => `${v}%`],
+        compHard: ["compHardInput", "lblCompHard", (v) => `${v}%`],
+        compOni: ["compOniInput", "lblCompOni", (v) => `${v}%`],
+        tripleBpm: ["tripleBpmInput", "lblTripleBpm", (v) => v],
+        tripleRamp: ["tripleRampInput", "lblTripleRamp", (v) => `${v}%`],
+        tripleHits: ["tripleHitsInput", "lblTripleHits", (v) => v],
+        quietThresh: ["quietThreshInput", "lblQuietThresh", (v) => Number(v).toFixed(2)],
+        vocalMin: ["vocalMinInput", "lblVocalMin", (v) => Number(v).toFixed(2)],
+        guitarMin: ["guitarMinInput", "lblGuitarMin", (v) => Number(v).toFixed(2)],
+        cymbalSens: ["cymbalSensInput", "lblCymbalSens", (v) => `${v}%`],
+      };
+      const entry = inputMap[resetKey];
+      if (entry) {
+        const [inpId, lblId, fmt] = entry;
+        const inp = document.getElementById(inpId);
+        const lbl = document.getElementById(lblId);
+        if (inp && lbl) {
+          inp.value = defVal;
+          lbl.textContent = fmt(defVal);
+        }
+      }
+    });
+  });
+
+  // Reset All Studio Sliders
+  document.getElementById("btnResetAllStudio")?.addEventListener("click", () => {
+    document.querySelectorAll("button[data-reset]").forEach((btn) => btn.click());
+    alert("Reset all Chart Controls Studio sliders to defaults!");
+  });
+
+  document.getElementById("sliderProfileSelect")?.addEventListener("change", (event) => {
+    const nameInput = document.getElementById("sliderProfileNameInput");
+    if (nameInput && event.target.value) nameInput.value = event.target.value;
+  });
+  document.getElementById("btnSaveProfile")?.addEventListener("click", async () => {
+    const name = document.getElementById("sliderProfileNameInput").value.trim();
+    if (!name) {
+      alert("Enter a profile name before saving.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectChartControls()),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not save slider profile.");
+      wizardState.profiles = data.profiles || {};
+      populateProfiles();
+      document.getElementById("sliderProfileSelect").value = data.name;
+      document.getElementById("sliderProfileNameInput").value = data.name;
+      alert(`Saved slider profile "${data.name}".`);
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+  document.getElementById("btnLoadProfile")?.addEventListener("click", () => {
+    const name = document.getElementById("sliderProfileSelect").value;
+    const profile = wizardState.profiles[name];
+    if (!name || !profile) {
+      alert("Select a saved slider profile to load.");
+      return;
+    }
+    applyChartControls(profile);
+    document.getElementById("sliderProfileNameInput").value = name;
+  });
+  document.getElementById("btnDeleteProfile")?.addEventListener("click", async () => {
+    const name = document.getElementById("sliderProfileSelect").value;
+    if (!name) {
+      alert("Select a saved slider profile to delete.");
+      return;
+    }
+    if (!window.confirm(`Delete slider profile "${name}"?`)) return;
+    try {
+      const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not delete slider profile.");
+      wizardState.profiles = data.profiles || {};
+      populateProfiles();
+      document.getElementById("sliderProfileNameInput").value = "";
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+
+  // Navigation Button
+  document.getElementById("btnOpenConsole").addEventListener("click", () => {
+    window.location.href = "/console";
+  });
+
+  // Version Tag Buttons
+  document.getElementById("btnClearTag").addEventListener("click", () => {
+    document.getElementById("chkAppendVersion").checked = false;
+    document.getElementById("titleAppendInput").value = "";
+    updatePreview();
+  });
+
+  ["titleInput", "artistInput", "chkAppendVersion", "titleAppendInput"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", updatePreview);
+  });
+
+  // Audiometa Show/Hide & Save
+  document.getElementById("btnSaveKey")?.addEventListener("click", async () => {
+    const key = document.getElementById("apiKeyInput").value.trim();
+    if (!key) return;
+    const res = await fetch("/api/wizard/save-api-key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
+    });
+    if (res.ok) alert("Audiometa key saved securely!");
+  });
+
+  // Audiometa Track Lookup
+  document.getElementById("btnLookupMeta")?.addEventListener("click", async () => {
+    const artist = document.getElementById("artistInput").value.trim();
+    const title = document.getElementById("titleInput").value.trim();
+    const key = document.getElementById("apiKeyInput").value.trim();
+    const status = document.getElementById("lblMetaStatus");
+    if (!artist && !title) { alert("Enter title or artist first."); return; }
+    status.textContent = "Searching Audiometa over HTTPS...";
+    try {
+      const res = await fetch("/api/wizard/search-metadata", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ artist, title, key }),
+      });
+      const data = await res.json();
+      if (data.results && data.results.length > 0) {
+        const wrap = document.getElementById("metaSuggestionsWrap");
+        const sel = document.getElementById("metaSuggestionsSelect");
+        wrap.classList.remove("hidden");
+        sel.innerHTML = "";
+        data.results.forEach((item) => {
+          const opt = document.createElement("option");
+          opt.value = JSON.stringify(item);
+          opt.textContent = `${item.artist} - ${item.title} (${item.display_text || ""})`;
+          sel.appendChild(opt);
+        });
+        sel.onchange = () => {
+          const chosen = JSON.parse(sel.value);
+          document.getElementById("titleInput").value = chosen.title;
+          document.getElementById("artistInput").value = chosen.artist;
+          updatePreview();
+        };
+        status.textContent = `Found ${data.results.length} Audiometa tracks!`;
+      } else {
+        status.textContent = "No Audiometa tracks found.";
+      }
+    } catch (_e) {
+      status.textContent = "Could not reach Audiometa.";
+    }
+  });
+
+  // Windows File Browse dialogs
+  const wireBrowse = (btnId, inputId, endpoint) => {
+    document.getElementById(btnId)?.addEventListener("click", async () => {
+      const initialdir = wizardState.directories[endpoint] || "";
+      const res = await fetch(`/api/wizard/browse?kind=${endpoint}&initialdir=${encodeURIComponent(initialdir)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.path) {
+          document.getElementById(inputId).value = json.path;
+          if (["audioPathInput", "midiPathInput", "gpPathInput"].includes(inputId)) {
+            saveWizardSession();
+          }
+          if (endpoint === "audio" || endpoint === "midi" || endpoint === "gp") {
+            wizardState.directories[endpoint] = json.path.replace(/[\\/][^\\/]+$/, "");
+          }
+          if (endpoint === "audio" && json.title) {
+            document.getElementById("titleInput").value = json.title;
+            if (json.artist) document.getElementById("artistInput").value = json.artist;
+          }
+          updatePreview();
+        }
+      }
+    });
+  };
+  wireBrowse("btnBrowseAudio", "audioPathInput", "audio");
+  wireBrowse("btnBrowseMidi", "midiPathInput", "midi");
+  wireBrowse("btnBrowseGp", "gpPathInput", "gp");
+  wireBrowse("btnBrowseSongsDir", "songsDirInput", "folder");
+  wireBrowse("btnBrowseGameExe", "songsDirInput", "exe");
+  document.addEventListener("input", handleWizardSessionInput);
+  document.addEventListener("change", handleWizardSessionInput);
+
+  // Copy & Clear Console Log
+  document.getElementById("btnCopyLog")?.addEventListener("click", () => {
+    const text = document.getElementById("consoleLog").textContent;
+    navigator.clipboard.writeText(text);
+    alert("Log copied to clipboard!");
+  });
+  document.getElementById("btnClearLog")?.addEventListener("click", () => {
+    document.getElementById("consoleLog").textContent = "Log cleared.";
+  });
+
+  document.getElementById("btnBuildAndLaunch")?.addEventListener("click", startBuild);
+}
+
+function handleWizardSessionInput(event) {
+  const control = event.target;
+  if (
+    (control instanceof HTMLInputElement && control.type === "range") ||
+    ["audioPathInput", "midiPathInput", "gpPathInput"].includes(control.id)
+  ) {
+    clearTimeout(wizardSessionSaveTimer);
+    wizardSessionSaveTimer = setTimeout(saveWizardSession, 250);
+  }
+}
+
+function saveWizardSession() {
+  const sliders = Object.fromEntries(
+    [...document.querySelectorAll('input[type="range"][id]')].map((control) => [
+      control.id,
+      control.value,
+    ]),
+  );
+  const session = {
+    sliders,
+    audio_path: document.getElementById("audioPathInput").value,
+    midi_path: document.getElementById("midiPathInput").value,
+    gp_path: document.getElementById("gpPathInput").value,
+  };
+  try {
+    localStorage.setItem(WIZARD_SESSION_KEY, JSON.stringify(session));
+  } catch (error) {
+    console.error("Could not save builder session state:", error);
+  }
+}
+
+function restoreWizardSession() {
+  let session;
+  try {
+    session = JSON.parse(localStorage.getItem(WIZARD_SESSION_KEY) || "null");
+  } catch (error) {
+    console.error("Could not read builder session state:", error);
+    return;
+  }
+  if (!session || typeof session !== "object") return;
+  for (const [id, value] of Object.entries(session.sliders || {})) {
+    const control = document.getElementById(id);
+    const numericValue = Number(value);
+    if (!control || control.type !== "range" || !Number.isFinite(numericValue)) continue;
+    control.value = String(Math.max(Number(control.min), Math.min(Number(control.max), numericValue)));
+    control.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  for (const [id, value] of [
+    ["audioPathInput", session.audio_path],
+    ["midiPathInput", session.midi_path],
+    ["gpPathInput", session.gp_path],
+  ]) {
+    if (typeof value === "string") document.getElementById(id).value = value;
+  }
+}
+
+function updatePreview() {
+  const title = document.getElementById("titleInput")?.value.trim() || "";
+  const artist = document.getElementById("artistInput")?.value.trim() || "";
+  const appendOn = document.getElementById("chkAppendVersion")?.checked;
+  const tag = document.getElementById("titleAppendInput")?.value.trim() || "";
+  const preview = document.getElementById("outputPreview");
+  if (!preview) return;
+
+  if (!title || !artist) {
+    preview.textContent = "Folder & TJA will use artist-title-auto; In-game title will match song title.";
+    return;
+  }
+  const suffix = (appendOn && tag) ? ` ${tag}` : "";
+  preview.textContent = `TJA ID: ${artist.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-auto  |  Title: ${title}${suffix}`;
+}
+
+function chooseExistingChartAction(conflict) {
+  const modal = document.getElementById("existingChartModal");
+  if (!modal) return Promise.resolve(null);
+  document.getElementById("existingChartMessage").textContent =
+    `An output for "${conflict.song_id}" already exists. Keep it and build a separate version, or archive it before replacing it.`;
+  document.getElementById("existingChartVersion").textContent = conflict.next_version_id;
+  modal.classList.remove("hidden");
+
+  return new Promise((resolve) => {
+    const buttons = [
+      [document.getElementById("btnKeepExistingVersion"), "new_version"],
+      [document.getElementById("btnArchiveAndReplace"), "replace"],
+      [document.getElementById("btnCancelExistingBuild"), null],
+    ];
+    const finish = (action) => {
+      modal.classList.add("hidden");
+      buttons.forEach(([button]) => button.removeEventListener("click", buttonHandlers.get(button)));
+      modal.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onEscape);
+      resolve(action);
+    };
+    const buttonHandlers = new Map(
+      buttons.map(([button, action]) => [button, () => finish(action)]),
+    );
+    const onBackdropClick = (event) => {
+      if (event.target === modal) finish(null);
+    };
+    const onEscape = (event) => {
+      if (event.key === "Escape") finish(null);
+    };
+    buttonHandlers.forEach((handler, button) => button.addEventListener("click", handler));
+    modal.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onEscape);
+  });
+}
+
+async function startBuild() {
+  if (wizardState.building) return;
+  const audio = document.getElementById("audioPathInput").value.trim();
+  const title = document.getElementById("titleInput").value.trim();
+  const artist = document.getElementById("artistInput").value.trim();
+  const songsDir = document.getElementById("songsDirInput").value.trim();
+
+  if (!audio) { alert("Please select an audio file first."); return; }
+  if (!title || !artist) { alert("Please enter both title and artist."); return; }
+  if (!songsDir) { alert("Please choose your OpenTaiko / YataiDON Songs folder."); return; }
+
+  wizardState.building = true;
+  const buildBtn = document.getElementById("btnBuildAndLaunch");
+  buildBtn.disabled = true;
+  buildBtn.innerHTML = "<span>BUILDING CHART...</span>";
+
+  const log = document.getElementById("consoleLog");
+  const spinner = document.getElementById("buildSpinner");
+  spinner.textContent = "Building...";
+  spinner.style.borderColor = "var(--don)";
+  log.textContent = `[TaikoLab] Starting pipeline build for: ${artist} - ${title}...\n`;
+
+  const payload = {
+    audio_path: audio,
+    midi_path: document.getElementById("midiPathInput").value.trim() || null,
+    gp_path: document.getElementById("gpPathInput").value.trim() || null,
+    title,
+    artist,
+    songs_dir: songsDir,
+    ingest_mode: document.getElementById("ingestModeSelect").value,
+    demucs_model: document.getElementById("demucsModelSelect").value,
+    append_version: document.getElementById("chkAppendVersion").checked,
+    version_tag: document.getElementById("titleAppendInput").value.trim(),
+    chart_controls: collectChartControls(),
+    background: true,
+  };
+
+  try {
+    const submitBuild = () => fetch("/api/wizard/build", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    let res = await submitBuild();
+    if (res.status === 409) {
+      const conflictResponse = await res.json();
+      const conflict = conflictResponse.detail;
+      if (conflict?.type === "existing_chart") {
+        spinner.textContent = "Choose Existing Chart Action";
+        const action = await chooseExistingChartAction(conflict);
+        if (!action) {
+          appendBuildLog("[BUILD CANCELLED] Existing workspace and TJA were left unchanged.");
+          buildBtn.disabled = false;
+          buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+          spinner.textContent = "Cancelled";
+          spinner.style.borderColor = "var(--muted)";
+          wizardState.building = false;
+          return;
+        }
+        payload.existing_action = action;
+        if (action === "new_version") {
+          appendBuildLog(`[TaikoLab] Keeping the existing chart and building ${conflict.next_version_id}...`);
+        } else {
+          appendBuildLog("[TaikoLab] Archiving existing workspace and simulator output before replacement...");
+        }
+        spinner.textContent = "Building...";
+        res = await submitBuild();
+      } else {
+        appendBuildLog(`[BUILD FAILED] ${conflict?.message || conflict || "Build error"}`);
+        buildBtn.disabled = false;
+        buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+        spinner.textContent = "Failed";
+        spinner.style.borderColor = "#ff8e96";
+        wizardState.building = false;
+        return;
+      }
+    }
+    if (!res.ok) {
+      const err = await res.json();
+      const detail = typeof err.detail === "string" ? err.detail : err.detail?.message || JSON.stringify(err.detail);
+      appendBuildLog(`[BUILD FAILED] ${detail || "Build error"}`);
+      buildBtn.disabled = false;
+      buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+      spinner.textContent = "Failed";
+      spinner.style.borderColor = "#ff8e96";
+      wizardState.building = false;
+      return;
+    }
+    let data;
+    if (res.status === 202) {
+      const accepted = await res.json();
+      if (!accepted.job_id) throw new Error("The build service did not return a job ID.");
+      const job = await monitorBackgroundBuild(accepted.job_id, spinner);
+      if (job.status === "failed") {
+        buildBtn.disabled = false;
+        buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+        spinner.textContent = "Failed";
+        spinner.style.borderColor = "#ff8e96";
+        wizardState.building = false;
+        return;
+      }
+      data = job.result;
+    } else {
+      data = await res.json();
+    }
+    appendBuildLog(`[BUILD SUCCESS] Chart ${data.song_id} created!`);
+    appendBuildLog("Opening Customization Console...");
+    spinner.textContent = "Complete!";
+    spinner.style.borderColor = "var(--accent)";
+    setTimeout(() => {
+      window.location.href = `/console?song=${encodeURIComponent(data.song_id)}`;
+    }, 900);
+  } catch (err) {
+    appendBuildLog(`[BUILD MONITOR ERROR] ${err.message}`);
+    buildBtn.disabled = false;
+    buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+    spinner.textContent = "Error";
+    wizardState.building = false;
+  }
+}
+
+function appendBuildLog(message) {
+  const log = document.getElementById("consoleLog");
+  log.textContent += `${message}\n`;
+  log.scrollTop = log.scrollHeight;
+}
+
+async function monitorBackgroundBuild(jobId, spinner) {
+  let offset = 0;
+  while (true) {
+    const response = await fetch(
+      `/api/wizard/build-status/${encodeURIComponent(jobId)}?offset=${offset}`,
+    );
+    if (!response.ok) {
+      throw new Error(`Could not read build progress (HTTP ${response.status}).`);
+    }
+    const job = await response.json();
+    for (const line of job.logs || []) appendBuildLog(line);
+    offset = job.next_offset;
+    spinner.textContent = job.status === "running" ? `Building... (${offset} log lines)` : job.status;
+    if (job.status === "complete" || job.status === "failed") return job;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
+}
+
+initWizard();

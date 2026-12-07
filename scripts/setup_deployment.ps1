@@ -1,5 +1,6 @@
 param(
-    [switch]$Launch
+    [switch]$Launch,
+    [switch]$Update
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,6 +31,7 @@ No existing virtual environment has been modified.
 
 foreach ($Required in @(
     (Join-Path $Root "pyproject.toml"),
+    (Join-Path $Root "requirements.txt"),
     (Join-Path $Root "deployment\gpu-constraints.txt")
 )) {
     if (-not (Test-Path $Required)) {
@@ -98,14 +100,18 @@ try {
     # Install the application and all declared runtime extras.
     # PyTorch uses the tested CUDA 12.6 build.
     Write-Host ""
-    Write-Host "Installing TaikoLab dependencies..." -ForegroundColor Cyan
-
-    & $Uv pip install --python $Python `
-        --index-strategy unsafe-best-match `
-        --index-url "https://download.pytorch.org/whl/cu126" `
-        --extra-index-url "https://pypi.org/simple" `
-        --constraint (Join-Path $Root "deployment\gpu-constraints.txt") `
-        -e ".[audio,ml,ui,desktop,tab]"
+    if ($Update) {
+        Write-Host "Updating TaikoLab dependencies from requirements.txt..." -ForegroundColor Cyan
+        & $Uv pip install --upgrade --python $Python `
+            --index-strategy unsafe-best-match `
+            --requirement (Join-Path $Root "requirements.txt")
+    }
+    else {
+        Write-Host "Installing TaikoLab dependencies from requirements.txt..." -ForegroundColor Cyan
+        & $Uv pip install --python $Python `
+            --index-strategy unsafe-best-match `
+            --requirement (Join-Path $Root "requirements.txt")
+    }
 
     if ($LASTEXITCODE -ne 0) {
         throw "Dependency installation failed."
@@ -161,17 +167,23 @@ try {
         throw "Environment diagnostics failed."
     }
 
-    # Launch the existing wizard.
+    $ShortcutScript = Join-Path $Root "scripts\create_taikolab_shortcut.ps1"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ShortcutScript
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not create the TaikoLab desktop shortcut."
+    }
+
+    # Launch the embedded desktop Auto Builder.
     if ($Launch) {
         Write-Host ""
         Write-Host "Launching TaikoLab..."
 
-        $Wizard = Join-Path $Root "scripts\run_wizard.ps1"
+        $Launcher = Join-Path $Root "scripts\run_desktop.ps1"
 
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Wizard
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Launcher
 
         if ($LASTEXITCODE -ne 0) {
-            throw "TaikoLab exited with an error."
+            throw "TaikoLab desktop exited with an error."
         }
     }
     else {

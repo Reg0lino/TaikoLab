@@ -139,6 +139,11 @@ def save_wizard_preferences(
     demucs_model: str | None = None,
     slider_profiles: dict[str, dict[str, object]] | None = None,
     hit_click_offset_ms: float | None = None,
+    undo_history_limit: int | None = None,
+    ui_scale: str | None = None,
+    ui_webview_zoom: float | None = None,
+    ui_theme: str | None = None,
+    title_append_text: str | None = None,
 ) -> Path:
     """Persist desktop-only settings without rewriting the commented YAML config."""
     prefs_path = root_dir / "configs" / "wizard_settings.json"
@@ -167,6 +172,18 @@ def save_wizard_preferences(
         preferences["slider_profiles"] = slider_profiles
     if hit_click_offset_ms is not None:
         preferences["hit_click_offset_ms"] = float(hit_click_offset_ms)
+    if undo_history_limit is not None:
+        preferences["undo_history_limit"] = max(5, min(100, int(undo_history_limit)))
+    if ui_scale is not None and str(ui_scale) in ("60", "80", "100", "120", "140"):
+        preferences["ui_scale"] = ui_scale
+    if ui_webview_zoom is not None:
+        preferences["ui_webview_zoom"] = float(ui_webview_zoom)
+    if ui_theme is not None:
+        normalized_theme = "taiko-dark" if ui_theme == "midnight" else ui_theme
+        if normalized_theme in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"):
+            preferences["ui_theme"] = normalized_theme
+    if title_append_text is not None:
+        preferences["title_append_text"] = title_append_text
 
     temp_path = prefs_path.with_suffix(".json.tmp")
     temp_path.write_text(json.dumps(preferences, indent=2) + "\n", encoding="utf-8")

@@ -34,12 +34,44 @@ def make_song_id(artist: str, title: str, variant: int = 1) -> str:
     return f"{identity}{suffix}"
 
 
+def detect_next_version(
+    base_id: str,
+    workspace_dir: Path,
+    simulator_dirs: tuple[Path, ...] = (),
+) -> int:
+    """Return the next version number found in active and archived chart locations."""
+    max_version = 0
+    backup_dir = workspace_dir / "_backups"
+    for parent in (workspace_dir, backup_dir, *simulator_dirs):
+        if not parent.is_dir():
+            continue
+        for entry in parent.iterdir():
+            if not entry.is_dir():
+                continue
+            name = entry.name
+            if name == base_id or name.startswith(f"{base_id}_"):
+                max_version = max(max_version, 1)
+                manifest_path = entry / "build_manifest.json"
+                if manifest_path.is_file():
+                    try:
+                        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(manifest, dict) and isinstance(manifest.get("version_num"), int):
+                        max_version = max(max_version, manifest["version_num"])
+            elif name.startswith(f"{base_id}-"):
+                remainder = name[len(base_id) + 1 :]
+                version_match = re.match(r"^v?(\d+)(?:[-_].*)?$", remainder, re.IGNORECASE)
+                max_version = max(max_version, int(version_match.group(1)) if version_match else 1)
+    return max_version + 1
+
+
 def normalize_songs_directory(selected_path: Path) -> Path:
-    """Accept a Songs folder, YataiDON/OpenTaiko executable, or install folder."""
+    """Accept a Songs folder, OpenTaiko / YataiDON executable, or install folder."""
     path = selected_path.expanduser()
     if path.is_file():
         if path.suffix.lower() != ".exe":
-            raise ValueError("Choose the Songs folder or the YataiDON/OpenTaiko executable.")
+            raise ValueError("Choose the Songs folder or the OpenTaiko / YataiDON executable.")
         songs_dir = path.parent / "Songs"
         if not songs_dir.is_dir():
             raise FileNotFoundError(f"Could not find a Songs folder beside {path.name}: {songs_dir}")
@@ -122,6 +154,7 @@ def write_build_manifest(
     status: str,
     error: str | None = None,
     gp_source: Path | None = None,
+    version_num: int | None = None,
 ) -> Path:
     """Record non-secret inputs and build state beside the generated chart."""
     manifest = {
@@ -138,9 +171,41 @@ def write_build_manifest(
         "status": status,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if version_num is not None:
+        manifest["version_num"] = int(version_num)
     if error:
         manifest["error"] = error
 
     manifest_path = song_dir / "build_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest_path
+
+
+def estimate_audio_midi_durations(audio_path: Path, midi_path: Path) -> tuple[float | None, float | None]:
+    """Quickly read audio and MIDI durations in seconds without decoding full PCM."""
+    audio_dur: float | None = None
+    midi_dur: float | None = None
+
+    try:
+        from mutagen import File as MutagenFile
+        mf = MutagenFile(audio_path)
+        if mf is not None and getattr(mf, "info", None) is not None and getattr(mf.info, "length", None):
+            audio_dur = float(mf.info.length)
+    except Exception:
+        pass
+
+    if audio_dur is None:
+        try:
+            import soundfile as sf
+            audio_dur = float(sf.info(str(audio_path)).duration)
+        except Exception:
+            pass
+
+    try:
+        import mido
+        mid = mido.MidiFile(str(midi_path))
+        midi_dur = float(mid.length)
+    except Exception:
+        pass
+
+    return audio_dur, midi_dur

@@ -1,4 +1,4 @@
-"""Post-ergonomics groove triple-stroke pass for repetitive punk/rock beats."""
+"""Post-ergonomics downbeat-anchored groove triples & decoupled double phrases."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ _ROLL_CODES = frozenset({
     TaikoNote.BIG_DRUMROLL.value,
     TaikoNote.BALLOON.value,
     TaikoNote.END.value,
+    TaikoNote.KUSUDAMA.value,
 })
 
 
@@ -30,7 +31,7 @@ def _find_pockets(
     next_bar_notes: list[int] | None,
     step_unit: int,
 ) -> list[tuple[str, int]]:
-    """Find relative 16-step pockets anywhere in the bar (handles pickup-shifted grooves like 2,4,6,14)."""
+    """Find downbeat/8th-snapped 16-step pockets (never starting on odd 16th offbeats)."""
     def idx(slot16: int) -> int:
         return slot16 * step_unit
 
@@ -52,7 +53,8 @@ def _find_pockets(
         return all(notes[s0 + k] == 0 for k in range(step_unit))
 
     pockets: list[tuple[str, int]] = []
-    for s in range(0, 12):
+    # Restrict start slots strictly to main 8th/quarter/half/whole subdivisions (0, 2, 4, 6, 8, 10)
+    for s in range(0, 12, 2):
         # A) Paired 8th pocket: hit(s), empty(s+1), hit(s+2), empty(s+3), hit(s+4) -> d-d-d _ k
         if (
             is_empty(s - 1)
@@ -65,7 +67,7 @@ def _find_pockets(
         ):
             pockets.append(("paired_fwd", s))
 
-        # B) Open forward triple from anchor s: hit(s), empty(s+1..s+3), and hit(s+4) or empty(s+4..s+5)
+        # B) Open forward triple from downbeat/8th anchor s
         if (
             is_empty(s - 1)
             and is_hit(s)
@@ -76,7 +78,7 @@ def _find_pockets(
         ):
             pockets.append(("open_fwd", s))
 
-        # C) Open reverse triple: hit(s), empty(s+1..s+3), non-big-hit/empty(s+4), empty(s+5) -> k _ d-d-d
+        # C) Open reverse triple: anchor at even s, triple starts on even s+2 -> k _ d-d-d
         if (
             is_empty(s - 1)
             and is_hit(s)
@@ -97,6 +99,8 @@ def _is_eligible_bar(
     next_measure: ChartMeasure | None,
     plan: MeasurePlan,
     difficulty: DifficultyLevel,
+    *,
+    universal_mode: bool = False,
 ) -> bool:
     if measure.numerator != 4 or measure.denominator != 4:
         return False
@@ -113,6 +117,10 @@ def _is_eligible_bar(
     is_halftime_32 = (grid == 32 and measure.bpm < 135.0)
     step_unit = 1 if is_halftime_32 else (grid // 16)
     max_hits = max(4, min(10, plan.groove_triple_max_hits))
+
+    if universal_mode:
+        active_slots = [idx for idx, n in enumerate(measure.notes) if n in _HIT_CODES]
+        return len(active_slots) >= 2
 
     if is_halftime_32:
         h1 = [n for n in measure.notes[:16] if n in _HIT_CODES]
@@ -159,6 +167,16 @@ def _drum_rhythm_signature(
             for (m_i, s_idx), cand in drum_candidates.items()
             if m_i == measure_idx and cand.source.startswith("drum:") and cand.note_type in _HIT_CODES
         )
+    )
+
+
+def _measure_note_signature(measure: ChartMeasure) -> tuple[tuple[int, int], ...]:
+    step_unit = max(1, len(measure.notes) // 16)
+    norm_color = {_DON: _DON, _BIG_DON: _DON, _KAT: _KAT, _BIG_KAT: _KAT}
+    return tuple(
+        (idx // step_unit, norm_color[val])
+        for idx, val in enumerate(measure.notes)
+        if val in _HIT_CODES
     )
 
 
@@ -227,6 +245,7 @@ def _collect_repeat_candidates(
     eligible: list[bool],
     sigs: list[tuple[tuple[int, int], ...]],
     halftime_flags: list[bool] | None = None,
+    min_run_len: int = 3,
 ) -> list[tuple[int, bool]]:
     """Return sorted (measure_idx, is_primary_alternating_bar) across repeating runs."""
     n = len(eligible)
@@ -246,10 +265,10 @@ def _collect_repeat_candidates(
         if in_repeat[i]:
             cur.append(i)
         else:
-            if len(cur) >= 3:
+            if len(cur) >= min_run_len:
                 runs.append(cur)
             cur = []
-    if len(cur) >= 3:
+    if len(cur) >= min_run_len:
         runs.append(cur)
 
     candidates: list[tuple[int, bool]] = []
@@ -304,6 +323,191 @@ def _pattern_pools(complexity: float) -> tuple[list[tuple[int, int, int, int | N
     if complexity <= 0.68:
         return med_fwd, med_rev
     return high_fwd, high_rev
+
+
+def _pure_triple_cells(complexity: float = 0.5) -> tuple[list[list[int]], list[list[int]]]:
+    """8-slot Beat-1/Beat-3 pure triple building blocks (0 doubles, starts on hit, ends on 0, max 1 rest)."""
+    kat_lead = [
+        [_KAT, _KAT, _KAT, 0, _KAT, 0, _KAT, 0],  # kkk_k_k_
+        [_KAT, _KAT, _KAT, 0, _DON, 0, _KAT, 0],  # kkk_d_k_
+        [_KAT, 0, _KAT, _KAT, _KAT, 0, _KAT, 0],  # k_kkk_k_
+        [_KAT, 0, _DON, _DON, _DON, 0, _KAT, 0],  # k_ddd_k_
+        [_KAT, _KAT, _KAT, 0, _KAT, 0, _DON, 0],  # kkk_k_d_
+    ]
+    don_lead = [
+        [_DON, _DON, _DON, 0, _DON, 0, _DON, 0],  # ddd_d_d_
+        [_DON, _DON, _DON, 0, _KAT, 0, _DON, 0],  # ddd_k_d_
+        [_DON, 0, _DON, _DON, _DON, 0, _DON, 0],  # d_ddd_d_
+        [_DON, 0, _KAT, _KAT, _KAT, 0, _DON, 0],  # d_kkk_d_
+        [_DON, _DON, _DON, 0, _DON, 0, _KAT, 0],  # ddd_d_k_
+    ]
+    if complexity >= 0.55:
+        kat_lead.extend([
+            [_KAT, _DON, _KAT, 0, _DON, 0, _KAT, 0],  # kdk_d_k_
+            [_KAT, 0, _DON, _KAT, _DON, 0, _KAT, 0],  # k_dkd_k_
+            [_KAT, _DON, _DON, 0, _KAT, _DON, _KAT, 0],  # kdd_kdk_
+        ])
+        don_lead.extend([
+            [_DON, _KAT, _DON, 0, _KAT, 0, _DON, 0],  # dkd_k_d_
+            [_DON, 0, _KAT, _DON, _KAT, 0, _DON, 0],  # d_kdk_d_
+            [_DON, _KAT, _KAT, 0, _DON, _KAT, _DON, 0],  # dkk_dkd_
+        ])
+    return kat_lead, don_lead
+
+
+def _hard_phrase_patterns(complexity: float = 0.35) -> list[tuple[list[int], list[int]]]:
+    """Pure triple + single full-measure patterns: 0 doubles, Beat 1 & Beat 3 anchored, max 1 rest."""
+    k_cells, d_cells = _pure_triple_cells(complexity)
+    # Keep first pattern starting with [_KAT, _KAT, _KAT] for consistent call-response entry
+    pairs: list[tuple[list[int], list[int]]] = [
+        (
+            [_KAT, _KAT, _KAT, 0, _KAT, 0, _KAT, _KAT, _KAT, 0, _KAT, 0, _KAT, _KAT, _KAT, 0],
+            [_DON, _DON, _DON, 0, _DON, 0, _DON, _DON, _DON, 0, _DON, 0, _DON, _DON, _DON, 0],
+        ),
+        (
+            [_DON, _DON, _DON, 0, _DON, 0, _DON, _DON, _DON, 0, _DON, 0, _DON, _DON, _DON, 0],
+            [_KAT, _KAT, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0],
+        ),
+    ]
+    for idx in range(len(k_cells)):
+        kc1 = k_cells[idx]
+        kc2 = k_cells[(idx + 2) % len(k_cells)]
+        dc1 = d_cells[idx % len(d_cells)]
+        dc2 = d_cells[(idx + 1) % len(d_cells)]
+        pairs.append((kc1 + dc2, dc1 + kc2))
+        pairs.append((dc1 + dc2, kc1 + kc2))
+        if complexity >= 0.45:
+            pairs.append((kc1 + kc2, dc1 + dc2))
+            pairs.append((dc1 + kc1, kc2 + dc2))
+    return pairs
+
+
+def _oni_pure_triple_patterns(complexity: float = 0.75) -> list[tuple[list[int], list[int]]]:
+    """Oni pure triple patterns (0 doubles, Beat 1 & Beat 3 anchored, combinatorial sticking)."""
+    k_cells, d_cells = _pure_triple_cells(max(0.55, complexity))
+    pairs: list[tuple[list[int], list[int]]] = [
+        (
+            [_KAT, _KAT, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0, _DON, 0, _KAT, _DON, _KAT, 0],
+            [_DON, _DON, _DON, 0, _KAT, 0, _DON, _DON, _DON, 0, _KAT, 0, _DON, _KAT, _DON, 0],
+        ),
+    ]
+    for idx in range(len(k_cells)):
+        kc1 = k_cells[idx]
+        dc1 = d_cells[(idx + 1) % len(d_cells)]
+        kc2 = k_cells[(idx + 3) % len(k_cells)]
+        dc2 = d_cells[(idx + 2) % len(d_cells)]
+        pairs.append((kc1 + dc1, dc2 + kc2))
+        pairs.append((dc1 + kc2, kc1 + dc2))
+    return pairs
+
+
+def _oni_phrase_patterns(complexity: float = 0.75) -> list[tuple[list[int], list[int]]]:
+    """Oni triple + double full-measure patterns: Beat 1 & Beat 3 anchored, max 1 rest."""
+    k_cells, d_cells = _pure_triple_cells(complexity)
+    dbl_tags = _short_double_turnarounds(max(0.5, complexity))
+    pairs: list[tuple[list[int], list[int]]] = [
+        (
+            [_DON, _DON, _DON, 0, _DON, 0, _DON, _DON, _DON, 0, _DON, 0, _DON, _DON, _DON, 0],
+            [_KAT, _KAT, _KAT, 0, _DON, _DON, _DON, 0, _DON, _DON, 0, _KAT, _KAT, 0, _DON, 0],
+        ),
+        (
+            [_KAT, _KAT, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0],
+            [_DON, _DON, _DON, 0, _KAT, _KAT, _KAT, 0, _KAT, _KAT, 0, _DON, _DON, 0, _KAT, 0],
+        ),
+    ]
+    for idx in range(len(dbl_tags)):
+        dt1 = dbl_tags[idx]
+        dt2 = dbl_tags[(idx + 2) % len(dbl_tags)]
+        kc = k_cells[idx % len(k_cells)]
+        dc = d_cells[(idx + 1) % len(d_cells)]
+        pairs.append((dc + kc, kc + dt1))
+        pairs.append((kc + dc, dt1 + dt2))
+        pairs.append((dt1 + dc, kc + dt2))
+    return pairs
+
+
+def _short_triple_turnarounds(complexity: float = 0.5) -> list[list[int]]:
+    """Half-bar (8-slot, Beat 3..4) pure triple turnarounds starting on Beat 3."""
+    k_cells, d_cells = _pure_triple_cells(complexity)
+    out: list[list[int]] = []
+    for k, d in zip(k_cells, d_cells):
+        out.append(d)
+        out.append(k)
+    return out
+
+
+def _short_double_turnarounds(complexity: float) -> list[list[int]]:
+    """Half-bar (8-slot, Beat 3..4) double tags starting strictly on Beat 3."""
+    base = [
+        [_KAT, _KAT, 0, _KAT, _KAT, 0, _KAT, 0],  # kk_kk_k_
+        [_DON, _DON, 0, _DON, _DON, 0, _DON, 0],  # dd_dd_d_
+    ]
+    if complexity >= 0.25:
+        base.extend([
+            [_DON, _DON, 0, _KAT, _KAT, 0, _DON, 0],  # dd_kk_d_
+            [_KAT, _KAT, 0, _DON, _DON, 0, _KAT, 0],  # kk_dd_k_
+        ])
+    if complexity >= 0.55:
+        base.extend([
+            [_DON, 0, _KAT, _KAT, 0, _DON, _DON, 0],  # d_kk_dd_
+            [_KAT, 0, _DON, _DON, 0, _KAT, _KAT, 0],  # k_dd_kk_
+            [_DON, _DON, 0, _DON, 0, _KAT, _KAT, 0],  # dd_d_kk_
+            [_KAT, _KAT, 0, _KAT, 0, _DON, _DON, 0],  # kk_k_dd_
+        ])
+    return base
+
+
+def _apply_full_measure_phrase(
+    measure_notes: list[int],
+    pattern16: list[int],
+    step_unit: int,
+) -> None:
+    grid = len(measure_notes)
+    for idx16, code in enumerate(pattern16):
+        target_s = idx16 * step_unit
+        if target_s < grid:
+            measure_notes[target_s] = code
+            for k in range(1, step_unit):
+                measure_notes[target_s + k] = 0
+
+
+def _apply_half_measure_turnaround(
+    measure_notes: list[int],
+    pattern8: list[int],
+    step_unit: int,
+) -> None:
+    """Replace Beat 3..4 (slots 8..15) with an 8-slot Beat-3-anchored turnaround."""
+    grid = len(measure_notes)
+    for offset8, code in enumerate(pattern8):
+        target_s = (8 + offset8) * step_unit
+        if target_s < grid:
+            measure_notes[target_s] = code
+            for k in range(1, step_unit):
+                measure_notes[target_s + k] = 0
+
+
+def _is_phrase_groove_bar(measure: ChartMeasure, plan: MeasurePlan) -> bool:
+    """Identify eligible bars for phrase replacement according to plan.groove_triple_style."""
+    if measure.numerator != 4 or measure.denominator != 4:
+        return False
+    grid = len(measure.notes)
+    if grid not in (16, 32):
+        return False
+    if plan.low_energy_guitar or plan.is_blast_zone:
+        return False
+    if any(n in _ROLL_CODES for n in measure.notes):
+        return False
+    if measure.bpm > _max_bpm_for(plan.difficulty, plan.groove_triple_max_bpm):
+        return False
+
+    active_slots = [idx for idx, n in enumerate(measure.notes) if n in _HIT_CODES]
+    style = plan.groove_triple_style
+    if style == "universal":
+        return len(active_slots) >= 2
+    if style == "hybrid":
+        return (len(active_slots) >= 6 and measure.bpm >= 145.0) or (len(active_slots) >= 4 and measure.bpm >= 110.0)
+    # full_phrases strict gate
+    return len(active_slots) >= 6 and measure.bpm >= 145.0
 
 
 def _try_apply_pocket(
@@ -379,7 +583,6 @@ def _try_apply_pocket(
 
     placed = apply_pocket(kind, s, variant_seed)
 
-    # On Oni at high complexity, optionally embellish a second non-overlapping pocket >= 6 steps away
     if placed and difficulty in ("oni", "ura") and complexity >= 0.80:
         second = next(((k, s2) for k, s2 in pockets if abs(s2 - s) >= 6), None)
         if second is not None:
@@ -388,91 +591,520 @@ def _try_apply_pocket(
     return placed
 
 
+def _apply_pocket_to_measure(
+    m: ChartMeasure,
+    next_m: ChartMeasure | None,
+    complexity: float,
+    seed: int,
+    difficulty: DifficultyLevel,
+    prefer_second: bool = False,
+) -> bool:
+    is_ht = (len(m.notes) == 32 and m.bpm < 135.0)
+    if is_ht:
+        first_half = list(m.notes[:16])
+        second_half = list(m.notes[16:])
+        nxt = next_m.notes[:16] if next_m else None
+        if prefer_second:
+            applied = _try_apply_pocket(second_half, nxt, 1, complexity, seed + 1, difficulty)
+            if not applied or (difficulty in ("oni", "ura") and complexity >= 0.65):
+                applied = _try_apply_pocket(first_half, second_half, 1, complexity, seed, difficulty) or applied
+        else:
+            applied = _try_apply_pocket(first_half, second_half, 1, complexity, seed, difficulty)
+            if not applied or (difficulty in ("oni", "ura") and complexity >= 0.65):
+                applied = _try_apply_pocket(second_half, nxt, 1, complexity, seed + 1, difficulty) or applied
+        if applied:
+            m.notes = first_half + second_half
+        return applied
+
+    step_unit = max(1, len(m.notes) // 16)
+    next_notes = next_m.notes if next_m else None
+    return _try_apply_pocket(
+        m.notes,
+        next_notes,
+        step_unit=step_unit,
+        complexity=complexity,
+        variant_seed=seed,
+        difficulty=difficulty,
+    )
+
+
+def _compound_12_patterns(
+    numerator: int,
+    denominator: int,
+    include_doubles: bool,
+    complexity: float,
+) -> list[list[int]]:
+    """Downbeat-anchored 12-slot patterns for 6/8 (beats 0, 6) and 3/4 (beats 0, 4, 8)."""
+    if numerator == 6 and denominator == 8:
+        pure = [
+            [_DON, _DON, _DON, 0, _DON, 0, _KAT, _KAT, _KAT, 0, _KAT, 0],  # ddd_d_kkk_k_
+            [_KAT, _KAT, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0, _DON, 0],  # kkk_d_kkk_d_
+            [_DON, 0, _DON, _DON, _DON, 0, _KAT, 0, _KAT, _KAT, _KAT, 0],  # d_ddd_k_kkk_
+        ]
+        if include_doubles:
+            pure.extend([
+                [_DON, _DON, 0, _DON, _DON, 0, _KAT, _KAT, 0, _KAT, _KAT, 0],
+                [_DON, _DON, _DON, 0, _DON, 0, _KAT, _KAT, 0, _KAT, _KAT, 0],
+            ])
+        return pure
+    # 3/4 (beats at 0, 4, 8)
+    pure3 = [
+        [_DON, _DON, _DON, 0, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0],
+        [_KAT, _KAT, _KAT, 0, _DON, 0, _KAT, 0, _DON, _DON, _DON, 0],
+    ]
+    if include_doubles and complexity >= 0.25:
+        pure3.append([_DON, _DON, 0, _DON, _KAT, _KAT, 0, _KAT, _DON, _DON, 0, _DON])
+    return pure3
+
+
+def _triplet_24_patterns(
+    include_doubles: bool,
+    complexity: float,
+) -> list[list[int]]:
+    """Downbeat-anchored 24-slot 4/4-triplet / 12-8 patterns (beats at 0, 6, 12, 18)."""
+    # Triplet 8ths sit on even indices (0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22)
+    pure = [
+        [_DON, 0, _DON, 0, _DON, 0, _KAT, 0, _DON, 0, _DON, 0, _KAT, 0, _KAT, 0, _KAT, 0, _DON, 0, _KAT, 0, _DON, 0],
+        [_KAT, 0, _KAT, 0, _KAT, 0, _DON, 0, _KAT, 0, _DON, 0, _DON, 0, _DON, 0, _DON, 0, _KAT, 0, _DON, 0, _KAT, 0],
+        [_DON, _DON, _DON, 0, 0, 0, _DON, 0, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0, 0, 0, _KAT, 0, _DON, 0, _KAT, 0],
+    ]
+    if include_doubles:
+        pure.extend([
+            [_DON, 0, _DON, 0, _DON, 0, _KAT, 0, _KAT, 0, _DON, 0, _KAT, _KAT, 0, _KAT, _KAT, 0, _DON, 0, _DON, 0, _KAT, 0],
+            [_DON, 0, _DON, 0, 0, 0, _KAT, 0, _KAT, 0, 0, 0, _DON, _DON, 0, _DON, _DON, 0, _KAT, 0, _KAT, 0, _DON, 0],
+        ])
+    return pure
+
+
+def _is_compound_or_triplet_eligible(measure: ChartMeasure, plan: MeasurePlan) -> bool:
+    if plan.low_energy_guitar or plan.is_blast_zone:
+        return False
+    if any(n in _ROLL_CODES for n in measure.notes):
+        return False
+    if measure.bpm > _max_bpm_for(plan.difficulty, plan.groove_triple_max_bpm):
+        return False
+    grid = len(measure.notes)
+    is_compound_meter = (measure.numerator, measure.denominator) in ((6, 8), (3, 4)) and grid in (12, 24)
+    is_44_triplet = measure.numerator == 4 and measure.denominator == 4 and grid in (24, 48)
+    if not (is_compound_meter or is_44_triplet):
+        return False
+    active = sum(1 for n in measure.notes if n in _HIT_CODES)
+    return active >= 2
+
+
+def _apply_compound_triplet_grooves(
+    out: list[ChartMeasure],
+    plans: list[MeasurePlan],
+    touched: set[int],
+) -> None:
+    """Apply triplet / 6-8 / 3-4 phrases to eligible bars not handled by binary 16/32-slot passes."""
+    eligible_idx = [
+        i for i in range(len(out))
+        if i not in touched
+        and _is_compound_or_triplet_eligible(out[i], plans[i])
+        and (
+            (plans[i].groove_triple_density is not None and plans[i].groove_triple_density > 0.0)
+            or (plans[i].max_groove_triples is not None and plans[i].max_groove_triples > 0)
+            or plans[i].groove_double_density > 0.0
+        )
+    ]
+    if len(eligible_idx) < 2:
+        return
+
+    # Group into contiguous repeating runs
+    runs: list[list[int]] = []
+    cur: list[int] = [eligible_idx[0]]
+    for idx in eligible_idx[1:]:
+        if idx == cur[-1] + 1 and (out[idx].numerator, out[idx].denominator, len(out[idx].notes)) == (
+            out[cur[-1]].numerator, out[cur[-1]].denominator, len(out[cur[-1]].notes)
+        ):
+            cur.append(idx)
+        else:
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = [idx]
+    if len(cur) >= 2:
+        runs.append(cur)
+
+    seq = 0
+    for run in runs:
+        for pos in range(1, len(run), 2):
+            m_idx = run[pos]
+            m = out[m_idx]
+            p = plans[m_idx]
+            t_den = p.groove_triple_density if p.groove_triple_density is not None else 0.0
+            d_den = p.groove_double_density
+            if t_den <= 0.0 and (p.max_groove_triples or 0) <= 0 and d_den <= 0.0:
+                continue
+            # Scale roughly by density so 50% embellishes every 2nd/4th bar, 100% embellishes all odd bars
+            eff_den = max(t_den, d_den, 0.5 if (p.max_groove_triples or 0) > 0 else 0.0)
+            if eff_den < 0.65 and ((pos // 2) % 2 == 1):
+                continue
+
+            comp = max(0.0, min(1.0, p.groove_triple_complexity))
+            include_dbl = d_den > 0.0
+            grid = len(m.notes)
+            if (m.numerator, m.denominator) in ((6, 8), (3, 4)):
+                pool = _compound_12_patterns(m.numerator, m.denominator, include_dbl, comp)
+                pat = pool[seq % len(pool)]
+                step = max(1, grid // 12)
+                for k12, code in enumerate(pat):
+                    if k12 * step < grid:
+                        m.notes[k12 * step] = code
+                        for sub in range(1, step):
+                            m.notes[k12 * step + sub] = 0
+            else:
+                pool24 = _triplet_24_patterns(include_dbl, comp)
+                pat24 = pool24[seq % len(pool24)]
+                step = max(1, grid // 24)
+                for k24, code in enumerate(pat24):
+                    if k24 * step < grid:
+                        m.notes[k24 * step] = code
+                        for sub in range(1, step):
+                            m.notes[k24 * step + sub] = 0
+            seq += 1
+
+
+def _compound_12_patterns(
+    numerator: int,
+    denominator: int,
+    include_doubles: bool,
+    complexity: float,
+) -> list[list[int]]:
+    """Downbeat-anchored 12-slot patterns for 6/8 (beats 0, 6) and 3/4 (beats 0, 4, 8)."""
+    if numerator == 6 and denominator == 8:
+        pure = [
+            [_DON, _DON, _DON, 0, _DON, 0, _KAT, _KAT, _KAT, 0, _KAT, 0],  # ddd_d_kkk_k_
+            [_KAT, _KAT, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0, _DON, 0],  # kkk_d_kkk_d_
+            [_DON, 0, _DON, _DON, _DON, 0, _KAT, 0, _KAT, _KAT, _KAT, 0],  # d_ddd_k_kkk_
+        ]
+        if include_doubles:
+            pure.extend([
+                [_DON, _DON, 0, _DON, _DON, 0, _KAT, _KAT, 0, _KAT, _KAT, 0],
+                [_DON, _DON, _DON, 0, _DON, 0, _KAT, _KAT, 0, _KAT, _KAT, 0],
+            ])
+        return pure
+    pure3 = [
+        [_DON, _DON, _DON, 0, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0],
+        [_KAT, _KAT, _KAT, 0, _DON, 0, _KAT, 0, _DON, _DON, _DON, 0],
+    ]
+    if include_doubles and complexity >= 0.25:
+        pure3.append([_DON, _DON, 0, _DON, _KAT, _KAT, 0, _KAT, _DON, _DON, 0, _DON])
+    return pure3
+
+
+def _triplet_24_patterns(
+    include_doubles: bool,
+    complexity: float,
+) -> list[list[int]]:
+    """Downbeat-anchored 24-slot 4/4-triplet / 12-8 patterns (beats at 0, 6, 12, 18)."""
+    pure = [
+        [_DON, 0, _DON, 0, _DON, 0, _KAT, 0, _DON, 0, _DON, 0, _KAT, 0, _KAT, 0, _KAT, 0, _DON, 0, _KAT, 0, _DON, 0],
+        [_KAT, 0, _KAT, 0, _KAT, 0, _DON, 0, _KAT, 0, _DON, 0, _DON, 0, _DON, 0, _DON, 0, _KAT, 0, _DON, 0, _KAT, 0],
+        [_DON, _DON, _DON, 0, 0, 0, _DON, 0, _KAT, 0, _DON, 0, _KAT, _KAT, _KAT, 0, 0, 0, _KAT, 0, _DON, 0, _KAT, 0],
+    ]
+    if include_doubles:
+        pure.extend([
+            [_DON, 0, _DON, 0, _DON, 0, _KAT, 0, _KAT, 0, _DON, 0, _KAT, _KAT, 0, _KAT, _KAT, 0, _DON, 0, _DON, 0, _KAT, 0],
+            [_DON, 0, _DON, 0, 0, 0, _KAT, 0, _KAT, 0, 0, 0, _DON, _DON, 0, _DON, _DON, 0, _KAT, 0, _KAT, 0, _DON, 0],
+        ])
+    return pure
+
+
+def _is_compound_or_triplet_eligible(measure: ChartMeasure, plan: MeasurePlan) -> bool:
+    if plan.low_energy_guitar or plan.is_blast_zone:
+        return False
+    if any(n in _ROLL_CODES for n in measure.notes):
+        return False
+    if measure.bpm > _max_bpm_for(plan.difficulty, plan.groove_triple_max_bpm):
+        return False
+    grid = len(measure.notes)
+    is_compound_meter = (measure.numerator, measure.denominator) in ((6, 8), (3, 4)) and grid in (12, 24)
+    is_44_triplet = measure.numerator == 4 and measure.denominator == 4 and grid in (24, 48)
+    if not (is_compound_meter or is_44_triplet):
+        return False
+    active = sum(1 for n in measure.notes if n in _HIT_CODES)
+    return active >= 2
+
+
+def _apply_compound_triplet_grooves(
+    out: list[ChartMeasure],
+    plans: list[MeasurePlan],
+    touched: set[int],
+) -> None:
+    """Apply triplet / 6-8 / 3-4 phrases to eligible bars not handled by binary 16/32-slot passes."""
+    eligible_idx = [
+        i for i in range(len(out))
+        if i not in touched
+        and _is_compound_or_triplet_eligible(out[i], plans[i])
+        and (
+            (plans[i].groove_triple_density is not None and plans[i].groove_triple_density > 0.0)
+            or (plans[i].max_groove_triples is not None and plans[i].max_groove_triples > 0)
+            or plans[i].groove_double_density > 0.0
+        )
+    ]
+    if len(eligible_idx) < 2:
+        return
+
+    runs: list[list[int]] = []
+    cur: list[int] = [eligible_idx[0]]
+    for idx in eligible_idx[1:]:
+        if idx == cur[-1] + 1 and (out[idx].numerator, out[idx].denominator, len(out[idx].notes)) == (
+            out[cur[-1]].numerator, out[cur[-1]].denominator, len(out[cur[-1]].notes)
+        ):
+            cur.append(idx)
+        else:
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = [idx]
+    if len(cur) >= 2:
+        runs.append(cur)
+
+    seq = 0
+    for run in runs:
+        for pos in range(1, len(run), 2):
+            m_idx = run[pos]
+            m = out[m_idx]
+            p = plans[m_idx]
+            t_den = p.groove_triple_density if p.groove_triple_density is not None else 0.0
+            d_den = p.groove_double_density
+            if t_den <= 0.0 and (p.max_groove_triples or 0) <= 0 and d_den <= 0.0:
+                continue
+            eff_den = max(t_den, d_den, 0.5 if (p.max_groove_triples or 0) > 0 else 0.0)
+            if eff_den < 0.65 and ((pos // 2) % 2 == 1):
+                continue
+
+            comp = max(0.0, min(1.0, p.groove_triple_complexity))
+            include_dbl = d_den > 0.0
+            grid = len(m.notes)
+            if (m.numerator, m.denominator) in ((6, 8), (3, 4)):
+                pool = _compound_12_patterns(m.numerator, m.denominator, include_dbl, comp)
+                pat = pool[seq % len(pool)]
+                step = max(1, grid // 12)
+                for k12, code in enumerate(pat):
+                    if k12 * step < grid:
+                        m.notes[k12 * step] = code
+                        for sub in range(1, step):
+                            m.notes[k12 * step + sub] = 0
+            else:
+                pool24 = _triplet_24_patterns(include_dbl, comp)
+                pat24 = pool24[seq % len(pool24)]
+                step = max(1, grid // 24)
+                for k24, code in enumerate(pat24):
+                    if k24 * step < grid:
+                        m.notes[k24 * step] = code
+                        for sub in range(1, step):
+                            m.notes[k24 * step + sub] = 0
+            seq += 1
+
+
 def apply_groove_triples(
     measures: list[ChartMeasure],
     drum_candidates: dict[tuple[int, int], PlacedCandidate],
     plans: list[MeasurePlan],
     difficulty: DifficultyLevel,
 ) -> list[ChartMeasure]:
-    """Inject Taiko-style 16th-note triple-stroke accents into sparse repeating grooves."""
-    if difficulty == "easy" or not measures or not plans:
+    """Inject downbeat-anchored triple/double phrases & turnaround tags per course/section."""
+    if not measures or not plans or len(plans) != len(measures):
         return measures
 
-    densities = [p.groove_triple_density for p in plans if p.groove_triple_density is not None]
-    caps = [p.max_groove_triples for p in plans if p.max_groove_triples is not None]
-    max_den = max(densities) if densities else None
-    cap = max(caps) if caps else None
-    if (max_den is None or max_den <= 0.0) and (cap is None or cap <= 0):
-        return measures
-    complexity = max(0.0, min(1.0, plans[0].groove_triple_complexity))
-    ramp = max(0.0, min(1.0, plans[0].groove_triple_ramp))
-
-    eligible = [
-        _is_eligible_bar(m, measures[i + 1] if i + 1 < len(measures) else None, plans[i], difficulty)
-        for i, m in enumerate(measures)
-    ]
-    sigs = [
-        _drum_rhythm_signature(drum_candidates, i, len(m.notes))
-        for i, m in enumerate(measures)
-    ]
-    ht_flags = [(len(m.notes) == 32 and m.bpm < 135.0) for m in measures]
-    distinct_densities = {p.groove_triple_density for p in plans}
-    if len(distinct_densities) <= 1 or cap is not None:
-        cands = _collect_repeat_candidates(eligible, sigs, ht_flags)
-        if not cands:
-            target_indices = []
-        elif max_den is not None and cap is None:
-            t_cap = len(cands) if max_den >= 0.999 else (0 if max_den <= 0.0 else max(1, round(len(cands) * max_den)))
-            target_indices = _select_weighted_bars(cands, len(measures), t_cap, ramp)
-        else:
-            target_indices = _select_weighted_bars(cands, len(measures), cap or 0, ramp)
-    else:
-        all_cands = _collect_repeat_candidates(eligible, sigs, ht_flags)
-        target_indices = []
-        g_start = 0
-        while g_start < len(plans):
-            g_den = plans[g_start].groove_triple_density
-            g_end = g_start + 1
-            while g_end < len(plans) and plans[g_end].groove_triple_density == g_den:
-                g_end += 1
-            if g_den is not None and g_den > 0.0:
-                group_cands = [(m, is_p) for m, is_p in all_cands if g_start <= m < g_end]
-                if group_cands:
-                    g_cap = len(group_cands) if g_den >= 0.999 else max(1, round(len(group_cands) * g_den))
-                    target_indices.extend(_select_weighted_bars(group_cands, len(measures), g_cap, ramp))
-            g_start = g_end
-        target_indices.sort()
-    if not target_indices:
+    has_any_triple = any(
+        (p.groove_triple_density is not None and p.groove_triple_density > 0.0)
+        or (p.max_groove_triples is not None and p.max_groove_triples > 0)
+        for p in plans
+    )
+    has_any_double = any(p.groove_double_density > 0.0 for p in plans)
+    if not has_any_triple and not has_any_double:
         return measures
 
     out = [m.model_copy(deep=True) for m in measures]
-    for seq_idx, m_idx in enumerate(target_indices):
-        m = out[m_idx]
-        is_ht = (len(m.notes) == 32 and m.bpm < 135.0)
-        if is_ht:
-            first_half = list(m.notes[:16])
-            second_half = list(m.notes[16:])
-            nxt = out[m_idx + 1].notes[:16] if m_idx + 1 < len(out) else None
-            prefer_second = (seq_idx % 2 == 1)
-            if prefer_second:
-                applied = _try_apply_pocket(second_half, nxt, 1, complexity, seq_idx + m_idx + 1, difficulty)
-                if not applied or (difficulty in ("oni", "ura") and complexity >= 0.65):
-                    _try_apply_pocket(first_half, second_half, 1, complexity, seq_idx + m_idx, difficulty)
-            else:
-                applied = _try_apply_pocket(first_half, second_half, 1, complexity, seq_idx + m_idx, difficulty)
-                if not applied or (difficulty in ("oni", "ura") and complexity >= 0.65):
-                    _try_apply_pocket(second_half, nxt, 1, complexity, seq_idx + m_idx + 1, difficulty)
-            m.notes = first_half + second_half
-        else:
-            step_unit = max(1, len(m.notes) // 16)
-            next_notes = out[m_idx + 1].notes if m_idx + 1 < len(out) else None
-            _try_apply_pocket(
-                m.notes,
-                next_notes,
-                step_unit=step_unit,
-                complexity=complexity,
-                variant_seed=seq_idx + m_idx,
-                difficulty=difficulty,
-            )
+    phrase_touched: set[int] = set()
 
+    # 1. Full/Short Phrase Grooves (full_phrases, hybrid, universal)
+    phrase_eligible = [
+        (plans[i].groove_triple_style in ("full_phrases", "hybrid", "universal"))
+        and _is_phrase_groove_bar(out[i], plans[i])
+        and (
+            (plans[i].groove_triple_density is not None and plans[i].groove_triple_density > 0.0)
+            or (plans[i].max_groove_triples is not None and plans[i].max_groove_triples > 0)
+            or plans[i].groove_double_density > 0.0
+        )
+        for i in range(len(out))
+    ]
+
+    phrase_runs: list[list[int]] = []
+    cur_run: list[int] = []
+    for i, flag in enumerate(phrase_eligible):
+        if flag:
+            cur_run.append(i)
+        else:
+            if cur_run and len(cur_run) >= (2 if plans[cur_run[0]].groove_triple_style == "universal" else 3):
+                phrase_runs.append(cur_run)
+            cur_run = []
+    min_phrase_run = 2 if any(p.groove_triple_style == "universal" for p in plans) else 3
+    if len(cur_run) >= min_phrase_run:
+        phrase_runs.append(cur_run)
+
+    mean_comp = sum(p.groove_triple_complexity for p in plans) / max(1, len(plans))
+    pure_pool = _oni_pure_triple_patterns(mean_comp) if difficulty in ("oni", "ura") else _hard_phrase_patterns(mean_comp)
+    mixed_pool = _oni_phrase_patterns(mean_comp)
+    short_triples = _short_triple_turnarounds(mean_comp)
+
+    pattern_seq = 0
+    for run in phrase_runs:
+        # Process in 4-bar blocks so phrases anchor cleanly on bar boundaries
+        for pos in range(0, len(run), 4):
+            block_end = min(len(run), pos + 4)
+            block_len = block_end - pos
+            if block_len < 2:
+                continue
+
+            phrase_start = pos + 2 if block_len >= 3 else pos + 1
+            m1_idx = run[phrase_start]
+            p1 = plans[m1_idx]
+            t_den = p1.groove_triple_density if p1.groove_triple_density is not None else 0.0
+            d_den = p1.groove_double_density
+            comp = max(0.0, min(1.0, p1.groove_triple_complexity))
+
+            # Double-only mode on this phrase block -> turnaround double tag at bar end!
+            if t_den <= 0.0 and (p1.max_groove_triples or 0) <= 0:
+                if d_den > 0.0:
+                    end_m = run[block_end - 1]
+                    if d_den >= 0.45 or ((end_m // 4) % 2 == 1):
+                        dbl_tags = _short_double_turnarounds(comp)
+                        tag = dbl_tags[pattern_seq % len(dbl_tags)]
+                        pattern_seq += 1
+                        step_u = max(1, len(out[end_m].notes) // 16)
+                        _apply_half_measure_turnaround(out[end_m].notes, tag, step_u)
+                        phrase_touched.add(end_m)
+                continue
+
+            # Triple density active: vary selection using bar motif + block index so patterns don't repeat identically
+            bar_sig_seed = (sum((idx + 1) * val for idx, val in enumerate(out[m1_idx].notes) if val) // 3) if pattern_seq > 0 else 0
+            pick_idx = (pattern_seq + (bar_sig_seed if pattern_seq > 0 else 0))
+            use_double_tail = d_den > 0.0 and (
+                d_den >= 0.65 or (pattern_seq % max(1, round(1.0 / max(0.1, d_den)))) == 0
+            )
+            if use_double_tail:
+                pat1, pat2 = mixed_pool[pick_idx % len(mixed_pool)]
+            else:
+                pat1, pat2 = pure_pool[pick_idx % len(pure_pool)]
+            pattern_seq += 1
+
+            # Low triple density (<0.45): short Beat-3 half-bar turnaround instead of full 2-bar replacement
+            if 0.0 < t_den < 0.45 and (p1.max_groove_triples or 0) == 0:
+                end_m = run[block_end - 1]
+                tag = short_triples[pattern_seq % len(short_triples)]
+                step_u = max(1, len(out[end_m].notes) // 16)
+                _apply_half_measure_turnaround(out[end_m].notes, tag, step_u)
+                phrase_touched.add(end_m)
+                if d_den > 0.0 and block_len >= 4:
+                    prev_turn = run[pos + 1]
+                    dbl_tags = _short_double_turnarounds(comp)
+                    _apply_half_measure_turnaround(
+                        out[prev_turn].notes,
+                        dbl_tags[pattern_seq % len(dbl_tags)],
+                        max(1, len(out[prev_turn].notes) // 16),
+                    )
+                    phrase_touched.add(prev_turn)
+                continue
+
+            step1 = max(1, len(out[m1_idx].notes) // 16)
+            _apply_full_measure_phrase(out[m1_idx].notes, pat1, step1)
+            phrase_touched.add(m1_idx)
+
+            if phrase_start + 1 < len(run):
+                m2_idx = run[phrase_start + 1]
+                step2 = max(1, len(out[m2_idx].notes) // 16)
+                _apply_full_measure_phrase(out[m2_idx].notes, pat2, step2)
+                phrase_touched.add(m2_idx)
+
+    # 2. Pocket Triples (for pockets, hybrid, and universal fallback on non-phrase bars)
+    pocket_eligible = [
+        (i not in phrase_touched)
+        and (plans[i].groove_triple_style in ("pockets", "hybrid", "universal"))
+        and _is_eligible_bar(
+            out[i],
+            out[i + 1] if i + 1 < len(out) else None,
+            plans[i],
+            difficulty,
+            universal_mode=(plans[i].groove_triple_style == "universal"),
+        )
+        for i in range(len(out))
+    ]
+    sigs = [
+        _drum_rhythm_signature(drum_candidates, i, len(m.notes)) or _measure_note_signature(m)
+        for i, m in enumerate(out)
+    ]
+    ht_flags = [(len(m.notes) == 32 and m.bpm < 135.0) for m in out]
+    min_pocket_run = 2 if any(p.groove_triple_style == "universal" for p in plans) else 3
+    cands = _collect_repeat_candidates(pocket_eligible, sigs, ht_flags, min_run_len=min_pocket_run)
+
+    triple_touched: set[int] = set()
+    if cands:
+        # Group pocket candidates by plan settings (density vs explicit cap)
+        cands_with_den = [
+            (m_idx, is_p)
+            for m_idx, is_p in cands
+            if plans[m_idx].groove_triple_density is not None and plans[m_idx].max_groove_triples is None
+        ]
+        cands_with_cap = [
+            (m_idx, is_p)
+            for m_idx, is_p in cands
+            if plans[m_idx].max_groove_triples is not None
+        ]
+
+        selected_triple_bars: list[int] = []
+        if cands_with_den:
+            avg_den = sum(plans[m].groove_triple_density or 0.0 for m, _ in cands_with_den) / len(cands_with_den)
+            avg_ramp = sum(plans[m].groove_triple_ramp for m, _ in cands_with_den) / len(cands_with_den)
+            if avg_den > 0.0:
+                t_cap = len(cands_with_den) if avg_den >= 0.999 else max(1, round(len(cands_with_den) * avg_den))
+                selected_triple_bars.extend(_select_weighted_bars(cands_with_den, len(out), t_cap, avg_ramp))
+        if cands_with_cap:
+            max_cap = max(plans[m].max_groove_triples or 0 for m, _ in cands_with_cap)
+            avg_ramp = sum(plans[m].groove_triple_ramp for m, _ in cands_with_cap) / len(cands_with_cap)
+            if max_cap > 0:
+                selected_triple_bars.extend(_select_weighted_bars(cands_with_cap, len(out), max_cap, avg_ramp))
+
+        for seq_idx, m_idx in enumerate(sorted(set(selected_triple_bars))):
+            plan = plans[m_idx]
+            if (plan.groove_triple_density is not None and plan.groove_triple_density <= 0.0) and (plan.max_groove_triples or 0) <= 0:
+                continue
+            comp = max(0.0, min(1.0, plan.groove_triple_complexity))
+            nxt_m = out[m_idx + 1] if m_idx + 1 < len(out) else None
+            if plan.groove_triple_style == "universal" and not _is_eligible_bar(out[m_idx], nxt_m, plan, difficulty, universal_mode=False):
+                # Universal mode fallback on dense/non-pocket repeating bars: apply half-bar triple turnaround
+                tag = short_triples[(seq_idx + m_idx) % len(short_triples)]
+                _apply_half_measure_turnaround(out[m_idx].notes, tag, max(1, len(out[m_idx].notes) // 16))
+                triple_touched.add(m_idx)
+            elif _apply_pocket_to_measure(out[m_idx], nxt_m, comp, seq_idx + m_idx, difficulty, prefer_second=(seq_idx % 2 == 1)):
+                triple_touched.add(m_idx)
+
+    # 3. Decoupled Turnaround Double Tags on eligible repeating phrase-end bars
+    dbl_cands = [
+        (m_idx, (m_idx % 4 == 3) or is_p)
+        for m_idx, is_p in cands
+        if plans[m_idx].groove_double_density > 0.0
+        and len(out[m_idx].notes) in (16, 32)
+        and not (len(out[m_idx].notes) == 32 and out[m_idx].bpm < 135.0)
+        and (m_idx not in triple_touched or (m_idx % 4 == 3))
+    ]
+    if dbl_cands:
+        # Prefer bars at phrase boundaries (bar 3, 7, 11... -> Beat 3..4 kk_kk_k_ turnaround)
+        avg_dbl_den = sum(plans[m].groove_double_density for m, _ in dbl_cands) / len(dbl_cands)
+        avg_ramp = sum(plans[m].groove_triple_ramp for m, _ in dbl_cands) / len(dbl_cands)
+        d_cap = len(dbl_cands) if avg_dbl_den >= 0.999 else max(1, round(len(dbl_cands) * avg_dbl_den * 0.55))
+        selected_dbl_bars = _select_weighted_bars(dbl_cands, len(out), d_cap, avg_ramp)
+        for seq_idx, m_idx in enumerate(selected_dbl_bars):
+            plan = plans[m_idx]
+            if plan.groove_double_density <= 0.0:
+                continue
+            comp = max(0.0, min(1.0, plan.groove_triple_complexity))
+            dbl_tags = _short_double_turnarounds(comp)
+            tag = dbl_tags[(seq_idx + m_idx) % len(dbl_tags)]
+            step_u = max(1, len(out[m_idx].notes) // 16)
+            _apply_half_measure_turnaround(out[m_idx].notes, tag, step_u)
+
+    _apply_compound_triplet_grooves(out, plans, phrase_touched | triple_touched)
     return out

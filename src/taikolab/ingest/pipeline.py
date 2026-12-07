@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+try:
+    import torch  # noqa: F401  # Load before numpy/soundfile on Windows to avoid c10.dll init clashes
+except Exception:
+    pass
+
 import gc
 from pathlib import Path
 
@@ -32,6 +37,7 @@ def analyze_song_dir(
     device: str = "cuda",
     demucs_model: str = "htdemucs",
     use_demucs: bool = True,
+    gp_path: Path | None = None,
 ) -> SongAnalysis:
     """Analyze audio/stems in song_dir and save analysis.json safely."""
     configure_runtime_threads()
@@ -83,6 +89,16 @@ def analyze_song_dir(
 
     print(f"  -> Extracted {len(drum_hits)} drums, {len(vocal_events)} vocals, {len(guitar_events)} guitars.")
 
+    gp_hints = None
+    if gp_path is not None and gp_path.is_file():
+        from taikolab.ingest.gp_parser import parse_gp_hints
+
+        gp_hints = parse_gp_hints(gp_path)
+        downbeats = [b.time_sec for b in beats if b.is_downbeat]
+        for sec in gp_hints.sections:
+            if 0 <= sec.bar_idx < len(downbeats):
+                sec.time_sec = round(downbeats[sec.bar_idx], 4)
+
     energy = compute_energy_curve(stems, duration) if any((stems.drums, stems.vocals, stems.instruments, stems.bass)) else []
     analysis = SongAnalysis(
         song_id=song_id,
@@ -97,6 +113,7 @@ def analyze_song_dir(
         vocal_events=vocal_events,
         guitar_events=guitar_events,
         energy_curve=energy,
+        gp_hints=gp_hints,
     )
     ensure_energy_curve(analysis, song_dir=song_dir)
 

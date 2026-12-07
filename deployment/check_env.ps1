@@ -63,7 +63,7 @@ else:
     print("WARNING: PyTorch cannot access an NVIDIA CUDA GPU.")
 "@
 
-& $Python -c $DiagnosticCode
+$DiagnosticCode | & $Python -
 
 if ($LASTEXITCODE -ne 0) {
     Write-Warning "Python diagnostics returned an error."
