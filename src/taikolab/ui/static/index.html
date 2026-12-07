@@ -82,7 +82,7 @@
     <span id="menuStatusHint" class="menu-status-hint mono"></span>
   </nav>
   <header class="console-header-banner">
-    <a href="/wizard" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-weight:700; padding:6px 12px; font-size:12px;">&larr; Auto Builder</a>
+    <a href="/wizard" id="btnBackToBuilder" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-weight:700; padding:6px 12px; font-size:12px;">&larr; Auto Builder</a>
     <img src="/static/assets/header_left.png" class="banner-mascot-slot" alt="" onerror="this.style.visibility='hidden'" />
     <div class="banner-center-box">
       <img src="/static/assets/header_title.png" class="banner-title-img" alt="TaikoLab" onerror="this.style.display='none'" />
@@ -244,7 +244,7 @@
         <div class="ctrl-item">
           <label>Course Max Density (<span id="lblCtrlDensity">100%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseDensity" min="50" max="150" step="5" value="100" />
+              <input type="range" id="ctrlCourseDensity" min="50" max="250" step="5" value="100" />
               <button type="button" class="btn-xs" id="btnResetCtrlDensity">Reset</button>
             </div>
           </label>
@@ -799,7 +799,7 @@
                     <span>Section Density</span>
                     <span id="lblSecDensityScale" class="slider-badge">100%</span>
                   </div>
-                  <input type="range" id="secDensityScale" min="30" max="150" step="5" value="100" />
+                  <input type="range" id="secDensityScale" min="30" max="250" step="5" value="100" />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">

@@ -1,3 +1,20 @@
+async function checkUrlSongParam() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const songParam = urlParams.get("song");
+  if (!songParam) return;
+  try {
+    const res = await fetch(`/api/songs/${encodeURIComponent(songParam)}`);
+    if (!res.ok) return;
+    const songData = await res.json();
+    if (songData.analysis_summary) {
+      if (songData.analysis_summary.title) document.getElementById("titleInput").value = songData.analysis_summary.title;
+      if (songData.analysis_summary.artist) document.getElementById("artistInput").value = songData.analysis_summary.artist;
+      if (songData.analysis_summary.audio_path) document.getElementById("audioPathInput").value = songData.analysis_summary.audio_path;
+      saveWizardSession();
+      updatePreview();
+    }
+  } catch (_e) {}
+}
 // TaikoLab Web Wizard Frontend Controller
 
 let wizardState = {
@@ -14,6 +31,7 @@ async function initWizard() {
   await loadDisplayPrefs();
   setupEventListeners();
   await loadWizardSettings();
+  await checkUrlSongParam();
   updatePreview();
 }
 
@@ -678,9 +696,11 @@ function saveWizardSession() {
   );
   const session = {
     sliders,
-    audio_path: document.getElementById("audioPathInput").value,
-    midi_path: document.getElementById("midiPathInput").value,
-    gp_path: document.getElementById("gpPathInput").value,
+    audio_path: document.getElementById("audioPathInput")?.value || "",
+    midi_path: document.getElementById("midiPathInput")?.value || "",
+    gp_path: document.getElementById("gpPathInput")?.value || "",
+    title: document.getElementById("titleInput")?.value || "",
+    artist: document.getElementById("artistInput")?.value || "",
   };
   try {
     localStorage.setItem(WIZARD_SESSION_KEY, JSON.stringify(session));
@@ -709,8 +729,13 @@ function restoreWizardSession() {
     ["audioPathInput", session.audio_path],
     ["midiPathInput", session.midi_path],
     ["gpPathInput", session.gp_path],
+    ["titleInput", session.title],
+    ["artistInput", session.artist],
   ]) {
-    if (typeof value === "string") document.getElementById(id).value = value;
+    if (typeof value === "string" && value) {
+      const el = document.getElementById(id);
+      if (el) el.value = value;
+    }
   }
 }
 

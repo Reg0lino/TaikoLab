@@ -142,7 +142,7 @@ class SectionDifficultyRule(BaseModel):
     fold_blasts_to_rolls: bool | None = None
     max_nps: float | None = Field(default=None, gt=0.5, le=30.0)
     scroll_multiplier: float = Field(default=1.0, ge=0.10, le=5.0)
-    density_scale: float = Field(default=1.0, ge=0.30, le=1.50)
+    density_scale: float = Field(default=1.0, ge=0.30, le=2.50)
     big_note_threshold: float | None = Field(default=None, ge=0.6, le=0.98)
     vocal_min_strength: float | None = Field(default=None, ge=0.1, le=0.95)
     guitar_min_strength: float | None = Field(default=None, ge=0.1, le=0.95)
@@ -182,7 +182,7 @@ class SectionOverride(BaseModel):
     fold_blasts_to_rolls: bool | None = None
     max_nps: float | None = Field(default=None, gt=0.5, le=30.0)
     scroll_multiplier: float = Field(default=1.0, ge=0.10, le=5.0)
-    density_scale: float = Field(default=1.0, ge=0.30, le=1.50)
+    density_scale: float = Field(default=1.0, ge=0.30, le=2.50)
     big_note_threshold: float | None = Field(default=None, ge=0.6, le=0.98)
     vocal_min_strength: float | None = Field(default=None, ge=0.1, le=0.95)
     guitar_min_strength: float | None = Field(default=None, ge=0.1, le=0.95)
@@ -224,7 +224,7 @@ class DifficultyRuleOverride(BaseModel):
     follow_mode: FollowMode | None = None
     max_nps: float | None = Field(default=None, gt=0.5, le=30.0)
     star_rating: int | None = Field(default=None, ge=1, le=12)
-    density_scale: float | None = Field(default=None, ge=0.5, le=1.5)
+    density_scale: float | None = Field(default=None, ge=0.5, le=2.5)
     phrase_variation: float | None = Field(default=None, ge=0.0, le=1.0)
     blend_style: BlendStyle | None = None
     phrasing_lead: PhrasingLead | None = None

@@ -1,3 +1,9 @@
+function updateBuilderBackLink(songId) {
+  const btn = document.getElementById("btnBackToBuilder");
+  if (btn && songId) {
+    btn.href = `/wizard?song=${encodeURIComponent(songId)}`;
+  }
+}
 // Forward uncaught UI/JS errors to the command window for instant debugging
 window.addEventListener("error", (ev) => {
   const msg = `${ev.message || "JS Error"} (${ev.filename || "app.js"}:${ev.lineno || 0}:${ev.colno || 0})`;
@@ -2379,6 +2385,7 @@ async function loadSong(songId) {
   document.getElementById("presetSelect").disabled = false;
   document.getElementById("btnExport").textContent = "Export to OpenTaiko / YataiDON";
   state.songId = songId;
+  updateBuilderBackLink(songId);
   const res = await fetch(`/api/songs/${songId}`);
   if (!res.ok) {
     showToast(`Could not load song: ${songId}`);
@@ -6051,7 +6058,7 @@ function applySectionMatrixToOverrides() {
 
     const mode = tr.querySelector(".mx-follow").value;
     const scrollMult = Math.max(0.10, Math.min(5.0, parseFloat(tr.querySelector(".mx-speed").value || "1") || 1.0));
-    const densScale = Math.max(0.30, Math.min(1.50, (parseFloat(tr.querySelector(".mx-density").value || "100") || 100) / 100.0));
+    const densScale = Math.max(0.30, Math.min(2.50, (parseFloat(tr.querySelector(".mx-density").value || "100") || 100) / 100.0));
     const triRaw = tr.querySelector(".mx-triples").value.trim();
     const triDen = triRaw !== "" ? Math.max(0.0, Math.min(1.0, parseFloat(triRaw) / 100.0)) : null;
     const dblRaw = tr.querySelector(".mx-doubles").value.trim();
