@@ -71,6 +71,7 @@ try {
         "build",
         "dist",
         "/XF",
+        "UPDATE_TAIKOLAB.bat",
         "*.pyc",
         "*.pyo",
         "*.log",
