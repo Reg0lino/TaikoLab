@@ -55,6 +55,7 @@ try {
         "__pycache__",
         "build",
         "dist",
+        "*.egg-info",
         "workspace",
         "incoming_midi",
         ".taikolab_patch_backup",
@@ -76,6 +77,14 @@ try {
         "songs_to_download.txt",
         "HANDOVER.md",
         "githubcopilotmem.md",
+        "TODO.md",
+        "handover12-6.md",
+        "mario.png",
+        ".taikolab-managed-venv",
+        "run_ui.ps1",
+        "run_wizard.ps1",
+        "Thumbs.db",
+        ".DS_Store",
         "/NFL",
         "/NDL",
         "/NP"
@@ -88,6 +97,9 @@ try {
         throw "Robocopy failed with exit code $CopyExitCode."
     }
 
+    # Exclude root-only development scripts from .gitignore.
+    Get-ChildItem -LiteralPath $Stage -File -Filter "_*.py" -ErrorAction SilentlyContinue |
+        Remove-Item -Force
     $RequiredFiles = @(
         "pyproject.toml",
         "README.md",
@@ -138,6 +150,15 @@ try {
             '(^|/)deployment-backups(/|$)',
             '(^|/)deployment-logs(/|$)',
             '(^|/)staging-for-delete(/|$)',
+            '(^|/)TODO\.md$',
+            '(^|/)handover12-6\.md$',
+            '(^|/)mario\.png$',
+            '(^|/)\.taikolab-managed-venv$',
+            '(^|/)(run_ui|run_wizard)\.ps1$',
+            '(^|/)Thumbs\.db$',
+            '(^|/)\.DS_Store$',
+            '^_[^/]+\.py$',
+            '(^|/)[^/]+\.egg-info(/|$)',
             '(^|/)(githubcopilotmem\.md|songs_to_download\.txt|HANDOVER\.md)$'
         )
         foreach ($Entry in $Entries) {
