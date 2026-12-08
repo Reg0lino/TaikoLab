@@ -153,12 +153,38 @@ document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
   });
 });
 
+async function persistSongsDirectory() {
+  const input = document.getElementById("songsDirInput");
+  if (!input) return false;
+
+  try {
+    const res = await fetch("/api/wizard/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ songs_dir: input.value.trim() }),
+    });
+
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({}));
+      throw new Error(error.detail || `HTTP ${res.status}`);
+    }
+
+    return true;
+  } catch (error) {
+    console.error("Could not save Songs folder:", error);
+    return false;
+  }
+}
+
 async function loadWizardSettings() {
   try {
     const res = await fetch("/api/wizard/state");
     if (!res.ok) return;
     const data = await res.json();
-    if (data.songs_dir) document.getElementById("songsDirInput").value = data.songs_dir;
+    const songsInput = document.getElementById("songsDirInput");
+    if (songsInput) {
+      songsInput.value = typeof data.songs_dir === "string" ? data.songs_dir : "";
+    }
     if (data.scene_preset) document.getElementById("scenePresetSelect").value = data.scene_preset;
     if (data.ingest_mode) document.getElementById("ingestModeSelect").value = data.ingest_mode;
     if (data.demucs_model) document.getElementById("demucsModelSelect").value = data.demucs_model;
@@ -677,6 +703,9 @@ function setupEventListeners() {
         const json = await res.json();
         if (json.path) {
           document.getElementById(inputId).value = json.path;
+          if (inputId === "songsDirInput") {
+            await persistSongsDirectory();
+          }
           if (["audioPathInput", "midiPathInput", "gpPathInput"].includes(inputId)) {
             saveWizardSession();
           }
@@ -697,6 +726,9 @@ function setupEventListeners() {
   wireBrowse("btnBrowseGp", "gpPathInput", "gp");
   wireBrowse("btnBrowseSongsDir", "songsDirInput", "folder");
   wireBrowse("btnBrowseGameExe", "songsDirInput", "exe");
+  document.getElementById("songsDirInput")?.addEventListener("change", () => {
+    void persistSongsDirectory();
+  });
   document.addEventListener("input", handleWizardSessionInput);
   document.addEventListener("change", handleWizardSessionInput);
 
@@ -753,7 +785,6 @@ function saveWizardSession() {
     title: document.getElementById("titleInput")?.value || "",
     artist: document.getElementById("artistInput")?.value || "",
     title_append: document.getElementById("titleAppendInput")?.value ?? "",
-    songs_dir: document.getElementById("songsDirInput")?.value || "",
   };
   try {
     localStorage.setItem(WIZARD_SESSION_KEY, JSON.stringify(session));
@@ -796,7 +827,6 @@ function restoreWizardSession() {
     ["gpPathInput", session.gp_path],
     ["titleInput", session.title],
     ["artistInput", session.artist],
-    ["songsDirInput", session.songs_dir],
   ]) {
     if (typeof value === "string" && value) {
       const el = document.getElementById(id);

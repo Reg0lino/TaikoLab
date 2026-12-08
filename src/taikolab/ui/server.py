@@ -938,6 +938,25 @@ def create_app() -> FastAPI:
             "builtin_profiles": BUILTIN_SLIDER_PROFILES,
         }
 
+    @app.post("/api/wizard/settings")
+    def save_wizard_settings(payload: dict):
+        cfg = load_config()
+        songs_dir = payload.get("songs_dir", "")
+
+        if not isinstance(songs_dir, str):
+            raise HTTPException(status_code=422, detail="Songs folder path must be text.")
+
+        songs_dir = songs_dir.strip()
+        try:
+            save_wizard_preferences(cfg.root_dir, songs_dir)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Could not save Songs folder preference: {exc}",
+            ) from exc
+
+        return {"ok": True, "songs_dir": songs_dir}
+
     @app.get("/api/wizard/browse")
     def browse_dialog(kind: str = Query("audio"), initialdir: str | None = None):
         import tkinter as tk

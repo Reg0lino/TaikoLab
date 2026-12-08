@@ -3,7 +3,7 @@ workspace_dir: "workspace"
 
 # Optional: Paste your OpenTaiko Songs folder path here once installed, e.g.:
 # opentaiko_songs_dir: "C:\\Games\\OpenTaiko\\Songs\\TaikoLab"
-opentaiko_songs_dir: "C:/!CODE/YataiDON-Windows/Songs"
+opentaiko_songs_dir: ""
 
 # Positive moves notes later; negative moves notes earlier (adjust after Hori calibration)
 global_audio_offset_ms: 0.0
