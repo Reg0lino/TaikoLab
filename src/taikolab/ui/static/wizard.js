@@ -181,6 +181,15 @@ async function loadWizardSettings() {
     const res = await fetch("/api/wizard/state");
     if (!res.ok) return;
     const data = await res.json();
+    const apiKeyInput = document.getElementById("apiKeyInput");
+    if (apiKeyInput) {
+      apiKeyInput.value = "";
+      const hasSavedKey = data.audiometa_key_saved === true;
+      apiKeyInput.dataset.savedKey = hasSavedKey ? "true" : "false";
+      apiKeyInput.placeholder = hasSavedKey
+        ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved; enter a new key to replace)"
+        : "API Key";
+    }
     const songsInput = document.getElementById("songsDirInput");
     if (songsInput) {
       songsInput.value = typeof data.songs_dir === "string" ? data.songs_dir : "";
@@ -641,16 +650,31 @@ function setupEventListeners() {
     document.getElementById(id)?.addEventListener("input", updatePreview);
   });
 
-  // Audiometa Show/Hide & Save
+  // Audiometa key save: the saved credential is represented by a placeholder only.
   document.getElementById("btnSaveKey")?.addEventListener("click", async () => {
-    const key = document.getElementById("apiKeyInput").value.trim();
-    if (!key) return;
-    const res = await fetch("/api/wizard/save-api-key", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key }),
-    });
-    if (res.ok) alert("Audiometa key saved securely!");
+    const input = document.getElementById("apiKeyInput");
+    const key = input?.value.trim() || "";
+    if (!key) {
+      alert(input?.dataset.savedKey === "true"
+        ? "An Audiometa key is already saved. Enter a new key to replace it."
+        : "Enter an Audiometa API key first.");
+      return;
+    }
+    try {
+      const res = await fetch("/api/wizard/save-api-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      input.value = "";
+      input.dataset.savedKey = "true";
+      input.placeholder = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved; enter a new key to replace)";
+      alert("Audiometa API key saved securely. Any previously saved key was replaced.");
+    } catch (error) {
+      alert(`Could not save Audiometa API key: ${error.message || error}`);
+    }
   });
 
   // Audiometa Track Lookup

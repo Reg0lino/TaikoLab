@@ -923,8 +923,10 @@ def create_app() -> FastAPI:
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
         controls = prefs.get("chart_controls") or {}
+        from taikolab.metadata import get_saved_audiometa_api_key
         return {
             "songs_dir": cfg.settings.opentaiko_songs_dir,
+            "audiometa_key_saved": bool(get_saved_audiometa_api_key()),
             "audio_directory": prefs.get("last_audio_directory", ""),
             "midi_directory": prefs.get("last_midi_directory", ""),
             "gp_directory": prefs.get("last_gp_directory", ""),
@@ -1017,18 +1019,27 @@ def create_app() -> FastAPI:
 
     @app.post("/api/wizard/search-metadata")
     def search_metadata_api(payload: dict):
-        from taikolab.metadata import search_audiometa_tracks
+        from taikolab.metadata import get_saved_audiometa_api_key, search_audiometa_tracks
         artist = payload.get("artist", "").strip()
         title = payload.get("title", "").strip()
-        api_key = payload.get("key", "").strip()
+        supplied_key = payload.get("key", "")
+        if not isinstance(supplied_key, str):
+            raise HTTPException(status_code=422, detail="Audiometa API key must be text.")
+        api_key = supplied_key.strip() or get_saved_audiometa_api_key() or ""
         results = search_audiometa_tracks(artist, title, api_key)
         return {"results": [vars(r) for r in results]}
 
     @app.post("/api/wizard/save-api-key")
     def save_api_key_api(payload: dict):
-        from taikolab.metadata import save_audiometa_api_key
-        key = payload.get("key", "").strip()
-        save_audiometa_api_key(key)
+        from taikolab.metadata import MetadataLookupError, save_audiometa_api_key
+        key = payload.get("key", "")
+        if not isinstance(key, str) or not key.strip():
+            raise HTTPException(status_code=422, detail="Enter an Audiometa API key before saving.")
+        try:
+            # keyring.set_password replaces the existing value for this service/user pair.
+            save_audiometa_api_key(key.strip())
+        except MetadataLookupError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         return {"ok": True}
 
     @app.get("/api/wizard/build-status/{job_id}")
