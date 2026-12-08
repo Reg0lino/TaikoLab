@@ -417,4 +417,5 @@ class SavedProject(BaseModel):
     active_difficulty: DifficultyLevel = "hard"
     playhead_sec: float = Field(default=0.0, ge=0.0)
     lane_zoom: float = Field(default=340.0, ge=90.0, le=1240.0)
+    chart_snapshot: TaikoChart | None = None
     saved_at: str = ""

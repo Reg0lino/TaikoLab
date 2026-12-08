@@ -502,7 +502,17 @@ class SaveAsSongRequest(BaseModel):
     new_song_id: str | None = None
     new_title: str
     overrides: SongOverrides
+    chart_snapshot: TaikoChart | None = None
     export_to_sim: bool = True
+
+
+class SongEditorExportRequest(BaseModel):
+    overrides: SongOverrides
+    chart_snapshot: TaikoChart
+
+
+class ImportedTjaExportRequest(SongOverrides):
+    chart_snapshot: TaikoChart | None = None
 
 
 class OpenTjaRequest(BaseModel):
@@ -768,7 +778,7 @@ def _validate_manual_rolls(chart, auto_heal: bool = False) -> None:
             )
 
 
-def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, export_sim: bool = False) -> ArrangeResponse:
+def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, export_sim: bool = False, chart_snapshot: TaikoChart | None = None) -> ArrangeResponse:
     persist_overrides = overrides is not None
     cfg = load_config(overrides.preset if overrides else None)
     song_dir = cfg.song_dir(song_id)
@@ -800,11 +810,21 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             )
     cfg = load_config(overrides.preset or cfg.preset.name)
     apply_chart_controls_to_config(cfg, overrides)
-    chart = arrange_song(analysis, cfg, overrides=overrides)
+    if chart_snapshot is not None:
+        chart = chart_snapshot.model_copy(deep=True)
+        if overrides.title:
+            chart.title = overrides.title
+        if overrides.artist:
+            chart.subtitle = overrides.artist
+        if overrides.scene_preset is not None:
+            raw_scene = overrides.scene_preset.strip()
+            chart.scene_preset = "" if raw_scene.lower() in ("", "none", "auto", "(auto / none)") else raw_scene
+    else:
+        chart = arrange_song(analysis, cfg, overrides=overrides)
     for course in chart.courses:
         if course.difficulty in overrides.balloon_counts_by_course:
             course.balloon_counts = overrides.balloon_counts_by_course[course.difficulty]
-    if overrides.trim_end_sec is not None:
+    if chart_snapshot is None and overrides.trim_end_sec is not None:
         trim_chart_tail(chart, overrides.trim_end_sec)
     _validate_manual_rolls(chart)
     tja_path = song_dir / f"{song_id}.tja"
@@ -1590,7 +1610,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/imported/{import_id}/export")
-    def save_imported_tja(import_id: str, overrides: SongOverrides):
+    def save_imported_tja(import_id: str, overrides: ImportedTjaExportRequest):
         document = imported_tja.get(import_id)
         if document is None:
             raise HTTPException(status_code=404, detail="This imported chart session has expired; open the TJA again.")
@@ -1816,8 +1836,12 @@ def create_app() -> FastAPI:
         try:
             if saved.mode == "imported_tja" and saved.source_tja_path:
                 doc = load_tja(Path(saved.source_tja_path))
-                draft_chart = apply_tja_edits(doc, saved.overrides)
-                _auto_heal_chart_rolls_and_balloons(draft_chart, saved.overrides)
+                if saved.chart_snapshot is not None:
+                    draft_chart = saved.chart_snapshot.model_copy(deep=True)
+                    _validate_manual_rolls(draft_chart)
+                else:
+                    draft_chart = apply_tja_edits(doc, saved.overrides)
+                    _auto_heal_chart_rolls_and_balloons(draft_chart, saved.overrides)
                 draft_path.write_bytes(render_tja_edits(doc, draft_chart, overrides=saved.overrides))
             elif saved.song_id:
                 cfg = load_config(saved.overrides.preset)
@@ -1825,8 +1849,12 @@ def create_app() -> FastAPI:
                 if analysis_path.exists():
                     analysis = SongAnalysis.model_validate_json(analysis_path.read_text(encoding="utf-8"))
                     apply_chart_controls_to_config(cfg, saved.overrides)
-                    draft_chart = arrange_song(analysis, cfg, overrides=saved.overrides)
-                    _auto_heal_chart_rolls_and_balloons(draft_chart, saved.overrides)
+                    if saved.chart_snapshot is not None:
+                        draft_chart = saved.chart_snapshot.model_copy(deep=True)
+                        _validate_manual_rolls(draft_chart)
+                    else:
+                        draft_chart = arrange_song(analysis, cfg, overrides=saved.overrides)
+                        _auto_heal_chart_rolls_and_balloons(draft_chart, saved.overrides)
                     write_tja_file(
                         draft_chart,
                         draft_path,
@@ -1974,6 +2002,15 @@ def create_app() -> FastAPI:
     def export_song_api(song_id: str, overrides: SongOverrides):
         return _build_chart_payload(song_id, overrides=overrides, export_sim=True)
 
+    @app.post("/api/songs/{song_id}/export-editor")
+    def export_song_editor_api(song_id: str, request: SongEditorExportRequest):
+        return _build_chart_payload(
+            song_id,
+            overrides=request.overrides,
+            export_sim=True,
+            chart_snapshot=None,
+        )
+
     @app.post("/api/songs/{song_id}/save-as")
     def save_as_song_api(song_id: str, req: SaveAsSongRequest):
         import shutil
@@ -2015,7 +2052,7 @@ def create_app() -> FastAPI:
             (dst_dir / "analysis.json").write_text(cloned_analysis.model_dump_json(indent=2), encoding="utf-8")
 
             new_overrides = req.overrides.model_copy(update={"song_id": candidate_id, "title": new_title})
-            return _build_chart_payload(candidate_id, overrides=new_overrides, export_sim=req.export_to_sim)
+            return _build_chart_payload(candidate_id, overrides=new_overrides, export_sim=req.export_to_sim, chart_snapshot=None)
         except Exception:
             shutil.rmtree(dst_dir, ignore_errors=True)
             raise

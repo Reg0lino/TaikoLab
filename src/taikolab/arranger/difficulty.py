@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from math import lcm
+from math import gcd, lcm
 
 from taikolab.arranger.groove_triples import apply_groove_triples
 from taikolab.arranger.hori_filter import build_ergonomic_measures_with_balloons
@@ -422,6 +422,7 @@ def build_course(
         base_lengths = [len(measure.notes) for measure in measures]
         base_edits: list[tuple[int, int, int]] = []
         positioned_edits: list[tuple[int, int, int, int]] = []
+        off_grid_deletions: list[tuple[int, int, int]] = []
         for key, code in overrides.note_edits.items():
             if not key.startswith(prefix) or code not in valid_codes:
                 continue
@@ -440,9 +441,37 @@ def build_course(
                     numerator, denominator = map(int, position[1:].split("/", 1))
                 except ValueError:
                     continue
-                if denominator < 1 or denominator > 256 or not 0 <= numerator < denominator:
+                # Active manual placements retain the 256-denominator limit.
+                # Deletion keys can come from the editor's rendered bounded grid,
+                # which can have up to 4096 slots.
+                max_denominator = 4096
+
+                if denominator < 1 or denominator > max_denominator or not 0 <= numerator < denominator:
                     continue
-                positioned_edits.append((m_idx, numerator, denominator, code))
+
+                # Canonicalize fractions before making grid decisions. Equivalent
+                # positions such as 2/4 and 1/2 must not create different grids.
+                divisor = gcd(numerator, denominator)
+                numerator //= divisor
+                denominator //= divisor
+
+                base_length = base_lengths[m_idx]
+                if base_length < 1:
+                    raise ValueError(f"Cannot apply manual edits to empty measure {m_idx}")
+                scaled_numerator = numerator * base_length
+                if scaled_numerator % denominator == 0:
+                    # Positions already on the original chart grid can be applied
+                    # directly. This includes exact deletions and avoids expanding
+                    # the measure just to represent an existing slot.
+                    base_edits.append((m_idx, scaled_numerator // denominator, code))
+                elif code == TaikoNote.REST.value:
+                    # The editor may emit a deletion at a rounded display position
+                    # that differs from the original manual placement's exact fraction.
+                    # Keep the marker for matching after quantization, but never use
+                    # its denominator to expand the measure grid.
+                    off_grid_deletions.append((m_idx, numerator, denominator))
+                else:
+                    positioned_edits.append((m_idx, numerator, denominator, code))
             else:
                 try:
                     s_idx = int(position)
@@ -458,43 +487,77 @@ def build_course(
         for m_idx, denominators in denominators_by_measure.items():
             measure = measures[m_idx]
             base_length = base_lengths[m_idx]
-            expanded_length = lcm(base_length, *denominators)
-            if expanded_length > 4096:
-                if all(960 % d == 0 for d in denominators):
-                    expanded_length = 960
-                else:
-                    raise ValueError(f"Manual edit grid for measure {m_idx} exceeds 4096 slots")
+            exact_length = lcm(base_length, *denominators)
+            if exact_length <= 4096:
+                expanded_length = exact_length
+            else:
+                # Keep every original slot exactly representable. Use the finest
+                # grid, aligned to the original measure grid, that fits the cap.
+                expanded_length = (4096 // base_length) * base_length
+                if expanded_length < base_length:
+                    raise ValueError(
+                        f"Original measure grid for measure {m_idx} exceeds 4096 slots; "
+                        "cannot preserve its structure within the manual-edit limit"
+                    )
+
             if expanded_length != base_length:
                 expanded = [TaikoNote.REST.value] * expanded_length
+                scale = expanded_length // base_length
                 for slot_idx, note in enumerate(measure.notes):
-                    if note == TaikoNote.REST.value:
-                        continue
-                    target_slot = (
-                        slot_idx * (expanded_length // base_length)
-                        if expanded_length % base_length == 0
-                        else min(expanded_length - 1, round((slot_idx / base_length) * expanded_length))
-                    )
-                    expanded[target_slot] = note
+                    if note != TaikoNote.REST.value:
+                        expanded[slot_idx * scale] = note
                 measure.notes = expanded
 
+        # Apply edits that already map exactly to original chart slots.
         for m_idx, s_idx, code in base_edits:
             cur_len = len(measures[m_idx].notes)
             base_len = base_lengths[m_idx]
-            target_slot = (
-                s_idx * (cur_len // base_len)
-                if cur_len % base_len == 0
-                else min(cur_len - 1, round((s_idx / base_len) * cur_len))
-            )
+            target_slot = s_idx * (cur_len // base_len)
             measures[m_idx].notes[target_slot] = code
 
-        for m_idx, numerator, denominator, code in positioned_edits:
+        # Map off-grid deletion markers onto the final rendered grid. These markers
+        # only cancel matching manual placements below; they never erase original
+        # chart notes on their own.
+        off_grid_deletion_slots: set[tuple[int, int]] = set()
+        for m_idx, numerator, denominator in off_grid_deletions:
             resolution = len(measures[m_idx].notes)
-            if resolution % denominator == 0:
-                measures[m_idx].notes[numerator * (resolution // denominator)] = code
-            else:
-                target_slot = min(resolution - 1, round((numerator / denominator) * resolution))
-                measures[m_idx].notes[target_slot] = code
+            target_slot = max(
+                0,
+                min(resolution - 1, round((numerator / denominator) * resolution)),
+            )
+            off_grid_deletion_slots.add((m_idx, target_slot))
 
+        # Apply off-grid placements. If a bounded grid is needed, round all
+        # positions onto that one shared grid and reject any accidental overwrite.
+        occupied_edit_slots: dict[tuple[int, int], tuple[int, int]] = {}
+        for m_idx, numerator, denominator, code in positioned_edits:
+            measure = measures[m_idx]
+            resolution = len(measure.notes)
+            target_slot = max(
+                0,
+                min(resolution - 1, round((numerator / denominator) * resolution)),
+            )
+            destination = (m_idx, target_slot)
+            if destination in occupied_edit_slots:
+                raise ValueError(
+                    f"Manual note edits collide in measure {m_idx} at slot {target_slot} "
+                    "after grid quantization"
+                )
+            occupied_edit_slots[destination] = (numerator, denominator)
+
+            # A moved manual note can retain its original exact placement while the
+            # editor records a deletion at the rounded display coordinate. If both
+            # resolve to this slot, suppress the stale placement. Do not touch a base
+            # chart note here; deletion markers alone must not erase original notes.
+            if destination in off_grid_deletion_slots:
+                continue
+
+            if measure.notes[target_slot] != TaikoNote.REST.value:
+                raise ValueError(
+                    f"Manual note edit in measure {m_idx} quantizes onto an existing chart note "
+                    f"at slot {target_slot}"
+                )
+            measure.notes[target_slot] = code
     stars = estimate_star_rating(effective_rule_diff, measures)
     if overrides and difficulty in overrides.difficulty_overrides:
         ov_star = overrides.difficulty_overrides[difficulty].star_rating

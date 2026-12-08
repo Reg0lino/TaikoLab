@@ -860,8 +860,10 @@ function computeFlattenedEvents(course) {
           mIdx: m.measure_idx,
           sIdx: s,
           grid: L,
+          editIdentity: resolveRenderedEditIdentity(m.measure_idx, s, L, code),
         };
       } else if (code === 8 && rollStart) {
+        const endIdentity = resolveRenderedEditIdentity(m.measure_idx, s, L, code);
         rolls.push({
           ...rollStart,
           start: rollStart.time,
@@ -869,18 +871,21 @@ function computeFlattenedEvents(course) {
           endMIdx: m.measure_idx,
           endSIdx: s,
           endGrid: L,
-          startKey: editKey(rollStart.mIdx, rollStart.sIdx, rollStart.grid),
-          endKey: editKey(m.measure_idx, s, L),
+          startKey: rollStart.editIdentity.key,
+          endKey: endIdentity.key,
+          identityAmbiguous: rollStart.editIdentity.ambiguous || endIdentity.ambiguous,
         });
         rollStart = null;
       } else if (code >= 1 && code <= 4) {
+        const identity = resolveRenderedEditIdentity(m.measure_idx, s, L, code);
         notes.push({
           time: t,
           code,
           mIdx: m.measure_idx,
           sIdx: s,
           grid: L,
-          key: editKey(m.measure_idx, s, L),
+          key: identity.key,
+          identityAmbiguous: identity.ambiguous,
         });
       }
     }
@@ -920,8 +925,8 @@ function selectAllChartItems() {
   const course = getActiveCourse();
   if (!course) return;
   const { notes, rolls } = computeFlattenedEvents(course);
-  state.selectedKeys = new Set(notes.map((note) => note.key));
-  state.selectedRollKeys = new Set(rolls.map((roll) => roll.startKey));
+  state.selectedKeys = new Set(notes.filter((note) => !note.identityAmbiguous && note.key).map((note) => note.key));
+  state.selectedRollKeys = new Set(rolls.filter((roll) => !roll.identityAmbiguous && roll.startKey).map((roll) => roll.startKey));
   updateSelectionUI();
 }
 
@@ -1424,8 +1429,7 @@ function restoreEditState(snapshot) {
   updateSelectionUI();
   updateUndoButtons();
 
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
 }
 
 function undoEdit() {
@@ -1452,47 +1456,212 @@ function editKey(measureIndex, numerator, denominator) {
   return `${document.getElementById("diffSelect").value}:${measureIndex}:p${n}/${d}`;
 }
 
+// Match Python's round() behavior (ties to even) when materializing fractions.
+function roundToNearestEven(value) {
+  const lower = Math.floor(value);
+  const fraction = value - lower;
+  if (Math.abs(fraction - 0.5) < 1e-9) return lower % 2 === 0 ? lower : lower + 1;
+  return Math.round(value);
+}
+
+// A chart slot is only the current display representation of a note position.
+// When an off-grid edit is rendered on a coarser grid, preserve the original
+// active note_edits key so a later move/delete tombstones the real ledger entry.
+function resolveRenderedEditIdentity(measureIndex, slotIndex, grid, visibleCode) {
+  const difficulty = document.getElementById("diffSelect").value;
+  const prefix = `${difficulty}:${measureIndex}:`;
+  const edits = state.data?.overrides?.note_edits || {};
+  let matchedKey = null;
+  let ambiguous = false;
+
+  for (const [key, rawCode] of Object.entries(edits)) {
+    if (!key.startsWith(prefix)) continue;
+    const code = Number(rawCode);
+    if (!Number.isInteger(code) || code === 0) continue;
+
+    const position = key.slice(prefix.length);
+    let targetSlot;
+    if (position.startsWith("p")) {
+      const match = position.match(/^p(\d+)\/(\d+)$/);
+      if (!match) continue;
+      const numerator = Number(match[1]);
+      const denominator = Number(match[2]);
+      if (!Number.isInteger(numerator) || !Number.isInteger(denominator) || denominator < 1 || numerator < 0 || numerator >= denominator) continue;
+      targetSlot = Math.max(0, Math.min(grid - 1, roundToNearestEven((numerator / denominator) * grid)));
+    } else {
+      const sourceSlot = Number(position);
+      if (!Number.isInteger(sourceSlot) || sourceSlot < 0) continue;
+      targetSlot = sourceSlot;
+    }
+
+    if (targetSlot !== slotIndex) continue;
+    if (code !== visibleCode || matchedKey !== null) {
+      ambiguous = true;
+      break;
+    }
+    matchedKey = key;
+  }
+
+  if (ambiguous) return { key: null, ambiguous: true };
+  return {
+    key: matchedKey || editKey(measureIndex, slotIndex, grid),
+    ambiguous: false,
+  };
+}
+
 function applyOptimisticNotePatch(patch) {
   const course = getActiveCourse();
   if (!course) return;
+
   const activeDiff = document.getElementById("diffSelect").value;
   const prefix = `${activeDiff}:`;
+  const maxResolution = 4096;
+  const editsByMeasure = new Map();
 
-  for (const [key, code] of Object.entries(patch)) {
+  function gcd(a, b) {
+    while (b !== 0) {
+      const remainder = a % b;
+      a = b;
+      b = remainder;
+    }
+    return Math.abs(a);
+  }
+
+  // Parse and canonicalize the complete patch before changing any measure.
+  for (const [key, rawCode] of Object.entries(patch)) {
     if (!key.startsWith(prefix)) continue;
     const parts = key.split(":");
     if (parts.length !== 3 || !parts[2].startsWith("p")) continue;
-    const mIdx = Number(parts[1]);
-    const [n, d] = parts[2].slice(1).split("/").map(Number);
-    const measure = course.measures[mIdx];
-    if (!measure || !Number.isInteger(n) || !Number.isInteger(d) || d <= 0) continue;
 
-    if (measure.notes.length % d !== 0) {
-      let targetLen = lcm(measure.notes.length, d);
-      if (targetLen > 4096) {
-        if (960 % d === 0) targetLen = 960;
-        else continue;
+    const mIdx = Number(parts[1]);
+    const [rawNumerator, rawDenominator] = parts[2].slice(1).split("/").map(Number);
+    const code = Number(rawCode);
+    if (
+      !Number.isInteger(mIdx) ||
+      !Number.isInteger(rawNumerator) ||
+      !Number.isInteger(rawDenominator) ||
+      rawDenominator < 1 ||
+      rawDenominator > maxResolution ||
+      rawNumerator < 0 ||
+      rawNumerator >= rawDenominator ||
+      !Number.isInteger(code) ||
+      code < 0 ||
+      code > 9
+    ) continue;
+
+    const measure = course.measures[mIdx];
+    if (!measure || !Array.isArray(measure.notes) || measure.notes.length < 1) continue;
+
+    const divisor = gcd(rawNumerator, rawDenominator) || 1;
+    const edit = {
+      numerator: rawNumerator / divisor,
+      denominator: rawDenominator / divisor,
+      code,
+    };
+    if (!editsByMeasure.has(mIdx)) editsByMeasure.set(mIdx, []);
+    editsByMeasure.get(mIdx).push(edit);
+  }
+
+  for (const [mIdx, edits] of editsByMeasure) {
+    const measure = course.measures[mIdx];
+    const baseResolution = measure.notes.length;
+    if (!Number.isInteger(baseResolution) || baseResolution < 1) continue;
+
+    // Match the backend's bounded LCM expansion. Deletions do not force a
+    // larger grid; active placements do. Existing notes are copied to exact
+    // equivalent positions in the expanded array.
+    let targetResolution = baseResolution;
+    let exceedsLimit = false;
+    for (const edit of edits) {
+      if (edit.code === 0) continue;
+      const factor = edit.denominator / gcd(targetResolution, edit.denominator);
+      if (targetResolution > Math.floor(maxResolution / factor)) {
+        exceedsLimit = true;
+        break;
       }
-      const expanded = new Array(targetLen).fill(0);
-      const exactDiv = targetLen % measure.notes.length === 0;
-      for (let i = 0; i < measure.notes.length; i++) {
-        if (!measure.notes[i]) continue;
-        const dest = exactDiv
-          ? i * (targetLen / measure.notes.length)
-          : Math.min(targetLen - 1, Math.round((i / measure.notes.length) * targetLen));
-        expanded[dest] = measure.notes[i];
+      targetResolution *= factor;
+    }
+
+    if (exceedsLimit) {
+      targetResolution = Math.floor(maxResolution / baseResolution) * baseResolution;
+    }
+
+    if (targetResolution > baseResolution) {
+      const scale = targetResolution / baseResolution;
+      const expanded = Array(targetResolution).fill(0);
+      for (let slotIdx = 0; slotIdx < baseResolution; slotIdx += 1) {
+        expanded[slotIdx * scale] = measure.notes[slotIdx];
       }
       measure.notes = expanded;
     }
-    const slotIdx = measure.notes.length % d === 0
-      ? n * (measure.notes.length / d)
-      : Math.min(measure.notes.length - 1, Math.round((n / d) * measure.notes.length));
-    if (slotIdx >= 0 && slotIdx < measure.notes.length) {
-      measure.notes[slotIdx] = code;
+
+    const resolution = measure.notes.length;
+    for (const edit of edits) {
+      const slotIdx = Math.max(
+        0,
+        Math.min(
+          resolution - 1,
+          roundToNearestEven((edit.numerator / edit.denominator) * resolution)
+        )
+      );
+      measure.notes[slotIdx] = edit.code;
     }
   }
+}function refreshLocalCourseDiagnostics() {
+  if (!state.data?.chart?.courses) return;
+  for (const course of state.data.chart.courses) {
+    const diagnostic = (state.data.diagnostics || []).find(
+      (item) => item.difficulty === course.difficulty
+    );
+    if (!diagnostic) continue;
+
+    let don = 0;
+    let kat = 0;
+    let big = 0;
+    let rolls = 0;
+    let peakNps = 0;
+    for (const measure of course.measures || []) {
+      let barNotes = 0;
+      for (const code of measure.notes || []) {
+        if (code === 1 || code === 3) {
+          don += 1;
+          barNotes += 1;
+          if (code === 3) big += 1;
+        } else if (code === 2 || code === 4) {
+          kat += 1;
+          barNotes += 1;
+          if (code === 4) big += 1;
+        } else if (code === 5 || code === 6) {
+          rolls += 1;
+        }
+      }
+      const duration = Math.max(0.05, measure.end_sec - measure.start_sec);
+      peakNps = Math.max(peakNps, barNotes / duration);
+    }
+    const measures = course.measures || [];
+    const totalDuration = measures.length
+      ? Math.max(0.1, measures[measures.length - 1].end_sec - measures[0].start_sec)
+      : 0.1;
+    diagnostic.total_notes = don + kat;
+    diagnostic.don_count = don;
+    diagnostic.kat_count = kat;
+    diagnostic.big_count = big;
+    diagnostic.roll_count = rolls;
+    diagnostic.avg_nps = Number(((don + kat) / totalDuration).toFixed(2));
+    diagnostic.peak_nps = Number(peakNps.toFixed(2));
+  }
+  renderDiagnostics();
 }
 
+function finishLocalNoteEdit() {
+  // Invalidate any older arrange response so it cannot overwrite the editor state.
+  state.editSeq += 1;
+  state.pendingRebuild = null;
+  refreshLocalCourseDiagnostics();
+  populateInspector();
+  updateSelectionUI();
+  updateUndoButtons();
+}
 function updateTapStatusBadge() {
   const taps = state.data?.overrides?.custom_downbeats || [];
   const badge = document.getElementById("tapStatus");
@@ -2353,13 +2522,20 @@ async function rebuildChart(exportToSim = false) {
   const endpoint = exportToSim ? "export" : "arrange";
   const url = state.importId
     ? `/api/imported/${state.importId}/${endpoint}`
-    : `/api/songs/${state.songId}/${endpoint}`;
+    : exportToSim
+      ? `/api/songs/${state.songId}/export-editor`
+      : `/api/songs/${state.songId}/arrange`;
+  const requestBody = exportToSim
+    ? (state.importId
+      ? { ...state.data.overrides, chart_snapshot: state.data.chart }
+      : { overrides: state.data.overrides, chart_snapshot: state.data.chart })
+    : state.data.overrides;
 
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(state.data.overrides),
+      body: JSON.stringify(requestBody),
     });
     if (!res.ok) {
       const body = await res.json();
@@ -3547,35 +3723,69 @@ function findBarlineAt(x) {
 }
 
 function findNoteAt(x, y) {
-  return state.hitScreenItems.find((item) => Math.hypot(item.x - x, item.y - y) <= item.r);
+  const item = state.hitScreenItems.find((candidate) => Math.hypot(candidate.x - x, candidate.y - y) <= candidate.r);
+  if (!item) return null;
+  const identity = resolveRenderedEditIdentity(item.mIdx, item.sIdx, item.grid, item.code);
+  return { ...item, key: identity.key, identityAmbiguous: identity.ambiguous };
 }
 
 function findRollAt(x, y) {
-  return state.rollScreenItems.find((item) => (
-    y >= item.y - 20 && y <= item.y + 20
-      && item.spans.some((span) => x >= span.left - 6 && x <= span.right + 6)
+  const item = state.rollScreenItems.find((candidate) => (
+    y >= candidate.y - 20 && y <= candidate.y + 20
+      && candidate.spans.some((span) => x >= span.left - 6 && x <= span.right + 6)
   ));
+  if (!item?.roll) return item || null;
+  const roll = item.roll;
+  const startCode = roll.kusudama ? 9 : roll.balloon ? 7 : roll.big ? 6 : 5;
+  const startIdentity = resolveRenderedEditIdentity(roll.mIdx, roll.sIdx, roll.grid, startCode);
+  const endIdentity = resolveRenderedEditIdentity(roll.endMIdx, roll.endSIdx, roll.endGrid, 8);
+  return {
+    ...item,
+    startKey: startIdentity.key,
+    endKey: endIdentity.key,
+    identityAmbiguous: startIdentity.ambiguous || endIdentity.ambiguous,
+  };
 }
 
+function sameNoteEditPosition(item, point) {
+  const itemGrid = Number(item?.grid);
+  const pointNumerator = Number(point?.numerator);
+  const pointDenominator = Number(point?.denominator);
+  return Boolean(
+    item && point &&
+    item.mIdx === point.mIdx &&
+    Number.isInteger(item.sIdx) &&
+    Number.isInteger(itemGrid) && itemGrid > 0 &&
+    Number.isInteger(pointNumerator) &&
+    Number.isInteger(pointDenominator) && pointDenominator > 0 &&
+    item.sIdx * pointDenominator === pointNumerator * itemGrid
+  );
+}
 function setSingleEdit(point, code, sourceKey = null) {
   if (!state.data || !point) return;
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
-  const existing = state.hitScreenItems.find((item) => (
-    item.mIdx === point.mIdx && Math.abs(item.sIdx / item.grid - point.position) < 0.0001
-  ));
-  if (existing && existing.key !== sourceKey && code !== 0 && sourceKey) {
-    showToast("That chart position already has a note.");
-    return;
+  const existing = state.hitScreenItems.find((item) => sameNoteEditPosition(item, point));
+  let existingIdentity = null;
+  if (existing) {
+    existingIdentity = resolveRenderedEditIdentity(existing.mIdx, existing.sIdx, existing.grid, existing.code);
+    if (existingIdentity.ambiguous) {
+      showToast("Multiple manual note positions collapse onto this display slot. Rebuild the chart before editing it.");
+      return;
+    }
+    if (existingIdentity.key !== sourceKey && code !== 0 && sourceKey) {
+      showToast("That chart position already has a note.");
+      return;
+    }
   }
   saveUndoPoint(code === 0 ? "Erase Note" : "Place Note");
   const patch = {};
   if (sourceKey && sourceKey !== point.key) {
     patch[sourceKey] = 0;
   }
-  if (existing && existing.key !== point.key && !sourceKey) {
-    patch[existing.key] = 0;
+  if (existingIdentity?.key && existingIdentity.key !== point.key && !sourceKey) {
+    patch[existingIdentity.key] = 0;
   }
   patch[point.key] = code;
   Object.assign(state.data.overrides.note_edits, patch);
@@ -3585,8 +3795,7 @@ function setSingleEdit(point, code, sourceKey = null) {
   } else {
     setSingleNoteSelection(point.key);
   }
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
 }
 
 function setRollSpan(start, end, code, existingRoll = null) {
@@ -3672,8 +3881,7 @@ function setRollSpan(start, end, code, existingRoll = null) {
     }
   }
   setSingleRollSelection(start.key);
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
 }
 
 function removeRoll(item) {
@@ -3682,6 +3890,8 @@ function removeRoll(item) {
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
   }
+  const courseBeforeRemoval = getActiveCourse();
+  const balloonIndexBeforeRemoval = (item.roll.balloon || item.roll.kusudama) ? orderedBalloonKeys(courseBeforeRemoval).indexOf(item.startKey) : -1;
   const patch = {
     [item.startKey]: 0,
     [item.endKey]: 0,
@@ -3695,13 +3905,12 @@ function removeRoll(item) {
       state.data.overrides.balloon_counts_by_course = {};
     }
     const counts = getEffectiveBalloonCounts(course, difficulty);
-    const index = orderedBalloonKeys(course).indexOf(item.startKey);
+    const index = balloonIndexBeforeRemoval;
     if (index >= 0 && index < counts.length) counts.splice(index, 1);
     state.data.overrides.balloon_counts_by_course[difficulty] = counts;
   }
   clearSelection();
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
 }
 
 function deleteSelection() {
@@ -3711,6 +3920,10 @@ function deleteSelection() {
   const { notes, rolls } = computeFlattenedEvents(course);
   const selectedNotes = notes.filter((n) => state.selectedKeys.has(n.key));
   const selectedRolls = rolls.filter((r) => state.selectedRollKeys.has(r.startKey));
+  if (selectedNotes.some((n) => n.identityAmbiguous) || selectedRolls.some((r) => r.identityAmbiguous)) {
+    showToast("Multiple manual note positions collapse onto this display slot. Rebuild the chart before editing it.");
+    return;
+  }
   if (selectedNotes.length === 0 && selectedRolls.length === 0) {
     clearSelection();
     return;
@@ -3750,8 +3963,7 @@ function deleteSelection() {
   Object.assign(state.data.overrides.note_edits, patch);
   applyOptimisticNotePatch(patch);
   clearSelection();
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
 }
 
 function copySelection() {
@@ -3761,6 +3973,10 @@ function copySelection() {
   const { notes, rolls } = computeFlattenedEvents(course);
   const selectedNotes = notes.filter((n) => state.selectedKeys.has(n.key));
   const selectedRolls = rolls.filter((r) => state.selectedRollKeys.has(r.startKey));
+  if (selectedNotes.some((n) => n.identityAmbiguous) || selectedRolls.some((r) => r.identityAmbiguous)) {
+    showToast("Cannot copy a display slot containing multiple manual positions.");
+    return;
+  }
   if (!selectedNotes.length && !selectedRolls.length) return;
 
   const anchorUnits = Math.min(
@@ -3879,6 +4095,7 @@ function pasteSelection() {
     state.data.overrides.note_edits = {};
   }
   Object.assign(state.data.overrides.note_edits, patch);
+  const { rolls: rollsBeforePaste } = computeFlattenedEvents(course);
   applyOptimisticNotePatch(patch);
 
   if (pastedBalloons.length > 0) {
@@ -3887,7 +4104,7 @@ function pasteSelection() {
       state.data.overrides.balloon_counts_by_course = {};
     }
     const existingCounts = getEffectiveBalloonCounts(course, difficulty);
-    const { rolls } = computeFlattenedEvents(course);
+    const rolls = rollsBeforePaste;
     const existingBalloons = rolls.filter((r) => r.balloon || r.kusudama);
     const merged = existingBalloons.map((r, idx) => ({
       time: r.start,
@@ -3904,8 +4121,7 @@ function pasteSelection() {
   state.selectedKeys = newNoteKeys;
   state.selectedRollKeys = newRollKeys;
   updateSelectionUI();
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
   showToast(truncated ? `Pasted selection (${truncated} item(s) past song end skipped)` : "Pasted selection");
 }
 
@@ -3981,6 +4197,10 @@ function flipSelectionColors() {
   const { notes } = computeFlattenedEvents(course);
   const swap = { 1: 2, 2: 1, 3: 4, 4: 3 };
   const selectedNotes = notes.filter((n) => state.selectedKeys.has(n.key) && swap[n.code]);
+  if (selectedNotes.some((n) => n.identityAmbiguous)) {
+    showToast("Cannot flip notes where multiple manual positions share one display slot.");
+    return;
+  }
   if (selectedNotes.length === 0) return;
 
   saveUndoPoint("Flip Don/Ka");
@@ -3993,8 +4213,7 @@ function flipSelectionColors() {
   }
   Object.assign(state.data.overrides.note_edits, patch);
   applyOptimisticNotePatch(patch);
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
 }
 
 function nudgeSelection(stepDelta) {
@@ -4005,6 +4224,10 @@ function nudgeSelection(stepDelta) {
   const { notes, rolls } = computeFlattenedEvents(course);
   const selectedNotes = notes.filter((n) => state.selectedKeys.has(n.key));
   const selectedRolls = rolls.filter((r) => state.selectedRollKeys.has(r.startKey));
+  if (selectedNotes.some((n) => n.identityAmbiguous) || selectedRolls.some((r) => r.identityAmbiguous)) {
+    showToast("Cannot move notes where multiple manual positions share one display slot.");
+    return;
+  }
   if (selectedNotes.length === 0 && selectedRolls.length === 0) return;
 
   const movedNotes = [];
@@ -4120,8 +4343,7 @@ function nudgeSelection(stepDelta) {
   state.selectedRollKeys = new Set(movedRolls.map((mr) => mr.newStart.key));
   updateSelectionUI();
 
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
 }
 
 function selectMarqueeBox(x1, x2, additive) {
@@ -4314,6 +4536,10 @@ function handleCanvasPointerDown(event) {
 
   const note = findNoteAt(x, y);
   const roll = findRollAt(x, y);
+  if (note?.identityAmbiguous || roll?.identityAmbiguous) {
+    showToast("Multiple manual note positions collapse onto this display slot. Rebuild the chart before editing it.");
+    return;
+  }
   const point = pointFromPointer(x, note?.time ?? roll?.roll.start ?? getCurrentTimeSec());
   if (!point) return;
 
@@ -5860,6 +6086,7 @@ document.getElementById("btnConfirmSaveProject").addEventListener("click", async
     song_id: state.importId ? null : state.songId,
     source_tja_path: state.importId ? state.sourceTjaPath : null,
     overrides: state.data.overrides,
+    chart_snapshot: state.data.chart,
     active_difficulty: document.getElementById("diffSelect").value,
     playhead_sec: Math.max(0, getCurrentTimeSec()),
     lane_zoom: parseFloat(document.getElementById("laneZoom").value || "340"),
@@ -5946,18 +6173,30 @@ async function loadSavedProject(projectId) {
   state.activeProjectName = project.project_name;
   state.activeProjectId = projectId;
   state.data.overrides = project.overrides;
+  if (project.chart_snapshot) state.data.chart = project.chart_snapshot;
   document.getElementById("globalOffsetInput").value = project.overrides.global_offset_ms || 0;
   document.getElementById("laneZoom").value = String(project.lane_zoom || 340);
   if (project.overrides.preset) {
     const presetSel = document.getElementById("presetSelect");
     if (presetSel) presetSel.value = project.overrides.preset;
   }
+  const diffSelect = document.getElementById("diffSelect");
+  if ([...diffSelect.options].some((o) => o.value === project.active_difficulty)) {
+    diffSelect.value = project.active_difficulty;
+  }
   state.editSeq += 1;
-  await rebuildChart(false);
-  if ([...document.getElementById("diffSelect").options].some((o) => o.value === project.active_difficulty)) {
-    document.getElementById("diffSelect").value = project.active_difficulty;
-    renderDiagnostics();
+  state.pendingRebuild = null;
+  if (project.chart_snapshot) {
+    updateTapStatusBadge();
+    renderSectionList();
+    renderRegions(true);
+    refreshLocalCourseDiagnostics();
     populateChartControls();
+    populateInspector();
+    updateSelectionUI();
+    updateUndoButtons();
+  } else {
+    await rebuildChart(false);
   }
   seekToSec(project.playhead_sec || 0);
   if (project.mode === "song") {
@@ -6427,6 +6666,7 @@ document.getElementById("btnMatrixSaveAsNew").addEventListener("click", async ()
       new_song_id: newId || null,
       new_title: newTitle || `${state.songId}-s`,
       overrides: state.data.overrides,
+      chart_snapshot: state.data.chart,
       export_to_sim: true,
     }),
   });
@@ -6571,6 +6811,7 @@ document.getElementById("btnExportDraftAsNew").addEventListener("click", async (
       new_song_id: newId || null,
       new_title: newTitle || state.activeProjectName || state.songId,
       overrides: state.data.overrides,
+      chart_snapshot: state.data.chart,
       export_to_sim: true,
     }),
   });

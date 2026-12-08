@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
 
 from taikolab.arranger.groove_triples import _find_pockets, _try_apply_pocket, apply_groove_triples
 from taikolab.arranger.section_builder import MeasurePlan, build_measure_plans
@@ -266,10 +267,12 @@ def test_off_grid_free_placement_in_17_8_and_odd_meters_without_lcm_crash(tmp_pa
         },
     )
     course = build_course(analysis, slots, "hard", cfg, overrides)
-    assert len(course.measures[0].notes) == 960
-    assert course.measures[0].notes[37 * 4] == 1
-    assert course.measures[0].notes[53 * 4] == 2
-    assert course.measures[0].notes[19 * 15] == 3
+    # The bounded fallback must preserve all 34 original measure slots exactly.
+    assert len(course.measures[0].notes) == 4080
+    assert len(course.measures[0].notes) % 34 == 0
+    assert course.measures[0].notes[629] == 1
+    assert course.measures[0].notes[901] == 2
+    assert course.measures[0].notes[1211] == 3
     assert len(course.measures[1].notes) % 240 == 0
     assert course.measures[1].notes[113 * (len(course.measures[1].notes) // 240)] == 2
 
@@ -288,6 +291,124 @@ def test_off_grid_free_placement_in_17_8_and_odd_meters_without_lcm_crash(tmp_pa
     )
     assert edited.courses[0].measures[0].notes[101 * (len(edited.courses[0].measures[0].notes) // 240)] == 1
     assert edited.courses[0].measures[1].notes[7 * (len(edited.courses[0].measures[1].notes) // 240)] == 2
+
+
+def _manual_edit_grid_test_inputs():
+    cfg = load_config()
+    slots = [
+        MeasureSlot(0, 0.0, 2.55, 200.0, 17, 8, 34),
+        MeasureSlot(1, 2.55, 3.60, 200.0, 7, 8, 14),
+    ]
+    analysis = SongAnalysis(
+        song_id="manual-grid-regression",
+        title="Manual Grid Regression",
+        artist="Test",
+        audio_path="a.wav",
+        duration_sec=3.60,
+        beats=[BeatEvent(time_sec=i * 0.30, is_downbeat=(i == 0)) for i in range(12)],
+        tempo_regions=[
+            TempoRegion(start_sec=0.0, end_sec=2.55, bpm=200.0, numerator=17, denominator=8),
+            TempoRegion(start_sec=2.55, end_sec=3.60, bpm=200.0, numerator=7, denominator=8),
+        ],
+        drum_hits=[DrumHit(time_sec=0.0, drum_class="kick", velocity=0.95)],
+    )
+    return cfg, analysis, slots
+
+
+def test_off_grid_deletion_does_not_force_manual_grid_expansion():
+    from taikolab.arranger.difficulty import build_course
+
+    cfg, analysis, slots = _manual_edit_grid_test_inputs()
+    overrides = SongOverrides(
+        song_id="manual-grid-regression",
+        note_edits={"hard:0:p1/256": 0},
+    )
+
+    course = build_course(analysis, slots, "hard", cfg, overrides)
+
+    assert len(course.measures[0].notes) == 34
+    assert course.measures[0].notes[0] != 0
+
+
+def test_off_grid_deletion_cancels_quantized_source_when_manual_note_moves():
+    from taikolab.arranger.difficulty import build_course
+
+    cfg, analysis, slots = _manual_edit_grid_test_inputs()
+    overrides = SongOverrides(
+        song_id="manual-grid-regression",
+        note_edits={
+            # The original manual placement is rounded to slot 3458 on the
+            # 4080-slot bounded grid. The editor's deletion key represents that
+            # rendered slot exactly, but has a different fraction and denominator.
+            "hard:0:p217/256": 1,
+            "hard:0:p1729/2040": 0,
+            "hard:0:p1/255": 1,
+        },
+    )
+
+    course = build_course(analysis, slots, "hard", cfg, overrides)
+
+    assert len(course.measures[0].notes) == 4080
+    assert course.measures[0].notes[3458] == 0
+    assert course.measures[0].notes[16] == 1
+
+def test_repeated_off_grid_moves_tombstone_each_previous_logical_position():
+    from taikolab.arranger.difficulty import build_course
+
+    cfg, analysis, slots = _manual_edit_grid_test_inputs()
+    overrides = SongOverrides(
+        song_id="manual-grid-regression",
+        note_edits={
+            # Simulate two successive moves. Each previous logical location is
+            # tombstoned, and only the final destination remains active.
+            "hard:0:p217/256": 0,
+            "hard:0:p1/255": 0,
+            "hard:0:p2/255": 1,
+        },
+    )
+
+    course = build_course(analysis, slots, "hard", cfg, overrides)
+    notes = course.measures[0].notes
+
+    # Only the active denominator (255) determines expansion here:
+    # lcm(34, 255) = 510. The deleted 217/256 and 1/255 keys must not
+    # force the old 4080-slot expansion.
+    assert len(notes) == 510
+    assert notes[2] == 0       # first moved-away position is empty
+    assert notes[4] == 1       # final destination (2/255 of 510)
+    assert notes[432] == 0     # original 217/256 position is empty
+
+
+def test_exact_positioned_deletion_applies_on_original_grid_without_expansion():
+    from taikolab.arranger.difficulty import build_course
+
+    cfg, analysis, slots = _manual_edit_grid_test_inputs()
+    overrides = SongOverrides(
+        song_id="manual-grid-regression",
+        note_edits={"hard:0:p0/1": 0},
+    )
+
+    course = build_course(analysis, slots, "hard", cfg, overrides)
+
+    assert len(course.measures[0].notes) == 34
+    assert course.measures[0].notes[0] == 0
+
+
+def test_bounded_manual_grid_rejects_placements_that_quantize_to_same_slot():
+    from taikolab.arranger.difficulty import build_course
+
+    cfg, analysis, slots = _manual_edit_grid_test_inputs()
+    overrides = SongOverrides(
+        song_id="manual-grid-regression",
+        note_edits={
+            "hard:0:p1/256": 1,
+            "hard:0:p1/255": 2,
+        },
+    )
+
+    with pytest.raises(ValueError, match="collid"):
+        build_course(analysis, slots, "hard", cfg, overrides)
+
 
 def test_section_zero_percent_isolation_does_not_bleed_from_neighbor_section():
     base_44 = [_DON, 0, 0, 0, _KAT, 0, 0, 0, _DON, 0, _DON, 0, _KAT, 0, 0, 0]
