@@ -373,6 +373,127 @@ function getCurrentTimeSec() {
   if (hasWaveAudio()) return wavesurfer.getCurrentTime();
   return state.viewTime;
 }
+// Experimental visual-only interpolation. Audio timing remains authoritative.
+const HIGHWAY_VISUAL_CLOCK = {
+  enabled: true,
+  visualTime: null,
+  lastNow: null,
+  anchorAudioTime: null,
+  lastRawAudioTime: null,
+  rawSampleCount: 0,
+  unchangedReads: 0,
+  lastCorrectionMs: 0,
+  lastErrorMs: 0,
+};
+
+function getHighwayDisplayTime(audioTime, rafTimestamp) {
+  const clock = HIGHWAY_VISUAL_CLOCK;
+  const now = Number.isFinite(rafTimestamp) ? rafTimestamp : performance.now();
+  const playing = Boolean(wavesurfer && wavesurfer.isPlaying());
+
+  // Measure the raw audio clock, including repeated values.
+  if (playing && Number.isFinite(audioTime)) {
+    if (clock.lastRawAudioTime !== null) {
+      clock.rawSampleCount += 1;
+      if (Math.abs(audioTime - clock.lastRawAudioTime) < 0.0001) {
+        clock.unchangedReads += 1;
+      }
+    }
+    clock.lastRawAudioTime = audioTime;
+  } else {
+    clock.lastRawAudioTime = null;
+  }
+
+  // Original behavior: no interpolation unless F9 is enabled and audio is playing.
+  if (!clock.enabled || !playing || !Number.isFinite(audioTime)) {
+    clock.visualTime = audioTime;
+    clock.lastNow = now;
+    clock.anchorAudioTime = audioTime;
+    clock.lastCorrectionMs = 0;
+    clock.lastErrorMs = 0;
+    return audioTime;
+  }
+
+  // Seed the visual clock.
+  if (
+    !Number.isFinite(clock.visualTime) ||
+    !Number.isFinite(clock.lastNow) ||
+    !Number.isFinite(clock.anchorAudioTime)
+  ) {
+    clock.visualTime = audioTime;
+    clock.lastNow = now;
+    clock.anchorAudioTime = audioTime;
+    return audioTime;
+  }
+
+  const dt = now - clock.lastNow;
+  const playbackRate =
+    Number(document.getElementById("speedSelect")?.value) || 1;
+  const expectedDelta = dt * playbackRate / 1000;
+  const rawDelta = audioTime - clock.anchorAudioTime;
+  const predictedTime = clock.visualTime + expectedDelta;
+  const error = audioTime - predictedTime;
+
+  // Reset after seeks, loops, large stalls, or unexpected clock jumps.
+  if (
+    dt <= 0 ||
+    dt > 100 ||
+    rawDelta < -0.02 ||
+    rawDelta > expectedDelta + 0.08 ||
+    Math.abs(error) > 0.06
+  ) {
+    clock.visualTime = audioTime;
+    clock.lastCorrectionMs = 0;
+    clock.lastErrorMs = 0;
+  } else {
+    // Small phase corrections prevent the visual clock drifting away from audio.
+    const correction = Math.max(
+      -0.0015,
+      Math.min(0.0015, error * 0.12)
+    );
+
+    clock.visualTime = Math.max(
+      clock.visualTime,
+      predictedTime + correction
+    );
+    clock.lastCorrectionMs = correction * 1000;
+    clock.lastErrorMs = error * 1000;
+  }
+
+  clock.lastNow = now;
+  clock.anchorAudioTime = audioTime;
+
+  return clock.visualTime;
+}
+
+// F9: toggle experimental highway-only smoothing.
+function toggleHighwayVisualSmoothing() {
+  const clock = HIGHWAY_VISUAL_CLOCK;
+  clock.enabled = !clock.enabled;
+
+  clock.visualTime = null;
+  clock.lastNow = null;
+  clock.anchorAudioTime = null;
+  clock.lastRawAudioTime = null;
+  clock.rawSampleCount = 0;
+  clock.unchangedReads = 0;
+  clock.lastCorrectionMs = 0;
+  clock.lastErrorMs = 0;
+
+  showToast(
+    "Highway visual smoothing " +
+    (clock.enabled ? "ON" : "OFF") +
+    " — F9 or Shift+click HUD to toggle"
+  );
+}
+
+window.addEventListener("keydown", (event) => {
+  if ((event.code !== "F9" && event.key !== "F9") || event.repeat) return;
+
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  toggleHighwayVisualSmoothing();
+}, true);
 
 function seekToSec(t) {
   const dur = getChartDuration();
@@ -3130,13 +3251,170 @@ const TAIKOLAB_DEV_FPS = (() => {
   let overlay = null;
   let lastTimestamp = null;
   let lastReportTimestamp = 0;
+  let drawStart = 0;
+  let lastAudioTime = null;
+
   const samples = [];
+  const drawSamples = [];
+  const audioSamples = [];
+
+  function addSample(list, timestamp, ms) {
+    if (Number.isFinite(ms) && ms >= 0 && ms < 1000) {
+      list.push({ at: timestamp, ms });
+    }
+  }
+
+  function prune(list, cutoff) {
+    while (list.length && list[0].at < cutoff) list.shift();
+  }
+
+  function stats(list) {
+    if (!list.length) return null;
+
+    const values = list.map(s => s.ms);
+    const sorted = values.slice().sort((a, b) => a - b);
+
+    return {
+      avg: values.reduce((a, b) => a + b, 0) / values.length,
+      max: sorted[sorted.length - 1],
+      p95: sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)],
+      count: values.length,
+      slow: values.filter(v => v > 8).length
+    };
+  }
+
+  function getAudioTime() {
+    try {
+      return typeof getCurrentTimeSec === "function" ? getCurrentTimeSec() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function isPlaying() {
+    try {
+      return !!wavesurfer?.isPlaying();
+    } catch {
+      return false;
+    }
+  }
+
+  function collect() {
+    return {
+      raf: stats(samples),
+      draw: stats(drawSamples),
+      audio: stats(audioSamples)
+    };
+  }
+
+  function buildDisplay() {
+    const s = collect();
+
+    if (!s.raf) return "F8 DIAGNOSTICS — measuring...";
+
+    return [
+      "rAF  " + (1000 / s.raf.avg).toFixed(1) +
+        " FPS | avg " + s.raf.avg.toFixed(2) +
+        " ms | p95 " + s.raf.p95.toFixed(2) + " ms",
+      "Slow " + s.raf.slow + "/" + s.raf.count +
+        " (>8ms) | max " + s.raf.max.toFixed(2) + " ms",
+      "Draw " + (s.draw ? s.draw.avg.toFixed(2) : "--") +
+        " ms avg | " + (s.draw ? s.draw.max.toFixed(2) : "--") + " ms max",
+      "Audio Δ " + (s.audio ? s.audio.avg.toFixed(2) : "--") +
+        " ms avg | " + (s.audio ? s.audio.max.toFixed(2) : "--") + " ms max",
+      "F9 visual smoothing: " + (HIGHWAY_VISUAL_CLOCK.enabled ? "ON" : "OFF"),
+      "CLICK: COPY | SHIFT+CLICK: TOGGLE SMOOTHING"
+    ].join("\n");
+  }
+
+  function buildSnapshot() {
+    const s = collect();
+    const audioTime = getAudioTime();
+    const speed = document.getElementById("speedSelect")?.value || "unknown";
+
+    return [
+      "TAIKOLAB HIGHWAY DIAGNOSTICS",
+      "Timestamp: " + new Date().toISOString(),
+      "Playback: " + (isPlaying() ? "Playing" : "Paused"),
+      "Playback speed: " + speed,
+      "Chart time: " + (Number.isFinite(audioTime) ? audioTime.toFixed(3) + "s" : "unavailable"),
+      "Device pixel ratio: " + window.devicePixelRatio,
+      "Highway visual smoothing: " + (HIGHWAY_VISUAL_CLOCK.enabled ? "ON" : "OFF"),
+      "Raw audio clock unchanged reads: " + HIGHWAY_VISUAL_CLOCK.unchangedReads + "/" +
+        HIGHWAY_VISUAL_CLOCK.rawSampleCount + " (" +
+        (HIGHWAY_VISUAL_CLOCK.rawSampleCount
+          ? (100 * HIGHWAY_VISUAL_CLOCK.unchangedReads / HIGHWAY_VISUAL_CLOCK.rawSampleCount).toFixed(1)
+          : "0.0") + "%)",
+      "Visual correction: " + HIGHWAY_VISUAL_CLOCK.lastCorrectionMs.toFixed(3) +
+        " ms | phase error: " + HIGHWAY_VISUAL_CLOCK.lastErrorMs.toFixed(3) + " ms",
+      "",
+      "REQUEST ANIMATION FRAME",
+      s.raf
+        ? "FPS: " + (1000 / s.raf.avg).toFixed(2) +
+          " | Average: " + s.raf.avg.toFixed(3) +
+          " ms | P95: " + s.raf.p95.toFixed(3) +
+          " ms | Max: " + s.raf.max.toFixed(3) +
+          " ms | >8ms: " + s.raf.slow + "/" + s.raf.count
+        : "Not enough samples",
+      "",
+      "DRAW LOOP EXECUTION",
+      s.draw
+        ? "Average: " + s.draw.avg.toFixed(3) +
+          " ms | Max: " + s.draw.max.toFixed(3) +
+          " ms | Samples: " + s.draw.count
+        : "Not enough samples",
+      "",
+      "AUDIO CLOCK MOVEMENT",
+      s.audio
+        ? "Average: " + s.audio.avg.toFixed(3) +
+          " ms | Max: " + s.audio.max.toFixed(3) +
+          " ms | Samples: " + s.audio.count
+        : "Not enough samples"
+    ].join("\n");
+  }
+
+  function render() {
+    if (overlay) overlay.textContent = buildDisplay();
+  }
+
+  async function copySnapshot() {
+    const snapshot = buildSnapshot();
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(snapshot);
+      } else {
+        throw new Error("Clipboard API unavailable");
+      }
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = snapshot;
+      textarea.style.cssText = "position:fixed;left:-9999px;top:0";
+      document.body.appendChild(textarea);
+      textarea.select();
+
+      const copied = document.execCommand("copy");
+      textarea.remove();
+
+      if (!copied) {
+        overlay.textContent = "COPY FAILED";
+        return;
+      }
+    }
+
+    overlay.textContent = "COPIED TO CLIPBOARD";
+    setTimeout(render, 1000);
+  }
 
   function toggle() {
     enabled = !enabled;
     lastTimestamp = null;
     lastReportTimestamp = 0;
+    lastAudioTime = null;
+
     samples.length = 0;
+    drawSamples.length = 0;
+    audioSamples.length = 0;
 
     if (enabled) {
       overlay = document.createElement("div");
@@ -3146,17 +3424,32 @@ const TAIKOLAB_DEV_FPS = (() => {
         "top:8px",
         "right:10px",
         "z-index:2147483647",
-        "padding:7px 10px",
-        "background:rgba(10,14,22,.92)",
+        "padding:8px 11px",
+        "background:rgba(10,14,22,.94)",
         "border:1px solid #52627a",
         "border-radius:5px",
         "color:#8fffc0",
         "font:12px Consolas,monospace",
-        "pointer-events:none",
-        "white-space:nowrap",
+        "pointer-events:auto",
+        "cursor:pointer",
+        "white-space:pre",
+        "line-height:1.5",
+        "user-select:none",
         "box-shadow:0 2px 10px rgba(0,0,0,.4)"
       ].join(";");
-      overlay.textContent = "rAF measuring...";
+
+      overlay.title = "Click to copy highway diagnostics";
+      overlay.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (event.shiftKey) {
+          toggleHighwayVisualSmoothing();
+        } else {
+          copySnapshot();
+        }
+      });
+      overlay.textContent = "F8 DIAGNOSTICS — measuring...";
       document.body.appendChild(overlay);
     } else {
       overlay?.remove();
@@ -3170,34 +3463,48 @@ const TAIKOLAB_DEV_FPS = (() => {
     if (lastTimestamp !== null) {
       const interval = timestamp - lastTimestamp;
       if (interval > 0 && interval < 1000) {
-        samples.push({ at: timestamp, ms: interval });
+        addSample(samples, timestamp, interval);
       }
     }
 
     lastTimestamp = timestamp;
 
-    const cutoff = timestamp - 2000;
-    while (samples.length && samples[0].at < cutoff) {
-      samples.shift();
+    const playing = isPlaying();
+    const audioTime = getAudioTime();
+
+    if (playing && Number.isFinite(audioTime)) {
+      if (lastAudioTime !== null) {
+        const delta = (audioTime - lastAudioTime) * 1000;
+        if (delta > 0 && delta <= 250) {
+          addSample(audioSamples, timestamp, delta);
+        }
+      }
+      lastAudioTime = audioTime;
+    } else {
+      lastAudioTime = null;
     }
 
-    if (timestamp - lastReportTimestamp < 500) return;
-    lastReportTimestamp = timestamp;
+    const cutoff = timestamp - 2000;
+    prune(samples, cutoff);
+    prune(drawSamples, cutoff);
+    prune(audioSamples, cutoff);
+  }
 
-    if (!overlay || samples.length < 2) return;
+  function begin() {
+    if (enabled) drawStart = performance.now();
+  }
 
-    const intervals = samples.map((sample) => sample.ms);
-    const sorted = intervals.slice().sort((a, b) => a - b);
-    const average = intervals.reduce((sum, value) => sum + value, 0) / intervals.length;
-    const fps = 1000 / average;
-    const p95 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
-    const slow = intervals.filter((value) => value > 8.0).length;
-    const worst = sorted[sorted.length - 1];
+  function end() {
+    if (!enabled || !drawStart) return;
 
-    overlay.textContent =
-      `rAF ${fps.toFixed(1)} FPS | ${average.toFixed(2)} ms avg | ` +
-      `p95 ${p95.toFixed(2)} ms | >8ms ${slow}/${intervals.length} | ` +
-      `max ${worst.toFixed(1)} ms`;
+    const now = performance.now();
+    addSample(drawSamples, now, now - drawStart);
+    drawStart = 0;
+
+    if (now - lastReportTimestamp >= 500) {
+      lastReportTimestamp = now;
+      render();
+    }
   }
 
   window.addEventListener("keydown", (event) => {
@@ -3207,12 +3514,13 @@ const TAIKOLAB_DEV_FPS = (() => {
     toggle();
   }, true);
 
-  return { update };
+  return { update, begin, end };
 })();
 // --- End development FPS HUD ---
 
 function drawLoop(rafTimestamp) {
   TAIKOLAB_DEV_FPS.update(rafTimestamp);
+  TAIKOLAB_DEV_FPS.begin();
   const canvas = document.getElementById("taikoCanvas");
   const ctx = canvas.getContext("2d");
   const W = canvas.clientWidth;
@@ -3250,6 +3558,7 @@ function drawLoop(rafTimestamp) {
 
   const course = getActiveCourse();
   const curT = getCurrentTimeSec();
+  const highwayT = getHighwayDisplayTime(curT, rafTimestamp);
   const dur = getChartDuration();
   document.getElementById("timeReadout").textContent = `${fmtTime(curT)} / ${fmtTime(dur)}`;
 
@@ -3358,10 +3667,10 @@ function drawLoop(rafTimestamp) {
       currentGlobalHighwaySpeed(),
       Boolean(state.importId)
     );
-    state.laneTimeMap.currentTime = curT;
+    state.laneTimeMap.currentTime = highwayT;
     state.laneTimeMap.zoom = laneZoom;
     state.laneTimeMap.hitX = hitX;
-    state.laneTimeMap.originDistance = laneDistanceAtTime(curT, state.laneTimeMap);
+    state.laneTimeMap.originDistance = laneDistanceAtTime(highwayT, state.laneTimeMap);
     const xForTime = (time) => laneScreenXForTime(time, state.laneTimeMap);
     const isVisibleX = (x, margin = 30) => x >= -margin && x <= W + margin;
     const isVisibleSpan = (x1, x2, margin = 30) => (
@@ -3708,6 +4017,7 @@ function drawLoop(rafTimestamp) {
     }
   }
 
+  TAIKOLAB_DEV_FPS.end();
   requestAnimationFrame(drawLoop);
 }
 
