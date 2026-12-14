@@ -893,6 +893,50 @@ function computeFlattenedEvents(course) {
   return { notes, rolls };
 }
 
+// Render-only cache. Editing operations retain their direct computation path.
+let renderFlattenedEventsCache = null;
+
+function getRenderFlattenedEvents(course) {
+  if (!course) return { notes: [], rolls: [] };
+
+  const difficulty = document.getElementById("diffSelect")?.value || "";
+  const offsetDelta = state.importId
+    ? 0.0
+    : (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
+  const noteEdits = state.data?.overrides?.note_edits || null;
+  const cache = renderFlattenedEventsCache;
+
+  if (
+    cache &&
+    cache.course === course &&
+    cache.measures === course.measures &&
+    cache.data === state.data &&
+    cache.noteEdits === noteEdits &&
+    cache.difficulty === difficulty &&
+    cache.editSeq === state.editSeq &&
+    cache.offsetDelta === offsetDelta &&
+    cache.importId === state.importId
+  ) {
+    return cache.result;
+  }
+
+  const result = computeFlattenedEvents(course);
+
+  renderFlattenedEventsCache = {
+    course,
+    measures: course.measures,
+    data: state.data,
+    noteEdits,
+    difficulty,
+    editSeq: state.editSeq,
+    offsetDelta,
+    importId: state.importId,
+    result,
+  };
+
+  return result;
+}
+
 function orderedBalloonKeys(course) {
   if (!course) return [];
   const keys = [];
@@ -1730,7 +1774,7 @@ function initWaveSurfer(audioUrl) {
     minPxPerSec: waveZoomVal,
     dragToSeek: true,
     autoScroll: true,
-    autoCenter: true,
+    autoCenter: false,
     hideScrollbar: false,
     url: audioUrl,
     plugins: [
@@ -3080,7 +3124,95 @@ async function init() {
 }
 
 // --- 60fps Scrolling Taiko Playfield & WebAudio Hitsound Loop ---
-function drawLoop() {
+// --- Lightweight development FPS HUD (toggle with F8) ---
+const TAIKOLAB_DEV_FPS = (() => {
+  let enabled = false;
+  let overlay = null;
+  let lastTimestamp = null;
+  let lastReportTimestamp = 0;
+  const samples = [];
+
+  function toggle() {
+    enabled = !enabled;
+    lastTimestamp = null;
+    lastReportTimestamp = 0;
+    samples.length = 0;
+
+    if (enabled) {
+      overlay = document.createElement("div");
+      overlay.id = "taikolab-dev-fps";
+      overlay.style.cssText = [
+        "position:fixed",
+        "top:8px",
+        "right:10px",
+        "z-index:2147483647",
+        "padding:7px 10px",
+        "background:rgba(10,14,22,.92)",
+        "border:1px solid #52627a",
+        "border-radius:5px",
+        "color:#8fffc0",
+        "font:12px Consolas,monospace",
+        "pointer-events:none",
+        "white-space:nowrap",
+        "box-shadow:0 2px 10px rgba(0,0,0,.4)"
+      ].join(";");
+      overlay.textContent = "rAF measuring...";
+      document.body.appendChild(overlay);
+    } else {
+      overlay?.remove();
+      overlay = null;
+    }
+  }
+
+  function update(timestamp) {
+    if (!enabled || !Number.isFinite(timestamp)) return;
+
+    if (lastTimestamp !== null) {
+      const interval = timestamp - lastTimestamp;
+      if (interval > 0 && interval < 1000) {
+        samples.push({ at: timestamp, ms: interval });
+      }
+    }
+
+    lastTimestamp = timestamp;
+
+    const cutoff = timestamp - 2000;
+    while (samples.length && samples[0].at < cutoff) {
+      samples.shift();
+    }
+
+    if (timestamp - lastReportTimestamp < 500) return;
+    lastReportTimestamp = timestamp;
+
+    if (!overlay || samples.length < 2) return;
+
+    const intervals = samples.map((sample) => sample.ms);
+    const sorted = intervals.slice().sort((a, b) => a - b);
+    const average = intervals.reduce((sum, value) => sum + value, 0) / intervals.length;
+    const fps = 1000 / average;
+    const p95 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
+    const slow = intervals.filter((value) => value > 8.0).length;
+    const worst = sorted[sorted.length - 1];
+
+    overlay.textContent =
+      `rAF ${fps.toFixed(1)} FPS | ${average.toFixed(2)} ms avg | ` +
+      `p95 ${p95.toFixed(2)} ms | >8ms ${slow}/${intervals.length} | ` +
+      `max ${worst.toFixed(1)} ms`;
+  }
+
+  window.addEventListener("keydown", (event) => {
+    if (event.code !== "F8" || event.repeat) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    toggle();
+  }, true);
+
+  return { update };
+})();
+// --- End development FPS HUD ---
+
+function drawLoop(rafTimestamp) {
+  TAIKOLAB_DEV_FPS.update(rafTimestamp);
   const canvas = document.getElementById("taikoCanvas");
   const ctx = canvas.getContext("2d");
   const W = canvas.clientWidth;
@@ -3160,7 +3292,8 @@ function drawLoop() {
   state.laneTimeMap = null;
 
   if (course) {
-    const { notes, rolls } = computeFlattenedEvents(course);
+
+    const { notes, rolls } = getRenderFlattenedEvents(course);
 
     if (wavesurfer && wavesurfer.isPlaying()) {
       const prevT = state.lastPlayTime;
@@ -3347,6 +3480,7 @@ function drawLoop() {
       }
     }
 
+
     if (course.measures.length > 0) {
       const lastIdx = course.measures.length;
       const endT = mEndAt(course.measures[lastIdx - 1], lastIdx - 1);
@@ -3373,6 +3507,7 @@ function drawLoop() {
       const end = previewTimes[mIdx + 1] + offsetDelta;
       return start + (sIdx / grid) * (end - start);
     };
+
 
     for (const r of rolls) {
       const rStart = previewPos(r.mIdx, r.sIdx, r.grid, r.start);
@@ -3427,6 +3562,7 @@ function drawLoop() {
       });
     }
 
+
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
       const nTime = previewPos(n.mIdx, n.sIdx, n.grid, n.time);
@@ -3466,6 +3602,7 @@ function drawLoop() {
         key: n.key,
       });
     }
+
 
     ctx.fillStyle = snapOn ? "#b5c1d3" : "#F74828";
     ctx.font = "bold 11px sans-serif";
