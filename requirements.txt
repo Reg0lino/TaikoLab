@@ -1,4 +1,4 @@
---index-url https://download.pytorch.org/whl/cu126
+--index-url https://download.pytorch.org/whl/cpu
 --extra-index-url https://pypi.org/simple
--c deployment/gpu-constraints.txt
--e .[audio,ml,ui,desktop,tab]
+-c deployment/cpu-constraints.txt
+-e .[audio,analysis,ui,desktop,tab]

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$OutputPath
 )
 
@@ -83,6 +83,7 @@ try {
         "handover12-6.md",
         "mario.png",
         ".taikolab-managed-venv",
+        ".taikolab-edition",
         "run_ui.ps1",
         "run_wizard.ps1",
         "Thumbs.db",
@@ -106,6 +107,7 @@ try {
         "pyproject.toml",
         "README.md",
         "requirements.txt",
+        "requirements-ml.txt",
         "START_TAIKOLAB.bat",
         "UPDATE_TAIKOLAB.bat",
         "scripts\setup_deployment.ps1",
@@ -113,6 +115,7 @@ try {
         "scripts\run_desktop.ps1",
         "launch.ps1",
         "scripts\create_taikolab_shortcut.ps1",
+        "deployment\cpu-constraints.txt",
         "deployment\gpu-constraints.txt",
         "deployment\check_env.ps1",
         "src\taikolab\ui\static\assets\icon.ico"
@@ -167,6 +170,7 @@ try {
             '(^|/)handover12-6\.md$',
             '(^|/)mario\.png$',
             '(^|/)\.taikolab-managed-venv$',
+            '(^|/)\.taikolab-edition$',
             '(^|/)(run_ui|run_wizard)\.ps1$',
             '(^|/)Thumbs\.db$',
             '(^|/)\.DS_Store$',

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 import soundfile as sf
 import torch
 
@@ -32,6 +33,7 @@ def test_temporary_hpss_percussive_wav_stays_outside_song_dir(tmp_path: Path) ->
 
 
 def test_paced_demucs_runs_single_segment_split_false_with_zero_shifts(tmp_path: Path) -> None:
+    pytest.importorskip("demucs", reason="Demucs is only installed in the ML development edition")
     sr = 44100
     dur_sec = 14.0
     audio = tmp_path / "audio.wav"

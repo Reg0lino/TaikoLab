@@ -78,20 +78,23 @@
               </div>
             </div>
 
-            <div class="two-col-row">
+            <div class="two-col-row hidden" id="mlPipelineOptions">
               <label>Alignment / GPU Mode
                 <select id="ingestModeSelect">
-                  <option value="cpu_hpss" selected>Fast CPU (0 VRAM)</option>
-                  <option value="gpu_anchors">Balanced GPU (1080 safe)</option>
+                  <option value="cpu_hpss" selected>Fast CPU (HPSS)</option>
+                  <option value="gpu_anchors">Balanced GPU (Anchor Stems)</option>
                   <option value="gpu_full">Full GPU (Demucs)</option>
                 </select>
               </label>
               <label>Stem Model
                 <select id="demucsModelSelect">
-                  <option value="htdemucs" selected>htdemucs (Standard)</option>
+                  <option value="htdemucs" selected>htdemucs</option>
                   <option value="mdx_q">mdx_q (Quantized)</option>
                 </select>
               </label>
+            </div>
+            <div class="dropzone-box" id="standardPipelineNotice">
+              <span class="hint" style="margin:0;">Standard CPU analysis: Beat tracking, drum transcription, and HPSS. GPU stem separation is not installed.</span>
             </div>
 
             <div class="options-sub-card">
@@ -684,7 +687,7 @@
               <div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
-                    <span>Quiet-Guitar RMS Threshold</span>
+                    <span>Quiet Guitar / Mix-Midrange Threshold</span>
                     <span id="lblQuietThresh" class="slider-badge">0.25</span>
                   </div>
                   <button type="button" class="btn-xs" data-reset="quietThresh" data-default="0.25">Reset</button>

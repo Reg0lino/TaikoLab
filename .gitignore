@@ -35,6 +35,7 @@ Thumbs.db
 /.uv-cache/
 /deployment-logs/
 /.taikolab-managed-venv
+/.taikolab-edition
 /deployment-backups/
 /staging-for-delete/
 

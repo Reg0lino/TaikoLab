@@ -278,6 +278,74 @@ def resolve_opentaiko_box_dir(opentaiko_songs_dir: str) -> Path | None:
     return dest_root / AUTOCONTAINER_FOLDER
 
 
+def _write_tja_wave_filename(tja_path: Path, wave_filename: str) -> None:
+    """Make the exported TJA reference the normalized simulator audio filename."""
+    lines = tja_path.read_text(encoding="utf-8-sig").splitlines()
+    wave_index = next(
+        (index for index, line in enumerate(lines) if line.partition(":")[0].strip().casefold() == "wave"),
+        None,
+    )
+    if wave_index is not None:
+        lines[wave_index] = f"WAVE:{wave_filename}"
+    else:
+        title_index = next(
+            (index for index, line in enumerate(lines) if line.partition(":")[0].strip().casefold() == "title"),
+            None,
+        )
+        lines.insert(title_index + 1 if title_index is not None else 0, f"WAVE:{wave_filename}")
+    tja_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _export_full_mix_as_wav(audio_path: Path, destination: Path) -> None:
+    """Copy WAV audio or decode another supported format into a standard PCM WAV."""
+    if audio_path.suffix.lower() == ".wav":
+        shutil.copy2(audio_path, destination)
+        return
+
+    try:
+        import librosa
+        import soundfile as sf
+
+        samples, sample_rate = librosa.load(str(audio_path), sr=None, mono=False)
+        if getattr(samples, "ndim", 1) == 2:
+            samples = samples.T
+        sf.write(str(destination), samples, sample_rate, subtype="PCM_16")
+    except Exception as exc:
+        destination.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Could not convert simulator audio '{audio_path.name}' to audio.wav: {exc}"
+        ) from exc
+
+
+def _artist_title_audio_filename(tja_path: Path) -> str:
+    """Build a simulator audio filename from the chart's TITLE and SUBTITLE metadata."""
+    import re
+
+    title = ""
+    artist = ""
+    for line in tja_path.read_text(encoding="utf-8-sig").splitlines():
+        key, separator, value = line.partition(":")
+        if not separator:
+            continue
+        if key.strip().upper() == "TITLE":
+            title = value.strip()
+        elif key.strip().upper() == "SUBTITLE":
+            artist = value.strip().lstrip("-").strip()
+
+    def safe_part(value: str, fallback: str) -> str:
+        value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", value)
+        value = re.sub(r"\s+", " ", value).strip(" .")
+        value = value[:90].rstrip(" .")
+        if not value:
+            value = fallback
+        if value.upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}:
+            value = f"_{value}"
+        return value
+
+    safe_artist = safe_part(artist, "Unknown Artist")
+    safe_title = safe_part(title, tja_path.stem)
+    return f"{safe_artist}_{safe_title}.wav"
+
 def export_to_opentaiko(
     tja_path: Path,
     audio_path: Path | None,
@@ -296,5 +364,14 @@ def export_to_opentaiko(
     dest_tja = dest_dir / tja_path.name
     shutil.copy2(tja_path, dest_tja)
     if audio_path and audio_path.exists():
-        shutil.copy2(audio_path, dest_dir / audio_path.name)
+        dest_audio = dest_dir / _artist_title_audio_filename(dest_tja)
+        _export_full_mix_as_wav(audio_path, dest_audio)
+        _write_tja_wave_filename(dest_tja, dest_audio.name)
+        # Remove legacy simulator filenames from folders exported by earlier builds.
+        legacy_audio = dest_dir / "audio.wav"
+        if legacy_audio != dest_audio:
+            legacy_audio.unlink(missing_ok=True)
+        legacy_clean_audio = dest_dir / "audio_clean.wav"
+        if legacy_clean_audio != dest_audio:
+            legacy_clean_audio.unlink(missing_ok=True)
     return dest_tja

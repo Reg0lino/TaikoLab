@@ -168,4 +168,8 @@ def test_save_as_sectioned_song_endpoint_clones_and_exports_cleanly(tmp_path: Pa
     assert body["song_id"] == "demo-auto-s"
     assert (ws / "demo-auto-s" / "demo-auto-s.tja").is_file()
     assert (sim / "00 _TaikoLab AutoCharts" / "demo-auto-s" / "demo-auto-s.tja").is_file()
-    assert (sim / "00 _TaikoLab AutoCharts" / "demo-auto-s" / "audio.wav").is_file()
+    exported_dir = sim / "00 _TaikoLab AutoCharts" / "demo-auto-s"
+    expected_audio = exported_dir / "Unknown_Demo --autov0.2-s.wav"
+    assert expected_audio.is_file()
+    exported_tja = exported_dir / "demo-auto-s.tja"
+    assert f"WAVE:{expected_audio.name}" in exported_tja.read_text(encoding="utf-8")

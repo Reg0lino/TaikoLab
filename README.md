@@ -1,7 +1,28 @@
 
 TaikoLab 0.1.0
 
-I AM CURRENTLY WORKING ON BREAKING THIS APP UP FOR AN OPTIONAL GPU POWERED ML ANALYSIS VERSION SO ITS NOT 10GB. RIGHT NOW IT INSTALLS EVERYTHING (including cache that i need to remove after install. working on that now). I AM WORKING ON MAKING IT OPTIONAL TO EVEN DOWNLOAD WHEN INSTALLING THE PYTHON REQUIREMENTS! JUST WANTED TO STICK THAT HERE. 10 GB IS UNREASONABLE FOR PEOPLE NOT USING STEMMING AND ML. IT WORKS WELL WITHOUT IT. WE NEED THAT AS AN OPTIONS. THANKS.
+## Installation profiles
+
+TaikoLab provides two dependency profiles:
+
+- **Standard (default):** CPU-only PyTorch with Beat This, ADTOF, and librosa HPSS. It does not install CUDA libraries or Demucs GPU stem separation. No NVIDIA GPU is required.
+- **ML (development):** CUDA-enabled PyTorch and Demucs, with the additional GPU stem-separation modes.
+
+A normal first install and `UPDATE_TAIKOLAB.bat` use the Standard profile. The installer clears its downloaded package cache after a successful setup to reclaim disk space. Pass `-KeepCache` to retain that cache.
+
+To install or switch a source checkout to the ML development profile:
+
+```powershell
+.\scripts\setup_deployment.ps1 -Edition ML
+```
+
+To switch an existing installation back to Standard:
+
+```powershell
+.\scripts\setup_deployment.ps1 -Edition Standard -Update
+```
+
+The installer remembers the selected profile during ordinary updates.
 
 <img width="1469" height="1015" alt="image" src="https://github.com/user-attachments/assets/4ba26227-94a8-42d4-933b-e1ee88e7a38b" />
 <img width="2555" height="1417" alt="image" src="https://github.com/user-attachments/assets/766ecb9c-aa49-42ca-bddc-4c7763a0e0d5" />
@@ -25,7 +46,7 @@ Install on Windows
 
 1. Download the TaikoLab deployment ZIP and extract it to a permanent folder. Do not run it from inside the ZIP.
 2. Double-click START_TAIKOLAB.bat.
-3. On first start, TaikoLab downloads its local Python 3.12 environment and installs the required packages. Internet access is required. If the Microsoft Edge WebView2 Runtime is missing, the installer asks whether to download it.
+3. On first start, TaikoLab downloads its local Python 3.12 environment and installs the Standard CPU-only packages. Internet access is required. If the Microsoft Edge WebView2 Runtime is missing, the installer asks whether to download it.
 4. When installation finishes, TaikoLab opens in its desktop window. Future starts can use the TaikoLab desktop shortcut or run_app.bat.
 To update an installed copy, close TaikoLab and run UPDATE_TAIKOLAB.bat. The updater downloads the latest code from the main branch and updates dependencies. It keeps the local workspace, settings, and Python environment. Back up your workspace regularly.
 
@@ -35,7 +56,7 @@ Build a chart
 2. Optionally add a MIDI file (.mid or .midi) and/or a Guitar Pro file (.gp, .gpx, or .gp5).
 3. Enter the song title and artist. Use Lookup if you want to search for track details.
 4. Choose the OpenTaiko/YataiDON Songs folder, or select the game's .exe to locate the Songs folder. Choose a scene if desired.
-5. Adjust the chart controls and pipeline options. Use the profile controls to save or load chart-control profiles.
+5. Adjust the chart controls. Standard uses CPU analysis; the ML development profile additionally exposes GPU stem-separation modes. Use the profile controls to save or load chart-control profiles.
 6. Click Build & Export Chart. Follow the build monitor for progress and errors. When the build finishes, the chart opens in the Customization Console.
 
 Edit and export

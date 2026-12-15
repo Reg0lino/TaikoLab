@@ -14,6 +14,7 @@ import mido
 import numpy as np
 import soundfile as sf
 
+from taikolab.edition import get_install_edition
 from taikolab.ingest.stem_loader import (
     configure_runtime_threads,
     discover_song_files,
@@ -2847,8 +2848,12 @@ def import_midi_aligned(
     if not midi_path.exists():
         raise FileNotFoundError(f"MIDI file not found: {midi_path}")
 
-    configure_runtime_threads()
     effective_mode: IngestMode = ingest_mode if ingest_mode is not None else ("gpu_full" if use_stems else "cpu_hpss")
+    if get_install_edition() != "ML":
+        effective_mode = "cpu_hpss"
+        device = "cpu"
+        use_stems = False
+    configure_runtime_threads()
 
     raw_main_audio, stems = discover_song_files(song_dir)
     main_audio = _ensure_clean_simulator_audio(song_dir, raw_main_audio)

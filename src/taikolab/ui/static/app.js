@@ -2804,6 +2804,24 @@ function recordNumpadTap() {
   }
 }
 
+function populateStemAudioSelector(availableStems, hasAudio = true) {
+  const select = document.getElementById("stemSelect");
+  if (!select) return false;
+
+  const stems = [...new Set((Array.isArray(availableStems) ? availableStems : ["mix"]).filter(Boolean))];
+  select.innerHTML = "";
+  stems.forEach((stem) => {
+    const option = document.createElement("option");
+    option.value = stem;
+    option.textContent = stem === "mix" ? "Full Mix" : `Stem: ${stem}`;
+    select.appendChild(option);
+  });
+
+  const hasMix = stems.includes("mix");
+  select.disabled = !hasAudio || !hasMix || stems.length <= 1;
+  return Boolean(hasAudio && hasMix);
+}
+
 async function loadSong(songId, { skipSessionRestore = false } = {}) {
   scheduleEditorSliderSessionSave(true);
   state.importId = null;
@@ -2840,14 +2858,7 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
   document.getElementById("globalOffsetInput").value = state.data.overrides.global_offset_ms || 0;
   if (document.getElementById("tapLatencyInput")) document.getElementById("tapLatencyInput").value = state.data.overrides.tap_latency_ms ?? -20;
 
-  const stemSel = document.getElementById("stemSelect");
-  stemSel.innerHTML = "";
-  (state.data.analysis_summary.stems_available || ["mix"]).forEach((st) => {
-    const opt = document.createElement("option");
-    opt.value = st;
-    opt.textContent = st === "mix" ? "Full Mix" : `Stem: ${st}`;
-    stemSel.appendChild(opt);
-  });
+  populateStemAudioSelector(state.data.analysis_summary.stems_available || ["mix"], true);
 
   updateTapStatusBadge();
   const laneScroll = document.getElementById("laneScroll");
@@ -2924,14 +2935,8 @@ async function loadImportedTja(importId, sourcePath = null) {
   }
   difficultySelect.value = state.data.chart.courses[0]?.difficulty || "hard";
 
-  const stemSelect = document.getElementById("stemSelect");
-  stemSelect.innerHTML = "";
-  const hasAudio = state.data.analysis_summary.stems_available.includes("mix");
-  const mixOption = document.createElement("option");
-  mixOption.value = "mix";
-  mixOption.textContent = "Full Mix";
-  stemSelect.appendChild(mixOption);
-  stemSelect.disabled = !hasAudio;
+  const availableStems = state.data.analysis_summary.stems_available || ["mix"];
+  const hasAudio = populateStemAudioSelector(availableStems, availableStems.includes("mix"));
   document.getElementById("btnPlay").disabled = !hasAudio;
   document.getElementById("btnLoopSec").disabled = !hasAudio;
   renderSectionList();
@@ -7302,7 +7307,8 @@ document.getElementById("tjaAudioFileInput").addEventListener("change", async (e
     showToast(err.detail || "Could not attach audio");
     return;
   }
-  document.getElementById("stemSelect").disabled = false;
+  // Imported TJA audio has only a Full Mix; keep the selector disabled.
+  populateStemAudioSelector(["mix"], true);
   document.getElementById("btnPlay").disabled = false;
   document.getElementById("btnLoopSec").disabled = false;
   const audioUrl = getEditorAudioUrl("mix");

@@ -20,6 +20,7 @@ from taikolab.ingest.stem_loader import (
     separate_stems_demucs,
     temporary_hpss_split_wavs,
 )
+from taikolab.edition import get_install_edition
 from taikolab.ingest.vocal_riff_tracker import (
     compute_energy_curve,
     ensure_energy_curve,
@@ -40,6 +41,9 @@ def analyze_song_dir(
     gp_path: Path | None = None,
 ) -> SongAnalysis:
     """Analyze audio/stems in song_dir and save analysis.json safely."""
+    if get_install_edition() != "ML":
+        device = "cpu"
+        use_demucs = False
     configure_runtime_threads()
     main_audio, stems = discover_song_files(song_dir)
     duration = get_audio_duration(main_audio)

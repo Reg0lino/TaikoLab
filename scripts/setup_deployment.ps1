@@ -1,11 +1,36 @@
 param(
     [switch]$Launch,
-    [switch]$Update
+    [switch]$Update,
+    [ValidateSet("Standard", "ML")]
+    [string]$Edition = "Standard",
+    [switch]$KeepCache
 )
 
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
+$EditionWasExplicit = $PSBoundParameters.ContainsKey("Edition")
+$EditionMarker = Join-Path $Root ".taikolab-edition"
+
+# Keep the installed profile during ordinary updates. A caller can explicitly
+# switch profiles with -Edition Standard or -Edition ML.
+if ($Update -and -not $EditionWasExplicit -and (Test-Path -LiteralPath $EditionMarker -PathType Leaf)) {
+    $SavedEdition = (Get-Content -LiteralPath $EditionMarker -Raw).Trim()
+    if ($SavedEdition -in @("Standard", "ML")) {
+        $Edition = $SavedEdition
+    }
+}
+
+if ($Edition -eq "ML") {
+    $RequirementName = "requirements-ml.txt"
+    $ConstraintName = "deployment\gpu-constraints.txt"
+}
+else {
+    $RequirementName = "requirements.txt"
+    $ConstraintName = "deployment\cpu-constraints.txt"
+}
+$RequirementPath = Join-Path $Root $RequirementName
+$ConstraintPath = Join-Path $Root $ConstraintName
 
 $Tools = Join-Path $Root ".tools"
 $PythonDir = Join-Path $Root ".python"
@@ -31,8 +56,8 @@ No existing virtual environment has been modified.
 
 foreach ($Required in @(
     (Join-Path $Root "pyproject.toml"),
-    (Join-Path $Root "requirements.txt"),
-    (Join-Path $Root "deployment\gpu-constraints.txt")
+    $RequirementPath,
+    $ConstraintPath
 )) {
     if (-not (Test-Path $Required)) {
         throw "Required file missing: $Required"
@@ -97,20 +122,61 @@ try {
         throw "Deployment Python executable was not found."
     }
 
-    # Install the application and all declared runtime extras.
-    # PyTorch uses the tested CUDA 12.6 build.
+    # Remove the previous edition's Torch/CUDA/Demucs packages when changing
+    # profiles, including the first migration from the old all-in-one install.
+    $PreviousEdition = $null
+    if (Test-Path -LiteralPath $EditionMarker -PathType Leaf) {
+        $PreviousEdition = (Get-Content -LiteralPath $EditionMarker -Raw).Trim()
+    }
+
+    if ($PreviousEdition -ne $Edition) {
+        Write-Host "Preparing the $Edition dependency profile..." -ForegroundColor Cyan
+        # Emit one package name per line. This avoids Windows PowerShell 5.1
+        # wrapping a JSON array as one nested System.Object[] value when passed
+        # to uv through argument splatting.
+        $PackageListCode = @"
+import importlib.metadata as metadata
+remove_exact = {"torch", "torchaudio", "torchvision", "demucs", "triton", "torchtriton"}
+names = set()
+for dist in metadata.distributions():
+    name = (dist.metadata.get("Name") or "").strip()
+    normalized = name.lower().replace("_", "-")
+    if normalized in remove_exact or normalized.startswith("nvidia-"):
+        names.add(name)
+for name in sorted(names):
+    print(name)
+"@
+        $PackageListOutput = @($PackageListCode | & $Python -)
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not inspect installed GPU packages before changing editions."
+        }
+        $PackagesToRemove = @(
+            $PackageListOutput |
+                ForEach-Object { ([string]$_).Trim() } |
+                Where-Object { $_ -match '^[A-Za-z0-9][A-Za-z0-9._-]*$' } |
+                Select-Object -Unique
+        )
+        if ($PackagesToRemove.Count -gt 0) {
+            Write-Host ("Removing previous GPU packages: " + ($PackagesToRemove -join ", "))
+            & $Uv pip uninstall --python $Python --yes @PackagesToRemove
+            if ($LASTEXITCODE -ne 0) {
+                throw "Could not remove the previous edition's Torch/GPU packages."
+            }
+        }
+    }
+
     Write-Host ""
     if ($Update) {
-        Write-Host "Updating TaikoLab dependencies from requirements.txt..." -ForegroundColor Cyan
+        Write-Host "Updating TaikoLab $Edition dependencies from $RequirementName..." -ForegroundColor Cyan
         & $Uv pip install --upgrade --python $Python `
             --index-strategy unsafe-best-match `
-            --requirement (Join-Path $Root "requirements.txt")
+            --requirement $RequirementPath
     }
     else {
-        Write-Host "Installing TaikoLab dependencies from requirements.txt..." -ForegroundColor Cyan
+        Write-Host "Installing TaikoLab $Edition dependencies from $RequirementName..." -ForegroundColor Cyan
         & $Uv pip install --python $Python `
             --index-strategy unsafe-best-match `
-            --requirement (Join-Path $Root "requirements.txt")
+            --requirement $RequirementPath
     }
 
     if ($LASTEXITCODE -ne 0) {
@@ -161,10 +227,26 @@ try {
 
     $CheckScript = Join-Path $Root "deployment\check_env.ps1"
 
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $CheckScript
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $CheckScript -Edition $Edition
 
     if ($LASTEXITCODE -ne 0) {
         throw "Environment diagnostics failed."
+    }
+
+    Set-Content -LiteralPath $EditionMarker -Value $Edition -Encoding ASCII
+
+    if ($KeepCache) {
+        Write-Host "Keeping the local uv download cache as requested." -ForegroundColor DarkGray
+    }
+    else {
+        Write-Host "Clearing downloaded package cache to reclaim disk space..." -ForegroundColor Cyan
+        & $Uv cache clean
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "uv download cache cleared." -ForegroundColor Green
+        }
+        else {
+            Write-Warning "Could not clear the uv cache automatically. Remove .uv-cache manually if needed."
+        }
     }
 
     # Ask about a desktop shortcut during initial installation only.
