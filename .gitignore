@@ -59,3 +59,8 @@ src/taikolab/ui/static/assets/mario.png
 
 # Local release announcement draft
 /releasedraft1.txt
+
+# Local one-off patch scripts (archive these outside the repository)
+/Apply_*.ps1
+/Fix_*.ps1
+/Prepare_*.ps1

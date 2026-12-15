@@ -12,9 +12,9 @@ $Root = Split-Path -Parent $PSScriptRoot
 $EditionWasExplicit = $PSBoundParameters.ContainsKey("Edition")
 $EditionMarker = Join-Path $Root ".taikolab-edition"
 
-# Keep the installed profile during ordinary updates. A caller can explicitly
-# switch profiles with -Edition Standard or -Edition ML.
-if ($Update -and -not $EditionWasExplicit -and (Test-Path -LiteralPath $EditionMarker -PathType Leaf)) {
+# A packaged ZIP contains its selected profile in .taikolab-edition. Reuse that
+# value on first install and preserve it on updates unless -Edition is explicit.
+if (-not $EditionWasExplicit -and (Test-Path -LiteralPath $EditionMarker -PathType Leaf)) {
     $SavedEdition = (Get-Content -LiteralPath $EditionMarker -Raw).Trim()
     if ($SavedEdition -in @("Standard", "ML")) {
         $Edition = $SavedEdition
