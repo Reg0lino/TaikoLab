@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo.
-echo Updating TaikoLab from the gaming-PC deployment branch...
+echo Updating TaikoLab from the main release...
 echo Close TaikoLab before continuing.
 echo.
 

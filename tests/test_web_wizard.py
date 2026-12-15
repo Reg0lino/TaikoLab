@@ -154,7 +154,12 @@ def test_web_wizard_build_passes_optional_midi_and_guitar_pro_inputs(tmp_path, m
     assert "import-tab" in command
     assert str(cfg.song_dir(song_id) / "input.mid") in command
     assert str(cfg.song_dir(song_id) / "input.gp5") in command
-    assert "--use-stems" in command
+    # Stem separation is available only in the optional ML edition.
+    from taikolab.edition import get_install_edition
+    if get_install_edition() == "ML":
+        assert "--use-stems" in command
+    else:
+        assert "--use-stems" not in command
 
 
 def test_web_wizard_background_build_exposes_live_pipeline_output(tmp_path, monkeypatch):

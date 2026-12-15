@@ -44,6 +44,14 @@ _FOREGROUND = "#e7edf5"
 _MUTED = "#a3b0bf"
 _ACCENT = "#54a6ff"
 
+
+def _read_install_edition() -> str:
+    """Read the shared installation profile."""
+    from taikolab.edition import get_install_edition
+
+    return get_install_edition()
+
+
 _THEMES: dict[str, dict[str, str]] = {
     "midnight": {
         "label": "Midnight Blue",
@@ -536,8 +544,12 @@ class TaikoWizard:
             )
             for difficulty in ("easy", "normal", "hard", "oni")
         }
+        self.ml_features_enabled = _read_install_edition() == "ML"
         _saved_demucs = bool(preferences.get("use_demucs_stems", False))
         _saved_ingest = str(preferences.get("ingest_mode") or ("gpu_full" if _saved_demucs else "cpu_hpss"))
+        if not self.ml_features_enabled:
+            _saved_demucs = False
+            _saved_ingest = "cpu_hpss"
         try:
             from taikolab.ingest.stem_loader import is_pascal_or_older_gpu
             _is_pascal, _ = is_pascal_or_older_gpu()
@@ -548,10 +560,13 @@ class TaikoWizard:
         if _saved_ingest not in ("cpu_hpss", "gpu_anchors", "gpu_full"):
             _saved_ingest = "gpu_full" if _saved_demucs else "cpu_hpss"
         self._ingest_mode_labels = {
-            "cpu_hpss": "Fast CPU (MIDI + HPSS — 0 VRAM)",
-            "gpu_anchors": "Balanced GPU (Anchor Stems 3x12s — GTX 1080 safe)",
-            "gpu_full": "Full GPU Stems (GTX-1080 Paced — stems + solo preview)",
+            "cpu_hpss": "Fast CPU (MIDI + HPSS — CPU-only)",
         }
+        if self.ml_features_enabled:
+            self._ingest_mode_labels.update({
+                "gpu_anchors": "Balanced GPU (Anchor Stems 3x12s — GTX 1080 safe)",
+                "gpu_full": "Full GPU Stems (GTX-1080 Paced — stems + solo preview)",
+            })
         self._ingest_label_to_mode = {v: k for k, v in self._ingest_mode_labels.items()}
         self.ingest_mode_label = tk.StringVar(value=self._ingest_mode_labels[_saved_ingest])
         self.demucs_model = tk.StringVar(
@@ -567,7 +582,7 @@ class TaikoWizard:
                 return
             self._syncing_ingest = True
             try:
-                if self.use_demucs_stems.get():
+                if self.ml_features_enabled and self.use_demucs_stems.get():
                     self.ingest_mode_label.set(self._ingest_mode_labels["gpu_full"])
                 elif self._ingest_label_to_mode.get(self.ingest_mode_label.get()) == "gpu_full":
                     self.ingest_mode_label.set(self._ingest_mode_labels["cpu_hpss"])
@@ -738,21 +753,29 @@ class TaikoWizard:
         ingest_row = ttk.Frame(files, style="Surface.TFrame")
         ingest_row.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         ingest_row.columnconfigure(1, weight=1)
-        ttk.Label(ingest_row, text="Alignment / GPU Mode").grid(row=0, column=0, sticky="w", padx=(0, 10))
-        ttk.Combobox(
-            ingest_row,
-            textvariable=self.ingest_mode_label,
-            values=tuple(self._ingest_mode_labels.values()),
-            state="readonly",
-        ).grid(row=0, column=1, sticky="ew", padx=(0, 10))
-        ttk.Label(ingest_row, text="Stem Model").grid(row=0, column=2, sticky="w", padx=(0, 6))
-        ttk.Combobox(
-            ingest_row,
-            textvariable=self.demucs_model,
-            values=("htdemucs", "mdx_q"),
-            state="readonly",
-            width=11,
-        ).grid(row=0, column=3, sticky="e")
+        if self.ml_features_enabled:
+            ttk.Label(ingest_row, text="Alignment / GPU Mode").grid(row=0, column=0, sticky="w", padx=(0, 10))
+            ttk.Combobox(
+                ingest_row,
+                textvariable=self.ingest_mode_label,
+                values=tuple(self._ingest_mode_labels.values()),
+                state="readonly",
+            ).grid(row=0, column=1, sticky="ew", padx=(0, 10))
+            ttk.Label(ingest_row, text="Stem Model").grid(row=0, column=2, sticky="w", padx=(0, 6))
+            ttk.Combobox(
+                ingest_row,
+                textvariable=self.demucs_model,
+                values=("htdemucs", "mdx_q"),
+                state="readonly",
+                width=11,
+            ).grid(row=0, column=3, sticky="e")
+        else:
+            ttk.Label(ingest_row, text="Analysis Mode").grid(row=0, column=0, sticky="w", padx=(0, 10))
+            ttk.Label(
+                ingest_row,
+                text="CPU · Beat tracking + drum transcription + HPSS (no CUDA required)",
+                style="Muted.TLabel",
+            ).grid(row=0, column=1, columnspan=3, sticky="w")
         tag_row = ttk.Frame(files, style="Surface.TFrame")
         tag_row.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         ttk.Checkbutton(

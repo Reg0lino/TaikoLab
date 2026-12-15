@@ -31,15 +31,18 @@ let wizardState = {
   builtinProfiles: {},
   building: false,
   directories: {},
+  edition: "Standard",
 };
 
 const WIZARD_SESSION_KEY = "taikolab-wizard-session-v1";
+const BUILD_LOG_SESSION_KEY = "taikolab-build-monitor-log-v1";
 let wizardSessionSaveTimer = null;
 
 async function initWizard() {
   await loadDisplayPrefs();
   setupEventListeners();
   await loadWizardSettings();
+  restoreBuildLog();
   await checkUrlSongParam();
   updatePreview();
 }
@@ -181,6 +184,7 @@ async function loadWizardSettings() {
     const res = await fetch("/api/wizard/state");
     if (!res.ok) return;
     const data = await res.json();
+    wizardState.edition = data.edition === "ML" ? "ML" : "Standard";
     const apiKeyInput = document.getElementById("apiKeyInput");
     if (apiKeyInput) {
       apiKeyInput.value = "";
@@ -214,6 +218,19 @@ async function loadWizardSettings() {
     console.error("Failed to load wizard settings:", err);
   } finally {
     restoreWizardSession();
+    configurePipelineEdition();
+  }
+}
+
+function configurePipelineEdition() {
+  const isMl = wizardState.edition === "ML";
+  document.getElementById("mlPipelineOptions")?.classList.toggle("hidden", !isMl);
+  document.getElementById("standardPipelineNotice")?.classList.toggle("hidden", isMl);
+  if (!isMl) {
+    const mode = document.getElementById("ingestModeSelect");
+    const model = document.getElementById("demucsModelSelect");
+    if (mode) mode.value = "cpu_hpss";
+    if (model) model.value = "htdemucs";
   }
 }
 
@@ -757,13 +774,26 @@ function setupEventListeners() {
   document.addEventListener("change", handleWizardSessionInput);
 
   // Copy & Clear Console Log
-  document.getElementById("btnCopyLog")?.addEventListener("click", () => {
-    const text = document.getElementById("consoleLog").textContent;
-    navigator.clipboard.writeText(text);
-    setProfileStatus("Log copied to clipboard.");
+  document.getElementById("btnCopyLog")?.addEventListener("click", async () => {
+    const log = document.getElementById("consoleLog");
+    const text = log?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(text);
+      setProfileStatus("Pipeline log copied to clipboard.");
+    } catch (error) {
+      console.error("Could not copy pipeline log:", error);
+      if (log) {
+        const range = document.createRange();
+        range.selectNodeContents(log);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+      setProfileStatus("Clipboard access was blocked. Pipeline log selected; press Ctrl+C.");
+    }
   });
   document.getElementById("btnClearLog")?.addEventListener("click", () => {
-    document.getElementById("consoleLog").textContent = "Log cleared.";
+    setBuildLog("Log cleared.");
   });
 
   document.getElementById("btnBuildAndLaunch")?.addEventListener("click", startBuild);
@@ -931,11 +961,10 @@ async function startBuild() {
   buildBtn.disabled = true;
   buildBtn.innerHTML = "<span>BUILDING CHART...</span>";
 
-  const log = document.getElementById("consoleLog");
   const spinner = document.getElementById("buildSpinner");
   spinner.textContent = "Building...";
   spinner.style.borderColor = "var(--don)";
-  log.textContent = `[TaikoLab] Starting pipeline build for: ${artist} - ${title}...\n`;
+  setBuildLog(`[TaikoLab] Starting pipeline build for: ${artist} - ${title}...\n`);
 
   const payload = {
     audio_path: audio,
@@ -944,8 +973,12 @@ async function startBuild() {
     title,
     artist,
     songs_dir: songsDir,
-    ingest_mode: document.getElementById("ingestModeSelect").value,
-    demucs_model: document.getElementById("demucsModelSelect").value,
+    ingest_mode: wizardState.edition === "ML"
+      ? document.getElementById("ingestModeSelect").value
+      : "cpu_hpss",
+    demucs_model: wizardState.edition === "ML"
+      ? document.getElementById("demucsModelSelect").value
+      : "htdemucs",
     append_version: document.getElementById("chkAppendVersion").checked,
     version_tag: document.getElementById("titleAppendInput").value.trim(),
     chart_controls: collectChartControls(),
@@ -1036,10 +1069,44 @@ async function startBuild() {
   }
 }
 
+function setBuildLog(value) {
+  const log = document.getElementById("consoleLog");
+  if (!log) return;
+  log.textContent = value;
+  log.scrollTop = log.scrollHeight;
+  persistBuildLog();
+}
+
+function persistBuildLog() {
+  const log = document.getElementById("consoleLog");
+  if (!log) return;
+  try {
+    sessionStorage.setItem(BUILD_LOG_SESSION_KEY, log.textContent || "");
+  } catch (error) {
+    console.warn("Could not preserve pipeline build log for this app session:", error);
+  }
+}
+
+function restoreBuildLog() {
+  const log = document.getElementById("consoleLog");
+  if (!log) return;
+  try {
+    const savedLog = sessionStorage.getItem(BUILD_LOG_SESSION_KEY);
+    if (savedLog !== null) {
+      log.textContent = savedLog;
+      log.scrollTop = log.scrollHeight;
+    }
+  } catch (error) {
+    console.warn("Could not restore pipeline build log:", error);
+  }
+}
+
 function appendBuildLog(message) {
   const log = document.getElementById("consoleLog");
+  if (!log) return;
   log.textContent += `${message}\n`;
   log.scrollTop = log.scrollHeight;
+  persistBuildLog();
 }
 
 async function monitorBackgroundBuild(jobId, spinner) {

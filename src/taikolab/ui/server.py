@@ -941,6 +941,9 @@ def create_app() -> FastAPI:
     @app.get("/api/wizard/state")
     def get_wizard_state():
         cfg = load_config()
+        from taikolab.edition import get_install_edition
+
+        edition = get_install_edition(cfg.root_dir)
         prefs = load_wizard_preferences(cfg.root_dir)
         controls = prefs.get("chart_controls") or {}
         from taikolab.metadata import get_saved_audiometa_api_key
@@ -952,8 +955,9 @@ def create_app() -> FastAPI:
             "gp_directory": prefs.get("last_gp_directory", ""),
             "scene_preset": controls.get("scene_preset", "MARIO"),
             "chart_controls": controls,
-            "ingest_mode": prefs.get("ingest_mode", "cpu_hpss"),
-            "demucs_model": prefs.get("demucs_model", "htdemucs"),
+            "edition": edition,
+            "ingest_mode": "cpu_hpss" if edition != "ML" else prefs.get("ingest_mode", "cpu_hpss"),
+            "demucs_model": "htdemucs" if edition != "ML" else prefs.get("demucs_model", "htdemucs"),
             "append_version_tag": prefs.get("append_version_tag", True),
             "title_append_text": prefs.get("title_append_text", "v1"),
             "slider_profiles": prefs.get("slider_profiles", {}),
@@ -1259,8 +1263,18 @@ def create_app() -> FastAPI:
                 detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
             raise HTTPException(status_code=500, detail=detail) from exc
 
-        ingest_mode = str(payload.get("ingest_mode", "cpu_hpss"))
-        demucs_model = str(payload.get("demucs_model", "htdemucs"))
+        from taikolab.edition import get_install_edition
+
+        edition = get_install_edition(cfg.root_dir)
+        requested_mode = str(payload.get("ingest_mode", "cpu_hpss"))
+        requested_model = str(payload.get("demucs_model", "htdemucs"))
+        if edition == "ML":
+            ingest_mode = requested_mode if requested_mode in ("cpu_hpss", "gpu_anchors", "gpu_full") else "cpu_hpss"
+            demucs_model = requested_model if requested_model in ("htdemucs", "mdx_q") else "htdemucs"
+        else:
+            # Ignore stale browser sessions and old saved GPU preferences in Standard.
+            ingest_mode = "cpu_hpss"
+            demucs_model = "htdemucs"
         try:
             save_wizard_preferences(
                 cfg.root_dir,
@@ -1311,6 +1325,8 @@ def create_app() -> FastAPI:
                 cmd.append("--use-stems")
         else:
             cmd.extend(("--demucs-model", demucs_model, "--force"))
+            if edition != "ML":
+                cmd.extend(("--device", "cpu"))
 
         env = dict(os.environ)
         env["PYTHONUTF8"] = "1"

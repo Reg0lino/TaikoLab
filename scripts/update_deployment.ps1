@@ -1,4 +1,4 @@
-param()
+﻿param()
 
 $ErrorActionPreference = "Stop"
 
@@ -28,10 +28,12 @@ try {
     foreach ($Required in @(
         "pyproject.toml",
         "requirements.txt",
+        "requirements-ml.txt",
         "START_TAIKOLAB.bat",
         "scripts\setup_deployment.ps1",
         "scripts\run_desktop.ps1",
         "scripts\create_taikolab_shortcut.ps1",
+        "deployment\cpu-constraints.txt",
         "deployment\gpu-constraints.txt"
     )) {
         if (-not (Test-Path -LiteralPath (Join-Path $SourceRoot.FullName $Required) -PathType Leaf)) {

@@ -1,69 +1,122 @@
+# TaikoLab
 
-TaikoLab 0.1.0
+**AYOOO TAIKO PLAYERS!!**
 
-I AM CURRENTLY WORKING ON BREAKING THIS APP UP FOR AN OPTIONAL GPU POWERED ML ANALYSIS VERSION SO ITS NOT 10GB. RIGHT NOW IT INSTALLS EVERYTHING (including cache that i need to remove after install. working on that now). I AM WORKING ON MAKING IT OPTIONAL TO EVEN DOWNLOAD WHEN INSTALLING THE PYTHON REQUIREMENTS! JUST WANTED TO STICK THAT HERE. 10 GB IS UNREASONABLE FOR PEOPLE NOT USING STEMMING AND ML. IT WORKS WELL WITHOUT IT. WE NEED THAT AS AN OPTIONS. THANKS.
+TaikoLab turns music from your library into editable `.tja` charts for OpenTaiko and YataiDON. It started as a personal tool because I wanted more Western punk, hardcore, metal, rock, and alternative music to play on Taiko. The idea is simple: generate a strong starting chart, then give you the tools to shape it into something that actually feels good to play.
 
-<img width="1469" height="1015" alt="image" src="https://github.com/user-attachments/assets/4ba26227-94a8-42d4-933b-e1ee88e7a38b" />
-<img width="2555" height="1417" alt="image" src="https://github.com/user-attachments/assets/766ecb9c-aa49-42ca-bddc-4c7763a0e0d5" />
+The Auto Builder creates Easy, Normal, Hard, and Oni charts. The Customization Console lets you adjust notes, barlines, scroll, sections, rolls, balloons, and timing while listening back to the song. Finished charts can be exported straight into your simulator's Songs folder.
 
+<img width="1469" height="1015" alt="TaikoLab Auto Builder" src="https://github.com/user-attachments/assets/4ba26227-94a8-42d4-933b-e1ee88e7a38b" />
+<img width="2555" height="1417" alt="TaikoLab Customization Console" src="https://github.com/user-attachments/assets/766ecb9c-aa49-42ca-bddc-4c7763a0e0d5" />
 
-Turn any song in your music library into a playable .tja chart for OpenTaiko and YataiDON.
-Most custom Taiko packs stick to J-Pop, anime, and Vocaloid tracks, leaving huge gaps if you want to drum along to Western rock, jazz, metal, or indie music. TaikoLab is a local Windows desktop app built to bridge that gap. Drop in an audio file, optionally feed it a MIDI or Guitar Pro tab for spot-on timing and musical structure, and let the pipeline generate full multi-difficulty charts. From there, you can tweak note placements, adjust barlines, and export straight into your simulator's Songs folder.
-It runs locally on your machine using Python so your GPU and audio pipeline run at full speed, and the included launcher handles the environment setup automatically.
+## Choose your edition
 
-What You Can Do With It
+TaikoLab now has two installation profiles. **Standard is the recommended release for most users.**
 
-• Audio + Tab-Assisted Auto-Charting: Generate charts from .mp3, .ogg, .wav, or .flac files—and pair them with .mid or Guitar Pro (.gp, .gpx, .gp5) files for tight rhythm accuracy.
-• Full 4-Course Generation & Editing: Build and refine Easy, Normal, Hard, and Oni charts inside a visual highway editor with audio playback, grid/barline alignment, and custom chart-control profiles.
-• One-Click Simulator Export: Point TaikoLab at your OpenTaiko or YataiDON executable once, and export finished charts directly into your playable song list.
+| Edition | What it includes | Who should use it |
+|---|---|---|
+| **Standard (recommended)** | CPU-only PyTorch, Beat This, ADTOF, librosa HPSS, MIDI alignment, and the full chart editor. No NVIDIA GPU or CUDA installation required. | Normal chart creation and editing. |
+| **ML (optional)** | CUDA-enabled PyTorch and Demucs stem separation, in addition to the Standard pipeline. | Users with a compatible NVIDIA GPU who want to experiment with GPU-powered stem analysis. |
 
-Auto Builder	Customization Console
-	Configure audio, MIDI/GP inputs, metadata lookup, and generation profiles.	Fine-tune Don/Ka notes, drumrolls, balloons, and barlines on the highway.
+The Standard edition does not install Demucs or the CUDA/NVIDIA Python package stack. This keeps the normal installation substantially smaller and avoids downloading GPU dependencies that most users do not need. The ML edition is an optional, larger install.
 
+The installer remembers the selected edition during updates. The package manager also clears its downloaded dependency cache after a successful setup to reclaim disk space.
 
-Install on Windows
+## Getting started (Windows)
 
-1. Download the TaikoLab deployment ZIP and extract it to a permanent folder. Do not run it from inside the ZIP.
-2. Double-click START_TAIKOLAB.bat.
-3. On first start, TaikoLab downloads its local Python 3.12 environment and installs the required packages. Internet access is required. If the Microsoft Edge WebView2 Runtime is missing, the installer asks whether to download it.
-4. When installation finishes, TaikoLab opens in its desktop window. Future starts can use the TaikoLab desktop shortcut or run_app.bat.
-To update an installed copy, close TaikoLab and run UPDATE_TAIKOLAB.bat. The updater downloads the latest code from the main branch and updates dependencies. It keeps the local workspace, settings, and Python environment. Back up your workspace regularly.
+1. Download **TaikoLab Standard** unless you specifically want the optional ML stem-separation features.
+2. Extract the ZIP to a permanent folder. Do not run TaikoLab from inside the ZIP.
+3. Double-click `START_TAIKOLAB.bat`.
+4. On first launch, TaikoLab downloads its local Python 3.12 environment and installs the selected edition's dependencies. An internet connection is required during setup.
+5. If Microsoft Edge WebView2 Runtime is missing, the setup process will offer to install it.
+6. When setup finishes, TaikoLab opens in its desktop window. Future sessions can use the desktop shortcut or `run_app.bat`.
 
-Build a chart
+**Updating:** Close TaikoLab completely and run `UPDATE_TAIKOLAB.bat`. The updater retrieves the latest main-branch application files and updates dependencies while preserving the installed Standard or ML profile, workspace, and settings. Back up your workspace regularly.
 
-1. In the Auto Builder, choose an audio file (.mp3, .ogg, .wav, or .flac). Audio is required.
-2. Optionally add a MIDI file (.mid or .midi) and/or a Guitar Pro file (.gp, .gpx, or .gp5).
-3. Enter the song title and artist. Use Lookup if you want to search for track details.
-4. Choose the OpenTaiko/YataiDON Songs folder, or select the game's .exe to locate the Songs folder. Choose a scene if desired.
-5. Adjust the chart controls and pipeline options. Use the profile controls to save or load chart-control profiles.
-6. Click Build & Export Chart. Follow the build monitor for progress and errors. When the build finishes, the chart opens in the Customization Console.
+To switch an existing deployment manually, run one of these from its folder:
 
-Edit and export
+```powershell
+.\scripts\setup_deployment.ps1 -Edition Standard -Update
+.\scripts\setup_deployment.ps1 -Edition ML -Update
+```
 
-• Choose a song and course (Easy, Normal, Hard, or Oni) in the Customization Console.
-• Use the playback controls to listen and move through the song. Choose a note tool, then click or drag on the highway to add notes, rolls, or balloons. Use Erase to remove items.
-• Choose Grid mode to adjust barlines. Use Select All or Ctrl+A to select the notes and rolls in the active course.
-• Use Ctrl+Z to undo, Ctrl+Y to redo, and Ctrl+S to save and export. The editor also has copy/paste, lane zoom, and section-editing controls.
-• Select Export to OpenTaiko / YataiDON when you are ready to write the chart to the configured Songs folder.
-Use Save Project to keep an editable draft in TaikoLab's workspace. Use Open Project to reopen a saved project. To open an existing .tja, use the editor's chart-opening control; attach its audio if prompted, then edit and export it.
+## Build a chart
 
-Create a deployment ZIP
+1. Choose an audio file (`.mp3`, `.ogg`, `.wav`, or `.flac`). Audio is required.
+2. Add a MIDI file (`.mid` or `.midi`) when you have one that matches the recording.
+3. Add a Guitar Pro file (`.gp`, `.gpx`, `.gp5`, and supported earlier formats) when available.
+4. Enter the song title and artist. Use Lookup if you want to search for track details.
+5. Choose the OpenTaiko/YataiDON Songs folder, or select the game's executable to locate its Songs folder. Choose a scene if desired.
+6. Adjust the chart controls and click **Build & Export Chart**. The live build monitor shows pipeline output, and the generated chart opens in the Customization Console.
 
-From the repository folder, run this in PowerShell:
-powershell
-.\scripts\create_deployment_zip.ps1
-Use code with caution.
-The script creates a timestamped ZIP beside the repository from the files currently in the working tree. It excludes Git data, virtual environments, caches, workspaces, and local backups, then checks the archive contents. Update the repository to the desired version before creating the ZIP. Uncommitted changes are included.
+### Getting the best results: MIDI and Guitar Pro
 
-Developer commands
+Audio-only chart generation is supported, but the most reliable results come from giving TaikoLab accurate tab information for the same recording.
 
-• Start the embedded desktop app: .\scripts\run_desktop.ps1
-• Start the browser-based local UI: .\scripts\run_ui.ps1
-• Run tests: .\scripts\run_tests.ps1
+- **MIDI is strongly recommended for timing and note placement.** TaikoLab reads MIDI events and aligns them against the audio, using the recorded performance to help correct timing drift and place events against the actual track. A reasonably accurate MIDI that matches the recording can make a substantial difference.
+- **Guitar Pro is recommended for musical structure.** Its measures, section markers, meter information, and musical cues can help TaikoLab identify sections and organize the chart. This is especially useful for sectioning.
+- Use files that match the exact version or arrangement of the audio as closely as possible. A MIDI or GP file from a different edit, live performance, or arrangement can introduce mismatches rather than improve alignment.
+- Songsterr is one source I personally use for MIDI and Guitar Pro material. It is a paid service, but TaikoLab is not tied to Songsterr; compatible files from other sources can be used. Make sure you have the right to use any files you supply.
 
-Support & Feedback
+Without MIDI or GP files, TaikoLab falls back to audio analysis. Treat that result as a starting point that may need more manual timing and section edits.
 
-TaikoLab is free to use. If it helped you get your favorite tracks into OpenTaiko or YataiDON and you want to support continued development, feel free to leave a tip on Ko-fi. Found a bug or have an idea for the pipeline? Open an issue in the repository.
-If you want to tweak anything before pasting it in, let me know:
-• Your GitHub username or Ko-fi URL so I can swap out the dummy links
-• Any specific hardware notes (like NVIDIA CUDA requirements or CPU fallback) you want mentioned in the install section
+### What the pipeline does
+
+In the Standard edition, TaikoLab uses CPU audio analysis and HPSS-based percussion analysis, with MIDI-to-audio alignment when a MIDI file is supplied. The optional ML edition adds Demucs stem separation and GPU-oriented analysis modes.
+
+When a chart is exported to OpenTaiko or YataiDON, the full-mix audio is exported as `Artist_Title.wav`, based on the artist and title entered in the Auto Builder. The exported TJA's `WAVE:` field is updated to point to that exact filename. Internal processing files such as `audio_clean.wav` remain internal to the TaikoLab workspace.
+
+## Edit and export
+
+- Choose a song and course (Easy, Normal, Hard, or Oni) in the Customization Console.
+- Use audio playback to move through the song. Choose a note tool, then click or drag on the highway to add notes, rolls, or balloons. Use Erase to remove items.
+- Choose Grid mode to adjust barlines. Use Select All or Ctrl+A to select notes and rolls in the active course.
+- Use Ctrl+Z to undo, Ctrl+Y to redo, and Ctrl+S to save and export. The editor also has copy/paste, lane zoom, and section-editing controls.
+- Use the section tools to refine song structure, then export to your configured OpenTaiko/YataiDON Songs folder.
+
+Use **Save Project** to keep an editable draft in TaikoLab's workspace. Use **Open Project** to reopen a saved project. To edit an existing `.tja`, open it in the editor and attach its audio if prompted.
+
+## What's included
+
+**Automatic Chart Builder**
+- Generates four courses: Easy, Normal, Hard, and Oni.
+- Supports MP3, OGG, WAV, and FLAC audio.
+- Uses MIDI as an alignment and event reference, with optional Guitar Pro structural hints.
+- Includes reusable chart-control profiles and scene selection.
+
+**Visual Chart Editor**
+- Audio playback, note placement, Don/Ka editing, rolls, balloons, and barline tools.
+- Section editing, scroll controls, undo/redo, copy/paste, and keyboard shortcuts.
+- Import and edit existing community `.tja` charts.
+
+**OpenTaiko and YataiDON integration**
+- Locates the simulator's Songs folder from its executable.
+- Exports charts and their matching audio into a dedicated `00 _TaikoLab AutoCharts` box.
+- Uses consistent artist/title audio filenames and matching TJA `WAVE:` references.
+
+## Create deployment packages
+
+From the repository folder, run these commands in PowerShell:
+
+```powershell
+.\scripts\create_deployment_zip.ps1 -Edition Standard
+.\scripts\create_deployment_zip.ps1 -Edition ML
+```
+
+Each command creates and verifies a separate, self-selecting ZIP beside the repository. The Standard package is the default if `-Edition` is omitted. The archive excludes Git data, virtual environments, caches, workspaces, and local backups. The package contains the edition marker that tells the first-run installer which dependency profile to install.
+
+## Developer commands
+
+- Start the embedded desktop app: `.\scripts\run_desktop.ps1`
+- Start the browser-based local UI: `.\scripts\run_ui.ps1`
+- Run tests: `.\scripts\run_tests.ps1`
+
+## Feedback and support
+
+TaikoLab is free to use. If it helps you turn some of your favorite music into Taiko charts, you're welcome to support continued development on Ko-fi: [ko-fi.com/xregs](https://ko-fi.com/xregs).
+
+Found a bug, encountered an issue, or have an idea for a feature? Please open an issue in the [TaikoLab GitHub repository](https://github.com/Reg0lino/TaikoLab/issues).
+
+This is still an evolving project. I use it myself, keep testing it against different music, and intend to keep improving chart quality and the editing workflow. Feedback is welcome.
+
+Thanks for giving it a try. Have fun making charts!

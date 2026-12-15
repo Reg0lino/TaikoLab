@@ -18,14 +18,19 @@ def test_export_places_chart_inside_00_autocharts_and_writes_box_def(tmp_path: P
     songs_dir = tmp_path / "Songs"
     songs_dir.mkdir()
     src_tja = tmp_path / "test-auto.tja"
-    src_wav = tmp_path / "audio.wav"
+    src_wav = tmp_path / "audio_clean.wav"
     src_tja.write_text("TITLE:Test\nBPM:150\n#START\n1000,\n#END\n", encoding="utf-8")
     src_wav.write_bytes(b"RIFF")
 
     exported = export_to_opentaiko(src_tja, src_wav, str(songs_dir), folder_name="test-auto")
     assert exported == songs_dir / AUTOCONTAINER_FOLDER / "test-auto" / "test-auto.tja"
     assert exported.is_file()
-    assert (songs_dir / AUTOCONTAINER_FOLDER / "test-auto" / "audio.wav").is_file()
+    exported_dir = songs_dir / AUTOCONTAINER_FOLDER / "test-auto"
+    expected_audio = exported_dir / "Unknown Artist_Test.wav"
+    assert expected_audio.is_file()
+    assert "WAVE:Unknown Artist_Test.wav" in exported.read_text(encoding="utf-8")
+    assert not (exported_dir / "audio_clean.wav").exists()
+    assert f"WAVE:{expected_audio.name}" in exported.read_text(encoding="utf-8")
     box_def = (songs_dir / AUTOCONTAINER_FOLDER / "box.def").read_text(encoding="utf-8")
     assert "#TITLE:TaikoLab AutoCharts" in box_def
     assert "#SCENEPRESET:Clouds" in box_def

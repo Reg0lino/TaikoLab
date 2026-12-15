@@ -1,5 +1,7 @@
 param(
-    [string]$OutputPath
+    [string]$OutputPath,
+    [ValidateSet("Standard", "ML")]
+    [string]$Edition = "Standard"
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,7 +11,7 @@ $Parent = Split-Path $Root -Parent
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-    $OutputPath = Join-Path $Parent "TaikoLab-Deployment-$Stamp.zip"
+    $OutputPath = Join-Path $Parent "TaikoLab-$Edition-Deployment-$Stamp.zip"
 }
 else {
     $OutputPath = [System.IO.Path]::GetFullPath($OutputPath)
@@ -66,6 +68,9 @@ try {
         ".uv-cache",
         "deployment-logs",
         "/XF",
+        "Apply_*.ps1",
+        "Fix_*.ps1",
+        "Prepare_*.ps1",
         "*.pyc",
         "*.pyo",
         "*.log",
@@ -83,6 +88,7 @@ try {
         "handover12-6.md",
         "mario.png",
         ".taikolab-managed-venv",
+        ".taikolab-edition",
         "run_ui.ps1",
         "run_wizard.ps1",
         "Thumbs.db",
@@ -99,20 +105,28 @@ try {
         throw "Robocopy failed with exit code $CopyExitCode."
     }
 
+    # The installer reads this marker so a fresh Standard or ML package starts
+    # with the correct dependency profile without requiring manual arguments.
+    Set-Content -LiteralPath (Join-Path $Stage ".taikolab-edition") -Value $Edition -Encoding ASCII
+
     # Exclude root-only development scripts from .gitignore.
     Get-ChildItem -LiteralPath $Stage -File -Filter "_*.py" -ErrorAction SilentlyContinue |
         Remove-Item -Force
     $RequiredFiles = @(
         "pyproject.toml",
         "README.md",
+        ".taikolab-edition",
         "requirements.txt",
+        "requirements-ml.txt",
         "START_TAIKOLAB.bat",
         "UPDATE_TAIKOLAB.bat",
+        "run_app.bat",
         "scripts\setup_deployment.ps1",
         "scripts\update_deployment.ps1",
         "scripts\run_desktop.ps1",
         "launch.ps1",
         "scripts\create_taikolab_shortcut.ps1",
+        "deployment\cpu-constraints.txt",
         "deployment\gpu-constraints.txt",
         "deployment\check_env.ps1",
         "src\taikolab\ui\static\assets\icon.ico"
@@ -150,6 +164,10 @@ try {
                 throw "Archive is missing required file: $ZipPath"
             }
         }
+        $PackagedEdition = (Get-Content -LiteralPath (Join-Path $Stage ".taikolab-edition") -Raw).Trim()
+        if ($PackagedEdition -ne $Edition) {
+            throw "Archive edition marker mismatch. Expected $Edition, found $PackagedEdition."
+        }
 
         $ForbiddenPatterns = @(
             '(^|/)\.git(/|$)',
@@ -167,9 +185,11 @@ try {
             '(^|/)handover12-6\.md$',
             '(^|/)mario\.png$',
             '(^|/)\.taikolab-managed-venv$',
+
             '(^|/)(run_ui|run_wizard)\.ps1$',
             '(^|/)Thumbs\.db$',
             '(^|/)\.DS_Store$',
+            '(^|/)(Apply_|Fix_|Prepare_)[^/]*\.ps1$',
             '^_[^/]+\.py$',
             '(^|/)[^/]+\.egg-info(/|$)',
             '(^|/)(githubcopilotmem\.md|songs_to_download\.txt|HANDOVER\.md)$'
@@ -188,7 +208,7 @@ try {
 
     $Archive = Get-Item -LiteralPath $OutputPath
     Write-Host ""
-    Write-Host "Deployment archive created and verified:" -ForegroundColor Green
+    Write-Host "$Edition deployment archive created and verified:" -ForegroundColor Green
     Write-Host $Archive.FullName
     Write-Host ("Size: {0:N1} MB; files: {1}" -f ($Archive.Length / 1MB), $Entries.Count)
     Write-Host "Extract it on the target PC and run START_TAIKOLAB.bat."

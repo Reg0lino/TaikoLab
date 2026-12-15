@@ -124,12 +124,13 @@ def test_ensure_energy_curve_populates_and_caches_existing_stems(tmp_path: Path,
     assert len(calls) == 1
 
 
-def test_ml_adapters_import_without_breaking_torch():
+def test_analysis_adapters_import_without_breaking_torch():
     import torch
     import beat_this.inference
     import adtof_pytorch
 
-    assert torch.cuda.is_available()
+    # Standard installs CPU-only Torch; its CPU runtime must remain operational.
+    assert torch.ones(1, device="cpu").sum().item() == 1.0
     assert hasattr(beat_this.inference, "File2Beats")
     assert hasattr(adtof_pytorch, "transcribe_to_midi")
 def test_stabilize_steady_region_beats_flattens_small_jitter_only_in_steady_regions():

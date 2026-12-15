@@ -1,73 +1,64 @@
 # TaikoLab Changelog
 
----
+All notable changes to TaikoLab are documented here.
 
-### `CHANGELOG.md`
+## [0.2.2] - 2026-12-15
 
+### Added
+- **Standard and ML installation profiles:** Standard is now the default CPU-only installation. The optional ML profile installs CUDA-enabled PyTorch and Demucs for GPU-powered stem-separation experiments.
+- **Profile-aware Windows deployment:** Separate Standard and ML deployment packages can preselect their edition. Updates preserve the installed profile, and the installer clears its downloaded package cache after successful setup.
+- **Artist/title audio export:** Simulator exports now use `Artist_Title.wav` based on the chart metadata and update the exported TJA's `WAVE:` field to match. Internal processing audio remains in the TaikoLab workspace.
+- **Persistent Pipeline Build Monitor:** Build output remains available when moving between the Auto Builder and Customization Console, with Copy Log and Clear Log controls.
 
-# TaikoLab Changelog
+### Improved
+- **CPU MIDI-to-audio alignment:** Standard mode uses CPU HPSS percussion analysis and MIDI alignment without requiring CUDA or Demucs.
+- **Guitar Pro structural hints:** GP sidecar data contributes section markers, meter information, and musical cues used during chart generation.
+- **Standard edition interface:** GPU stem-separation controls are hidden in Standard mode, while the ML profile retains its optional controls.
+- **Stem Audio selector:** The selector is disabled when only the full mix is available.
+- **Installation footprint:** Standard avoids the CUDA/NVIDIA and Demucs dependency stack. Dependency cache cleanup reclaims additional disk space after installation.
+- **Deployment diagnostics and packaging:** Added CPU and GPU constraint files, profile-aware environment checks, and separate edition-aware archive generation.
 
-All notable changes to the TaikoLab project are documented in this file.
+### Documentation
+- Clarified that audio is required, matching MIDI is strongly recommended for timing and placement, and Guitar Pro is recommended for sectioning and musical structure.
+- Documented the Standard and ML profiles, installation, update behavior, and artist/title simulator audio naming.
 
 ## [0.2.1] - 2026-12-03
 
 ### Added
-- **6/8 Triplet (24/48-Slot) Auto-Detection:** Rhythmic analyzer in `quantizer.py` inspects note timing against binary vs. ternary grids and promotes `4/4` shuffle/triplet feel bars to 24 slots (or 48 slots for mixed 16th/triplets).
-- **Compound & Odd-Meter Strong-Beat Alignment:** Adapted backbeat big-note pairing, beat-bonus ergonomics, and color-variation protection for `6/8` (beats 0, 6), `3/4` (0, 4, 8), `5/8`, and `7/8`.
-- **OpenTaiko / YataiDON `SCENEPRESET:` Selector:** Added an editable combobox in both the Wizard and Director's Console pre-populated with 35+ working arcade skin presets (default `MARIO`), fully preserved during `.tja` import and export.
-- **GoPlayAlong-Style "Auto-Sync Between Pins":** 2-click alignment in the Director's Console Grid (`G`) tool to re-solve intermediate barlines between pinned markers using 5ms percussive audio flux.
-- **Audio-Only Build Support & Staged GP:** Fixed `cli.py` and `pipeline.py` so audio-only builds without MIDI/GP files execute smoothly.
+- **6/8 Triplet (24/48-Slot) Auto-Detection:** The rhythmic analyzer compares note timing against binary and ternary grids, promoting shuffle/triplet-feel bars to 24 slots or mixed 16th/triplet bars to 48 slots.
+- **Compound and Odd-Meter Strong-Beat Alignment:** Backbeat big-note pairing, beat-bonus ergonomics, and color-variation protection support 6/8, 3/4, 5/8, and 7/8.
+- **OpenTaiko / YataiDON Scene Preset Selector:** Editable `SCENEPRESET:` selection is preserved during TJA import and export.
+- **Auto-Sync Between Pins:** Two-click alignment re-solves intermediate barlines using percussive audio flux.
 
 ### Fixed
-- Fixed `c10.dll` Windows load-order initialization failure by enforcing early `torch` preloading.
-- Fixed `TjaDocument` dataclass field order in `tja_editor.py`.
-- Fixed template hit slicing in `sync_barlines_between_pins` when processing drifted barlines.
-
----
+- Fixed Windows `c10.dll` load-order initialization by preloading Torch.
+- Fixed `TjaDocument` dataclass field ordering.
+- Fixed template-hit slicing in `sync_barlines_between_pins` when processing drifted barlines.
 
 ## [0.2.0] - 2026-12-02
 
 ### Added
-- **Rolling Viterbi DP & 5ms 2-Band Flux Alignment:** Dynamic programming barline tracker combining sub-bass kick flux (35–145 Hz) + mid-band snare/crash flux (200–4500 Hz) with 4-bar continuous hinge polishing.
-- **Multi-Pass `< 75%` Island Rescue Engine:** Automatically partitions songs into healthy and broken spans; re-solves broken spans using `Beat This!` neural beat anchors, harmonic HPSS DTW priors, and wide-rate searches (`0.48x–2.06x`).
-- **Shaking Ball (Kusudama / Code 9) Full Support:** Native round-trip preservation in `.tja` parser/writer, canvas drawing tool (`Shift+B`), pop-hit counter, and `kusudama_density` climax placement.
-- **Decoupled Double Frequency & Combinatorial Motifs:** Separate Double Frequency sliders (0–100%) across all difficulties, downbeat-anchored phrasing, and a combinatorial motif generator with 24+ pure triple and 16+ double patterns.
-- **Complete Section Editor & Customizer Matrix Parity:** Exposed all global chart controls per-section, including `0.10x–5.00x` highway speed tricks, `#GOGOSTART`/`#GOGOEND`, `#BARLINEOFF`/`#BARLINEON`, and color inversion.
-- **Transport HUD Enhancements:** Quick `100%` Lane Zoom snap button and real-time **Actual Highway Speed** readout (`Global Speed × Section Multiplier`).
+- **Rolling Viterbi DP and 2-Band Flux Alignment:** Dynamic-programming barline tracking combines sub-bass kick flux and mid-band snare/crash flux with continuous 4-bar refinement.
+- **Multi-Pass Broken-Island Rescue:** Re-solves weak alignment spans using Beat This beat anchors, harmonic HPSS DTW priors, and wider tempo-rate searches.
+- **Shaking Ball (Kusudama / Code 9) Support:** TJA round-trip preservation, Shift+B canvas drawing, pop-hit counter, and climax placement.
+- **Automatic Triplet and Compound-Meter Detection:** Supports 6/8, 3/4 and mixed 24/48-slot rhythmic grids.
+- **Decoupled Double Frequency and Combinatorial Motifs:** Independent double-frequency controls and expanded triple/double motif generation.
+- **Expanded Section Editor:** Per-section chart controls, highway-speed multipliers, GOGO, barline toggles, and color inversion.
+- **Scene Preset Selector:** Select and preserve OpenTaiko/YataiDON `SCENEPRESET:` values.
+- **Transport HUD Improvements:** Lane zoom reset and live actual-highway-speed display.
 
 ### Fixed
-- Fixed Guitar Pro `bar_meters` ordering so meter overrides apply before `beats` and `tempo_regions` are created.
-- Eliminated 133–202 BPM rubber-banding on live recordings (*The Distillers - I Am A Revenant* locked at 84.2% within ±35ms).
+- Corrected Guitar Pro bar-meter ordering so meter overrides are applied before beats and tempo regions are built.
+- Improved timing stability on live recordings and reduced tempo-map drift.
 
----
-
-## [0.1.0] - Earlier Releases
-- Hybrid drum transcription (ADTOF-pytorch + 3-band DSP transient filter).
-- SyncToolbox Chroma + Onset DTW with Gaussian-regularized drum clock.
-- Pascal GPU Safety Guard (`sm_61` / GTX 1080 CPU HPSS fallback).
-- Multi-step undo/redo snapshot engine (5–100 steps) and desktop menu bar.
-- UI scaling (`100%`, `80%`, `60%`) and 4 dark themes (*Midnight Blue*, *Obsidian Slate*, *Crimson Arcade*, *Emerald Studio*).
-- External community `.tja` import and loss-free editing.
-
-
-
-
-## [0.2.0] - 2026-12-02
+## [0.1.0] - 2026-12-07
 
 ### Added
-- **Rolling Viterbi DP & 5ms 2-Band Flux Alignment:** Dynamic programming barline tracker combining sub-bass kick flux (35–145Hz) + mid-band snare/crash flux (200–4500Hz) with 4-bar continuous hinge polishing.
-- **Multi-Pass `< 75%` Island Rescue Engine:** Automatically partitions songs into healthy and broken spans; re-solves broken spans using `Beat This!` neural beat anchors, harmonic HPSS DTW priors, and wide-rate searches (`0.48x–2.06x`).
-- **Shaking Ball (Kusudama / Code 9) Support:** Full round-trip preservation in `.tja` parser/writer, canvas drawing tool (`Shift+B`), pop-hit counter, and `kusudama_density` climax placement.
-- **Automatic 6/8, 3/4 & 24/48-Slot Triplet Detection:** Real-time analysis of hit timing against binary vs. ternary grids; promotes triplet-feel bars to 24 slots (or 48 slots for mixed 16th/triplets).
-- **Decoupled Double Frequency & Combinatorial Motifs:** Separate Double Frequency sliders (0–100%) across all difficulties, downbeat-anchored phrasing, and a combinatorial motif generator with 24+ pure triple and 16+ double patterns.
-- **Complete Section Editor & Customizer Matrix Parity:** Exposed all global chart controls per-section, including `0.10x–5.00x` highway speed tricks, `#GOGOSTART`/`#GOGOEND`, `#BARLINEOFF`/`#BARLINEON`, and color inversion.
-- **OpenTaiko / YataiDON `SCENEPRESET:` Selector:** Editable combobox pre-populated with 35+ working arcade skin presets (default `MARIO`), fully preserved on export.
-- **GoPlayAlong-Style "Auto-Sync Between Pins":** 2-click alignment between pinned barlines via the Director's Console Grid tool.
-- **Transport HUD Enhancements:** Quick `100%` Lane Zoom snap button and real-time **Actual Highway Speed** readout.
+- Hybrid drum transcription using ADTOF-PyTorch and DSP transient filtering.
+- SyncToolbox chroma and onset DTW with drum-clock regularization.
+- Multi-step undo/redo and desktop menu bar.
+- UI scaling and multiple dark themes.
+- External community TJA import and loss-preserving editing.
 
-### Fixed
-- Fixed audio-only CLI builds when no MIDI/GP is supplied.
-- Fixed Windows `c10.dll` load-order conflict across test runners.
-- Fixed Guitar Pro `bar_meters` ordering so meter overrides apply before `beats` and `tempo_regions` are created.
-- Eliminated 133–202 BPM rubber-banding on live recordings (*The Distillers - I Am A Revenant* locked at 84.2% within ±35ms).
-- Fixed `TjaDocument` dataclass field ordering in `tja_editor.py`.
+### Notes
+- The initial release included an optional GPU-powered stem-separation feature. Standard CPU mode is now the recommended default, with GPU stem separation available through the optional ML profile.
