@@ -440,6 +440,12 @@ def _render_trimmed_audio(
             raise HTTPException(status_code=422, detail="An audio fade requires a chart tail trim.")
         return source_path
     try:
+        print(
+            "AUDIO RENDER DEBUG:",
+            f"trim_end={trim_end_sec!r}",
+            f"global_offset={global_offset_ms!r}",
+            f"effective_cutoff={trim_end_sec + global_offset_ms / 1000.0!r}",
+        )
         return render_tail_audio(
             source_path,
             trim_end_sec + global_offset_ms / 1000.0,
@@ -825,7 +831,10 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         if course.difficulty in overrides.balloon_counts_by_course:
             course.balloon_counts = overrides.balloon_counts_by_course[course.difficulty]
     if chart_snapshot is None and overrides.trim_end_sec is not None:
-        trim_chart_tail(chart, overrides.trim_end_sec)
+        try:
+            overrides.trim_end_sec = trim_chart_tail(chart, overrides.trim_end_sec)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     _validate_manual_rolls(chart)
     tja_path = song_dir / f"{song_id}.tja"
     audio_file = song_dir / analysis.audio_path
