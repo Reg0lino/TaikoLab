@@ -440,12 +440,6 @@ def _render_trimmed_audio(
             raise HTTPException(status_code=422, detail="An audio fade requires a chart tail trim.")
         return source_path
     try:
-        print(
-            "AUDIO RENDER DEBUG:",
-            f"trim_end={trim_end_sec!r}",
-            f"global_offset={global_offset_ms!r}",
-            f"effective_cutoff={trim_end_sec + global_offset_ms / 1000.0!r}",
-        )
         return render_tail_audio(
             source_path,
             trim_end_sec + global_offset_ms / 1000.0,
@@ -454,7 +448,6 @@ def _render_trimmed_audio(
         )
     except AudioEditError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
 
 def _effective_offset_delta_ms(base_offset_sec: float, global_offset_ms: float) -> float:
     requested_offset_sec = global_offset_ms / 1000.0
@@ -2033,7 +2026,7 @@ def create_app() -> FastAPI:
             song_id,
             overrides=request.overrides,
             export_sim=True,
-            chart_snapshot=None,
+            chart_snapshot=request.chart_snapshot,
         )
 
     @app.post("/api/songs/{song_id}/save-as")
@@ -2077,7 +2070,7 @@ def create_app() -> FastAPI:
             (dst_dir / "analysis.json").write_text(cloned_analysis.model_dump_json(indent=2), encoding="utf-8")
 
             new_overrides = req.overrides.model_copy(update={"song_id": candidate_id, "title": new_title})
-            return _build_chart_payload(candidate_id, overrides=new_overrides, export_sim=req.export_to_sim, chart_snapshot=None)
+            return _build_chart_payload(candidate_id, overrides=new_overrides, export_sim=req.export_to_sim, chart_snapshot=req.chart_snapshot)
         except Exception:
             shutil.rmtree(dst_dir, ignore_errors=True)
             raise

@@ -252,13 +252,4 @@ def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_p
     assert payload.overrides.trim_end_sec == pytest.approx(2.0)
     trimmed_audio = song_dir / payload.chart["wave_filename"]
     assert trimmed_audio.is_file()
-    print("Effective cutoff:", overrides.trim_end_sec)
-    print("Wave filename:", payload.chart["wave_filename"])
-    print("Resolved audio:", trimmed_audio)
-    print("Source duration:", sf.info(source_audio).duration)
-    print("Output duration:", sf.info(trimmed_audio).duration)
-    print(
-        "WAV files:",
-        [(p.name, round(sf.info(p).duration, 3)) for p in song_dir.glob("*.wav")]
-)
     assert sf.info(trimmed_audio).duration == pytest.approx(2.0, abs=0.002)
