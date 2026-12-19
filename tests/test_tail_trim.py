@@ -114,7 +114,8 @@ def test_imported_tja_trim_keeps_one_measure_and_updates_wave_reference(tmp_path
     assert rendered.rstrip().endswith("#END")
 
 
-def test_imported_tja_api_trims_every_active_course_on_export(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("with_audio", [False, True])
+def test_imported_tja_api_trims_every_active_course_on_export(tmp_path: Path, monkeypatch, with_audio):
     cfg = load_config("punk_gallop")
     cfg.root_dir = tmp_path / "project"
     cfg.settings.opentaiko_songs_dir = ""
@@ -123,6 +124,8 @@ def test_imported_tja_api_trims_every_active_course_on_export(tmp_path: Path, mo
         lambda preset=None: cfg.model_copy(deep=True),
     )
     source = tmp_path / "api-trim.tja"
+    if with_audio:
+        sf.write(tmp_path / "missing.wav", np.ones(8000, dtype=np.float32) * 0.25, 1000)
     source.write_text(
         "TITLE:API Trim\nBPM:120\nWAVE:missing.wav\n\n"
         "COURSE:Hard\nLEVEL:5\nBALLOON:\n#START\n"
@@ -148,6 +151,9 @@ def test_imported_tja_api_trims_every_active_course_on_export(tmp_path: Path, mo
     assert saved.status_code == 200
     assert source.read_text(encoding="utf-8").count(",") == 2
     assert saved.json()["overrides"]["sections"][0]["end_sec"] == 4.0
+    if with_audio:
+        assert "WAVE:missing.wav" in source.read_text(encoding="utf-8").splitlines()
+        assert sf.info(tmp_path / "missing.wav").duration == 8.0
 
 
 def test_audio_tail_trim_and_fade_are_non_destructive(tmp_path: Path):
@@ -209,7 +215,8 @@ def test_imported_tja_trim_persists_the_snapped_audio_cutoff(tmp_path: Path) -> 
     assert overrides.trim_end_sec == pytest.approx(2.0)
 
 
-def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("fade, expected_duration", [(None, 8.0), (0.5, 2.0)])
+def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_path: Path, monkeypatch, fade, expected_duration):
     cfg = load_config("punk_gallop")
     cfg.root_dir = tmp_path / "project"
     cfg.settings.opentaiko_songs_dir = ""
@@ -239,7 +246,7 @@ def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_p
         lambda analysis, cfg, overrides=None: regenerated_chart.model_copy(deep=True),
     )
 
-    overrides = SongOverrides(song_id=song_id, trim_end_sec=4.0)
+    overrides = SongOverrides(song_id=song_id, trim_end_sec=4.0, audio_fade_duration_sec=fade)
     payload = _build_chart_payload(
         song_id,
         overrides=overrides,
@@ -252,4 +259,12 @@ def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_p
     assert payload.overrides.trim_end_sec == pytest.approx(2.0)
     trimmed_audio = song_dir / payload.chart["wave_filename"]
     assert trimmed_audio.is_file()
-    assert sf.info(trimmed_audio).duration == pytest.approx(2.0, abs=0.002)
+    assert sf.info(trimmed_audio).duration == pytest.approx(expected_duration, abs=0.002)
+    assert (trimmed_audio == source_audio) == (fade is None)
+    assert sf.info(source_audio).duration == 8.0
+    if fade is not None:
+        snapshot = TaikoChart.model_validate(payload.chart)
+        overrides.audio_fade_duration_sec = None
+        restored = _build_chart_payload(song_id, overrides=overrides, chart_snapshot=snapshot)
+        assert restored.chart["wave_filename"] == source_audio.name
+        assert [len(c["measures"]) for c in restored.chart["courses"]] == [1, 1]

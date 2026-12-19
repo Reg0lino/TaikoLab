@@ -674,7 +674,7 @@
             </label>
             <label class="inline-check tail-trim-fade">
               <input type="checkbox" id="chkTrimFade" />
-              Fade audio to silence
+              Shorten audio and fade to silence
             </label>
             <label id="trimFadeDurationWrap" class="hidden">Fade length
               <select id="trimFadeDurationSec">
@@ -689,7 +689,7 @@
             <button type="button" id="btnClearTailTrim" class="btn-danger hidden">Clear Trim</button>
           </div>
           <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
-            Choose a barline to trim all difficulties together. Undo restores the previous chart and audio.
+            Leave fade off to keep the full recording after the chart ends.
           </div>
         </div>
       </div>
@@ -1180,6 +1180,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/scene-presets.js"></script>
-  <script src="/static/app.js?v=render-cache-20261214"></script>
+  <script src="/static/app.js?v=chart-only-trim-1"></script>
 </body>
 </html>

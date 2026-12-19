@@ -716,7 +716,7 @@ function getSharedTailTrimCutoffs() {
   const courses = state.data?.chart?.courses?.filter((course) => course.measures?.length) || [];
   if (!courses.length) return [];
   const referenceTimes = getBaseBarlinesForCourse(courses[0]);
-  return referenceTimes.slice(1, -1).filter((timeSec) =>
+  const cutoffs = referenceTimes.slice(1, -1).filter((timeSec) =>
     courses.every((course) => {
       const times = getBaseBarlinesForCourse(course);
       return times.some(
@@ -725,6 +725,14 @@ function getSharedTailTrimCutoffs() {
       );
     })
   );
+  // An existing trim can change its fade without dropping one more measure.
+  const current = Number(state.data?.overrides?.trim_end_sec);
+  if (current > 0 && courses.every((course) =>
+    Math.abs(getBaseBarlinesForCourse(course).at(-1) - current) <= 0.025
+  ) && !cutoffs.some((t) => t.toFixed(3) === current.toFixed(3))) {
+    cutoffs.push(current);
+  }
+  return cutoffs;
 }
 
 function getTailTrimInfo(cutoffSec) {
@@ -778,7 +786,7 @@ function refreshTailTrimControls() {
     const barLabel = info.barIdx > 0
       ? `After Bar #${info.lastKeptBar} (at #${info.barIdx})`
       : `After ${fmtTime(cutoffSec)}`;
-    option.textContent = `${barLabel} \u00b7 remove ${info.removedMeasures} measures`;
+    option.textContent = info.removedMeasures === 0 ? `Current end at ${fmtTime(cutoffSec)}` : `${barLabel} \u00b7 remove ${info.removedMeasures} measures`;
     select.appendChild(option);
   }
 
@@ -825,10 +833,10 @@ function refreshTailTrimControls() {
         : fmtTime(currentCutoff);
       summary.textContent =
         `Currently trimmed after ${curLabel} across ${courseCount} difficulties. ` +
-        "Original section data is retained; Undo restores the previous chart and audio.";
+        (fadeCheck?.checked ? "Audio fades to silence at the chart end." : "Full audio continues past the chart end.");
     } else {
       summary.textContent =
-        "Choose a shared barline to trim every difficulty. Original section data is retained, and Undo restores the chart and audio.";
+        "Trim all difficulties together. Leave fade off to keep the full recording.";
     }
   }
 }
@@ -1592,6 +1600,7 @@ function restoreEditState(snapshot) {
   populateChartControls();
   populateInspector();
   updateSelectionUI();
+  refreshEditorAudio();
   updateUndoButtons();
 
   finishLocalNoteEdit();
@@ -1848,12 +1857,10 @@ function updateTapStatusBadge() {
 function getEditorAudioUrl(stem = "mix") {
   const params = new URLSearchParams();
   const overrides = state.data?.overrides || {};
-  if (overrides.trim_end_sec != null) {
+  if (overrides.trim_end_sec != null && overrides.audio_fade_duration_sec != null) {
     params.set("trim_end_sec", String(overrides.trim_end_sec));
     params.set("global_offset_ms", String(overrides.global_offset_ms || 0));
-    if (overrides.audio_fade_duration_sec != null) {
-      params.set("fade_duration_sec", String(overrides.audio_fade_duration_sec));
-    }
+    params.set("fade_duration_sec", String(overrides.audio_fade_duration_sec));
   }
   let url;
   if (state.importId) {
@@ -6239,7 +6246,8 @@ document.getElementById("chkTrimFade").addEventListener("change", (event) => {
 });
 document.getElementById("btnApplyTailTrim").addEventListener("click", async () => {
   if (!state.data) return;
-  const cutoffSec = Number(document.getElementById("trimCutoffSelect").value);
+  const selectedEnd = document.getElementById("trimCutoffSelect").value;
+  const cutoffSec = getSharedTailTrimCutoffs().find((t) => t.toFixed(3) === selectedEnd);
   if (!Number.isFinite(cutoffSec) || !getSharedTailTrimCutoffs().some((timeSec) => Math.abs(timeSec - cutoffSec) <= 0.025)) {
     showToast("Choose a barline shared by every difficulty.");
     return;
@@ -6249,13 +6257,14 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
     ? Number(document.getElementById("trimFadeDurationSec").value)
     : null;
   const fadeText = fadeDurationSec
-    ? `\nFade the final ${fadeDurationSec} seconds of audio to silence.`
-    : "\nKeep the audio volume unchanged.";
+    ? `\nShorten the audio and fade to silence over the last ${fadeDurationSec} seconds.`
+    : "\nKeep the full recording playing beyond the chart end.";
   const confirmLabel = info.barIdx > 0
     ? `Bar #${info.lastKeptBar} (at #${info.barIdx})`
     : fmtTime(cutoffSec);
   if (!window.confirm(
-    `Trim every difficulty after ${confirmLabel} and remove ${info.removedMeasures} measures across ${info.courseCount} courses?` +
+    (info.removedMeasures === 0 ? "Update audio at the current chart end?" :
+`Trim every difficulty after ${confirmLabel} and remove ${info.removedMeasures} measures across ${info.courseCount} courses?`) +
     `${fadeText}\n\nThe original audio and section metadata will be kept. You can Undo this operation.`
   )) return;
 

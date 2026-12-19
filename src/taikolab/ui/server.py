@@ -439,6 +439,9 @@ def _render_trimmed_audio(
         if fade_duration_sec is not None:
             raise HTTPException(status_code=422, detail="An audio fade requires a chart tail trim.")
         return source_path
+    # A shared chart endpoint alone must leave the recording intact.
+    if fade_duration_sec is None:
+        return source_path
     try:
         return render_tail_audio(
             source_path,
@@ -831,7 +834,9 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
     _validate_manual_rolls(chart)
     tja_path = song_dir / f"{song_id}.tja"
     audio_file = song_dir / analysis.audio_path
-    if overrides.trim_end_sec is not None and audio_file.is_file():
+    if audio_file.is_file() and (
+        overrides.trim_end_sec is not None or (chart.wave_filename or "").startswith(".taikolab-edit-")
+    ):
         audio_file = _render_trimmed_audio(
             audio_file,
             overrides.trim_end_sec,
