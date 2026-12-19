@@ -441,6 +441,9 @@ def _render_trimmed_audio(
         if fade_duration_sec is not None:
             raise HTTPException(status_code=422, detail="An audio fade requires a chart tail trim.")
         return source_path
+    # A shared chart endpoint alone must leave the recording intact.
+    if fade_duration_sec is None:
+        return source_path
     try:
         return render_tail_audio(
             source_path,
