@@ -268,3 +268,24 @@ def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_p
         restored = _build_chart_payload(song_id, overrides=overrides, chart_snapshot=snapshot)
         assert restored.chart["wave_filename"] == source_audio.name
         assert [len(c["measures"]) for c in restored.chart["courses"]] == [1, 1]
+
+        # Overwrite a real simulator export, including its normalized WAVE filename.
+        cfg.settings.opentaiko_songs_dir = str(tmp_path / "Songs")
+        overrides.audio_fade_duration_sec = 0.5
+        faded = _build_chart_payload(song_id, overrides=overrides, export_sim=True, chart_snapshot=snapshot)
+        path = Path(faded.exported_path)
+        def exported_wave():
+            header = next(row for row in path.read_text(encoding="utf-8").splitlines() if row.startswith("WAVE:"))
+            return path.parent / header.partition(":")[2].strip()
+
+        assert sf.info(exported_wave()).duration == pytest.approx(2.0, abs=0.002)
+        overrides.audio_fade_duration_sec = None
+        overrides.outro_bars = 4
+        full = _build_chart_payload(song_id, overrides=overrides, export_sim=True, chart_snapshot=snapshot)
+        assert Path(full.exported_path) == path
+        assert exported_wave().read_bytes() == source_audio.read_bytes()
+        assert path.read_text(encoding="utf-8").count("#BARLINEOFF\n" + "0,\n" * 4 + "#END") == 2
+        assert [len(c["measures"]) for c in full.chart["courses"]] == [1, 1]
+        overrides.outro_bars = 0
+        _build_chart_payload(song_id, overrides=overrides, export_sim=True, chart_snapshot=snapshot)
+        assert "#BARLINEOFF\n0,\n0,\n0,\n0,\n#END" not in path.read_text(encoding="utf-8")

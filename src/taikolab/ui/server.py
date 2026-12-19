@@ -852,6 +852,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
     write_tja_file(
         chart,
         tja_path,
+        outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
         target_highway_speed=cfg.settings.target_highway_speed,
@@ -1881,6 +1882,7 @@ def create_app() -> FastAPI:
                     write_tja_file(
                         draft_chart,
                         draft_path,
+                        outro_bars=saved.overrides.outro_bars if saved.overrides.trim_end_sec and not saved.overrides.audio_fade_duration_sec else 0,
                         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
                         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
                         target_highway_speed=cfg.settings.target_highway_speed,

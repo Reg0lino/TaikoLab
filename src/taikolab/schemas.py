@@ -337,6 +337,7 @@ class SongOverrides(ChartControlSettings):
     disabled_courses: list[DifficultyLevel] = Field(default_factory=list)
     tap_latency_ms: float = Field(default=0.0, ge=-250.0, le=250.0)
     trim_end_sec: float | None = Field(default=None, gt=0.0)
+    outro_bars: int = Field(default=0, ge=0, le=8)
     audio_fade_duration_sec: float | None = Field(default=None, gt=0.0, le=30.0)
 
     @model_validator(mode="after")

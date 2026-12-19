@@ -672,6 +672,14 @@
                 <option value="">Choose a barline</option>
               </select>
             </label>
+            <label id="outroWrap">Chart only &middot; keep full audio
+              <select id="outroBars" title="Extra empty measures give the game more time before results. No new hits.">
+                <option value="0">No extra bars</option>
+                <option value="2">2 empty bars</option>
+                <option value="4">4 empty bars</option>
+                <option value="8">8 empty bars</option>
+              </select>
+            </label>
             <label class="inline-check tail-trim-fade">
               <input type="checkbox" id="chkTrimFade" />
               Shorten audio and fade to silence
@@ -685,11 +693,11 @@
                 <option value="10">10 seconds</option>
               </select>
             </label>
-            <button type="button" id="btnApplyTailTrim" class="btn-warn" disabled>Trim Tail&hellip;</button>
+            <button type="button" id="btnApplyTailTrim" class="btn-warn" disabled>Apply Tail&hellip;</button>
             <button type="button" id="btnClearTailTrim" class="btn-danger hidden">Clear Trim</button>
           </div>
           <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
-            Leave fade off to keep the full recording after the chart ends.
+            Leave fade off for the full recording. Extra empty bars delay the game ending.
           </div>
         </div>
       </div>
@@ -1180,6 +1188,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/scene-presets.js"></script>
-  <script src="/static/app.js?v=chart-only-trim-1"></script>
+  <script src="/static/app.js?v=outro-bars-2"></script>
 </body>
 </html>

@@ -797,6 +797,10 @@ def render_tja_edits(
     if appends:
         out_lines.extend(appends)
 
+    if overrides and overrides.trim_end_sec and overrides.outro_bars and not overrides.audio_fade_duration_sec:
+        for idx in range(len(out_lines) - 1, -1, -1):
+            if out_lines[idx].strip().upper() == "#END":
+                out_lines[idx:idx] = ["#BARLINEOFF", *(["0,"] * overrides.outro_bars)]
     text = document.newline.join(out_lines)
     if document.trailing_newline or appends:
         text += document.newline

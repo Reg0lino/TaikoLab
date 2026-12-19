@@ -226,6 +226,9 @@ def render_tja_text(
                 target_highway_speed=target_highway_speed,
             )
         )
+        bars = kwargs.get("outro_bars", 0)
+        if bars and body[-1].strip() == "#END":
+            body[-1:-1] = ["#BARLINEOFF", *(["0,"] * bars)]
         body.append("")
 
     return "\n".join(header + body).rstrip() + "\n"
@@ -247,6 +250,7 @@ def write_tja_file(
         bpm_deadzone=bpm_deadzone,
         normalize_scroll=normalize_scroll,
         target_highway_speed=target_highway_speed,
+        outro_bars=kwargs.get("outro_bars", 0),
     )
     output_path.write_text(text, encoding="utf-8")
     return output_path

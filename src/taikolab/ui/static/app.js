@@ -813,6 +813,8 @@ function refreshTailTrimControls() {
       fadeDuration.value = String(state.data.overrides.audio_fade_duration_sec);
     }
     fadeWrap?.classList.toggle("hidden", !fadeCheck.checked);
+    document.getElementById("outroWrap").classList.toggle("hidden", fadeCheck.checked);
+    document.getElementById("outroBars").value = String(state.data?.overrides?.outro_bars ?? 0);
   }
 
   const applyButton = document.getElementById("btnApplyTailTrim");
@@ -833,7 +835,7 @@ function refreshTailTrimControls() {
         : fmtTime(currentCutoff);
       summary.textContent =
         `Currently trimmed after ${curLabel} across ${courseCount} difficulties. ` +
-        (fadeCheck?.checked ? "Audio fades to silence at the chart end." : "Full audio continues past the chart end.");
+        (fadeCheck?.checked ? "Audio fades to silence at the chart end." : `Full audio. Extra empty bars in TJA: ${state.data.overrides.outro_bars || 0}.`);
     } else {
       summary.textContent =
         "Trim all difficulties together. Leave fade off to keep the full recording.";
@@ -6243,6 +6245,7 @@ document.getElementById("trimCutoffSelect").addEventListener("change", (event) =
 });
 document.getElementById("chkTrimFade").addEventListener("change", (event) => {
   document.getElementById("trimFadeDurationWrap").classList.toggle("hidden", !event.target.checked);
+  document.getElementById("outroWrap").classList.toggle("hidden", event.target.checked);
 });
 document.getElementById("btnApplyTailTrim").addEventListener("click", async () => {
   if (!state.data) return;
@@ -6256,9 +6259,10 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
   const fadeDurationSec = document.getElementById("chkTrimFade").checked
     ? Number(document.getElementById("trimFadeDurationSec").value)
     : null;
+  const outroBars = fadeDurationSec ? 0 : Number(document.getElementById("outroBars").value);
   const fadeText = fadeDurationSec
     ? `\nShorten the audio and fade to silence over the last ${fadeDurationSec} seconds.`
-    : "\nKeep the full recording playing beyond the chart end.";
+    : `\nKeep the full recording. Add ${outroBars} empty bars in the TJA. No extra hits.`;
   const confirmLabel = info.barIdx > 0
     ? `Bar #${info.lastKeptBar} (at #${info.barIdx})`
     : fmtTime(cutoffSec);
@@ -6270,6 +6274,7 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
 
   saveUndoPoint("Trim Chart Tail");
   state.data.overrides.trim_end_sec = cutoffSec;
+  state.data.overrides.outro_bars = outroBars;
   if (fadeDurationSec) {
     state.data.overrides.audio_fade_duration_sec = fadeDurationSec;
   } else {
@@ -6283,6 +6288,7 @@ document.getElementById("btnClearTailTrim").addEventListener("click", async () =
   if (!state.data?.overrides?.trim_end_sec) return;
   saveUndoPoint("Clear Chart Tail Trim");
   delete state.data.overrides.trim_end_sec;
+  state.data.overrides.outro_bars = 0;
   delete state.data.overrides.audio_fade_duration_sec;
   state.editSeq += 1;
   await rebuildChart(false);
