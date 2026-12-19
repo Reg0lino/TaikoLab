@@ -321,6 +321,7 @@ class ChartControlSettings(BaseModel):
 
 
 class SongOverrides(ChartControlSettings):
+    editor_append_tag: str = ""
     schema_version: str = "1.0"
     song_id: str
     title: str | None = None

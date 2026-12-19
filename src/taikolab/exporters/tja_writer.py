@@ -252,7 +252,14 @@ def write_tja_file(
         target_highway_speed=target_highway_speed,
         outro_bars=kwargs.get("outro_bars", 0),
     )
-    output_path.write_text(text, encoding="utf-8")
+    if kwargs.get("create_only"):
+        try:
+            with output_path.open("x", encoding="utf-8") as target:
+                target.write(text)
+        except FileExistsError:
+            pass  # Another process created the chart during rendering.
+    else:
+        output_path.write_text(text, encoding="utf-8")
     return output_path
 
 
@@ -336,6 +343,12 @@ def _artist_title_audio_filename(tja_path: Path) -> str:
         elif key.strip().upper() == "SUBTITLE":
             artist = value.strip().lstrip("-").strip()
 
+    return export_audio_name(artist, title, tja_path.stem)
+
+
+def export_audio_name(artist: str, title: str, fallback: str = "Untitled") -> str:
+    import re
+
     def safe_part(value: str, fallback: str) -> str:
         value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", value)
         value = re.sub(r"\s+", " ", value).strip(" .")
@@ -346,8 +359,8 @@ def _artist_title_audio_filename(tja_path: Path) -> str:
             value = f"_{value}"
         return value
 
-    safe_artist = safe_part(artist, "Unknown Artist")
-    safe_title = safe_part(title, tja_path.stem)
+    safe_artist = safe_part(artist.strip().lstrip("-").strip(), "Unknown Artist")
+    safe_title = safe_part(title, fallback)
     return f"{safe_artist}_{safe_title}.wav"
 
 def export_to_opentaiko(

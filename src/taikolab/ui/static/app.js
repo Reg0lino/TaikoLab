@@ -2679,6 +2679,137 @@ function renderDiagnostics() {
   `;
 }
 
+// Keep project identity separate from TJA metadata and the workspace directory.
+const editorField = id => document.getElementById(id);
+let cleanEditor = "";
+let editorSelection = "";
+let afterDraftSave = null;
+let editorBusy = false;
+
+function editStamp() {
+  if (!state.data) return "";
+  return JSON.stringify([state.data.overrides, state.data.chart]);
+}
+function checkpoint() {
+  editorSelection = editorField("songSelect").value;
+  cleanEditor = editStamp();
+  updateSongModeBadge();
+}
+function hasEdits() {
+  return Boolean(state.data) && editStamp() !== cleanEditor;
+}
+window.addEventListener("beforeunload", e => {
+  if (hasEdits()) { e.preventDefault(); e.returnValue = ""; }
+});
+async function switchEditor(action) {
+  const select = editorField("songSelect");
+  select.value = editorSelection;
+  if (editorBusy || state.rebuildInFlight) return showToast("Wait for the current operation to finish.");
+  if (hasEdits()) {
+    const dialog = editorField("leaveChart");
+    const answer = await new Promise(resolve => {
+      dialog.onclose = () => resolve(dialog.returnValue);
+      dialog.returnValue = "cancel";
+      dialog.showModal();
+    });
+    if (answer === "save") {
+      afterDraftSave = action;
+      editorField("btnSaveProject").click();
+      return;
+    }
+    if (answer !== "discard") return;
+  }
+  editorBusy = true;
+  try { await action(); }
+  finally { editorBusy = false; }
+}
+
+async function guardedWrite(url, options) {
+  const first = await fetch(url, options);
+  if (first.status !== 409) return first;
+  const info = (await first.clone().json()).detail;
+  if (!info?.token) return first;
+  if (!window.confirm([info.action, ...info.paths, info.note, "Cancel leaves these files untouched."].join("\n\n"))) return null;
+  const retried = await fetch(url + (url.includes("?") ? "&" : "?") + "confirmation=" + encodeURIComponent(info.token), options);
+  if (retried.status === 409) {
+    window.alert("The destination changed during confirmation. Check the files and try again.");
+    return null;
+  }
+  return retried;
+}
+
+function currentName() {
+  const { overrides:o, chart:c, analysis_summary:a } = state.data;
+  const isFolder = t => t && (t === state.songId || t === state.activeProjectId) && /[-_]/.test(t);
+  const title = [o.title, c.title, a.title].find(t => t?.trim() && !isFolder(t)
+    && !(t === state.activeProjectName && t !== a.title && /^[a-z0-9]+(?:[-_][a-z0-9]+){2,}$/.test(t))) || "";
+  const tag = o.editor_append_tag || "";
+  const tagged = tag && title.endsWith(" " + tag);
+  return {title: tagged ? title.slice(0, -tag.length-1) : title,
+          artist: o.artist || c.subtitle || a.artist || "", tag: tagged ? tag : ""};
+}
+function readName(prefix) {
+  const value = suffix => editorField(prefix + suffix).value.trim();
+  const base = value("TitleInput");
+  const artist = value("Artist");
+  const tag = editorField(prefix+"Append").checked ? value("Tag") : "";
+  const title = tag && !base.endsWith(" "+tag) ? base+" "+tag : base;
+  return {base, artist, title, tag};
+}
+function showName(prefix, source = currentName()) {
+  const set = (key, val) => { editorField(prefix+key).value = val; };
+  set("TitleInput", source.base ?? source.title);
+  set("Artist", source.artist);
+  set("Tag", source.tag);
+  editorField(prefix+"Append").checked = !!source.tag;
+  const redraw = () => {
+    const n = readName(prefix);
+    editorField(prefix+"Tag").disabled = !editorField(prefix+"Append").checked;
+    editorField(prefix+"Preview").textContent = n.base ? [n.title, n.artist].filter(Boolean).join("  •  ") : "Enter the display title";
+  };
+  for (const key of ["TitleInput","Artist","Tag","Append"]) editorField(prefix+key).oninput = redraw;
+  redraw();
+}
+function commitName(prefix) {
+  const n = readName(prefix);
+  if (!n.base) { window.alert("Enter a display title for the song."); return false; }
+  n.artist ||= currentName().artist || "Unknown";
+  Object.assign(state.data.overrides, {title:n.title, artist:n.artist, editor_append_tag:n.tag});
+  Object.assign(state.data.chart, {title:n.title, subtitle:n.artist});
+  return true;
+}
+async function removeEditorItem(projectId = null, unlinkedId = null) {
+  if (editorBusy || state.rebuildInFlight) return showToast("Wait for the current operation to finish.");
+  const active = unlinkedId ? state.songId === unlinkedId : (!projectId || state.activeProjectId === projectId);
+  if (active && hasEdits() && !confirm("Discard unsaved edits if deletion succeeds?")) return;
+  const key = projectId || unlinkedId || state.songId;
+  if (!key || (!projectId && !unlinkedId && state.importId)) return;
+  editorBusy = true;
+  try {
+    const url = "/api/" + (projectId ? "projects/" : "songs/") + encodeURIComponent(key);
+    const res = await guardedWrite(url, {method:"DELETE"});
+    if (!res) return;
+    if (!res.ok) {
+      const err = await res.json();
+      if (res.status !== 404 || !confirm(String(err.detail) + "\nRefresh this missing entry without deleting anything else?")) {
+        window.alert(String(err.detail)); return;
+      }
+    }
+    if (active) {
+      state.data = null;
+      state.songId = state.activeProjectId = state.importId = null;
+      if (wavesurfer) { wavesurfer.destroy(); wavesurfer = null; }
+      window.location.replace("/console?empty=1");
+    } else {
+      await refreshProjectList();
+      if (!state.importId) {
+        await refreshSongAndProjectDropdown(editorSelection);
+        if (!state.data) editorField("songSelect").selectedIndex = -1;
+      }
+    }
+  } finally { editorBusy = false; }
+}
+
 async function rebuildChart(exportToSim = false) {
   if (!state.data) return;
   if (state.rebuildInFlight) {
@@ -2695,10 +2826,10 @@ async function rebuildChart(exportToSim = false) {
   state.data.overrides.tap_latency_ms = parseFloat(document.getElementById("tapLatencyInput")?.value || "0");
   const endpoint = exportToSim ? "export" : "arrange";
   const url = state.importId
-    ? `/api/imported/${state.importId}/${endpoint}`
+    ? `/api/imported/${state.importId}/${endpoint}` + (exportToSim ? "?review=true" : "")
     : exportToSim
       ? `/api/songs/${state.songId}/export-editor`
-      : `/api/songs/${state.songId}/arrange`;
+      : `/api/songs/${state.songId}/arrange?preview_only=true`;
   const requestBody = exportToSim
     ? (state.importId
       ? { ...state.data.overrides, chart_snapshot: state.data.chart }
@@ -2706,11 +2837,12 @@ async function rebuildChart(exportToSim = false) {
     : state.data.overrides;
 
   try {
-    const res = await fetch(url, {
+    const res = await guardedWrite(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(requestBody),
     });
+    if (!res) return;
     if (!res.ok) {
       const body = await res.json();
       showToast(body.detail || "Could not rebuild the chart");
@@ -2733,6 +2865,7 @@ async function rebuildChart(exportToSim = false) {
         state.editRedo = [];
       }
       updateUndoButtons();
+      if (exportToSim && !state.activeProjectId) checkpoint();
       if (exportToSim) {
         const verb = state.importId ? "Saved" : "Exported";
         showToast(state.data.exported_path ? `${verb} -> ${state.data.exported_path}` : "Saved .tja");
@@ -2832,7 +2965,17 @@ function populateStemAudioSelector(availableStems, hasAudio = true) {
 }
 
 async function loadSong(songId, { skipSessionRestore = false } = {}) {
+  const res = await fetch(`/api/songs/${encodeURIComponent(songId)}`);
+  if (!res.ok) {
+    showToast(`Could not load workspace song: ${songId}. Use Open Project to manage orphaned drafts.`);
+    return false;
+  }
+  const incoming = await res.json();
+  if (![...editorField("songSelect").options].some(o => o.value === songId)) await refreshSongAndProjectDropdown(songId);
+  state.editSeq += 1;
+  state.activeProjectId = null;
   scheduleEditorSliderSessionSave(true);
+  editorField("songSelect").value = songId;
   state.importId = null;
   state.sourceTjaPath = null;
   state.activeProjectName = songId;
@@ -2847,12 +2990,7 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
   document.getElementById("btnExport").textContent = "Export to OpenTaiko / YataiDON";
   state.songId = songId;
   updateBuilderBackLink(songId);
-  const res = await fetch(`/api/songs/${songId}`);
-  if (!res.ok) {
-    showToast(`Could not load song: ${songId}`);
-    return;
-  }
-  state.data = await res.json();
+  state.data = incoming;
   state.referenceHits = state.data.reference_hits || [];
   state.editUndo = [];
   state.editRedo = [];
@@ -2882,9 +3020,19 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
   updateSongModeBadge();
   initWaveSurfer(getEditorAudioUrl("mix"));
   if (!skipSessionRestore) await restoreEditorSliderSession();
+  checkpoint();
+  return true;
 }
 
 async function loadImportedTja(importId, sourcePath = null) {
+  const response = await fetch(`/api/imported/${importId}`);
+  if (!response.ok) {
+    showToast(`Could not load imported TJA: ${importId}`);
+    return false;
+  }
+  const incoming = await response.json();
+  state.editSeq += 1;
+  state.activeProjectId = null;
   scheduleEditorSliderSessionSave(true);
   state.importId = importId;
   state.songId = importId;
@@ -2895,12 +3043,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   state.gridPreviewTimes = null;
   document.body.classList.add("imported-tja");
   document.getElementById("btnAttachTjaAudio")?.classList.remove("hidden");
-  const response = await fetch(`/api/imported/${importId}`);
-  if (!response.ok) {
-    showToast(`Could not load imported TJA: ${importId}`);
-    return;
-  }
-  state.data = await response.json();
+  state.data = incoming;
   state.sourceTjaPath = state.sourceTjaPath || state.data?.analysis_summary?.source_tja_path || null;
   state.activeProjectName = state.data?.analysis_summary?.title || "imported-chart";
   state.referenceHits = [];
@@ -2969,6 +3112,8 @@ async function loadImportedTja(importId, sourcePath = null) {
     showToast("Chart opened. Its WAVE audio file was not found beside the TJA.");
   }
   await restoreEditorSliderSession();
+  checkpoint();
+  return true;
 }
 
 let _uiPrefSaveTimer = null;
@@ -3243,13 +3388,22 @@ async function init() {
   }
 
   const songs = await refreshSongAndProjectDropdown();
+  if (new URLSearchParams(window.location.search).has("empty")) {
+    editorField("songSelect").selectedIndex = -1;
+    editorField("songModeBadge").textContent = "Choose a song";
+    editorField("btnDeleteSong").disabled = true;
+    requestAnimationFrame(drawLoop);
+    return;
+  }
   const requested = new URLSearchParams(window.location.search).get("song");
   if (requested) {
     const songSelect = document.getElementById("songSelect");
     if ([...songSelect.options].some((option) => option.value === requested)) {
       songSelect.value = requested;
     }
-    await loadSong(requested);
+    if (requested.startsWith("project:")) await loadSavedProject(requested.slice(8));
+    else if (songs.some(s => s.song_id === requested)) await loadSong(requested);
+    else editorField("songSelect").selectedIndex = -1;
   } else if (songs.length > 0) {
     const preferred = songs.find((s) => s.song_id === "dumpweed")?.song_id || songs[0].song_id;
     document.getElementById("songSelect").value = preferred;
@@ -5623,28 +5777,28 @@ document.getElementById("balloonCount").addEventListener("change", (e) => {
 document.getElementById("songSelect").addEventListener("change", async (e) => {
   const val = e.target.value;
   if (!val) return;
-  if (val.startsWith("project:")) {
-    await loadSavedProject(val.slice("project:".length));
-  } else if (val.startsWith("workspace-tja:")) {
-    const [, encodedSongId, encodedFilename] = val.split(":");
-    const songId = decodeURIComponent(encodedSongId);
-    const filename = decodeURIComponent(encodedFilename);
-    const response = await fetch(
-      `/api/workspace-tja/${encodeURIComponent(songId)}?filename=${encodeURIComponent(filename)}`,
-      { method: "POST" },
-    );
-    if (!response.ok) {
-      const error = await response.json();
-      showToast(error.detail || "Could not open workspace TJA.");
-      return;
+  await switchEditor(async () => {
+    if (val.startsWith("project:")) {
+      await loadSavedProject(val.slice("project:".length));
+    } else if (val.startsWith("workspace-tja:")) {
+      const [, encodedSongId, encodedFilename] = val.split(":");
+      const songId = decodeURIComponent(encodedSongId);
+      const filename = decodeURIComponent(encodedFilename);
+      const response = await fetch(
+        `/api/workspace-tja/${encodeURIComponent(songId)}?filename=${encodeURIComponent(filename)}`,
+        { method: "POST" },
+      );
+      if (!response.ok) {
+        const error = await response.json();
+        showToast(error.detail || "Could not open workspace TJA.");
+        return;
+      }
+      const info = await response.json();
+      await loadImportedTja(info.import_id);
+    } else {
+      await loadSong(val);
     }
-    const info = await response.json();
-    await loadImportedTja(info.import_id);
-  } else {
-    state.activeProjectId = null;
-    updateSongModeBadge();
-    await loadSong(val);
-  }
+  });
 });
 document.getElementById("stemSelect").addEventListener("change", (e) => {
   if (!wavesurfer || !state.songId) return;
@@ -5745,7 +5899,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (commandKey && e.code === "KeyS" && !isTyping) {
     e.preventDefault();
-    rebuildChart(true);
+    editorField("btnExport").click();
     return;
   }
   if (commandKey && e.code === "KeyC" && !isTyping && hasSelection()) {
@@ -6335,17 +6489,16 @@ document.getElementById("btnResetEdits").addEventListener("click", () => {
 
 document.getElementById("btnExport").addEventListener("click", () => {
   if (!state.data) return;
-  if (state.importId || !state.activeProjectId) {
+  if (state.importId) {
     rebuildChart(true);
     return;
   }
   const baseId = state.songId || "song";
-  const projSlug = state.activeProjectId;
-  const projTitle = state.activeProjectName || projSlug;
-  document.getElementById("lblExportDraftNote").textContent =
-    `Currently editing draft "★ ${projTitle}" (based on "${baseId}"). Choose whether to export as a separate song or overwrite "${baseId}":`;
-  document.getElementById("exportDraftTitleInput").value = projTitle;
-  document.getElementById("exportDraftIdInput").value = projSlug;
+  editorField("lblExportDraftNote").textContent = state.activeProjectId
+    ? `Draft “${state.activeProjectName}” · Base song: ${baseId}. Export as new keeps the base song intact.`
+    : `Current folder: ${baseId}. Export as new creates a separate song.`;
+  showName("exportDraft");
+  editorField("exportDraftIdInput").value = "";
   document.getElementById("exportDraftModal").classList.remove("hidden");
 });
 
@@ -6521,6 +6674,7 @@ document.getElementById("btnCourseRestoreAll").addEventListener("click", async (
 
 // --- Save / Open Project Modal (workspace/saved_projects) ---
 document.getElementById("btnCloseProjectModal").addEventListener("click", () => {
+  afterDraftSave = null;
   document.getElementById("projectModal").classList.add("hidden");
 });
 
@@ -6529,13 +6683,14 @@ document.getElementById("btnSaveProject").addEventListener("click", () => {
   document.getElementById("projectModalTitle").textContent = "Save Project Draft";
   document.getElementById("projectSaveForm").classList.remove("hidden");
   document.getElementById("projectListWrap").classList.add("hidden");
-  const defaultName = state.activeProjectName || state.data.analysis_summary?.title || state.songId || "taiko-project";
+  const defaultName = state.activeProjectId ? state.activeProjectName : (state.data.chart.title || "taiko-project");
   document.getElementById("projectNameInput").value = defaultName;
   document.getElementById("projectModal").classList.remove("hidden");
 });
 
 document.getElementById("btnConfirmSaveProject").addEventListener("click", async () => {
   if (!state.data) return;
+  if (state.rebuildInFlight) return showToast("Wait for the preview to finish.");
   const projectName = document.getElementById("projectNameInput").value.trim();
   if (!projectName) {
     showToast("Enter a project name.");
@@ -6558,11 +6713,13 @@ document.getElementById("btnConfirmSaveProject").addEventListener("click", async
     playhead_sec: Math.max(0, getCurrentTimeSec()),
     lane_zoom: parseFloat(document.getElementById("laneZoom").value || "340"),
   };
-  const res = await fetch("/api/projects/save", {
+  const sentStamp = editStamp();
+  const res = await guardedWrite("/api/projects/save", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+  if (!res) return;
   if (!res.ok) {
     const err = await res.json();
     showToast(err.detail || "Could not save project");
@@ -6571,10 +6728,15 @@ document.getElementById("btnConfirmSaveProject").addEventListener("click", async
   const saved = await res.json();
   state.activeProjectName = saved.project_name;
   state.activeProjectId = saved.project_id;
-  await refreshSongAndProjectDropdown(`project:${saved.project_id}`);
+  if (!state.importId) await refreshSongAndProjectDropdown(`project:${saved.project_id}`);
   updateSongModeBadge();
   document.getElementById("projectModal").classList.add("hidden");
   showToast(`Saved draft → ★ ${saved.project_name}`);
+  const next = afterDraftSave;
+  afterDraftSave = null;
+  if (editStamp() !== sentStamp) return showToast("Draft saved. Newer changes are still unsaved.");
+  checkpoint();
+  if (next) await switchEditor(next);
 });
 
 async function refreshProjectList() {
@@ -6588,31 +6750,38 @@ async function refreshProjectList() {
   const { projects } = await res.json();
   if (!projects.length) {
     listEl.innerHTML = '<div class="hint">No saved projects yet in workspace/saved_projects/.</div>';
-    return;
+  }
+  const missing = await fetch("/api/editor/unlinked-exports");
+  if (missing.ok) {
+    for (const id of (await missing.json()).ids) {
+      const row = document.createElement("div");
+      row.className = "course-summary-row";
+      row.textContent = "Game export only • " + id;
+      const remove = document.createElement("button");
+      remove.className = "btn-danger";
+      remove.textContent = "Review removal";
+      remove.onclick = () => removeEditorItem(null, id);
+      row.appendChild(remove);
+      listEl.appendChild(row);
+    }
   }
   for (const p of projects) {
     const row = document.createElement("div");
     row.className = "course-summary-row";
     row.innerHTML = `
       <div>
-        <div><strong>${p.project_name}</strong></div>
-        <div class="sec-meta">${p.mode === "imported_tja" ? "TJA" : p.song_id} &bull; ${p.active_difficulty} &bull; ${p.saved_at || ""}</div>
+        <div><strong></strong></div>
+        <div class="sec-meta"></div>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn-accent btn-open-proj">Load</button>
         <button type="button" class="btn-danger btn-del-proj">Delete</button>
       </div>
     `;
-    row.querySelector(".btn-open-proj").addEventListener("click", () => loadSavedProject(p.project_id));
-    row.querySelector(".btn-del-proj").addEventListener("click", async () => {
-      await fetch(`/api/projects/${encodeURIComponent(p.project_id)}`, { method: "DELETE" });
-      if (state.activeProjectId === p.project_id) {
-        state.activeProjectId = null;
-        updateSongModeBadge();
-      }
-      await refreshProjectList();
-      await refreshSongAndProjectDropdown(state.songId);
-    });
+    row.querySelector("strong").textContent = p.project_name;
+    row.querySelector(".sec-meta").textContent = [p.mode === "imported_tja" ? "TJA" : p.song_id, p.active_difficulty, p.saved_at].join(" • ");
+    row.querySelector(".btn-open-proj").onclick = () => switchEditor(() => loadSavedProject(p.project_id));
+    row.querySelector(".btn-del-proj").onclick = () => removeEditorItem(p.project_id);
     listEl.appendChild(row);
   }
 }
@@ -6628,18 +6797,15 @@ async function loadSavedProject(projectId) {
   document.getElementById("projectModal").classList.add("hidden");
 
   if (project.mode === "imported_tja" && import_id) {
-    await loadImportedTja(import_id, project.source_tja_path);
+    if (!await loadImportedTja(import_id, project.source_tja_path)) return;
   } else if (project.song_id) {
-    const songSel = document.getElementById("songSelect");
-    if ([...songSel.options].some((o) => o.value === project.song_id)) {
-      songSel.value = project.song_id;
-    }
-    await loadSong(project.song_id, { skipSessionRestore: true });
-  }
+    if (!await loadSong(project.song_id, { skipSessionRestore: true })) return;
+  } else return showToast("Draft has no source song.");
 
   state.activeProjectName = project.project_name;
   state.activeProjectId = projectId;
   state.data.overrides = project.overrides;
+  state.data.overrides.song_id = state.songId;
   if (project.chart_snapshot) state.data.chart = project.chart_snapshot;
   document.getElementById("globalOffsetInput").value = project.overrides.global_offset_ms || 0;
   document.getElementById("laneZoom").value = String(project.lane_zoom || 340);
@@ -6669,7 +6835,8 @@ async function loadSavedProject(projectId) {
   if (project.mode === "song") {
     await refreshSongAndProjectDropdown(`project:${projectId}`);
   }
-  updateSongModeBadge();
+  refreshEditorAudio();
+  checkpoint();
   showToast(`Loaded draft ★ ${project.project_name}`);
 }
 
@@ -7032,10 +7199,22 @@ function applySectionMatrixToOverrides() {
 
 document.getElementById("btnOpenSectionMatrix").addEventListener("click", () => {
   if (!state.data || state.importId) return;
+  showName("matrixName");
   renderSectionMatrixModal();
   document.getElementById("sectionMatrixModal").classList.remove("hidden");
 });
+editorField("applySongName").onclick = () => {
+  saveUndoPoint("Edit title and artist");
+  if (!commitName("matrixName")) return;
+  state.editSeq += 1;
+  showName("matrixName");
+  editorField("matrixNamePreview").textContent += " • Applied to editor. Save a draft or export to keep.";
+};
 document.getElementById("btnCloseSectionMatrix").addEventListener("click", () => {
+  const n = readName("matrixName");
+  const old = currentName();
+  if ((n.base !== old.title || n.artist !== old.artist || n.tag !== old.tag)
+      && !window.confirm("Discard unapplied name changes? Cancel to apply them first.")) return;
   document.getElementById("sectionMatrixModal").classList.add("hidden");
 });
 document.getElementById("btnMatrixAllDiffs").addEventListener("click", () => {
@@ -7084,6 +7263,7 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
 document.getElementById("btnPreviewSectionMatrix").addEventListener("click", async () => {
   if (!state.data || state.importId) return;
   saveUndoPoint();
+  if (!commitName("matrixName")) return;
   const changed = applySectionMatrixToOverrides();
   if (changed < 0) return;
   state.editSeq += 1;
@@ -7095,11 +7275,8 @@ document.getElementById("btnPreviewSectionMatrix").addEventListener("click", asy
 
 document.getElementById("btnSaveSectionMatrixPrompt").addEventListener("click", () => {
   if (!state.data || state.importId) return;
-  const origTitle = state.data.overrides.title || state.data.analysis_summary?.title || state.songId || "Chart";
-  const suggestedTitle = origTitle.endsWith("-s") ? origTitle : `${origTitle}-s`;
-  const suggestedId = state.songId.endsWith("-s") ? state.songId : `${state.songId}-s`;
-  document.getElementById("saveAsTitleInput").value = suggestedTitle;
-  document.getElementById("saveAsIdInput").value = suggestedId;
+  showName("saveAs", readName("matrixName"));
+  editorField("saveAsIdInput").value = "";
   document.getElementById("saveAsModal").classList.remove("hidden");
 });
 
@@ -7109,6 +7286,7 @@ document.getElementById("btnCloseSaveAsModal").addEventListener("click", () => {
 
 document.getElementById("btnMatrixOverwrite").addEventListener("click", async () => {
   saveUndoPoint();
+  if (!commitName("saveAs")) return;
   const changed = applySectionMatrixToOverrides();
   if (changed < 0) return;
   document.getElementById("saveAsModal").classList.add("hidden");
@@ -7118,9 +7296,10 @@ document.getElementById("btnMatrixOverwrite").addEventListener("click", async ()
 });
 
 document.getElementById("btnMatrixSaveAsNew").addEventListener("click", async () => {
+  if (!commitName("saveAs")) return;
   const changed = applySectionMatrixToOverrides();
   if (changed < 0) return;
-  const newTitle = document.getElementById("saveAsTitleInput").value.trim();
+  const newTitle = state.data.overrides.title;
   const newId = document.getElementById("saveAsIdInput").value.trim();
   state.data.overrides.preset = document.getElementById("presetSelect").value;
   state.data.overrides.global_offset_ms = parseFloat(document.getElementById("globalOffsetInput").value || "0");
@@ -7131,7 +7310,7 @@ document.getElementById("btnMatrixSaveAsNew").addEventListener("click", async ()
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       new_song_id: newId || null,
-      new_title: newTitle || `${state.songId}-s`,
+      new_title: newTitle,
       overrides: state.data.overrides,
       chart_snapshot: state.data.chart,
       export_to_sim: true,
@@ -7145,55 +7324,46 @@ document.getElementById("btnMatrixSaveAsNew").addEventListener("click", async ()
   const payload = await res.json();
   document.getElementById("saveAsModal").classList.add("hidden");
   document.getElementById("sectionMatrixModal").classList.add("hidden");
+  await adoptNewSong(payload);
+});
 
-  const songSel = document.getElementById("songSelect");
-  if (![...songSel.options].some((o) => o.value === payload.song_id)) {
-    const opt = document.createElement("option");
-    opt.value = payload.song_id;
-    opt.textContent = payload.song_id;
-    songSel.appendChild(opt);
-  }
-  songSel.value = payload.song_id;
+async function adoptNewSong(payload) {
+  state.activeProjectId = null;
   state.songId = payload.song_id;
+  state.activeProjectName = payload.chart.title;
   state.data = payload;
-  state.activeProjectName = payload.song_id;
+  state.editSeq += 1;
+  state.editUndo = [];
+  state.editRedo = [];
+  state.referenceHits = payload.reference_hits || [];
+  state.selectedSectionIdx = 0;
+  state.lastRegionKey = "";
+  clearSelection();
+  updateUndoButtons();
+  await refreshSongAndProjectDropdown(payload.song_id);
+  updateBuilderBackLink(payload.song_id);
   renderSectionList();
   renderRegions(true);
   renderDiagnostics();
   populateChartControls();
   populateInspector();
-  showToast(`Saved new sectioned chart -> ${payload.song_id}`);
-});
+  refreshEditorAudio();
+  checkpoint();
+  history.replaceState(null, "", window.location.pathname + "?song=" + encodeURIComponent(payload.song_id));
+  showToast("Saved separate chart • " + payload.chart.title);
+}
 
-document.getElementById("btnDeleteSong").addEventListener("click", async () => {
-  if (!state.songId || state.importId) return;
-  const ok = window.confirm(
-    `Delete "${state.songId}" from TaikoLab workspace and OpenTaiko / YataiDON Songs?\n(Safety backups are kept under _backups / _TaikoLabBackups.)`
-  );
-  if (!ok) return;
-  const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}`, { method: "DELETE" });
-  if (!res.ok) {
-    const err = await res.json();
-    showToast(err.detail || "Could not delete chart");
-    return;
-  }
-  const deletedId = state.songId;
-  const sel = document.getElementById("songSelect");
-  const opt = [...sel.options].find((o) => o.value === deletedId);
-  if (opt) opt.remove();
-  showToast(`Deleted '${deletedId}' from workspace & OpenTaiko / YataiDON`);
-  if (sel.options.length > 0) {
-    await loadSong(sel.options[0].value);
-  } else {
-    state.songId = null;
-    state.data = null;
-    renderSectionList();
-  }
-});
+editorField("btnDeleteSong").onclick = () => removeEditorItem(state.activeProjectId);
 
 function updateSongModeBadge() {
   const badge = document.getElementById("songModeBadge");
   if (!badge) return;
+  const del = editorField("btnDeleteSong");
+  del.disabled = !state.data || Boolean(state.importId && !state.activeProjectId);
+  const menu = editorField("menuDeleteChart");
+  if (menu) menu.textContent = state.activeProjectId ? "Delete current draft…" : "Delete current chart…";
+  del.textContent = state.activeProjectId ? "Delete Draft" : "Delete Chart";
+  del.title = state.activeProjectId ? "Move only the draft to backup." : "Review the workspace and game folders before moving them to backup.";
   if (state.activeProjectId) {
     badge.textContent = "★ DRAFT";
     badge.className = "badge mode-badge-draft";
@@ -7206,7 +7376,7 @@ function updateSongModeBadge() {
 }
 
 async function refreshSongAndProjectDropdown(selectValue = null) {
-  const [songsRes, projRes] = await Promise.all([fetch("/api/songs"), fetch("/api/projects")]);
+  const [songsRes, projRes] = await Promise.all([fetch("/api/songs?labels=true"), fetch("/api/projects")]);
   const songsJson = songsRes.ok ? await songsRes.json() : { songs: [] };
   const projJson = projRes.ok ? await projRes.json() : { projects: [] };
   const songs = songsJson.songs || [];
@@ -7222,7 +7392,8 @@ async function refreshSongAndProjectDropdown(selectValue = null) {
   songs.forEach((s) => {
     const opt = document.createElement("option");
     opt.value = s.song_id;
-    opt.textContent = s.song_id;
+    opt.textContent = s.label ? [s.label, s.song_id].join("  ·  ") : s.song_id;
+    opt.title = s.song_id;
     grpSongs.appendChild(opt);
   });
   sel.appendChild(grpSongs);
@@ -7261,12 +7432,14 @@ document.getElementById("btnCloseExportDraftModal").addEventListener("click", ()
   document.getElementById("exportDraftModal").classList.add("hidden");
 });
 document.getElementById("btnExportDraftOverwrite").addEventListener("click", async () => {
+  if (!commitName("exportDraft")) return;
   document.getElementById("exportDraftModal").classList.add("hidden");
   await rebuildChart(true);
 });
 document.getElementById("btnExportDraftAsNew").addEventListener("click", async () => {
   if (!state.data || !state.songId) return;
-  const newTitle = document.getElementById("exportDraftTitleInput").value.trim();
+  if (!commitName("exportDraft")) return;
+  const newTitle = state.data.overrides.title;
   const newId = document.getElementById("exportDraftIdInput").value.trim();
   state.data.overrides.preset = document.getElementById("presetSelect").value;
   state.data.overrides.global_offset_ms = parseFloat(document.getElementById("globalOffsetInput").value || "0");
@@ -7276,7 +7449,7 @@ document.getElementById("btnExportDraftAsNew").addEventListener("click", async (
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       new_song_id: newId || null,
-      new_title: newTitle || state.activeProjectName || state.songId,
+      new_title: newTitle,
       overrides: state.data.overrides,
       chart_snapshot: state.data.chart,
       export_to_sim: true,
@@ -7289,18 +7462,7 @@ document.getElementById("btnExportDraftAsNew").addEventListener("click", async (
   }
   const payload = await res.json();
   document.getElementById("exportDraftModal").classList.add("hidden");
-  state.activeProjectId = null;
-  state.songId = payload.song_id;
-  state.data = payload;
-  state.activeProjectName = payload.song_id;
-  await refreshSongAndProjectDropdown(payload.song_id);
-  updateSongModeBadge();
-  renderSectionList();
-  renderRegions(true);
-  renderDiagnostics();
-  populateChartControls();
-  populateInspector();
-  showToast(`Exported draft as live song → ${payload.song_id}`);
+  await adoptNewSong(payload);
 });
 
 document.getElementById("btnAttachTjaAudio").addEventListener("click", () => {
@@ -7346,12 +7508,14 @@ document.getElementById("tjaFileInput")?.addEventListener("change", async (e) =>
     return;
   }
   const info = await res.json();
-  await loadImportedTja(info.import_id);
+  await switchEditor(async () => {
+    if (!await loadImportedTja(info.import_id)) return;
   if (!info.has_audio) {
     if (window.confirm(`"${file.name}" opened without audio. Select its audio file (.mp3/.ogg/.wav/.flac) now?`)) {
       document.getElementById("tjaAudioFileInput")?.click();
     }
   }
+  });
 });
 init();
 // Keep the topbar and Settings theme controls synchronized.

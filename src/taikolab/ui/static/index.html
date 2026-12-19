@@ -179,7 +179,7 @@
       </label>
       <button type="button" id="btnManageCourses">Courses&hellip;</button>
       <button type="button" id="btnToggleChartControls">Chart Sliders</button>
-      <button type="button" id="btnSaveProject">Save Project</button>
+      <button type="button" id="btnSaveProject" title="Save a separate working draft without exporting to the game.">Save Project</button>
       <button type="button" id="btnOpenProject">Open Project&hellip;</button>
       <input type="file" id="tjaFileInput" accept=".tja" class="hidden" />
       <input type="file" id="tjaAudioFileInput" accept=".ogg,.wav,.mp3,.flac" class="hidden" />
@@ -1053,7 +1053,7 @@
       </div>
       <div id="projectSaveForm" class="project-save-form hidden">
         <label>Project Name
-          <input type="text" id="projectNameInput" placeholder="e.g. caribou-hard-wip" />
+          <input type="text" id="projectNameInput" title="Private working name. Does not set the in-game title." placeholder="e.g. caribou-hard-wip" />
         </label>
         <div class="modal-actions">
           <button type="button" id="btnConfirmSaveProject" class="btn-accent">Save to workspace/saved_projects</button>
@@ -1097,6 +1097,14 @@
         </div>
         <button type="button" id="btnCloseSectionMatrix">Close</button>
       </div>
+      <div class="top-controls" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
+        <label>Song title<input id="matrixNameTitleInput" type="text" title="Displayed in YataiDON. Independent of draft and folder names."></label>
+        <label>Artist<input id="matrixNameArtist" type="text" title="Written to the TJA subtitle."></label>
+        <label class="inline-check"><input type="checkbox" id="matrixNameAppend"> Append tag</label>
+        <label>Tag<input id="matrixNameTag" type="text" placeholder="v2 or any text" title="Adds a space and this exact text to the title."></label>
+        <button type="button" class="btn-accent" id="applySongName" title="Apply the name without regenerating any notes. Save a draft or export to keep it.">Apply Name</button>
+      </div>
+      <div class="hint" role="status" id="matrixNamePreview"></div>
 
       <div class="matrix-scope-bar">
         <span class="label-sm"><strong>Target Difficulties:</strong></span>
@@ -1152,15 +1160,19 @@
         <button type="button" id="btnCloseSaveAsModal">Cancel</button>
       </div>
       <div class="hint" style="margin-left:0">Choose whether to overwrite the current song or save a separate sectioned version (keeping the original intact in TaikoLab &amp; OpenTaiko / YataiDON).</div>
-      <label>New In-Game Title (for Save as New)
-        <input type="text" id="saveAsTitleInput" />
-      </label>
-      <label>New Song / Folder ID (for Save as New)
-        <input type="text" id="saveAsIdInput" class="mono" />
+      <div class="top-controls" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
+        <label>Song title<input id="saveAsTitleInput" type="text" title="Displayed in YataiDON. Independent of draft and folder names."></label>
+        <label>Artist<input id="saveAsArtist" type="text" title="Written to the TJA subtitle."></label>
+        <label class="inline-check"><input type="checkbox" id="saveAsAppend"> Append tag</label>
+        <label>Tag<input id="saveAsTag" type="text" placeholder="v2 or any text" title="Adds a space and this exact text to the title."></label>
+      </div>
+      <div class="hint" role="status" id="saveAsPreview"></div>
+      <label>New folder ID (optional)
+        <input type="text" id="saveAsIdInput" class="mono" placeholder="Generated from artist and title" title="Only used for new copies. Existing folders are never replaced by Save as New.">
       </label>
       <div class="modal-actions">
         <button type="button" id="btnMatrixOverwrite" class="btn-warn">Overwrite Current Chart</button>
-        <button type="button" id="btnMatrixSaveAsNew" class="btn-primary">Save as New (-s) &amp; Export</button>
+        <button type="button" id="btnMatrixSaveAsNew" class="btn-primary">Save as New &amp; Export</button>
       </div>
     </div>
   </div>
@@ -1169,15 +1181,19 @@
   <div id="exportDraftModal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
-        <strong>Export ★ Draft Project to OpenTaiko / YataiDON</strong>
+        <strong>Export to OpenTaiko / YataiDON</strong>
         <button type="button" id="btnCloseExportDraftModal">Cancel</button>
       </div>
       <div id="lblExportDraftNote" class="hint" style="margin-left:0"></div>
-      <label>New Song Title (for Export as New)
-        <input type="text" id="exportDraftTitleInput" />
-      </label>
-      <label>New Song / Folder ID (for Export as New)
-        <input type="text" id="exportDraftIdInput" class="mono" />
+      <div class="top-controls" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
+        <label>Song title<input id="exportDraftTitleInput" type="text" title="Displayed in YataiDON. Independent of draft and folder names."></label>
+        <label>Artist<input id="exportDraftArtist" type="text" title="Written to the TJA subtitle."></label>
+        <label class="inline-check"><input type="checkbox" id="exportDraftAppend"> Append tag</label>
+        <label>Tag<input id="exportDraftTag" type="text" placeholder="v2 or any text" title="Adds a space and this exact text to the title."></label>
+      </div>
+      <div class="hint" role="status" id="exportDraftPreview"></div>
+      <label>New folder ID (optional)
+        <input type="text" id="exportDraftIdInput" class="mono" placeholder="Generated from artist and title" title="Only used for new copies. Existing folders are never replaced by Save as New.">
       </label>
       <div class="modal-actions">
         <button type="button" id="btnExportDraftAsNew" class="btn-primary">Export as New Song</button>
@@ -1188,6 +1204,14 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/scene-presets.js"></script>
-  <script src="/static/app.js?v=outro-bars-2"></script>
+  <dialog id="leaveChart" style="background:#191919;color:#eee;border:1px solid #777;padding:20px">
+    <form method="dialog"><strong>Unsaved chart changes</strong>
+      <p>Save this work as a draft before switching?</p>
+      <div class="modal-actions"><button value="cancel" autofocus>Cancel</button>
+      <button value="discard" class="btn-warn">Discard edits</button>
+      <button value="save" class="btn-primary">Save draft and continue</button></div>
+    </form>
+  </dialog>
+  <script src="/static/app.js?v=editor-names-1"></script>
 </body>
 </html>
