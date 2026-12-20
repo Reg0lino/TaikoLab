@@ -1,0 +1,166 @@
+# TaikoLab — Engineering Roadmap
+
+**Checkpoint:** 2026-12-20, after `feat/chart-builder-rebuild` and T1 baseline collection.  
+**Next branch:** `feat/midi-alignment-refinement` (create from merged `master` before starting work).  
+**Owner:** Regs (product/design/playtesting); coding agent (implementation and regression protection).  
+**Version:** currently 0.2.2; next release number/date not yet chosen.
+
+This is the canonical active task list. See [HANDOVER.md](HANDOVER.md) for context, invariants, source locations and the exact continuation prompt; [docs/MIDI_ALIGNMENT_RESEARCH.md](docs/MIDI_ALIGNMENT_RESEARCH.md) for the original research and candidate methods. Check off a task only when code, regression tests and applicable local playtests are verified. Do not claim accuracy from proxy metrics.
+
+## Priorities
+
+| Order | Phase | State | Objective |
+|---|---|---|---|
+| 0 | A/B editor stability & file safety | User accepted; regression-protect | Preserve work and make editing explicit |
+| 1 | T1 baseline capture | Utility complete, initial run done; truth set incomplete | Compare progress objectively |
+| 2 | T2 canonical MIDI map, local scoring & pin repair | **Next coding sprint** | Correct known clock/score identity deficiencies without replacing everything |
+| 3 | T3 DSP evidence, coarse anchors & solver refinement | Planned | Follow realistic live-band drift |
+| 4 | T4 confidence-based correction & editor review | Planned | Minimize manual grid work |
+| 5 | T5 difficult structural failures | Research only until justified | Handle missing/repeated material safely |
+| 6 | Q/R/L recovery, UX, lyrics, release | Planned | Polish user workflow and robustness |
+
+## A/B — already implemented; retain as regression contracts
+
+- [x] Shared tail cutoff across difficulties; chart-only trim with full original mix when fade unchecked, optional empty outro measures (0/2/4/8) for game playback, optional shortened/faded derivative.
+- [x] Save As and export forward accepted chart snapshots; no unexpected arrangement rebuild.
+- [x] Title, artist, arbitrary append tag; storage IDs separate from display names; artist/title WAV output with matching WAVE header.
+- [x] Draft identity/save/open, overwrite confirmations, numbered backups and independent archive scopes. Basic unlinked-export detection. Full recovery is not done.
+- [x] Preserve BGMOVIE/BGVIDEO/BGIMAGE and applicable offset metadata from the actual existing game TJA; keep SCENEPRESET selection independent and rebase relative paths for Save As.
+- [x] Default preferred Oni, grouped/sorted project picker, custom dialogs for changed workflows, independent reference/music/hit mixers, click calibration.
+- [x] Grid-locked full Chart Builder rebuild with cached analysis, course scope, keep/replace compatible manual edits, explicit preview/apply/discard and recovery.
+- [x] Collapsible slider groups and footer actions; choosing slider profiles stages changes and disables live preview.
+- [x] Region redraw/undo lifecycle, generated roll integrity and strict invalid manual-roll validation, balloon counts associated with original start positions.
+- [x] Timing-only grid and offset edits do not regenerate notes. Existing note slots, rolls, shared geometry, undo and stale-response guards are protected.
+- [x] Standalone optional migration for legacy game `audio_clean.wav` naming; dry run by default, backups, exact WAVE updates and conflict checks.
+- [ ] Confirm and document the actual latest full-suite count and Windows/game smoke test on the merged commit. Older counts are historical, not current.
+- [ ] Remaining targeted UI/metadata checks: ensure first-time append tag is intentionally optional/off if desired (Wizard currently has a checked default with v1 text); verify all remaining legacy dialogs before eventual redesign; review actual difference between slider profiles on diverse songs after alignment improves. Do not reopen these as broad sprints immediately.
+- [ ] Review exporter legacy WAV cleanup with multi-chart folders; do not remove a media file still referenced by another chart. One-shot migration scopes references to the managed box, not the whole game library.
+- [ ] Exclude generated benchmark reports, patch helpers, backups and local analysis data from release archives and normal tracked files. Do not delete local benchmark data. Already published history needs separate explicit authorization if ever purged.
+
+## T1 — establish a trustworthy benchmark (finish alongside T2 preparation)
+
+- [x] `Audit_TaikoLab_Alignment_Baseline.py` reads existing `analysis.json`, quantizer grid, overrides and draft snapshots. It emits `summary.csv`, `barlines.csv`, `baseline.json`, `anchor_review.csv`, `report.txt`. The first run audited 94 cached workspaces; raw grid proxy comparisons include substantial errors or structural differences, and no verified audio anchors yet. They are **not** measured true alignment errors. Duplicate versions/drafts are not independent samples.
+- [ ] Preserve original baseline locally. Choose 6–10 distinct paired audio/MIDI recordings representative of straight punk, fast hardcore, double kick, live drift, breakdown/halftime, guitar-only intro, repeating grooves, mismatched version, and uneven/compound meter. Include successes and failures. Keep a few distinct holdout songs untouched by tuning.
+- [ ] For each case record recording fingerprint, decoded PCM identity/sample rate/channel count, source MIDI/GP fingerprint, exact version, configuration, baseline commit, branch, hardware, and pipeline mode. Do not publish media, user paths, private session details or paid tab files.
+- [ ] Annotate sparse trusted bar edges on the recording, with dense annotations only in problem sections. Use `anchor_review.csv` (zero-based boundary index; final index is last edge) and verify the actual downbeat, not the nearest drum event or current chart. Leave uncertain anchors blank. Source hashes in current audit reject stale cached analysis; T2 stable source IDs must support comparing the same anchor across alternative aligned analyses.
+- [ ] Record manual correction count/time; not just note count. Collect baseline wall clock, peak memory, per-stage duration. Existing utility measures quantizer time, not full ingest runtime.
+- [ ] Add a reproducible side-by-side benchmark runner (separate sandbox/workspace, no auto-export). Store raw/candidate timing, signed/absolute bar errors, holdout and per-section results, missing/extra source events, source/cache hashes, failure reason. Require baseline comparison even for rejected alternative candidates.
+- [ ] Use lightweight synthetic fixtures with known warp/ground truth for automation, and locally held music for listening/engine tests. Never tune thresholds solely on the worst proxy in one song.
+
+**Example T1 commands** (repo root, active venv):
+
+```powershell
+.\.venv\Scripts\python.exe .\Audit_TaikoLab_Alignment_Baseline.py
+.\.venv\Scripts\python.exe .\Audit_TaikoLab_Alignment_Baseline.py --song "<workspace-song-id>" --every 4
+# After independently filling trusted_audio_time_sec in a generated anchor_review.csv:
+.\.venv\Scripts\python.exe .\Audit_TaikoLab_Alignment_Baseline.py --anchors "<path-to-reviewed-anchor_review.csv>"
+```
+
+The current baseline audit compares raw saved-grid times to raw reconstructed times and reports offsets separately; matching bar count/meter does not guarantee source identity. Do not infer causation from changes against saved drafts.
+
+## T2 — next implementation sprint: immutable score geometry and truthful scoring
+
+### T2.1 — inspect and isolate (small first patch)
+
+- [ ] Re-read current `src/taikolab/ingest/tab_sync.py` from the new branch. The research inspected blob `0adb352d224f842b04fa90992c5a0d042342bd30` (also present at the 2026-12-20 checkpoint). Verify functions and tests before editing; don't rely on line numbers across revisions.
+- [ ] Reproduce the pin-repair grouping flaw with synthetic MIDI bars of unequal hit counts, silence, late first hit, pickups, fills, 6/8, and a deliberately drifted output grid. Existing `sync_barlines_between_pins` can use equal-count hit slices or first-hit origins; neither reliably identifies a MIDI downbeat.
+- [ ] Extract pure helpers for source score geometry and ordered event matching into e.g. `ingest/alignment/score_map.py` and `matching.py` rather than growing the monolithic importer further. Keep dependencies CPU-first using existing NumPy/SciPy where necessary, and pure tests where feasible.
+
+### T2.2 — raw MIDI identity and versioned alignment artifact
+
+- [ ] Capture source bar ID, score ticks (TPQ), start/end ticks, source meter, section/GP linkage and event identities as early as possible from MIDI. Assign musical fractions from score ticks, not from rounded audio times or current chart grid. Handle partial/pickup bars, tempo changes inside/at bars, variable meter, end clipping and silent bars. Keep explicit source-to-output one-to-many mapping when a source bar is split/clipped.
+- [ ] Define versioned Pydantic schema and backwards-compatible serialized artifact (proposed `alignment.json` beside `analysis.json` or explicit optional field after evaluating storage/compatibility). Include source fingerprints, decoded reference identity, score events/edges, monotonic score→audio mapping knots, exact output bar edges, pin constraints, candidate diagnostics and solver/version parameters. Decide one source of truth; don't store contradictory clocks as authoritative.
+- [ ] Resolve GP meter/section hints against raw score-bar IDs before output split/trim; stable mapping even with missing GP markers and offsets. MIDI and GP mismatch must be reported, not silently force meter changes.
+- [ ] Integrate with `import_midi_aligned`, retaining existing fallback and cached `SongAnalysis` compatibility. Old projects without map can continue using legacy behavior marked as such; explicit reimport/recovery creates map when sources exist. Do not fake raw identities from warped hits.
+- [ ] Keep source timing artifact immutable per analysis version. User pins stored separately as exact constraints; repaired mapping is a new candidate/version. `analysis.json` downstream aligned beats/regions/events must be consistent with selected mapping.
+- [ ] Quantizer MIDI route: explicit source-identified accepted bar edges/meter authoritative; no unnecessary reconstruction or random meter inference; retain legacy audio-only heuristic. Add tests raw MIDI → analysis → quantizer → chart → TJA. Ensure all courses share grid and manual note slots/identities survive timing-only edits. If measure topology changes, report and require review rather than mapping blindly.
+- [ ] Upgrade `sync_barlines_between_pins` to select exact source events per bar and match their fractional positions to audio; both pins hard constraints; empty/unreliable bars interpolate with uncertainty. Repeatedly repaired spans should not drift away from source bar membership. Old caches need explicit compatibility fallback, not invented certainty.
+
+### T2.3 — metrics & candidate acceptance
+
+- [ ] Replace or augment nearest-hit pooled kick/snare audits with class-aware **one-to-one ordered** match. Use existing monotonic matching helper as starting point. Separate simultaneous voices, allow missed score events/extra audio events with penalties, do not count the same transient twice. Kick-to-snare swaps must not score as correct. Report per-class precision/recall/hit match at 20/35/50 ms and signed residuals; distinguish jitter, systematic offset, and sustained drift.
+- [ ] Per-bar/phrase confidence: match coverage, onset evidence strength, residual median/p95, competing-phase margin, local rate feasibility and missing evidence. Silence/ambiguous repeated rhythms must be unknown rather than successful.
+- [ ] Inspect `_second_pass_flux_lock_and_audit`: previously defined/tested but no normal production call found. Evaluate behind candidate rejection rule; never wire as an unconditional extra pass. Replace global-only rescue triggers with local weak-window detection while retaining global sanity checks.
+- [ ] Add deterministic synthetic tests: constant offset, smooth tempo ramp, abrupt change, local phase slip, same repeated rhythm with shifted bar, doubled kick events, omitted/extra hits, drumless intro, odd meter, pickup, section boundary/missing version, and outlier. Check strict monotonicity, exact pins, one-to-one match and reliable unknown classification.
+- [ ] Candidate acceptance must compare old and new on the exact same feature evidence and independent anchors/withheld evidence where available. A candidate that fits its own scoring observations is not proof of beat accuracy. Never auto-accept a structural difference; preserve baseline candidate and diagnostics.
+
+**Exit gate T2:** source IDs and pins survive import/rebuild, quantizer doesn't drift from valid accepted edges, no old regression failures, synthetic alignment and pin tests green, measured local comparison with explicit caveats. If old projects lack source data, safe fallback without destructive migration.
+
+## T3 — no-new-ML evidence and robust live-tempo solver
+
+### Evidence/cache
+- [ ] Establish clearly named independent DSP-only alignment path. Standard (CPU) currently may invoke Beat This and ADTOF; do not describe Standard as ML-free. Maintain existing Standard/ML modes. Lazy imports and optional models must not become required for DSP-only alignment.
+- [ ] Decode once to lossless reference PCM, cache by source content fingerprint plus decoder settings/rate/channels and duration. Detect replaced same-name source. Separate cache version from output filename; never silently reuse an old recording.
+- [ ] Expand two-band 5 ms positive spectral flux to low kick, drum body, mid attack, high/cymbal and optional harmonic/guitar-bass activity. Compare full mix, HPSS and optional real drum stem; use per-band normalization/local noise floor, leading-edge onset refinement, SuperFlux where useful, silence handling. Preserve signed timing and avoid smearing short kick attacks.
+- [ ] Add optional user-supplied separated stems (e.g. FL Studio) as distinct input/analysis assets with timing/length validation and clear audio source labels; analyze instrument-specific transients and vocals/bass/guitar contributions when useful. Do not normalize/mix them into the exported full mix by default. Test offset between stems and mixture, absent stems, decode/caching.
+- [ ] Evaluate CPU HPSS versus real isolated drums, FFT features and optional Demucs on GTX 1080 / RTX 3050, recording quality and actual time/memory/VRAM. Keep safe 0-VRAM fallback; no new neural dependencies, no forced model download. Don't assume stem quality equals alignment quality.
+
+### Coarse matching and solver
+- [ ] Create multi-rate score templates per class/instrument and use FFT normalized cross-correlation over plausible 4–16-bar phrase/section windows. Retain several plausible candidates (not just top peak), especially repeated punk grooves; use musical order, meter, fills and harmonic onsets to disambiguate.
+- [ ] Reuse SyncToolbox chroma/onset DTW as coarse structural prior and local tempogram/rhythm as tempo prior. Chroma is not exact drum timing. Handle half/double time explicitly from source meter and source identities.
+- [ ] Upgrade rolling DP to bounded multi-hypothesis **time-and-rate state beam**, with anchors from future/past evidence, local rate continuity/smoothness only where justified, adaptive window and local recovery when weak. Existing solver collapses prior rate histories at each time state and follows current best center; can lose correct repetitive-phase alternatives.
+- [ ] Use monotonic piecewise score→audio warp with exact pinned constraints, reasonable rate/tempo bounds, structural break flexibility. Robust Huber/soft-L1 residual fitting with local event class/deviation and optional beat-level knots only if evidence supports them. Do not chase every human expressive early/late drum hit with tempo jitter.
+- [ ] Compare baseline vs candidate side-by-side; measure actual errors against annotated and withheld anchors plus alignment plausibility and computational cost. Keep fallback and reject unjustified changes. Make solver experimental/opt-in until it wins on holdout, then choose default deliberately.
+
+## T4 — confidence-driven editor repair and export verification
+
+- [ ] Build a lightweight alignment report endpoint reading cached timing/evidence. Overlay only questionable ranges on graph by default; labels for supported, review, insufficient evidence, structural conflict with reason and confidence.
+- [ ] Add Next/Previous Timing Issue (jump/loop a few measures) and inspect error details: original/alternative candidate, bar count/meter, matching classes, signed residual, competing musical phase. Independent reference clicks, chart clicks and optional band/drum-stem audition.
+- [ ] Add non-destructive Auto Repair All that repairs high-confidence spans only, previews before/after on an unchanged arrangement, keeps all previously locked pins, rejects ambiguous fits and preserves note/roll fractions and sections. Commit one Undo and recovery checkpoint; discard returns exact old chart. Never export automatically.
+- [ ] Improve pin workflow: automatic suggested anchors, lock/unlock, local solve with exact boundary and optional nearby confidence; avoid asking user to drag every bar. Grid tool and highway should reflect same absolute audio timeline. Tempo map and musical phrase offsets remain distinct.
+- [ ] Independent TJA timing reconstruction: parse OFFSET, BPM/BPMCHANGE, MEASURE, DELAY, slots, tempo changes and branch nuances; compare exported measure/note audio times against accepted chart and report serialization drift. Review current TJA writer smoothing and drift corrections; don't sacrifice intentional timing. Preserve unrelated headers/comments and imported unsupported commands.
+- [ ] Validate in actual YataiDON/OpenTaiko, including leading silence, negative/positive offset, first note, last note, partial bars, early result screen, long-song drift, chart-only tail, fade audio sample alignment. Separate game playback latency/calibration from chart offsets.
+- [ ] Only after T4 confidence and holdout accuracy, consider enabling improved solver by default for MIDI builds. Older projects keep known alignment until explicit migration/repair.
+
+### Acceptance goals (targets, not measured promises)
+- No bar-order/count regressions for recordings known to match; same or better performance on previously good songs.
+- Independently annotated high-confidence barline median absolute error ≤15 ms, p95 ≤35 ms as initial targets, report max and low-confidence zones.
+- Track one-to-one hit metrics within 20/35/50 ms separate from barline residual. Never omit bad windows or evaluate only fitting hits. Independently checked holdout count sufficient for conclusions.
+- Pins exact, grids monotonic and identical across difficulties; accepted notes/manual edits, sections, source media and export metadata intact.
+- Editor-to-export difference ordinarily ~2–5 ms for representable cases, report engine/format limits and exceptional cases instead of silently rounding.
+- Target ≥70% reduction in hands-on alignment time versus baseline for selected tracks; record actual manual time rather than promising it. CPU/MEM runtime usable on weaker PC. No required new ML/GPU.
+
+## T5 — optional research after T2–T4
+
+- [ ] Detect structurally mismatched versions (missing or repeated verse, live intro, radio edit, half/double patterns) with penalized graph/skip/repeat alternatives only at musically plausible boundaries. Flag ambiguity or wrong recording; never stretch missing music over neighboring bars.
+- [ ] Test repeated-section self-similarity independent anchors and constrained score-informed spectral templates/NMF if ambiguity remains. Numerical optimization, not pretrained ML. Do not add complexity unless holdout metrics justify it.
+- [ ] Later revisit a viable audio-only fallback for accessible rhythm extraction; MIDI remains the primary workflow for the owner's live-band library. Never present audio-only accuracy as comparable without evidence.
+
+## Q — project recovery, file safety and metadata
+
+- [ ] Read-only orphan audit: classify valid workspace+draft+export, workspace-only, game-only, draft pointing to missing analysis, mismatched IDs, multiple matches, broken WAVE, unavailable external BG, and missing MIDI/cache. Use exact filesystem identity, safe encoding and unambiguous chart IDs; no title-only deletion. Existing unlinked-export endpoint is not the recovery system.
+- [ ] Recovery workflow: review evidence, recreate a workspace from an exported TJA/audio only after confirmation (mark as imported/recovered; no fake original pipeline analysis if MIDI missing), restore from known backup or choose source. Reconnect draft only if identity matches; preserve chart notes/timing/metadata and original media. Generate fresh ID if collision, support cancel/dry run and audit trail.
+- [ ] Backup browser: inspect dated workspace, chart-rebuild and game archives, restore one selected item with collision review, .bak version lineage, compare metadata (including background path) and chart contents. No accidental overwrites. Plan disk usage/retention with explicit user choice.
+- [ ] Validate full media reference graph before renaming/deleting legacy WAVs or videos; preserve shared references and relative paths. Improve overwrite transaction atomicity, rollback and path checks (Windows junctions, case collisions, long/unicode paths, cp932/UTF-8 BOM, missing files, multiple TJAs). Keep external VideoLibrary untouched.
+- [ ] Add asynchronous stale-result and unsaved-changes protection for project switches beyond current Chart Builder guard; prompt Save Draft / Discard / Cancel. Review every remaining native browser alert/confirm/prompt, replace with consistent app dialogs and keyboard/accessibility support.
+- [ ] Unify naming, box.def and metadata in Wizard/editor/export; optional append text with no automatic title tag unless requested; stable internal IDs and filename collision suffix separate. Ensure alphabetical grouping and tooltips survive.
+- [ ] Investigate residual slider profile effectiveness only after matching grid is improved. Add note count/pattern diagnostics to compare actual output profile changes by course, not merely slider numbers. Preserve existing profiles and section rules.
+
+## R — long-term interface redesign, performance & release
+
+- [ ] Observe actual graph/grid workflow first. Keep two distinct editing modes: Timing (calibration/grid/pins, no arrangement mutation) and Arrangement (notes/section/Chart Builder, explicit rebuild). Use collapsible categories and compact defaults; high-contrast dark palette, light text, clear outlines, restrained corners, tooltips, adjustable UI scale, keyboard navigation, persistent preferences, and responsive 1440p layout. No wholesale redesign until solver work stable.
+- [ ] Auto Builder: logical input/identity/export/audio analysis/arrangement categories, sectioning source and MIDI/GP validation, collapsed advanced knobs, clear review before build/export. Reuse saved profiles and persistent build monitor. Distinguish stem model vs CPU HPSS vs no-ML DSP mode. Never silently change chart mid-selection.
+- [ ] Section Builder: simpler selected-range display, collapsible Source/Timing/Patterns/Density/Thresholds, explicit builds and scope; keep Section Matrix advanced view and manually defined section boundaries. Clear on-page pending state, undo/redo, preserve sections on timing edits. 
+- [ ] Graph-first: zoomable waveform, transient markers and MIDI ghost notes, density/meter/tempo overlays optional, pin-related gestures, section loop and issue navigation. Show conflicting evidence rather than clutter; compare candidate timings A/B.
+- [ ] Review renderer performance at 144 Hz, cached event flattening/state invalidation, visual/audio scheduler drift, F8 FPS HUD, latency, region disposal, resize and long charts. Avoid changing working scheduling without tests. Test actual weak CPU and GPU modes.
+- [ ] Get actual lyrics engine support, inspect existing user TJA editor feature gaps (e.g. measures, tempo/meter, scroll/gogo, branch support, style, lyrics) before implementing. Retain unsupported commands losslessly; never silently strip.
+- [ ] Packaging: retain Standard/ML split, verify optional deps, clean installs/upgrades for both PCs, local Python 3.12/uv setup, WebView2, Windows Torch preload issue. Exclude all local artifacts (not merely gitignored): alignment_benchmarks, backup/archive dirs, one-off Apply_/Fix_/Prepare_ .py and .ps1 scripts, private media/logs/settings. Review both zip builder and updater exclusion lists. Test expected archive contents and update keeping workspace/drafts/preferences.
+- [ ] Lightweight optional updater notification against GitHub Releases; no automatic install/overwrite; update only from stable user-selected channel. Existing UPDATE_TAIKOLAB.bat downloads master; avoid experimental branch in normal deployment.
+- [ ] Preserve existing theme/UI scale, key shortcuts and user local release draft; version bump/tag only on explicit release decision with tested release notes and validation.
+
+## L — synchronized lyrics in TJA (planned, not currently implemented)
+
+- [ ] Identify exact lyric support in current YataiDON and OpenTaiko versions; inspect documented TJA lyric directives, external timed lyric references and actual engine parser/playback behavior, including supported encoding, timing granularity, multiline, empty/clear and course behavior. Use real small test fixtures written by the developer. Do not guess syntax or claim both engines implement identical features.
+- [ ] Inspect current TJA import/export lyric preservation (unknown header/command behavior). Before writing lyrics, guarantee an edit or re-export does not drop existing lyric headers, directives, timing, external lyric references or unrelated metadata. Add round-trip tests, including encoding and relative paths.
+- [ ] Add optional versioned `LyricCue`/lyric track model with text and absolute audio times, optional end time, language/source provenance; never store lyric contents in telemetry or public benchmark. Provide import from user-supplied .lrc, .srt, .vtt or pasted text/timed cue list. Validate encoding, timestamps, overlap/nonmonotonic cases and line breaks. Lyrics are optional, no mandatory ML or external paid service.
+- [ ] Provide a timing UI in the graph/editor (cue markers, audition loop, tap/drag cue starts, text editor, snap to playback or beat optionally, nudge/offset, preview as displayed). Keep lyrics in audio coordinates independent of arrangement slider changes and chart-grid rebuilds. Support intentional global retiming only with explicit semantics; preserve timestamps when changing grid for the same recording. Clarify lyrics in relation to chart offset, full-audio tail vs trimmed/faded audio and intro/outro.
+- [ ] Choose engine-compatible output (inline or external as actually verified), with independent serialization tests and cue timing reconstruction. Merge with BG/SCENEPRESET/other headers rather than strip. Use separate lyric sidecar filenames if needed, no overwrite without review/backup. Option to preserve existing lyrics, replace selected track, remove only explicitly.
+- [ ] Future enhancements: align user-supplied lyrics to MIDI vocal phrasing/timing if available; optional cue suggestions from existing vocals/score structure, not a new mandatory speech-recognition dependency. No automatic fetching/distribution of copyrighted lyrics; local user-supplied text only unless appropriate permission/licensing. Separate optional lyric editor from core alignment sprint.
+- [ ] Playtest at least one song with multiple cues, leading offset, blank/clear, tail/fade, special characters, and export/reimport in both engines where supported. Document unsupported behavior rather than invent compatibility.
+
+## Current completion checklist
+
+- [ ] Run full suite after merging and after every patch; exact count and skip rationale.
+- [ ] Work on `feat/midi-alignment-refinement`, not master.
+- [ ] Start T2.1: inspect authoritative source and write focused pure synthetic reproductions for immutable score membership and one-to-one matching. Do not start with a wholesale solver/UI rewrite.
+- [ ] Keep documentation current, stop on failing tests, get user playtest where behavior matters, then commit/push the chosen incremental patch.

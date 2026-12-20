@@ -60,3 +60,6 @@ src/taikolab/ui/static/assets/mario.png
 /Apply_*.ps1
 /Fix_*.ps1
 /Prepare_*.ps1
+
+# Local alignment benchmark results
+/alignment_benchmarks/

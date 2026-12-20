@@ -1,46 +1,193 @@
-# TaikoLab Development Handover
+# TaikoLab — Canonical Engineering Handover
 
-**Updated:** 2026-12-02 (Post-Timing Overhaul, 6/8 Triplet Grids, Kusudama 9, SCENEPRESET & Auto-Sync Pins)
-**Target Environment:** Windows 10/11 x64 (Validated on GTX 1080 8 GB + RTX 3050 Laptop GPU 4 GB)
-**Python Runtime:** CPython 3.12 (managed via `uv`), PyTorch 2.10.0+cu126
-**Test Suite Status:** **179 passed, 3 warnings in ~42s** (`.\scripts\run_tests.ps1`)
-
----
-
-## 1. Project Overview & Working Style
-TaikoLab is a 100% local, automatic and manual `.tja` chart authoring pipeline designed specifically for physical Hori Taiko USB controllers on OpenTaiko / YataiDON.
-- **Role Split:** User = Lead Designer & Playtester (physical drumsticks in OpenTaiko/YataiDON). AI = Expert Software Engineer.
-- **Testing Rule:** Always keep all 179+ tests passing (`.\scripts\run_tests.ps1`).
+**Checkpoint:** December 20, 2026 (post Chart Builder, timing-only editor and first T1 audit).  
+**Repository:** https://github.com/Reg0lino/TaikoLab  
+**Stable branch:** `master`  
+**Completed branch:** `feat/chart-builder-rebuild` (merge to master as directed by Regs).  
+**Next branch:** `feat/midi-alignment-refinement` — create only after merging and validating the completed branch.  
+**Package version:** 0.2.2 (see pyproject.toml; the changes since v0.2.2 are **Unreleased**).  
+**Supersedes:** old `HANDOVER.md` dated 2026-12-02 and `handover12-6.md`. Previous copies remain available through Git history. For active tasks, use [TODO.md](TODO.md) and [CHANGELOG.md](CHANGELOG.md). For the original research and sources, read [docs/MIDI_ALIGNMENT_RESEARCH.md](docs/MIDI_ALIGNMENT_RESEARCH.md).
 
 ---
 
-## 2. Immediate Next Steps for Next Session
-1. **Pre-Built Genre Pipeline Presets (`configs/presets/`, `wizard.py`, `app.js`):**
-   - Populate built-in profiles in the Saved Profiles dropdown:
-     - *Fast Skate Punk / Hardcore* (high speed, pure downbeat triples, 0% doubles, no blasts-to-rolls).
-     - *Double-Kick Metal* (high NPS cap, 20% turnaround doubles, higher cymbal sensitivity).
-     - *Alt-Rock / Vocal Ballad* (balanced vocals/drums, 15% fill rolls, downbeat quiet-guitar).
-     - *6/8 & Math-Rock Groove* (24-slot triplet feel, universal phrase style, compound meter phrasing).
-2. **Startup Auto-Update Checker (GitHub / Firebase free hosting):**
-   - Lightweight version check against a hosted release JSON endpoint with a direct download prompt.
-3. **Looping Background Visualizers / `.mp4` Video Attachment:**
-   - Add `.mp4` video attachment support (`BGMOVIE:` / `MOVIEOFFSET:`) to both Wizard and Editor.
+## 1. Read this first — instructions to the next coding agent
 
----
+You are continuing a maintained project, **not starting a new application**. Regs is the product owner and lead playtester; you are the software engineering partner. They are building Taiko charts primarily for their own library of Western punk, hardcore, metal, alt-rock and live-band music, and use physical Hori Taiko controllers with YataiDON/OpenTaiko. Regs is comfortable with Python, Git, Windows PowerShell, technical architecture and iterative testing. Use straightforward explanations: describe what will change, why it helps with the actual music workflow, and what they should test. Technical details belong in engineering docs and code.
 
-## 3. Comprehensive Summary of What Was Accomplished in This Session
-1. **Rolling Viterbi DP & 5ms 2-Band Percussive Flux Alignment (`tab_sync.py`):**
-   - Implemented sub-bass Kick flux (35–145Hz) + mid-band Snare/Crash flux (200–4500Hz) at 200Hz (5ms).
-   - Replaced jagged 1-second DTW knot warps with a Rolling Viterbi DP solver that tracks live-tempo breathing and fast count-ins (*The Distillers - I Am A Revenant* improved from 53% to 84.2% lock within ±35ms, reducing tempo regions from 44 down to 12).
-2. **Multi-Pass `< 75%` Broken-Island Rescue Engine:**
-   - Detects desynced breakdown spans, pulls `Beat This!` neural beat anchors, and re-solves broken spans using wide tempo ranges (`0.48x–2.06x`) with a capped Huber transition penalty.
-3. **Shaking Ball / Kusudama (Note Code `9`) Full Support:**
-   - Added `TaikoNote.KUSUDAMA = 9` across data contracts, `.tja` parser/writer, canvas drawing tool (`Shift+B`), and pop-hit counter.
-4. **Automatic 6/8, 3/4 & 24/48-Slot Triplet Grid Detection (`quantizer.py`):**
-   - Automatically promotes `4/4` bars with triplet/shuffle feel onto `24`-slot triplet (or `48`-slot mixed) grids.
-5. **Decoupled Double Frequency & Combinatorial Motifs (`groove_triples.py`):**
-   - Decoupled Double Frequency (0–100%) from Triple Density across all courses and sections with guaranteed Beat 1 & Beat 3 starts.
-6. **Full Section Editor & Customizer Matrix Parity:**
-   - Added `0.10x–5.00x` scroll speed tricks, `#GOGOSTART`/`#GOGOEND`, `#BARLINEOFF`/`#BARLINEON`, and per-section slider controls.
-7. **OpenTaiko / YataiDON `SCENEPRESET:` Selector & "Auto-Sync Between Pins":**
-   - Editable combobox with 35+ arcade skins (default `MARIO`), plus a 2-click transient aligner between pinned barlines.
+**Immediate objective: drastically reduce the amount of manual barline/grid alignment necessary after importing matching MIDI + audio.** The user rarely relies on the rest of the UI once a chart is playable — the main work is graph/grid adjustment and note placement. Automatic drift correction is the highest-value improvement. MIDI is effectively required for their primary workflow: audio-only generation technically exists but is not good enough on their genre mix. Guitar Pro files are optional and useful for meter, sections and structure. User has Songsterr access and can obtain matching MIDI/GP; don't make Songsterr or a subscription a hard product dependency.
+
+**Do not overhaul the UI or replace the current pipeline immediately.** The preceding Customizer sprint is working and has been pushed. New coding begins with T2.1 in TODO.md (source identity and honest scoring). Work in small, testable commits. Keep established workflows and protections while improving alignment. Preserve the old alignment path as baseline/fallback until compelling benchmark results support switching. No new pretrained ML dependency. Optional existing ML/stems are evidence to compare, not required inputs for a new CPU-only path.
+
+### How to work with Regs (established workflow)
+
+1. Check the actual pushed repository branch/ref and read the current source. The user pushes between iterations. Ask for the branch or exact file only if unavailable; do not rely on old code fragments in chat or old handover assumptions.
+2. Agree on the next small sprint; user prefers reviewing a plan before larger behavior/UI changes. Avoid expansive uncontrolled refactors.
+3. Deliver a downloadable standalone `Apply_TaikoLab_<Sprint>.py` or `Fix_TaikoLab_<Issue>.py` (PowerShell also acceptable) **unless Regs explicitly chooses direct Codex/Git editing**. Do not push directly just because connector permissions exist. They run the patch locally from VS Code PowerShell at `C:\!CODE\TaikoLab`.
+4. Guard exact expected source/branch, prevalidate all replacements, back up changed files to local `.taikolab_patch_backup/<sprint>-<timestamp>/`, track newly created files, avoid duplicate edits on re-run, preserve encodings/line endings, and stop intelligibly on mismatch. Don't rewrite arbitrary code by regex across unrelated sections. No destructive operations against media or Songs paths. On source patch failure, minimize partially applied changes; if tests fail, report and retain for review or provide explicit recovery instructions as appropriate.
+5. Include functional unit/integration regression tests. For JS state changes, test event handlers/async results via existing Node harnesses, not just string matches. Run syntax checks, targeted tests, then full pytest and `git diff --check`. Node is optional; skip reason must be clear. Record exact test count and failures. Don't silently relax a strict test to hide a regression, and don't claim full Windows tests ran if only a local subset/synthetic fixture was run.
+6. User runs ` .\.venv\Scripts\python.exe .\Patch_Name.py ` or `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Patch_Name.ps1`; prefix paths with ` .\ ` without the displayed padding. They send test output, test UI/real chart in YataiDON when appropriate, then commit and push. No merge with failing tests. If user asks merge commands, use fast-forward only if possible, check errors and remote, don't force-push. Keep work on feature branch; stable master is the updater source.
+7. Add concise, meaningful tooltips, visible pending/accepted state, explicit confirmation for destructive actions, consistent custom in-app dialogs (not browser alert/confirm/prompt), and undo/recovery for data-changing operations. Do not remove existing useful features in the name of simplification.
+
+**Immediate new-thread prompt:** read [NEXT_SESSION_PROMPT.md](NEXT_SESSION_PROMPT.md) or give this whole handover to the next model. The next agent should propose/implement T2.1 in bounded increments, begin with tests, and NOT rerun old patches which have already been applied.
+
+## 2. Verified repository/branch facts
+
+At the time this handover was written:
+- GitHub compare `master...feat/chart-builder-rebuild`: branch ahead 5 commits, behind 0 (fast-forward possible); then-current master SHA `fc0f441dc8277ad53c31bfad6fd438c675ac142a`. Re-fetch before merging. User will create next branch; don't assume it exists if not confirmed.
+- Compare `v0.2.2...feat/chart-builder-rebuild`: 17 commits ahead, behind 0. Release tag base `daa908819dd34806742353b16f61f0d9f412e590`. Do not change package version or old tag without an explicit release decision.
+- Source checkpoint blobs checked: `ingest/tab_sync.py` = `0adb352d224f842b04fa90992c5a0d042342bd30`; `arranger/quantizer.py` = `5788810471b5c237ea54faf62b34216a3618bb35`; `ui/static/app.js` = `d2bd3235cd340e718d94af358156117e3cd0bd77`; `ui/server.py` = `10529a2d124bf6e998a5a34c5240abcb5d6474b5`; `exporters/tja_writer.py` = `23196dd651c75e5b871bf91f73785fec2d824102`.
+- README originally contains screenshots and the exact third-party Songsterr downloader hint, retained in the updated README: https://github.com/Metaphysics0/songsterr-downloader. The project is independent of that repository/service. Keep user-supplied licensed files local.
+- Generated audit folder `alignment_benchmarks/baseline-20261220-044357-350209/` was committed to the public feature branch; it contains reports, not raw source media. Prefer untracking it and retaining local copies before merge; older pushed Git history will still contain the files (no history rewrite without explicit instruction). The old handover should be removed only after replacing with canonical documents. Normal gitignore alone does not remove already-tracked items.
+- The current working branch has many historical one-off root `Apply_*.py`, `Fix_*.py` helpers. They are not runtime entry points. Avoid reapplying old patches. Eventually archive/exclude from deployment, but don't delete unrelated local work.
+
+## 3. Environment, build/install and test workflow
+
+- Windows 10/11 x64; developer folder commonly `C:\!CODE\TaikoLab`. VS Code PowerShell. Local Python 3.12 managed with uv for deployment, local `.venv`. pyproject allows Python >=3.10,<3.14; use 3.12 for actual Windows development.
+- Primary known hardware NVIDIA GTX 1080 (8 GB, Pascal sm_61, driver 582.66 at earlier checkpoint); other tested/target PC RTX 3050 laptop (4 GB in old handover). User also works on weak PC with explicit 0-VRAM CPU path. Verify actual GPU/dependency version on current installation, not old claims. Do not introduce GPU-only requirements for alignment.
+- Standard profile is the recommended small installation: CPU PyTorch, Beat This!, ADTOF, librosa/HPSS, full editor and MIDI alignment. **It is not ML-free.** ML profile is optional, installs CUDA PyTorch and Demucs for GPU stem experiments. Do not change default Standard install into GPU or remove working Standard analysis.
+- Deployment uses `START_TAIKOLAB.bat`, `scripts/setup_deployment.ps1`, `scripts/run_desktop.ps1` and `UPDATE_TAIKOLAB.bat` (updater uses `master` archive). Local `.tools`, `.python`, `.uv-cache`, managed venv, edition marker. Separate `scripts/create_deployment_zip.ps1 -Edition Standard|ML`. CPU/GPU constraints, profile-aware checks. Existing installer clears downloaded package cache after setup. Keep user settings/workspace/environment on update.
+- Windows Torch DLL historical issue: preload Torch in relevant entry points before NumPy/librosa/soundfile when initializing neural components to avoid c10.dll WinError 1114. Avoid adding Torch imports to pure DSP/unit tests unnecessarily. Follow the working existing entry-point order and test CPU/ML on Windows; don't assume a historic CUDA build version is still mandatory.
+- Desktop GUI is native WebView2 wrapper over local FastAPI + HTML/JS/CSS; old Tkinter UI replaced, don't reintroduce it. Tk-style file chooser/native platform dialogs if already present are separate from browser alert/confirm/prompt; user requests consistent app decisions for overwrites/rebuilds/etc.
+- Playtesting uses configured game Songs folder, commonly `I:\YataiDON-Windows\Songs`. Managed box `00 _TaikoLab AutoCharts`; external videos often in `I:\YataiDON-Windows\VideoLibrary\Generated_Reels`. Do not hardcode these paths for other users. User's example HEADER: `BGMOVIE:../../../VideoLibrary/Generated_Reels/<long_video_name>.mp4`.
+- UI preferences: dark/black styling, light grey text, compact high-contrast selection, tooltips, scale for 1440p screen; wants smooth 144 Hz highway when hardware permits, F8 performance HUD. Earlier WebView2 could reach ~143 FPS but jitter remained. UI overhaul later after alignment improvements. Preserve user-specific `releasedraft1.txt` (gitignore; do not delete).
+- Developer commands (in repository root):
+  ```powershell
+  git status --short --branch
+  .\.venv\Scripts\python.exe -m pytest -q
+  git diff --check
+  .\scripts\run_desktop.ps1
+  # or the repository's scripts/run_tests.ps1 and run_ui.ps1 if present
+  ```
+  Historical full-suite counts increased from 261 to 282+; user reported later test failures then repairs, and confirmed final feature plus utility results looked good. The exact final full-suite count was not supplied. Final Profile/Layout patch passed 41 targeted tests in the preparation environment; utilities 7 built-in tests and synthetic integration checks. Re-run full suite on Windows now; don't assert an exact count not observed. Node is optional for JavaScript event tests, install/use existing system Node if convenient.
+
+## 4. System architecture and exact storage contracts
+
+```text
+Audio full mix + matching MIDI (primary) + optional Guitar Pro
+    -> ingest/stem_loader.py, drum_dsp.py, drum_transcriber.py, tab_sync.py
+    -> analysis.json (SongAnalysis: beats/downbeats, tempo regions,
+       drum/V/G events, energy curve, optional GP hints, duration, audio_path)
+    -> arranger/quantizer.py (MeasureSlot base/warped grids)
+    -> arranger/engine.py / difficulty.py / mapper_* / section_builder.py
+    -> TaikoChart (courses, ChartMeasure, notes, meter/BPM, flags, offset)
+    -> UI accepted state + SongOverrides (grid, edits, metadata etc.)
+    -> drafts / export snapshot -> exporters/tja_writer.py or ui/tja_editor.py
+    -> YataiDON/OpenTaiko managed folder: TJA + Artist_Title.wav
+```
+
+### Main files
+
+| Component | Files / responsibilities |
+|---|---|
+| Driver / ingest | `cli.py`, `ingest/tab_sync.py`, `stem_loader.py`, `drum_dsp.py`, `drum_transcriber.py`; MIDI import, PCM decode, transients, drift warping, stems, GP hints |
+| Schema & config | `schemas.py`, `config.py`, `configs/default_settings.yaml`, `configs/presets/`; Pydantic models, ChartControlSettings, SongAnalysis, SongOverrides, TaikoChart, SavedProject, settings |
+| Arrangement | `arranger/quantizer.py` (base/warped MeasureSlot, metric grid), `engine.py`, `difficulty.py`, `mapper_drums.py`, `mapper_vocals.py`, `mapper_fusion.py`, `hori_filter.py`, `groove_triples.py`, `section_builder.py`; playable notes, patterns, difficulty, phrasing |
+| Locked rebuild | `arranger/chart_rebuild.py` (`rebuild_locked_chart`), `roll_integrity.py`; lock geometry, rebuild selected notes, repair generated roll markers |
+| UI server | `ui/server.py` (FastAPI), `ui/editor_files.py` (storage IDs, confirmations, archives, backups), `ui/audio_edit.py` (non-destructive audio), `ui/tja_editor.py` (import/edit), `ui/desktop.py` WebView wrapper |
+| UI pages | `ui/static/wizard.html` + `wizard.js` Auto Builder; `index.html` + `app.js` Customization Console; `styles.css`, `editor-dialogs.js`, WaveSurfer/Regions vendor files |
+| Export | `exporters/tja_writer.py`, `exporters/diagnostics.py`, TJA editor; header/commands, note slots, temporal simulation, name normalization, background preservation |
+| Utilities | `Audit_TaikoLab_Alignment_Baseline.py`, `Migrate_TaikoLab_Legacy_Audio_Names.py`; local-only benchmark/migration |
+
+### Data and identity
+
+- `workspace/<song-id>/analysis.json` describes aligned musical/audio content; `analysis.audio_path` usually points to internal full mix, sometimes `audio_clean.wav` as decoded source. Internal generic filename is acceptable; public/export filename is descriptive. Keep sources and cached scan, do not replace internal mix with a stem.
+- `overrides.json` holds SongOverrides: timing adjustments (global offset, barline_times, custom_downbeats, tempo anchors, section shifts), arrangement controls, course mapping, note edits and balloon counts, new naming fields, trim fields and preferences. Save Draft is separate from normal export/write; don't inadvertently write overrides just because user previews or opens draft.
+- `workspace/saved_projects/<project-id>.taikolab.json` SavedProject stores schema version, project_name, mode (song/imported_tja), song_id/source TJA path, overrides, chart_snapshot, active difficulty, playhead, lane zoom, saved_at. Some drafts have companion .draft.tja. Draft identity is not export path or display title. Old drafts may lack exact snapshot; safe compatibility checks before reconstruction.
+- `TaikoChart.offset_sec` for generated chart combines first measure start and configured/overridden global audio offset. Generated measure `start_sec/end_sec` represent unshifted raw bar times. For imported TJA, original header offset and clamped requested offset delta must be handled distinctly; use existing parser/helpers. Do not blindly copy sign conventions or add offset twice. Writer emits TJA OFFSET using its conventions; verify against reconstructed audio times. Separate chart offset from click/transport latency and stem alignment.
+- `ChartMeasure`: index, start/end, BPM, meter numerator/denominator, scroll, gogo, barline_off, free_timing, note array. Notes `0` rest, `1` Don, `2` Ka, `3/4` big hits, `5/6` small/big roll start, `7` balloon, `8` end, `9` Kusudama. Balloon counts associate with start order and position, not arbitrary list index after rebuild. Manual note key formats may contain legacy slot index or fractional position `p...`; never reinterpret legacy index on a different subdivision without safe mapping.
+- All difficulties share accepted bar geometry; output can have different note density/subdivisions. Preserve note placement within measure fraction on timing-only changes. Chart Builder changes notes but keeps timing, including grid pins and section boundaries. If bar count/meter mismatches, stop or present a deliberate migration workflow; don't regenerate quietly.
+- `editor_append_tag` display label is arbitrary user text; not automatic versioning. The Wizard offers checkbox/text; current default may be checked v1, review if needed. Uniqueness suffix in storage ID/backup filename is separate. TITLE and SUBTITLE must represent display song title and artist rather than slug. Exporter `export_audio_name` and `_artist_title_audio_filename` normalize filename deterministically for Windows; WAVE points to exact exported audio. No forced description change in box.def; dedicated box already handles group metadata.
+
+### File safety & backups
+
+- Game export paths should be resolved within the configured AutoCharts box using exact IDs and legacy matching; ambiguous matches require review. Avoid arbitrary traversal/symlink/junction, case-insensitive collisions, external paths. Do not use filename slug as user-visible name or title-only deletion.
+- Draft saving/export replacing existing files uses confirmation token derived from listed paths/metadata, revalidation on confirmation, numbered .bak/.bak.001 etc. Keep both actual TJA and audio integrity. Save As clones accepted chart, not a new arrange; no automatic overwrite without review.
+- Workspace archives: workspace/_backups/<song-id>_deleted_<stamp> and draft archives. Game archives: configured Songs parent/_TaikoLabBackups/<song-id>/deleted_<stamp>. Game-only archive does not destroy workspace/drafts. In imported mode archive only selected TJA, not shared source audio/video. Recovery UI is future; manual backups exist.
+- Locked rebuild recovery: workspace/_backups/chart-rebuilds/<song-id>/<timestamp>-<uuid>.taikolab.json storing original accepted snapshot and overrides. One undo point when Apply succeeds. Preview does not create a recovery snapshot.
+- Preserve external BGMOVIE/BGVIDEO/BGIMAGE and associated offset keys from actual destination TJA (TJAScener may modify it outside workspace), independently from SCENEPRESET. Save As can inherit background snapshot and rebase relative paths from source parent to target parent. Do not modify VideoLibrary media. CP932/UTF-8/BOM round-trip concerns matter.
+- Full orphan recovery, archive browser and comprehensive media reference graph are planned; do not advertise them as complete. Existing unlinked-export API only detects basic cases.
+- Legacy migration script: default dry run, explicit --apply when closed apps, only managed box, one TJA per folder safe path, exact WAVE change preserving original other lines/encoding, hash-verified copies, external archive + chart .bak, skip conflicts/shared refs within box; references from outside box cannot be guaranteed. Legacy internal `audio_clean.wav` intentionally unchanged.
+
+## 5. What was completed — current editor contracts
+
+### Tail trim history (must not regress)
+
+Initial bug: regenerated common barline requested 4.0, snapped to 2.0, chart measures and overrides reflected 2.0, but exported file remained 8.0 seconds. Renderer sliced array then tested post-slice shape when deciding whether no rendering was necessary. Corrected early return; Save As and Export Editor forward current snapshot. Regression tests initially failed then passed (10 tail tests, whole suite 261+ at that stage). Subsequently user wants full recording even when chart ends early; chart-only mode uses full mix unless fade explicitly checked.
+
+YataiDON test revealed game's result screen can end the audio despite WAV containing full song. User confirmed working approach with optional blank outro bars (no added scoring hits); do not promise game plays full recording without enough outro bars. Tail cutoff must be common across every difficulty and snap backwards if needed; no valid shared cutoff = clear 422. `trim_end_sec` persists effective chart cutoff; `audio_fade_duration_sec` controls actual audio rendering; `outro_bars` optional when not fading. Source file retained. Handle negative/positive offsets, imported clamped baseline, rolls crossing cutoff.
+
+### Naming and safety / Sprint A
+
+Unified title/artist/append text across editor and Wizard, exact identity and grouped alphabetical dropdown, Oni default for available newly-opened generated track; saved project can remember active difficulty. Save Draft separate from export, Save As preservation. Fixed wrong-title slug, failure to delete saved version, first open creation vs preview and 409 overwrite behavior. Archive and review paths with separate scopes; external video paths retained from game copy. Lower default music (30%), chart hits louder (200%), reference clicks (80%), separate click offset (calibration not chart timing). User requested tooltips and custom dialogs; revised workflows use editor dialogs. Review still-unconverted dialogs when UX sprint resumes.
+
+### Locked Chart Builder (B/B.2)
+
+- Backend `rebuild_locked_chart(analysis,cfg,overrides,snapshot,difficulties,keep_manual_edits)` deep copies snapshot and overrides, reconstructs original source→bar mapping, then builds selected difficulties using frozen incoming measure geometry. Asserts same measure index/count, meter/BPM/start/end geometry; keeps scroll, gogo, free/hidden barline flags, and nonselected courses. Refuses unsafe source topology or legacy manual keys on changed subdivisions. Preserve compatible manual edits or remove only selected course overrides/counts if requested and recovery is provided. No scan/stemming/TJA writes/overrides persistence.
+- POST `/api/songs/{song_id}/rebuild-locked`: preview result (no disk changes), apply with explicit recovery snapshot and accepted overrides. Verify song_id and cached analysis, return chart+overrides+diagnostics+recovery path. The frontend alone accepts result on Apply and writes Undo state; normal Save Draft/Export separate.
+- `app.js`: `chartBuilderDraft` holds staging snapshot+overrides, songId, version/editStamp, scoped course, preview state, timer, applying flag. `beginChartBuilderDraft`, `stageChartControl`, `invalidateChartBuilderPreview`, `previewChartBuilder`, `applyChartBuilder`, `discardChartBuilderDraft`. `state.data` is accepted state, not candidate. `getVisibleChartBuilderPreview` only returns version-matched manual preview or explicit live opt-in. No mutation of accepted chart before Apply. Ignore stale requests when song/version/edit stamp changes. Block editing/project switches/save/export while pending; transport/zoom remain allowed; Escape discards.
+- Profile chooser bug: sliders were staged, but selecting a profile could visually rearrange due to preview behavior. Final patch selects arrangement fields only (no song ID, offsets, sections, grid, scene metadata), clones nested profile settings, disables Live Preview, invalidates queued/in-flight preview, restores accepted lane and stages status. Profile selection changes controls only. Optional explicit Preview and manual Live opt-in remain. Footer below six collapsible groups (scope, Expand all, Collapse all, Live preview, Preview, Discard, Apply rebuild). No need to reapply obsolete preview-guard patch.
+- Region duplication: waveform sections accumulated translucent labels visually on undo/redraw but not in section list. Manage region lifecycle once, clear/recreate as needed and preserve actual section model. Full undo snapshot includes active difficulty, chart/overrides and selections/timing where applicable; avoid stale duplicate plugin regions and callbacks.
+- Generated roll integrity: requested max roll count is a cap, not required. Higher density may omit rolls. `roll_integrity.prune_invalid_rolls` clears only malformed start/end markers, doesn't erase regular notes; valid roll/balloon pairs including cross-bar remain. Rebuild repairs conflicts that arise in regeneration, preserves custom balloon counts by position. Direct manual roll/balloon authoring (invalid unmatched start/end) still gets 422. Don't globally weaken validation to make regeneration pass.
+
+### Timing-only transactions (B.3)
+
+- `applyTimingBarlines` deep-copies current accepted chart, checks common course geometry, monotonic times, valid measure durations/BPM/meter, updates bar times/BPM and shared overrides, preserves note grids/slots, saves one undo, refreshes graph, sections and audio. Structural change rejected.
+- `applyTimingOffset` changes global timing relationship without note regeneration. Pin sync, straighten/reset/tap-derived grids use timing-only APIs/state, not /arrange to rebuild chart. Derivation route `/api/songs/{song_id}/grid/derive-timing`. Pin alignment backend still uses old evidence/score membership (T2 will improve). `/grid/sync-between-pins` should remain constrained to selected range, not whole song.
+- Highway speed is visual, not musical clock. Controls stage speed; explicit candidate preview/applied change only.
+- New console cache version and no-store headers prevent stale browser JS. Update appropriate asset version if modifying UI and verify actual app restart, not just server test.
+
+## 6. Alignment: existing pipeline and findings (engineering context)
+
+The original research investigated the actual MIDI source module, not just general beat detection. Repo blob for `tab_sync.py` was unchanged at handover and matches research. Detailed report includes links to DSP/score-following literature. Important existing behavior:
+
+- Wizard invokes CLI import-tab and `import_midi_aligned`. Reads MIDI tempo/meter, drum and other voice events, optional GP hints. Uses initial global rate/offset estimate, audio decode, percussive flux (5 ms resolution; low kick and mid snare/crash bands), HPSS, ADTOF/DSP transients; GPU modes can use drum stems. CPU HPSS mode can still use ADTOF/Beat This neural rescue. Distinguish actual isolated stems from HPSS.
+- `_find_global_rate_and_offset` searches likely tempo/lag. `_solve_bars_rolling_dp` tracks barline times and local rate. Weak regions can activate beat/harmonic priors, wider re-solves; fallback SyncToolbox chroma + onset DTW with secondary repair/regularization. Full importer saves warped score events/downbeats/tempo regions in analysis.json. Existing quantizer may split/filter/reconstruct bars; exporter also performs BPM smoothing/drift compensation.
+- Existing score membership issue in `sync_barlines_between_pins`: slicing hit lists into equal-count groups when divisible and taking first hit as bar origin can be incorrect even if counts match. Fills, pickups, drumless bars and offbeat hits break that assumption. Repair should use immutable MIDI source bar IDs/ticks/fractional event positions.
+- Existing rolling DP stores one prior rate per time state while rate affects transition cost; future path depends on rate history. Search centered on prior best path can lock wrong repeating groove. Use bounded multi-hypothesis time+rate beam, past and future coarse anchors, adaptive widening only when needed.
+- Existing acceptance/rescue uses aggregate match rates (research observed ~56% acceptance path and below-75% rescue conditions); long bad span can be hidden in a mostly good track. Several nearest pooled kick/snare checks count the same hit multiple times or confuse drum classes. Existing ordered matcher offers starting point. Local confidence and ordered one-to-one counts are necessary for meaningful score.
+- `_second_pass_flux_lock_and_audit` was defined/tested but not observed in normal import call path. Do not activate blindly; evaluate candidate acceptance with independent local tests.
+- GP hints applied after output splitting/clipping can misassociate source bar indices. Resolve on stable raw score map first, preserve output mapping.
+- Source audio re-use can depend on file existence/size; replace with source/decoded PCM fingerprint and feature-cache settings. Verify play/export same PCM reference. Exporter smoothing can add serialization drift, so verify intended vs reconstructed TJA absolute note times independently.
+- Historical genre-specific mechanisms to protect: automatic compound/triplet grid detection (24/48 slot for mixed feel), synthetic triples independent of doubles (0% must truly prevent artificial triple insertions), Hori ergonomic hands-over-feet for dense streams, max NPS/roll spacing, donor-heavy musical pockets, Free Timing and odd-meter subdivisions, GOGO/scroll/hidden barlines, code 9, safe BPM/DELAY handling. Prior handovers claimed various precision levels and measured scores on selected songs; these are historical observations, not proof of current absolute accuracy.
+
+**Most important concept:** two separate clocks: score/performance musical map (bar/beat timing) and expressive event placement/arrangement. MIDI should define what musical bar/event is where in the score, while recording evidence determines actual time. One expressive snare or kick should not jitter the entire grid. Timing map is common across all difficulties; chart/section rebuild must not revise it. User fixes timing once and can then change chart style without losing manual hours.
+
+## 7. Benchmark evidence, targets, and immediate engineering sequence
+
+- `Audit_TaikoLab_Alignment_Baseline.py` currently reads actual cached quantizer grid without manual overrides and compares with stored workspace/accepted saved reference. Does not re-run audio alignment. `summary.csv` shows one row per reference; `barlines.csv` per boundary; `baseline.json` source analysis hash, meters, raw edges, metrics, git/quantizer version; `anchor_review.csv` optional manually verified audio timestamps; `report.txt` summary. Same analysis hash required for current reviewed anchors; next artifacts require stable source identity for old-v-new. It measures raw proxy differences, not true ground truth.
+- User completed initial run 94 analyzed workspaces; report showed some very large draft-proxy differences (p95 > 2 seconds in largest case, worst ~2.82 s). No trusted anchors supplied; no measured accuracy or improvement percentage. Several entries are versions of same song. Good known problem candidates include Slipknot, Converge, AFI, Distillers, NOFX, etc.; select distinct actual recordings with known matching MIDI and use a distinct holdout set. A large proxy difference may indicate offset/topology/manual choices rather than solver failure; do not treat it as proof. 
+- Targets to validate, not guarantee: checked high-confidence boundary median abs error ≤15 ms, p95 ≤35 ms, report maximum and uncertain areas; independently verified unique class onsets matched at 20/35/50 ms; accurate pins and no silently wrong bar phase/structure; editor-to-TJA timing ordinarily ~2–5 ms for representable cases; goal ≥70% less hands-on correction time on benchmark set; measure CPU wall time, peak memory, weak-PC usability, preserve good older charts.
+- Phase T1 done as baseline capture; remaining manual trusted anchors and genuine re-run benchmark harness. Don't block all coding waiting for 94 annotations; pick representative cases and proceed with deterministic synthetic tests in tandem. 
+- **Next patch T2.1:** pure score-map/event matching helpers + synthetic tests. Start by reproducing currently wrong equal-slice/first-hit bar template assumption; avoid changing production solver until correct source geometry and ordered matching pass. Then persist versioned score/alignment artifact and replace pin-repair membership, quantify baseline vs candidate with class-aware one-to-one local confidence. Integrate quantizer explicit MIDI edges and GP stable mapping with backwards compatibility. Detailed exit criteria in TODO.md.
+- T3 evidence/solver: multi-band normalized positive/SuperFlux, full mix/HPSS/optional real drums, cache by source fingerprint, coarse FFT correlation over phrases/rates, multiscale harmonic/onset priors, time/rate beam, robust monotonic mapping and exact pins, selective refinement. Maintain two candidates and measure held-out anchors before default switching.
+- T4: read-only confidence report, graph issue navigation, cached local repair, explicit preview/undo/commit, independent TJA timing audit, real YataiDON validation. T5: mismatch structure/repeated-section and DSP score-informed templates only if warranted. No new mandatory ML.
+- Stems: user compares FL Studio separation, works well even on weak PC; investigate allowing user-imported stems alongside MIDI, reconstructing evidence by instrument, balance without changing full mix. HPSS is not real instrument separation. Profile-specific performance and correct timing between stems/mixture matter. Existing GPU path optional and safe 0 VRAM fallback retained.
+
+## 8. Future product goals (do not lose in next conversation)
+
+See TODO.md for concrete implementation details and dependencies.
+
+- Orphan recovery and backup browser: audit game/workspace/draft inconsistencies, reconnect safe exact identities or reconstruct imported workspace (do not fake original score analysis), explicit restore and overwrite recovery including video metadata. Preserve shared audio/video. Backup disk usage, case/long path, missing files, duplicates. 
+- UI redesign: once alignment stable, graph-first workflow and clearer Timing vs Arrangement, collapsible categories in Wizard, Chart Builder and Section Builder, preserve Section Matrix. Smaller dense sidebar/control surface, high-contrast tooltips, pending state, Undo, preview, focus on actual tasks not decorative UI. Audit other editors for missing features, preserve imported TJA command round-trips. User wants novel non-ML timing tools, not necessarily all other editor features.
+- Complete all remaining custom dialogs, warning on project switch if edits outstanding, profile tags/no auto changes, alphabetized groups, unified naming/box.def. Keep useful rebuild controls and course scopes. 
+- Lyrics: add synchronized lyrics to TJA (new plan, not implemented). Verify target engine syntax/rendering and preservation first; support user-supplied timed text (.lrc/.srt/.vtt or manual), audio-time cues, edit/tap/nudge/snap/loop/preview, separate from grid/arrangement, independent of global chart offset unless explicitly intended, preserve existing lyrics and BG/SCENEPRESET. Export supported inline/external representation, tests for encoding/offset/tail/clear/round-trip, engine-specific compatibility. Optional score vocal phrasing suggestions later; no mandatory ML or unauthorized lyrics retrieval. 
+- Optimize playback and renderer after correctness (F8 HUD/144 Hz, scheduling lookahead, stable graph updates, long song performance). 
+- Keep deployment Standard/ML separation, smaller distribution, no personal data/benchmark/cache/one-off patches in archive. Optional update check later via GitHub Releases, no automatic force/update. Release version decision only with Regs.
+
+## 9. Tests and implementation gates
+
+Important regression files (names verify in current branch):
+- `tests/test_tail_trim.py`: shared cutoff, all courses, effective audio fade, 422, imported offset, no source corruption, actual audio duration.
+- `test_editor_naming_safety.py`, `test_sprint1b_fixes.py`, `test_ui_and_overrides.py`: exact IDs, draft overwrite/deletion, legacy folder ambiguity, first GET behavior, chart/section edits, strict malformed manual roll.
+- `test_sprint_a_customizer.py`, `test_sprint_a2_tracking.py`, `test_sprint_a3_files.py`, `test_sprint_a_undo_and_prefs.py`: UI contracts, archives, BG retention/rebase/encoding, settings/undo.
+- `test_sprint_b_chart_rebuild.py`, `test_sprint_b2_preview.py`, `test_sprint_b2_roll_integrity.py`, `test_sprint_b3_timing.py`, `test_sprint_b3_preview_guard.py`; companion `verify_sprint_b2_preview.cjs`, `verify_sprint_b3_timing.cjs`, `verify_sprint_b3_preview_guard.cjs`: lock geometry and other courses; no disk writes in preview; correct snapshot backups; orphan roll repair, manual validation; timing-only APIs; real dropdown/slider handler and stale responses, footer layout.
+- Ingest/timing: existing `test_tab_sync.py`, `test_timing_overhaul.py`, `test_sprint_d2_timing_audit.py` and other source-specific tests. Read and extend rather than deleting. Add focused `tests/test_alignment_score_map.py`, `test_alignment_matching.py`, `test_alignment_artifact.py`, then solver/fixtures and round-trip. Names suggested, not preexisting.
+- UI static contract tests sometimes assert DOM IDs/strings/classes: preserve meaningful menuFile/menuEdit/menuView/menuSettings/menuUndo/menuRedo, undoHistoryLimitInput, theme/scale, zoom HUD, matrix controls, scene, etc. If legitimate architecture changes require an assertion update, test the new functional behavior too. Keep Pydantic schema parity across `SectionOverride`/`SectionDifficultyRule`, measure planning, grid, arranger, UI and exporter for new fields.
+- After a patch: compile / node --check, focused suite; full pytest; git diff --check. Do not claim running a PC/engine test remotely; the user validates actual song, sound, plot, timing, overwrite, tail, video, undo. Keep failing diagnostics; no merge until agreed green.
+- Score fixture cases must include tempo ramps, abrupt change, random jitter, repeated phase alternatives, silence, missing/extra hits, simultaneous kick/snare, unequal hit count bar, offbeat first hit, 3/4 and 6/8, unusual meter, pickups, source change and mismatched song version. Preserve pins and actual barline identity, ensure generated TJA matches intended timestamps. Benchmark baseline and candidate same input/mode. 
+- Regressions to avoid under all changes: timing-only operation rearranges notes; profile applies immediately; duplicate sections visually; invalid generated end marker; manual invalid balloons silently accepted; draft opens export; first-time GET fails to persist needed chart; wrong chart title/path/delete; fade off cutting audio; YataiDON ending video/audio due to chart endpoint; lost external BGMOVIE; unexpected overwritten project; stale async response applied; altered bar count on rebuild; GPU mandatory on CPU.
+
+## 10. Suggested first reply in new thread
+
+Confirm branch/current source and T1 baseline artifact is local. Outline T2 first bounded patch: add immutable source bar/event representation and class-aware ordered matcher as pure helpers, synthetic fixtures showing failure under equal groups, and verify legacy behavior; do not modify solver default yet. Ask only for the unavailable actual source/branch or minimal representative fixtures if critical. Then provide the guarded patch helper, focused and full tests, explicit next step. The owner's objective is near-perfect practical synchronization for the music they play, not accumulating UI features or impressive but unverified percentages.
+
