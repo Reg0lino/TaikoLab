@@ -12,14 +12,14 @@ class TestPreviewGuard(unittest.TestCase):
     def test_console_cache_version(self):
         root = Path(__file__).resolve().parents[1]
         html = (root/"src/taikolab/ui/static/index.html").read_text(encoding="utf-8")
-        self.assertIn('app.js?v=sprint-b3-profile-layout',html)
+        self.assertIn('app.js?v=sprint-t2-2b-source-pins',html)
         self.assertIn('id="chkChartBuilderLive" autocomplete="off"',html)
         with TestClient(create_app()) as client:
             for url in ("/console","/editor","/?console=1"):
                 response=client.get(url)
                 self.assertEqual(response.status_code,200)
                 self.assertIn("no-store",response.headers["cache-control"])
-                self.assertIn('app.js?v=sprint-b3-profile-layout',response.text)
+                self.assertIn('app.js?v=sprint-t2-2b-source-pins',response.text)
 
     def test_builder_actions_are_below_all_slider_groups(self):
         root = Path(__file__).resolve().parents[1]

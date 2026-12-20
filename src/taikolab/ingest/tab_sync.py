@@ -1223,6 +1223,22 @@ def sync_barlines_between_pins(
     return out
 
 
+def sync_source_barlines_between_pins(
+    barline_times: list[float], start_bar: int, end_bar: int,
+    templates, audio_path: Path, *, audio_offset_sec: float = 0.0,
+) -> list[float]:
+    """Source-aware repair uses the fingerprinted full mix, not unverified stems."""
+    from taikolab.ingest.alignment.pin_repair import solve_source_pins
+
+    if not 0 <= start_bar < end_bar < len(barline_times) or end_bar-start_bar < 2:
+        raise ValueError("Need at least 2 bars between pinned start and end barlines.")
+    if len(templates) > 128:
+        raise ValueError("Select at most 128 measures for source-aware repair.")
+    flux = _extract_two_band_percussive_flux(audio_path, is_isolated_drums=False)
+    return solve_source_pins(barline_times, start_bar, end_bar, templates, flux,
+                             offset_sec=audio_offset_sec)
+
+
 def _extract_two_band_percussive_flux(
     audio_path: Path,
     is_isolated_drums: bool = False,

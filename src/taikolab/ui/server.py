@@ -508,6 +508,8 @@ class SyncPinsRequest(BaseModel):
     barline_times: list[float]
     start_bar: int
     end_bar: int
+    overrides: SongOverrides | None = None
+    meters: list[tuple[int, int]] | None = None
 
 
 class SaveAsSongRequest(BaseModel):
@@ -2323,7 +2325,13 @@ def create_app() -> FastAPI:
 
     @app.post("/api/songs/{song_id}/grid/sync-between-pins")
     def sync_between_pins_api(song_id: str, req: SyncPinsRequest):
-        from taikolab.ingest.tab_sync import sync_barlines_between_pins
+        from taikolab.arranger.quantizer import build_base_and_warped_slots
+        from taikolab.ingest.alignment.artifact import load_alignment_artifact
+        from taikolab.ingest.alignment.pin_repair import build_pin_templates, verify_pin_grid
+        from taikolab.ingest.tab_sync import (
+            _GM_DRUM_MAP, _AUX_PERCUSSION_KEYWORDS, sync_barlines_between_pins,
+            sync_source_barlines_between_pins,
+        )
 
         cfg = load_config()
         song_dir = cfg.song_dir(song_id)
@@ -2334,13 +2342,44 @@ def create_app() -> FastAPI:
         audio_file = song_dir / analysis.audio_path
         if not audio_file.is_file():
             raise HTTPException(status_code=404, detail=f"Audio missing: {audio_file}")
+        mode = "legacy"
+        reason = "No valid captured source map; legacy pin repair used."
         try:
-            updated = sync_barlines_between_pins(
-                req.barline_times, req.start_bar, req.end_bar, analysis, audio_file
-            )
+            artifact = load_alignment_artifact(song_dir) if analysis.alignment_id else None
+            if artifact is not None and req.overrides is not None and req.meters is not None:
+                if analysis.song_id != song_id or req.overrides.song_id != song_id:
+                    raise ValueError("Pin request does not match the active song.")
+                if not 0 <= req.start_bar < req.end_bar < len(req.barline_times) or req.end_bar-req.start_bar < 2:
+                    raise ValueError("Need at least 2 bars between pinned start and end barlines.")
+                base, _ = build_base_and_warped_slots(analysis, req.overrides)
+                count = len(req.barline_times)-1
+                if count != len(base) and req.overrides.trim_end_sec is None:
+                    raise ValueError("Chart measure count differs from its source grid.")
+                verify_pin_grid(artifact, base, req.meters, count, req.start_bar, req.end_bar)
+                templates = build_pin_templates(
+                    artifact, req.start_bar, req.end_bar, _GM_DRUM_MAP, _AUX_PERCUSSION_KEYWORDS,
+                )
+                if len(templates) > 128:
+                    raise ValueError("Select at most 128 measures for source-aware repair.")
+                mode = "source"
+                updated = sync_source_barlines_between_pins(
+                    req.barline_times, req.start_bar, req.end_bar, templates, audio_file,
+                    audio_offset_sec=(
+                        req.overrides.global_offset_ms or 0.0) / 1000.0,
+                )
+                reason = ("Source-aware pin repair; two-band evidence improved."
+                          if updated != req.barline_times else
+                          "No supported improvement from the source-aware pin repair.")
+            else:
+                if artifact is not None:
+                    reason = "Editor did not provide source grid metadata; legacy pin repair used."
+                updated = sync_barlines_between_pins(
+                    req.barline_times, req.start_bar, req.end_bar, analysis, audio_file
+                )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"barline_times": updated}
+        return {"barline_times": updated, "alignment_mode": mode, "reason": reason,
+                "changed": updated != req.barline_times}
 
     @app.get("/api/songs/{song_id}/audio")
     def stream_audio(

@@ -5849,7 +5849,11 @@ document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () =
   const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}/grid/sync-between-pins`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ barline_times: barlines, start_bar: startBar, end_bar: endBar }),
+    body: JSON.stringify({
+      barline_times: barlines, start_bar: startBar, end_bar: endBar,
+      overrides: state.data.overrides,
+      meters: course.measures.map(m => [m.numerator, m.denominator]),
+    }),
   });
   if (!res.ok) {
     const err = await res.json();
@@ -5858,8 +5862,13 @@ document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () =
   }
   const json = await res.json();
   if (!timingRequestCurrent(timingToken)) return;
+  if (json.changed === false) {
+    showToast(json.reason || "No timing change suggested.");
+    return;
+  }
   if (applyTimingBarlines(json.barline_times, "Auto-Sync Between Pins")) {
-    showToast(`Auto-synced bars #${startBar}–#${endBar - 1} to audio transients (notes locked)!`);
+    const method = json.alignment_mode === "source" ? "Source-aware" : "Legacy";
+    showToast(`${method} pin repair: bars #${startBar}–#${endBar - 1} (notes locked)!`);
   }
 });
 document.getElementById("btnInchLeft").addEventListener("click", () => nudgeSelection(-1));
