@@ -57,7 +57,11 @@ def test_menubar_and_robust_undo_contracts():
     assert ".menubar" in css
 
     assert "activeDifficulty: diff" in js
-    assert "coursesSnapshot:" in js
+    # Transactional editing snapshots the entire chart, not just its courses.
+    assert "chartSnapshot:" in js
+    assert "snapshot.chartSnapshot" in js
+    assert "state.data.chart = JSON.parse(JSON.stringify(snapshot.chartSnapshot))" in js
+    assert "snapshot.coursesSnapshot" in js  # legacy in-memory snapshots remain readable
     assert "snapshot.activeDifficulty" in js
     assert "maxEditHistory:" in js
     assert "_pendingSliderSnapshot:" in js

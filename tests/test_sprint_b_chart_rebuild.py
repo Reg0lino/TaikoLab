@@ -120,7 +120,7 @@ class TestLockedChartRebuild(unittest.TestCase):
         self.assertEqual(len(ids),len(set(ids)))
         for key in re.findall(r'bindSliderPair\(\s*"(ctrl\w+)"',js):
             self.assertIn(key,ids)
-        self.assertIn("rebuildChart(false, result)",js)
+        self.assertIn("requestChartBuilder(draft, result.difficulties, result.keep, true)",js)
         self.assertIn("/rebuild-locked",js)
 
 

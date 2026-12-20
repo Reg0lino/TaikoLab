@@ -524,6 +524,7 @@ class LockedRebuildRequest(BaseModel):
     difficulties: list[DifficultyLevel] | None = None
     keep_manual_edits: bool = True
     recovery: bool = False
+    recovery_overrides: SongOverrides | None = None
 
 
 class ImportedTjaExportRequest(SongOverrides):
@@ -839,12 +840,22 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         chart = arrange_song(analysis, cfg, overrides=overrides)
     for course in chart.courses:
         if course.difficulty in overrides.balloon_counts_by_course:
-            course.balloon_counts = overrides.balloon_counts_by_course[course.difficulty]
+            counts = overrides.balloon_counts_by_course[course.difficulty]
+            if chart_snapshot is None and len(counts) != len(course.balloon_counts):
+                # A regenerated chart may contain fewer balloons than the saved
+                # override. Keep the new valid generated counts in that case.
+                overrides.balloon_counts_by_course[course.difficulty] = list(course.balloon_counts)
+            else:
+                course.balloon_counts = list(counts)
     if chart_snapshot is None and overrides.trim_end_sec is not None:
         try:
             overrides.trim_end_sec = trim_chart_tail(chart, overrides.trim_end_sec)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if chart_snapshot is None:
+        for course in chart.courses:
+            if course.difficulty in overrides.balloon_counts_by_course:
+                overrides.balloon_counts_by_course[course.difficulty] = list(course.balloon_counts)
     _validate_manual_rolls(chart)
     tja_path = song_dir / f"{song_id}.tja"
     audio_file = song_dir / analysis.audio_path
@@ -2123,7 +2134,9 @@ def create_app() -> FastAPI:
         # No pipeline, audio rendering, TJA writing, or overrides persistence.
         try:
             storage_id(song_id)
-            if req.overrides.song_id != song_id:
+            if req.overrides.song_id != song_id or (
+                req.recovery_overrides is not None and req.recovery_overrides.song_id != song_id
+            ):
                 raise ValueError("Rebuild request does not match the workspace song.")
             cfg = load_config(req.overrides.preset)
             folder = cfg.song_dir(song_id)
@@ -2146,7 +2159,7 @@ def create_app() -> FastAPI:
                 backup.mkdir(parents=True, exist_ok=True)
                 recovery_path = backup / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12] + ".taikolab.json")
                 project = SavedProject(project_name="Before chart rebuild " + recovery_path.stem,
-                    mode="song", song_id=song_id, overrides=req.overrides,
+                    mode="song", song_id=song_id, overrides=req.recovery_overrides or req.overrides,
                     chart_snapshot=req.chart_snapshot,
                     active_difficulty=(req.difficulties or [req.chart_snapshot.courses[0].difficulty])[0])
                 with recovery_path.open("x", encoding="utf-8") as stream:

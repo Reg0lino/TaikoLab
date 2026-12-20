@@ -209,18 +209,22 @@
       <div class="chart-controls-header">
         <strong>Chart Builder (<span id="lblCtrlCourseName">ONI</span>)</strong>
         <div class="chart-builder-actions">
-          <label title="Choose whether live slider recalculation replaces all courses or only the currently selected difficulty. Shared settings are still shared.">Live preview
+          <label title="Choose which courses are previewed or rebuilt. Shared settings are still shared.">Scope
             <select id="chartBuilderLiveScope">
-              <option value="all">All courses</option>
               <option value="current">Active course only</option>
+              <option value="all">All courses</option>
             </select>
           </label>
           <button type="button" id="btnExpandChartGroups" title="Open every slider category.">Expand all</button>
           <button type="button" id="btnCollapseChartGroups" title="Close every slider category.">Collapse all</button>
-          <button type="button" id="btnRebuildWholeChart" class="btn-accent" title="Regenerate selected or all difficulties from the saved analysis, with chart timing locked.">Rebuild chart…</button>
+          <label title="Automatically display a temporary preview. The accepted chart will not change."><input type="checkbox" id="chkChartBuilderLive" /> Live preview</label>
+          <button type="button" id="btnPreviewChartBuilder" disabled title="Generate a temporary preview without editing the working chart.">Preview</button>
+          <button type="button" id="btnDiscardChartBuilder" disabled title="Discard all staged settings and previews (Escape).">Discard</button>
+          <button type="button" id="btnRebuildWholeChart" class="btn-accent" title="Apply staged settings as one undoable, grid-locked operation.">Apply rebuild…</button>
         </div>
       </div>
-      <p class="hint chart-builder-hint">Live recalculation keeps the existing grid. Shared settings are reused across courses; course settings apply to the active difficulty. Export separately to update YataiDON.</p>
+      <p class="hint chart-builder-hint">Adjust settings, preview, then apply or discard. No regeneration on slider release. Grid locked; export separately.</p>
+      <div id="chartBuilderPendingStatus" class="chart-builder-status" role="status" aria-live="polite">No pending changes.</div>
       <div class="chart-builder-groups">
         <details class="chart-builder-group" open>
           <summary title="Active course source and complexity limits.">Course &amp; difficulty</summary>

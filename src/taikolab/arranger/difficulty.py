@@ -11,6 +11,7 @@ from taikolab.arranger.mapper_drums import PlacedCandidate, map_drum_hits
 from taikolab.arranger.mapper_fusion import apply_guitar_fusion
 from taikolab.arranger.mapper_vocals import map_vocal_cadence, weave_hybrid_vocal_hooks
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
+from taikolab.arranger.roll_integrity import balloon_positions, prune_invalid_rolls
 from taikolab.arranger.section_builder import _find_section_override, build_measure_plans
 from taikolab.config import AppConfig
 from taikolab.schemas import (
@@ -300,6 +301,8 @@ def build_course(
     overrides: SongOverrides | None = None,
     base_slots: list[MeasureSlot] | None = None,
     rule_difficulty: DifficultyLevel | None = None,
+    *,
+    repair_manual_rolls: bool = False,
 ) -> ChartDifficulty:
     effective_rule_diff = rule_difficulty or difficulty
     source_slots = base_slots if base_slots is not None else slots
@@ -387,6 +390,7 @@ def build_course(
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
         fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis
     )
+    generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
     measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
 
     _color_flip = {
@@ -416,6 +420,13 @@ def build_course(
         elif plan.invert_colors:
             measure.notes = [_color_flip.get(n, n) for n in measure.notes]
 
+    # First clean generated markers, before any intentional manual placements.
+    prune_invalid_rolls(measures)
+    manual_roll_codes = {
+        TaikoNote.DRUMROLL.value, TaikoNote.BIG_DRUMROLL.value,
+        TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value, TaikoNote.END.value,
+    }
+    applied_manual_roll_marker = False
     if overrides and overrides.note_edits:
         prefix = f"{difficulty}:"
         valid_codes = {n.value for n in TaikoNote}
@@ -514,6 +525,7 @@ def build_course(
             base_len = base_lengths[m_idx]
             target_slot = s_idx * (cur_len // base_len)
             measures[m_idx].notes[target_slot] = code
+            applied_manual_roll_marker |= code in manual_roll_codes
 
         # Map off-grid deletion markers onto the final rendered grid. These markers
         # only cancel matching manual placements below; they never erase original
@@ -558,21 +570,24 @@ def build_course(
                     f"at slot {target_slot}"
                 )
             measure.notes[target_slot] = code
+            applied_manual_roll_marker |= code in manual_roll_codes
+
+    # Ordinary edits can leave a generated roll incomplete. Repair that damage.
+    # Locked rebuilds also tolerate old manual placements that no longer fit.
+    # Direct manual roll authoring, however, must retain its markers so the
+    # existing API validator can reject invalid input instead of discarding it.
+    if repair_manual_rolls or not applied_manual_roll_marker:
+        prune_invalid_rolls(measures)
     stars = estimate_star_rating(effective_rule_diff, measures)
     if overrides and difficulty in overrides.difficulty_overrides:
         ov_star = overrides.difficulty_overrides[difficulty].star_rating
         if ov_star is not None:
             stars = ov_star
 
-    total_balloons = sum(
-        1
-        for m in measures
-        for n in m.notes
-        if n in (TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value)
-    )
-    while len(auto_balloons) < total_balloons:
-        auto_balloons.append(10)
-    auto_balloons = auto_balloons[:total_balloons]
+    auto_balloons = [
+        generated_balloon_counts.get(position, 10)
+        for position in balloon_positions(measures)
+    ]
 
     return ChartDifficulty(
         difficulty=difficulty,

@@ -5,6 +5,7 @@ from math import isclose
 
 from taikolab.arranger.difficulty import build_course
 from taikolab.arranger.quantizer import MeasureSlot, build_base_and_warped_slots
+from taikolab.arranger.roll_integrity import balloon_positions
 from taikolab.config import AppConfig, apply_chart_controls_to_config
 from taikolab.schemas import DifficultyLevel, SongAnalysis, SongOverrides, TaikoChart
 
@@ -65,7 +66,8 @@ def rebuild_locked_chart(
             raise ValueError(f"{old.difficulty}: legacy slot edits cannot be safely reapplied. Use Replace manual edits or cancel.")
         rebuilt = build_course(analysis, frozen, old.difficulty, cfg, ov,
                                base_slots=base[:count],
-                               rule_difficulty=ov.course_sources.get(old.difficulty, old.difficulty))
+                               rule_difficulty=ov.course_sources.get(old.difficulty, old.difficulty),
+                               repair_manual_rolls=True)
         if len(rebuilt.measures) != count:
             raise ValueError("Rebuild changed the measure count.")
         if [geometry(m) for m in rebuilt.measures] != [geometry(m) for m in old.measures]:
@@ -77,6 +79,15 @@ def rebuild_locked_chart(
             new.free_timing = previous.free_timing
             new.scroll = previous.scroll
         if old.difficulty in ov.balloon_counts_by_course:
-            rebuilt.balloon_counts = list(ov.balloon_counts_by_course[old.difficulty])
+            # Old custom counts belong to their original starts, not to a new
+            # balloon at the same list index after density changes.
+            positions = balloon_positions(old.measures)
+            counts = ov.balloon_counts_by_course[old.difficulty]
+            previous_counts = dict(zip(positions, counts)) if len(positions) == len(counts) else {}
+            rebuilt.balloon_counts = [
+                previous_counts.get(position, automatic)
+                for position, automatic in zip(balloon_positions(rebuilt.measures), rebuilt.balloon_counts)
+            ]
+            ov.balloon_counts_by_course[old.difficulty] = list(rebuilt.balloon_counts)
         chart.courses[index] = rebuilt
     return chart, ov
