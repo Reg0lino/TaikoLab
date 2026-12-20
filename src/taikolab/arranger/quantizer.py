@@ -27,6 +27,7 @@ class MeasureSlot:
     numerator: int
     denominator: int
     grid_size: int
+    midi_triplet_evidence: bool = False
 
 
 def choose_grid_size(numerator: int, denominator: int, bpm: float) -> int:
@@ -255,6 +256,7 @@ def _apply_section_shifts_to_slots(
                 numerator=slot.numerator,
                 denominator=slot.denominator,
                 grid_size=slot.grid_size,
+                midi_triplet_evidence=slot.midi_triplet_evidence,
             )
         )
     return out
@@ -292,6 +294,7 @@ def _apply_barline_times_to_slots(
                 numerator=slot.numerator,
                 denominator=slot.denominator,
                 grid_size=slot.grid_size,
+                midi_triplet_evidence=slot.midi_triplet_evidence,
             )
         )
     return out
@@ -541,7 +544,11 @@ def build_base_and_warped_slots(
         else:
             _flush_ht_run()
     _flush_ht_run()
+    straight_grids = [slot.grid_size for slot in base]
     _detect_triplet_grids(base, analysis)
+    if analysis.midi_subdivision_version == 1:
+        from taikolab.arranger.midi_subdivisions import apply_midi_subdivisions
+        apply_midi_subdivisions(base, analysis, straight_grids)
     warped = _apply_section_shifts_to_slots(base, overrides)
     warped = _apply_barline_times_to_slots(warped, overrides)
     return base, warped

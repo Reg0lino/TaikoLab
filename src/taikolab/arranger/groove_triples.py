@@ -1567,6 +1567,8 @@ def apply_groove_triples(
     drum_candidates: dict[tuple[int, int], PlacedCandidate],
     plans: list[MeasurePlan],
     difficulty: DifficultyLevel,
+    *,
+    protected_bars: set[int] | None = None,
 ) -> list[ChartMeasure]:
     """Inject Hori-playtested Doubles, Triples, Quads, 5-note resolutions & multi-bar phrases."""
     if not measures or not plans or len(plans) != len(measures):
@@ -1579,12 +1581,14 @@ def apply_groove_triples(
         return measures
 
     out = [m.model_copy(deep=True) for m in measures]
-    phrase_touched: set[int] = set()
+    # Authored MIDI fills are not synthetic groove-pattern targets.
+    phrase_touched: set[int] = set(protected_bars or ())
 
     # 1. Multi-bar & Full-Measure Phrases (full_phrases, hybrid, universal)
     phrase_indices = [
         i for i in range(len(out))
-        if (plans[i].groove_triple_style in ("full_phrases", "hybrid", "universal"))
+        if i not in phrase_touched
+        and (plans[i].groove_triple_style in ("full_phrases", "hybrid", "universal"))
         and _is_phrase_groove_bar(out[i], plans[i])
         and (_bar_allows_triples(plans[i]) or _bar_allows_doubles(plans[i]) or _bar_allows_quads(plans[i], out[i].bpm))
     ]

@@ -391,7 +391,12 @@ def build_course(
         fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis
     )
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
-    measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
+    protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence}
+    if protected_fills:
+        measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
+                                        protected_bars=protected_fills)
+    else:
+        measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
 
     _color_flip = {
         TaikoNote.DON.value: TaikoNote.KAT.value,

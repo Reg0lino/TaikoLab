@@ -197,7 +197,82 @@ def _aux_score(times, feature):
     return float(np.mean(peaks))
 
 
-def guard_intro(m, a, bars, midi_hits, audio_hits, auxiliary_onsets=(), prefix_flux=None):
+@dataclass(frozen=True)
+class OpeningConstraint:
+    prefix_index: int
+    seed_sec: float
+    max_start_sec: float | None
+    evidence_score: float
+
+    def allows(self, t):
+        return bool(np.isfinite(t) and t >= -1e-8 and
+                    (self.max_start_sec is None or t <= self.max_start_sec+1e-8))
+
+
+def make_opening_constraint(bars, midi_hits, guide, feature):
+    """Protect authored, nonempty pre-drum bars, even with weak audio evidence.
+
+    A first detected kick/snare cluster is not a reliable opening anchor when
+    the score contains scratches/samples or quiet instruments before it.
+    """
+    i = first_core_bar(bars,midi_hits)
+    if i is None or i == 0:
+        return None
+    start = bars[0][0]
+    prefix = bars[i][0]
+    onsets = np.array(sorted(set(round(float(n[0]),4) for n in guide
+                                 if start-1e-5 <= n[0] < prefix-1e-5)))
+    if not len(onsets):
+        return None
+    # No audio proof: keep a nonnegative start, with a zero-based seed but
+    # no guessed upper bound on a legitimate silent recording lead-in.
+    seed=0.0
+    ceiling=None
+    score=0.0
+    if feature is not None and len(onsets)>=6:
+        env,step,origin=feature
+        # Quiet opening scratches may be much weaker than the ensuing
+        # drum entrance. Estimate an early local threshold independently
+        # of the loud part, while rejecting near-zero numerical noise.
+        early=env[:max(1,min(len(env),int((prefix-start)/step)))]
+        threshold=max(0.05,min(0.45,float(np.percentile(early,90))*0.6))
+        peaks=np.flatnonzero(env>=threshold)
+        if len(peaks):
+            first=float(peaks[0]*step+origin)
+            nominal=max(0.0,first-(onsets[0]-start))
+            # Only compare candidate starts in the vicinity of audible
+            # activity at the recording opening, not a later drum groove.
+            lo=max(0.0,nominal-0.15)
+            hi=nominal+0.35
+            candidates=[]
+            for offset in np.arange(lo,hi+0.001,0.01):
+                for rate in (0.94,1.0,1.06):
+                    value=_aux_score(offset+(onsets-start)*rate,feature)
+                    candidates.append((value,-abs(offset-nominal),float(offset)))
+            if candidates:
+                score,_,candidate=max(candidates)
+                if score>=0.45:
+                    seed=candidate
+                    # Require evidence for the upper bound, but don't
+                    # claim the envelope is a calibrated exact downbeat.
+                    ceiling=hi+0.10
+    return OpeningConstraint(i,seed,ceiling,score)
+
+
+def opening_valid(m,a,bars,opening):
+    if opening is None:
+        return True
+    m=np.asarray(m,dtype=float); a=np.asarray(a,dtype=float)
+    if not _valid_knots(m,a) or not 0 < opening.prefix_index < len(bars):
+        return False
+    edges=np.array([b[0] for b in bars[:opening.prefix_index+1]])
+    time=_warp(edges,m,a)
+    rates=np.diff(time)/np.diff(edges)
+    return (opening.allows(float(time[0]))
+            and bool(np.all((rates>=0.84)&(rates<=1.18))))
+
+
+def guard_intro(m, a, bars, midi_hits, audio_hits, auxiliary_onsets=(), prefix_flux=None, opening=None):
     """Evaluate an earlier phase and repair only unsupported prefix slopes.
     Never change the downstream warp just to make the prefix fit.
     """
@@ -218,6 +293,10 @@ def guard_intro(m, a, bars, midi_hits, audio_hits, auxiliary_onsets=(), prefix_f
     aux_times=np.array(sorted(set(t for t in auxiliary_onsets if start <= t < prefix)))
     entry=_first_cluster(audio_hits)
     ma,aa=_class_arrays(midi_hits),_class_arrays(audio_hits)
+    if opening is not None and entry is not None and entry < 0.84*(prefix-start)-0.15:
+        logs.append(f"first audio cluster {entry:.3f}s lies inside authored pre-drum opening; "
+                    "not used as drum-entry anchor")
+        entry=None
     if entry is not None and any(len(v) for v in ma.values()):
         baseline=_evidence(m,a,bars,ma,aa,entry,i)
         delta=entry-baseline.entry_sec
@@ -229,7 +308,7 @@ def guard_intro(m, a, bars, midi_hits, audio_hits, auxiliary_onsets=(), prefix_f
             for shift in np.arange(delta-0.05,delta+0.051,0.01):
                 cand=a+float(shift)
                 # A phase fix cannot discard a whole prefix.
-                if _warp([start],m,cand)[0] < -0.08:
+                if _warp([start],m,cand)[0] < -0.08 or not opening_valid(m,cand,bars,opening):
                     continue
                 e=_evidence(m,cand,bars,ma,aa,entry,i)
                 if _credible(e,baseline):
@@ -250,14 +329,15 @@ def guard_intro(m, a, bars, midi_hits, audio_hits, auxiliary_onsets=(), prefix_f
     if np.any((slopes < 0.80*rate)|(slopes > 1.25*rate)):
         anchor=float(audio_edges[-1])
         projected=anchor-(prefix-start)*rate
-        if projected >= -0.08:
+        if projected >= -0.08 and (opening is None or opening.allows(projected)):
             # Prefer a nearby rate only if untuned full-mix onset evidence
             # is materially stronger. Never infer extreme tempo from it.
             if prefix_flux is not None and len(aux_times)>=6:
                 base_score=_aux_score(anchor+(aux_times-prefix)*rate,prefix_flux)
                 options=[(base_score,rate)]
                 for trial in np.arange(max(0.88,rate-0.05),min(1.14,rate+0.05)+0.001,0.005):
-                    if anchor-(prefix-start)*trial >= -0.08:
+                    trial_start=anchor-(prefix-start)*trial
+                    if trial_start >= -0.08 and (opening is None or opening.allows(trial_start)):
                         options.append((_aux_score(anchor+(aux_times-prefix)*trial,prefix_flux),float(trial)))
                 score,trial=max(options,key=lambda x:(x[0],-abs(x[1]-rate)))
                 if score >= base_score+0.12 and score >= base_score*1.15:

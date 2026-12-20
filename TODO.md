@@ -189,3 +189,9 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 - [ ] T2.2b3: persist accepted MIDI output spans in analysis, validate against downbeats/meter regions, bypass heuristic splitting/filtering/end extrapolation when valid. Explicit user overrides and legacy projects retain precedence. Structural audit now explains stale binding. No raw subdivision or solver changes yet. Validate odd-meter real-song regression and full suite before marking complete.
 
 - [ ] T2.3a1: retain auxiliary onsets for alignment only; constrain unsupported pre-drum rescue rates, protect compressed prefix without moving its anchor, compare bounded earlier phase alternatives using class-aware independent whole-song/third scores at 35/15ms, log missing raw measures/note-ons. Validate Eyeless and Question! regression. This is not a full structural mismatch solver.
+
+- [ ] T2.3a2: authored pre-drum opening constraints enforced at initialization, rolling DP, rescue and final export; full-mix onset seed, reject pre-zero/collapsed openings, retain first core bar, reject incompatible candidate instead of dropping source measures. Real-song regression Eyeless required; not a general structural edit solver.
+
+- [ ] T2.3b1: bounded local hinge polish after warp selection (max 30ms, no topology changes, protected intro/outro, exact class-aware matching and independent flux improvement, reject global regression). One-to-one 20/35ms recall/precision, class counts and low coverage; audio detection is not ground truth. Next: structural phase/version mismatch alternatives and independent benchmark.
+
+- [ ] T2.3b2: MIDI-supported mixed subdivisions; beat-relative evidence in fresh MIDI imports, require distinct ternary positions, retain compatible straight/ternary grids without meter or barline changes. Real-song validation: Anthem Part Two, straight and triplet fills.

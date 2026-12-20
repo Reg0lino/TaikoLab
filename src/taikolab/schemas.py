@@ -144,6 +144,8 @@ class SongAnalysis(BaseModel):
     # Exact retained MIDI output spans, published with the analysis itself.
     # Old projects intentionally retain their pre-existing quantizer path.
     midi_measure_spans: tuple[MidiMeasureSpan, ...] | None = None
+    # Opt in on fresh imports; preserve saved chart slot identities.
+    midi_subdivision_version: Literal[1] | None = None
 
 
 # ---------------------------------------------------------------------------
