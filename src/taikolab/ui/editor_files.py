@@ -71,16 +71,18 @@ def archive(paths, root):
     return str(folder)
 
 
-def delete_live(cfg, song_id, box, projects, token):
+def delete_live(cfg, song_id, box, projects, token, scope="both"):
     key = storage_id(song_id)
     ws = cfg.song_dir(key)
     if ws.is_symlink() or ws.resolve().parent != ws.parent.resolve():
         raise HTTPException(422, "Refusing a linked workspace.")
     if ws.exists() and not (ws / "analysis.json").is_file():
         raise HTTPException(422, "This folder is not an analyzed workspace song.")
-    paths = [ws] if ws.is_dir() else []
+    if scope not in {"both", "game", "workspace"}:
+        raise HTTPException(422, "Select a valid backup destination.")
+    paths = [ws] if ws.is_dir() and scope != "game" else []
     game = None
-    if box:
+    if box and scope != "workspace":
         songs = Path(cfg.settings.opentaiko_songs_dir)
         current = box / key
         legacy = songs / key
@@ -101,7 +103,7 @@ def delete_live(cfg, song_id, box, projects, token):
                 raise HTTPException(422, "The game folder does not uniquely match this song. No files moved.")
             paths.append(game)
     if not paths:
-        raise HTTPException(404, "This workspace song and its AutoCharts export are already absent.")
+        raise HTTPException(404, "No matching chart was found at the selected location.")
     linked = []
     for path in projects.glob("*.taikolab.json"):
         try:
@@ -110,9 +112,9 @@ def delete_live(cfg, song_id, box, projects, token):
             continue
         if isinstance(data, dict) and str(data.get("song_id")).casefold() == key.casefold():
             linked.append(path.name)
-    if linked and ws.exists():
+    if linked and ws in paths:
         raise HTTPException(422, "These drafts need this workspace. Save separate copies or remove the drafts first: " + ", ".join(linked))
-    confirm_files(paths, token, "Move these exact chart folders to backup?",
+    confirm_files(paths, token, f"Move selected folders to backup ({scope})?",
                   "All files inside these folders will move. Other songs and drafts stay in place.")
     stamp = uuid.uuid4().hex
     destinations = {}

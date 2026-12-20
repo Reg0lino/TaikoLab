@@ -144,9 +144,6 @@ async function restoreEditorSliderSession() {
   }
   if (!session || typeof session !== "object") return;
   const difficultySelect = document.getElementById("diffSelect");
-  if ([...difficultySelect.options].some((option) => option.value === session.difficulty)) {
-    difficultySelect.value = session.difficulty;
-  }
   if (
     Number.isInteger(session.section_index) &&
     session.section_index >= 0 &&
@@ -162,6 +159,7 @@ async function restoreEditorSliderSession() {
   let restoredSlider = false;
   let restoredViewTime = null;
   for (const [id, value] of Object.entries(session.sliders || {})) {
+    if (session.difficulty !== difficultySelect.value && !["laneZoom","laneScroll","waveZoom"].includes(id)) continue;
     const control = document.getElementById(id);
     const numericValue = Number(value);
     if (
@@ -1585,6 +1583,7 @@ function restoreEditState(snapshot) {
     if (presetSel) presetSel.value = state.data.overrides.preset;
   }
 
+  refreshSongInfo();
   syncCourseDropdown();
   const diffSel = document.getElementById("diffSelect");
   if (snapshot.activeDifficulty && [...diffSel.options].some((o) => o.value === snapshot.activeDifficulty)) {
@@ -2693,25 +2692,36 @@ function editStamp() {
 function checkpoint() {
   editorSelection = editorField("songSelect").value;
   cleanEditor = editStamp();
+  refreshSongInfo();
   updateSongModeBadge();
 }
 function hasEdits() {
-  return Boolean(state.data) && editStamp() !== cleanEditor;
+  if (!state.data) return false;
+  if (!state.importId && !editorField("songInfo").hidden) {
+    const n=readName("matrixName"), old=currentName();
+    if (n.base!==old.title || n.artist!==old.artist || n.tag!==old.tag) return true;
+  }
+  return editStamp() !== cleanEditor;
 }
 window.addEventListener("beforeunload", e => {
   if (hasEdits()) { e.preventDefault(); e.returnValue = ""; }
+});
+editorField("btnBackToBuilder").addEventListener("click", event => {
+  if (!hasEdits()) return;
+  event.preventDefault();
+  const href = event.currentTarget.href;
+  switchEditor(() => {
+    checkpoint();
+    window.location.assign(href);
+  });
 });
 async function switchEditor(action) {
   const select = editorField("songSelect");
   select.value = editorSelection;
   if (editorBusy || state.rebuildInFlight) return showToast("Wait for the current operation to finish.");
   if (hasEdits()) {
-    const dialog = editorField("leaveChart");
-    const answer = await new Promise(resolve => {
-      dialog.onclose = () => resolve(dialog.returnValue);
-      dialog.returnValue = "cancel";
-      dialog.showModal();
-    });
+    const answer = await labDialog("Unsaved chart changes","Save your work before switching?",
+      [["cancel","Cancel"],["discard","Discard edits","btn-warn"],["save","Save draft and continue","btn-accent"]]);
     if (answer === "save") {
       afterDraftSave = action;
       editorField("btnSaveProject").click();
@@ -2729,10 +2739,12 @@ async function guardedWrite(url, options) {
   if (first.status !== 409) return first;
   const info = (await first.clone().json()).detail;
   if (!info?.token) return first;
-  if (!window.confirm([info.action, ...info.paths, info.note, "Cancel leaves these files untouched."].join("\n\n"))) return null;
+  const approved = await labConfirm(info.action,[...info.paths,info.note,"Cancel leaves these files untouched."].join("\n\n"),
+    options.method === "DELETE" ? "Move to backup" : "Back up and overwrite");
+  if (!approved) return null;
   const retried = await fetch(url + (url.includes("?") ? "&" : "?") + "confirmation=" + encodeURIComponent(info.token), options);
   if (retried.status === 409) {
-    window.alert("The destination changed during confirmation. Check the files and try again.");
+    labNotice("The destination changed during confirmation. Check the files and try again.");
     return null;
   }
   return retried;
@@ -2772,28 +2784,111 @@ function showName(prefix, source = currentName()) {
 }
 function commitName(prefix) {
   const n = readName(prefix);
-  if (!n.base) { window.alert("Enter a display title for the song."); return false; }
+  if (!n.base) { labNotice("Enter a display title for the song."); return false; }
   n.artist ||= currentName().artist || "Unknown";
   Object.assign(state.data.overrides, {title:n.title, artist:n.artist, editor_append_tag:n.tag});
   Object.assign(state.data.chart, {title:n.title, subtitle:n.artist});
+  if (prefix !== "matrixName") refreshSongInfo();
   return true;
 }
-async function removeEditorItem(projectId = null, unlinkedId = null) {
+function selectOpeningCourse() {
+  const pref = ["oni","hard","normal","easy","ura"].find(d => state.data?.chart.courses.some(c => c.difficulty === d));
+  syncCourseDropdown();
+  if (pref) editorField("diffSelect").value = pref;
+  syncCourseDropdown();
+}
+function refreshSongInfo() {
+  const panel = editorField("songInfo");
+  panel.hidden = !state.data || !!state.importId;
+  if (!panel.hidden) showName("matrixName");
+}
+async function manageFiles() {
+  if (!state.data || editorBusy || state.rebuildInFlight) return showToast("Wait for the current operation to finish.");
+  if (state.importId) {
+    if (state.activeProjectId) await removeEditorItem(state.activeProjectId);
+    return;
+  }
+  const id = state.songId;
+  const response = await fetch("/api/editor/files/"+encodeURIComponent(id));
+  if (!response.ok) return labNotice("Cannot locate this workspace song.");
+  const info = await response.json();
+  if (state.songId !== id) return;
+  const choice = await labDialog("Manage files • "+state.data.chart.title,
+    "Choose what to move to backup. Removing the game copy alone keeps your workspace and drafts.",
+    [["cancel","Cancel"],["review","Review selected folders","btn-warn"]],card=>{
+      const checks = {};
+      function row(name, path, enabled, key) {
+        const line = document.createElement("label");
+        line.className = "lab-file";
+        const input = document.createElement("input");
+        input.type="checkbox";
+        input.disabled=!enabled;
+        checks[key]=input;
+        const detail=document.createElement("small");
+        detail.textContent=path;
+        line.append(input," "+name,detail);
+        card.append(line);
+      }
+      row("YataiDON export",info.game.join("\n") || "No matching export",info.game.length===1,"game");
+      if(info.game.length>1) card.append("Multiple export folders matched. No game folder will be moved.");
+      row("Workspace song",info.workspace || "No workspace found",!!info.workspace && !info.drafts.length,"workspace");
+      if (info.drafts.length) card.append("The workspace is required by these drafts. Archive each separately if needed.");
+      for (const draft of info.drafts) {
+        const btn=document.createElement("button");
+        btn.textContent="Review draft removal • "+draft.project_name;
+        btn.onclick=()=>{selected=draft.project_id;card.querySelector(".modal-actions .btn-warn").click();};
+        card.append(btn);
+      }
+      let selected=null;
+      for (const [name,path] of Object.entries(info.backups)) {
+        const line=document.createElement("div");
+        line.className="lab-file";
+        const copy=document.createElement("button");
+        copy.textContent="Copy path";
+        copy.title="Paste into File Explorer. The folder is created on first backup.";
+        copy.onclick=async()=>{try{await navigator.clipboard.writeText(path);copy.textContent="Copied";}catch{copy.textContent="Select the path below";}};
+        const detail=document.createElement("small");
+        detail.textContent=path;
+        line.append(name+" ",copy,detail);
+        card.append(line);
+      }
+      const hint=document.createElement("span");
+      card.append(hint);
+      return () => {
+        if (selected) return {draft:selected};
+        if (!checks.game.checked && !checks.workspace.checked) { hint.textContent="Select at least one location."; return; }
+        return {scope:checks.game.checked ? (checks.workspace.checked ? "both" : "game") : "workspace"};
+      };
+    });
+  if (choice==="cancel" || state.songId!==id) return;
+  if (choice.draft) return removeEditorItem(choice.draft);
+  await removeEditorItem(null,null,choice.scope);
+}
+
+async function removeEditorItem(projectId = null, unlinkedId = null, scope = "both") {
   if (editorBusy || state.rebuildInFlight) return showToast("Wait for the current operation to finish.");
-  const active = unlinkedId ? state.songId === unlinkedId : (!projectId || state.activeProjectId === projectId);
-  if (active && hasEdits() && !confirm("Discard unsaved edits if deletion succeeds?")) return;
+  const active = scope !== "game" && (unlinkedId ? state.songId === unlinkedId : (!projectId || state.activeProjectId === projectId));
+  if (active && hasEdits() && !await labConfirm("Unsaved changes","Discard unsaved edits if removal succeeds?")) return;
   const key = projectId || unlinkedId || state.songId;
   if (!key || (!projectId && !unlinkedId && state.importId)) return;
   editorBusy = true;
   try {
-    const url = "/api/" + (projectId ? "projects/" : "songs/") + encodeURIComponent(key);
+    const url = "/api/" + (projectId ? "projects/" : "songs/") + encodeURIComponent(key) + (projectId ? "" : "?scope=" + scope);
     const res = await guardedWrite(url, {method:"DELETE"});
     if (!res) return;
     if (!res.ok) {
       const err = await res.json();
-      if (res.status !== 404 || !confirm(String(err.detail) + "\nRefresh this missing entry without deleting anything else?")) {
-        window.alert(String(err.detail)); return;
+      if (res.status !== 404 || !await labConfirm("Missing entry",String(err.detail) + "\nRefresh this missing entry without deleting anything else?")) {
+        labNotice(String(err.detail)); return;
       }
+    }
+    if (scope === "game") {
+      if (res.ok) {
+        const moved = await res.json();
+        await labNotice("Game copy archived.\n" + moved.simulator_backup);
+        if (unlinkedId) await refreshProjectList();
+      }
+      return;
     }
     if (active) {
       state.data = null;
@@ -2991,6 +3086,7 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
   state.songId = songId;
   updateBuilderBackLink(songId);
   state.data = incoming;
+  selectOpeningCourse();
   state.referenceHits = state.data.reference_hits || [];
   state.editUndo = [];
   state.editRedo = [];
@@ -3085,7 +3181,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   } else if (!hasUra && uraOption) {
     uraOption.remove();
   }
-  difficultySelect.value = state.data.chart.courses[0]?.difficulty || "hard";
+  selectOpeningCourse();
 
   const availableStems = state.data.analysis_summary.stems_available || ["mix"];
   const hasAudio = populateStemAudioSelector(availableStems, availableStems.includes("mix"));
@@ -5715,8 +5811,9 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
 
 document.getElementById("btnSaveSliderProfile").addEventListener("click", async () => {
   if (!state.data) return;
-  const name = window.prompt("Name for this slider profile:");
+  const name = await labProfileName();
   if (!name || !name.trim()) return;
+  if (cachedSliderProfiles[name.trim().slice(0,60)] && !await labConfirm("Replace profile?",name.trim().slice(0,60),"Replace")) return;
   applyChartControlsToOverrides();
   const payload = { ...state.data.overrides };
   delete payload.sections;
@@ -5738,7 +5835,9 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
 document.getElementById("btnDeleteSliderProfile").addEventListener("click", async () => {
   const name = document.getElementById("sliderProfileSelect").value;
   if (!name) return;
-  await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
+  if (!await labConfirm("Delete slider profile?",name,"Delete profile")) return;
+  const response = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
+  if (!response.ok) return labNotice("Could not delete the profile.");
   await refreshSliderProfiles();
   showToast(`Deleted profile '${name}'`);
 });
@@ -6352,9 +6451,10 @@ document.getElementById("btnApplySection").addEventListener("click", () => {
   const activeDiff = document.getElementById("diffSelect").value;
   const mode = document.getElementById("secFollow").value;
   document.getElementById("lblSectionApplySummary").textContent =
-    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) within each selected difficulty's notes-per-second and ergonomics limits:`;
+    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) to the selected difficulties? TaikoLab recalculates the chart from the saved scan. Other notes may change. This does not export to YataiDON.`;
   document.querySelectorAll(".sec-diff-chk").forEach((chk) => {
-    chk.checked = chk.value === activeDiff;
+    chk.disabled = !state.data.chart.courses.some(c => c.difficulty === chk.value);
+    chk.checked = !chk.disabled && chk.value === activeDiff;
   });
   document.getElementById("sectionApplyModal").classList.remove("hidden");
 });
@@ -6370,12 +6470,12 @@ document.getElementById("btnSecDiffCurrent").addEventListener("click", () => {
 });
 document.getElementById("btnSecDiffAll").addEventListener("click", () => {
   document.querySelectorAll(".sec-diff-chk").forEach((chk) => {
-    chk.checked = true;
+    chk.checked = !chk.disabled;
   });
 });
 document.getElementById("btnConfirmApplySection").addEventListener("click", () => {
   const chosen = [...document.querySelectorAll(".sec-diff-chk")]
-    .filter((chk) => chk.checked)
+    .filter((chk) => chk.checked && !chk.disabled)
     .map((chk) => chk.value);
   if (!chosen.length) {
     showToast("Select at least one difficulty.");
@@ -6420,7 +6520,7 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
   const confirmLabel = info.barIdx > 0
     ? `Bar #${info.lastKeptBar} (at #${info.barIdx})`
     : fmtTime(cutoffSec);
-  if (!window.confirm(
+  if (!await labConfirm("Apply chart tail",
     (info.removedMeasures === 0 ? "Update audio at the current chart end?" :
 `Trim every difficulty after ${confirmLabel} and remove ${info.removedMeasures} measures across ${info.courseCount} courses?`) +
     `${fadeText}\n\nThe original audio and section metadata will be kept. You can Undo this operation.`
@@ -6497,7 +6597,7 @@ document.getElementById("btnExport").addEventListener("click", () => {
   editorField("lblExportDraftNote").textContent = state.activeProjectId
     ? `Draft “${state.activeProjectName}” · Base song: ${baseId}. Export as new keeps the base song intact.`
     : `Current folder: ${baseId}. Export as new creates a separate song.`;
-  showName("exportDraft");
+  showName("exportDraft", readName("matrixName"));
   editorField("exportDraftIdInput").value = "";
   document.getElementById("exportDraftModal").classList.remove("hidden");
 });
@@ -6691,6 +6791,7 @@ document.getElementById("btnSaveProject").addEventListener("click", () => {
 document.getElementById("btnConfirmSaveProject").addEventListener("click", async () => {
   if (!state.data) return;
   if (state.rebuildInFlight) return showToast("Wait for the preview to finish.");
+  if (!state.importId && !commitName("matrixName")) return;
   const projectName = document.getElementById("projectNameInput").value.trim();
   if (!projectName) {
     showToast("Enter a project name.");
@@ -6760,7 +6861,7 @@ async function refreshProjectList() {
       const remove = document.createElement("button");
       remove.className = "btn-danger";
       remove.textContent = "Review removal";
-      remove.onclick = () => removeEditorItem(null, id);
+      remove.onclick = () => removeEditorItem(null, id, "game");
       row.appendChild(remove);
       listEl.appendChild(row);
     }
@@ -6813,10 +6914,7 @@ async function loadSavedProject(projectId) {
     const presetSel = document.getElementById("presetSelect");
     if (presetSel) presetSel.value = project.overrides.preset;
   }
-  const diffSelect = document.getElementById("diffSelect");
-  if ([...diffSelect.options].some((o) => o.value === project.active_difficulty)) {
-    diffSelect.value = project.active_difficulty;
-  }
+  selectOpeningCourse();
   state.editSeq += 1;
   state.pendingRebuild = null;
   if (project.chart_snapshot) {
@@ -7199,10 +7297,10 @@ function applySectionMatrixToOverrides() {
 
 document.getElementById("btnOpenSectionMatrix").addEventListener("click", () => {
   if (!state.data || state.importId) return;
-  showName("matrixName");
   renderSectionMatrixModal();
   document.getElementById("sectionMatrixModal").classList.remove("hidden");
 });
+editorField("resetSongName").onclick = refreshSongInfo;
 editorField("applySongName").onclick = () => {
   saveUndoPoint("Edit title and artist");
   if (!commitName("matrixName")) return;
@@ -7211,10 +7309,6 @@ editorField("applySongName").onclick = () => {
   editorField("matrixNamePreview").textContent += " • Applied to editor. Save a draft or export to keep.";
 };
 document.getElementById("btnCloseSectionMatrix").addEventListener("click", () => {
-  const n = readName("matrixName");
-  const old = currentName();
-  if ((n.base !== old.title || n.artist !== old.artist || n.tag !== old.tag)
-      && !window.confirm("Discard unapplied name changes? Cancel to apply them first.")) return;
   document.getElementById("sectionMatrixModal").classList.add("hidden");
 });
 document.getElementById("btnMatrixAllDiffs").addEventListener("click", () => {
@@ -7353,7 +7447,7 @@ async function adoptNewSong(payload) {
   showToast("Saved separate chart • " + payload.chart.title);
 }
 
-editorField("btnDeleteSong").onclick = () => removeEditorItem(state.activeProjectId);
+editorField("btnDeleteSong").onclick = manageFiles;
 
 function updateSongModeBadge() {
   const badge = document.getElementById("songModeBadge");
@@ -7361,9 +7455,9 @@ function updateSongModeBadge() {
   const del = editorField("btnDeleteSong");
   del.disabled = !state.data || Boolean(state.importId && !state.activeProjectId);
   const menu = editorField("menuDeleteChart");
-  if (menu) menu.textContent = state.activeProjectId ? "Delete current draft…" : "Delete current chart…";
-  del.textContent = state.activeProjectId ? "Delete Draft" : "Delete Chart";
-  del.title = state.activeProjectId ? "Move only the draft to backup." : "Review the workspace and game folders before moving them to backup.";
+  del.textContent = state.importId && state.activeProjectId ? "Archive Draft…" : "Manage Files…";
+  if (menu) menu.textContent = del.textContent;
+  del.title = "Archive the game export, workspace or individual drafts separately.";
   if (state.activeProjectId) {
     badge.textContent = "★ DRAFT";
     badge.className = "badge mode-badge-draft";
@@ -7511,7 +7605,7 @@ document.getElementById("tjaFileInput")?.addEventListener("change", async (e) =>
   await switchEditor(async () => {
     if (!await loadImportedTja(info.import_id)) return;
   if (!info.has_audio) {
-    if (window.confirm(`"${file.name}" opened without audio. Select its audio file (.mp3/.ogg/.wav/.flac) now?`)) {
+    if (await labConfirm("Attach audio",`"${file.name}" opened without audio. Select its audio file (.mp3/.ogg/.wav/.flac) now?`)) {
       document.getElementById("tjaAudioFileInput")?.click();
     }
   }

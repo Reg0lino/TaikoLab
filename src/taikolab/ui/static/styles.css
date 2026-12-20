@@ -1137,3 +1137,15 @@ body.imported-tja #menuSectionMatrix { display: none; }
   font-weight: 700;
   box-shadow: 0 0 8px rgba(247, 72, 40, 0.45);
 }
+.lab-overlay { z-index: 100000; }
+.lab-overlay .modal-card { background:#151a21; color:#f2f4f8; border:1px solid #576477; border-radius:0; max-height:88vh; overflow:auto; width:min(640px,96vw); }
+.lab-overlay .modal-actions { justify-content:flex-end; margin-top:6px; }
+.lab-overlay :focus-visible { outline:2px solid #86d7ff; outline-offset:2px; }
+.lab-message,.lab-file { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.5; }
+.lab-file { border-top:1px solid #394350; padding-top:8px; }
+.lab-file small { display:block; color:#b5c4d6; user-select:text; }
+#songInfo { width:100%; border-top:1px solid var(--border); padding-top:6px; }
+#songInfo summary { cursor:pointer; font-weight:600; }
+#songInfo .top-controls { padding:6px 0; }
+#matrixNameTitleInput { width:min(320px,50vw); }
+#matrixNameTag { width:130px; }

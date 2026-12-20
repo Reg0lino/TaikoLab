@@ -6,7 +6,7 @@
 
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=sprint-a" />
   <script src="/static/vendor/wavesurfer.min.js"></script>
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
@@ -16,13 +16,13 @@
     <div class="menu-group">
       <button type="button" class="menu-trigger" data-menu="menuFile">File</button>
       <div id="menuFile" class="menu-dropdown hidden">
-        <button type="button" id="menuSaveProject">Save Project Draft&hellip;</button>
-        <button type="button" id="menuOpenProject">Open Project Draft&hellip;</button>
+        <button type="button" id="menuSaveProject">Save Draft&hellip;</button>
+        <button type="button" id="menuOpenProject">Open Draft&hellip;</button>
         <button type="button" id="menuOpenTja">Open Existing TJA&hellip;</button>
         <button type="button" id="menuExportChart">Export / Save Chart <span class="menu-kbd">Ctrl+S</span></button>
         <button type="button" id="menuAttachAudio" class="hidden">Attach Audio&hellip;</button>
         <hr class="menu-sep" />
-        <button type="button" id="menuDeleteChart" class="menu-danger">Delete Current Chart&hellip;</button>
+        <button type="button" id="menuDeleteChart" class="menu-danger">Manage Files&hellip;</button>
       </div>
     </div>
     <div class="menu-group">
@@ -42,8 +42,8 @@
     <div class="menu-group">
       <button type="button" class="menu-trigger" data-menu="menuView">View</button>
       <div id="menuView" class="menu-dropdown hidden">
-        <button type="button" id="menuToggleSliders">Toggle Chart Sliders</button>
-        <button type="button" id="menuSectionMatrix">Customize Sections Matrix&hellip;</button>
+        <button type="button" id="menuToggleSliders">Toggle Chart Builder</button>
+        <button type="button" id="menuSectionMatrix">Section Matrix&hellip;</button>
         <hr class="menu-sep" />
         <button type="button" id="menuZoomIn">Zoom Lane In <span class="menu-kbd">+</span></button>
         <button type="button" id="menuZoomOut">Zoom Lane Out <span class="menu-kbd">-</span></button>
@@ -125,8 +125,8 @@
         <select id="diffSelect">
           <option value="easy">Easy</option>
           <option value="normal">Normal</option>
-          <option value="hard" selected>Hard</option>
-          <option value="oni">Oni</option>
+          <option value="hard">Hard</option>
+          <option value="oni" selected>Oni</option>
         </select>
       </label>
       <label title="Editable star difficulty (LEVEL 1-12) for the active course.">&#9733;
@@ -177,24 +177,37 @@
         </select>
         <input type="text" id="customScenePresetInput" class="hidden custom-scene-preset-input" placeholder="Custom SCENEPRESET" />
       </label>
-      <button type="button" id="btnManageCourses">Courses&hellip;</button>
-      <button type="button" id="btnToggleChartControls">Chart Sliders</button>
-      <button type="button" id="btnSaveProject" title="Save a separate working draft without exporting to the game.">Save Project</button>
-      <button type="button" id="btnOpenProject">Open Project&hellip;</button>
+      <button type="button" id="btnManageCourses">Course Manager&hellip;</button>
+      <button type="button" id="btnToggleChartControls">Chart Builder</button>
+      <button type="button" id="btnSaveProject" title="Save a separate working draft without exporting to the game.">Save Draft</button>
+      <button type="button" id="btnOpenProject">Open Draft&hellip;</button>
       <input type="file" id="tjaFileInput" accept=".tja" class="hidden" />
       <input type="file" id="tjaAudioFileInput" accept=".ogg,.wav,.mp3,.flac" class="hidden" />
       <button type="button" id="btnAttachTjaAudio" class="btn-warn hidden">Attach Audio&hellip;</button>
-      <button type="button" id="btnDeleteSong" class="btn-danger">Delete Chart</button>
+      <button type="button" id="btnDeleteSong" class="btn-danger">Manage Files&hellip;</button>
       <button id="btnExport" class="btn-primary">Export to OpenTaiko / YataiDON</button>
     </div>
+    <details id="songInfo" open hidden>
+      <summary>Song Information</summary>
+      <div class="top-controls" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
+        <label>Song title<input id="matrixNameTitleInput" type="text" title="Displayed in YataiDON. Independent of draft and folder names."></label>
+        <label>Artist<input id="matrixNameArtist" type="text" title="Written to the TJA subtitle."></label>
+        <label class="inline-check"><input type="checkbox" id="matrixNameAppend"> Append tag</label>
+        <label>Tag<input id="matrixNameTag" type="text" placeholder="v2 or any text" title="Adds a space and this exact text to the title."></label>
+        <button type="button" class="btn-accent" id="applySongName" title="Apply the name without regenerating any notes. Save a draft or export to keep it.">Apply Name</button>
+        <button type="button" id="resetSongName" title="Restore the currently applied title and artist">Reset</button>
+      </div>
+      <div class="hint" role="status" id="matrixNamePreview"></div>
+
+    </details>
   </section>
 
   <main class="layout">
     <!-- Collapsible Chart & Course Control Sliders -->
     <section id="chartControlsCard" class="card chart-controls-card hidden">
       <div class="chart-controls-header">
-        <strong>Chart &amp; Course Controls (<span id="lblCtrlCourseName">HARD</span>)</strong>
-        <span class="hint">Adjust highway speed, sensitivity, course density, repeat variation, and fill-roll caps live</span>
+        <strong>Chart Builder (<span id="lblCtrlCourseName">ONI</span>)</strong>
+        <span class="hint">Changing arrangement sliders recalculates the chart from the saved scan. Export separately to update YataiDON.</span>
       </div>
       <div class="chart-controls-grid">
         <div class="ctrl-item">
@@ -635,11 +648,11 @@
       <div id="waveform" title="Click anywhere to seek to that exact time. Shift+Click a section or gold barline to snap to its start."></div>
       <div class="wave-footer">
         <div class="hint" style="margin:0">Click = seek exact spot &bull; Shift+Click section/barline = snap to start &bull; Drag gold line = move barline &bull; Double-click gold line = delete</div>
-        <button type="button" id="btnOpenSectionMatrix" class="btn-matrix" title="Open the full Section Customizer table for all sliced sections while keeping your Grid warps and cuts intact.">Customize Sections Matrix&hellip;</button>
+        <button type="button" id="btnOpenSectionMatrix" class="btn-matrix" title="Open the full Section Customizer table for all sliced sections while keeping your Grid warps and cuts intact.">Section Matrix&hellip;</button>
       </div>
     </section>
 
-    <!-- Bottom Grid: Section List + Selected Section Inspector -->
+    <!-- Bottom Grid: Section List + Selected Section Builder -->
     <section class="bottom-grid">
       <div class="card">
         <div class="section-list-header">
@@ -704,7 +717,7 @@
 
       <div class="card" id="inspectorCard">
         <div class="inspector-header">
-          <strong>Section Inspector</strong>
+          <strong>Section Builder</strong>
           <span id="secRangeBadge" class="mono badge"></span>
         </div>
         <div id="inspectorBody" class="inspector-groups">
@@ -1020,7 +1033,7 @@
   <div id="courseModal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
-        <strong>Manage Courses (Copy / Move / Remove)</strong>
+        <strong>Course Manager (Copy / Move / Remove)</strong>
         <button type="button" id="btnCloseCourseModal">Close</button>
       </div>
       <div id="courseSummaryList" class="course-summary-list"></div>
@@ -1078,6 +1091,7 @@
         <label class="inline-check"><input type="checkbox" class="sec-diff-chk" value="normal" /> Normal</label>
         <label class="inline-check"><input type="checkbox" class="sec-diff-chk" value="hard" /> Hard</label>
         <label class="inline-check"><input type="checkbox" class="sec-diff-chk" value="oni" /> Oni</label>
+        <label class="inline-check"><input type="checkbox" class="sec-diff-chk" value="ura" /> Ura</label>
       </div>
       <div class="modal-actions">
         <button type="button" id="btnSecDiffCurrent">Current Only</button>
@@ -1087,25 +1101,16 @@
     </div>
   </div>
 
-  <!-- Section Customizer Matrix Modal -->
+  <!-- Section Matrix Modal -->
   <div id="sectionMatrixModal" class="modal-backdrop hidden">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <div>
-          <strong>Section Customizer Matrix</strong>
-          <span class="hint">Baseline values reflect Hard (or active course). Only modified rows overwrite the checked difficulties.</span>
+          <strong>Section Matrix</strong>
+          <span class="hint">Modified rows update the selected difficulties. Applying them recalculates the chart from the saved scan.</span>
         </div>
         <button type="button" id="btnCloseSectionMatrix">Close</button>
       </div>
-      <div class="top-controls" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
-        <label>Song title<input id="matrixNameTitleInput" type="text" title="Displayed in YataiDON. Independent of draft and folder names."></label>
-        <label>Artist<input id="matrixNameArtist" type="text" title="Written to the TJA subtitle."></label>
-        <label class="inline-check"><input type="checkbox" id="matrixNameAppend"> Append tag</label>
-        <label>Tag<input id="matrixNameTag" type="text" placeholder="v2 or any text" title="Adds a space and this exact text to the title."></label>
-        <button type="button" class="btn-accent" id="applySongName" title="Apply the name without regenerating any notes. Save a draft or export to keep it.">Apply Name</button>
-      </div>
-      <div class="hint" role="status" id="matrixNamePreview"></div>
-
       <div class="matrix-scope-bar">
         <span class="label-sm"><strong>Target Difficulties:</strong></span>
         <div id="matrixDiffTargets" class="checks-row" style="flex-wrap:wrap"></div>
@@ -1204,14 +1209,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/scene-presets.js"></script>
-  <dialog id="leaveChart" style="background:#191919;color:#eee;border:1px solid #777;padding:20px">
-    <form method="dialog"><strong>Unsaved chart changes</strong>
-      <p>Save this work as a draft before switching?</p>
-      <div class="modal-actions"><button value="cancel" autofocus>Cancel</button>
-      <button value="discard" class="btn-warn">Discard edits</button>
-      <button value="save" class="btn-primary">Save draft and continue</button></div>
-    </form>
-  </dialog>
-  <script src="/static/app.js?v=editor-names-1"></script>
+  <script src="/static/editor-dialogs.js?v=sprint-a"></script>
+  <script src="/static/app.js?v=sprint-a"></script>
 </body>
 </html>

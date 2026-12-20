@@ -2007,11 +2007,30 @@ def create_app() -> FastAPI:
                 )
         return {"songs": songs, "tja_charts": tja_charts}
 
+    @app.get("/api/editor/files/{song_id}")
+    def editor_locations(song_id: str):
+        cfg = load_config()
+        key = storage_id(song_id)
+        ws = cfg.song_dir(key)
+        box = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
+        game_dirs = []
+        roots = {}
+        if box:
+            songs = Path(cfg.settings.opentaiko_songs_dir)
+            for folder in dict.fromkeys([box / key, songs / key]):
+                if folder.is_dir() and (folder == box / key or (ws.is_dir() and (folder / f"{key}.tja").is_file())):
+                    game_dirs.append(str(folder))
+            roots["YataiDON backups"] = str(songs.parent / "_TaikoLabBackups" / key)
+        roots["Workspace backups"] = str(ws.parent / "_backups")
+        drafts = [item for item in list_projects()["projects"] if item["song_id"] == key]
+        return {"game": game_dirs, "workspace": str(ws) if ws.is_dir() else None,
+                "drafts": drafts, "backups": roots}
+
     @app.delete("/api/songs/{song_id}")
-    def delete_song_api(song_id: str, confirmation: str = ""):
+    def delete_song_api(song_id: str, confirmation: str = "", scope: str = "both"):
         cfg = load_config()
         box = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
-        return delete_live(cfg, song_id, box, _saved_projects_dir(), confirmation)
+        return delete_live(cfg, song_id, box, _saved_projects_dir(), confirmation, scope)
 
     @app.get("/api/songs/{song_id}")
     def get_song(song_id: str):
