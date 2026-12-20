@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from math import lcm
 from pathlib import Path
 
-from taikolab.exporters.tja_writer import render_course_tja
+from taikolab.exporters.tja_writer import merge_background_headers, render_course_tja
 from taikolab.schemas import (
     ChartDifficulty,
     ChartMeasure,
@@ -818,7 +818,10 @@ def save_tja_edits(
 
     temporary_path = document.path.with_name(document.path.name + ".tmp")
     try:
-        temporary_path.write_bytes(render_tja_edits(document, chart, overrides=overrides))
+        rendered = render_tja_edits(document, chart, overrides=overrides)
+        if document.path.is_file():
+            rendered = merge_background_headers(rendered, document.path.read_bytes())
+        temporary_path.write_bytes(rendered)
         os.replace(temporary_path, document.path)
     except OSError:
         temporary_path.unlink(missing_ok=True)

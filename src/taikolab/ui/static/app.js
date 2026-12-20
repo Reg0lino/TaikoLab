@@ -254,7 +254,7 @@ function ensureAudioCtx() {
     comp.threshold.value = -6;
     comp.ratio.value = 8;
     hitMasterGain = audioCtx.createGain();
-    hitMasterGain.gain.value = parseFloat(document.getElementById("hitVol").value || "1.35");
+    hitMasterGain.gain.value = parseFloat(document.getElementById("hitVol").value || "2.00");
     const hitLimiter = audioCtx.createDynamicsCompressor();
     hitLimiter.threshold.value = -0.5;
     hitLimiter.ratio.value = 20;
@@ -1926,7 +1926,7 @@ function initWaveSurfer(audioUrl) {
   });
 
   wavesurfer.on("ready", () => {
-    wavesurfer.setVolume(parseFloat(document.getElementById("musicVol").value || "0.55"));
+    wavesurfer.setVolume(parseFloat(document.getElementById("musicVol").value || "0.30"));
     const scroll = document.getElementById("laneScroll");
     if (scroll) {
       scroll.max = String(wavesurfer.getDuration() || 1);
@@ -5931,14 +5931,33 @@ document.getElementById("speedSelect").addEventListener("change", (e) => {
   if (wavesurfer) wavesurfer.setPlaybackRate(parseFloat(e.target.value));
 });
 
+// Remember the tracking mixer independently of songs and drafts.
+function rememberMixerLevel(id, value) {
+  try { localStorage.setItem(`taikolab-mixer-${id}`, String(value)); } catch (_) {}
+}
+function restoreMixerLevels() {
+  for (const [id, label] of [["musicVol", "lblMusicVol"], ["hitVol", "lblHitVol"], ["referenceVol", "lblReferenceVol"]]) {
+    try {
+      const el = document.getElementById(id);
+      const stored = localStorage.getItem(`taikolab-mixer-${id}`);
+      if (stored !== null && Number.isFinite(Number(stored))) {
+        el.value = String(Math.max(Number(el.min), Math.min(Number(el.max), Number(stored))));
+      }
+      document.getElementById(label).textContent = `${Math.round(Number(el.value) * 100)}%`;
+    } catch (_) {}
+  }
+}
 // Volume sliders
+restoreMixerLevels();
 document.getElementById("musicVol").addEventListener("input", (e) => {
   const v = parseFloat(e.target.value);
+  rememberMixerLevel("musicVol", v);
   document.getElementById("lblMusicVol").textContent = `${Math.round(v * 100)}%`;
   if (wavesurfer) wavesurfer.setVolume(v);
 });
 document.getElementById("hitVol").addEventListener("input", (e) => {
   const v = parseFloat(e.target.value);
+  rememberMixerLevel("hitVol", v);
   document.getElementById("lblHitVol").textContent = `${Math.round(v * 100)}%`;
   if (hitMasterGain && audioCtx) {
     hitMasterGain.gain.setValueAtTime(v, audioCtx.currentTime);
@@ -5946,6 +5965,7 @@ document.getElementById("hitVol").addEventListener("input", (e) => {
 });
 document.getElementById("referenceVol").addEventListener("input", (e) => {
   const value = parseFloat(e.target.value);
+  rememberMixerLevel("referenceVol", value);
   document.getElementById("lblReferenceVol").textContent = `${Math.round(value * 100)}%`;
   if (referenceMasterGain && audioCtx) {
     referenceMasterGain.gain.setValueAtTime(value, audioCtx.currentTime);
@@ -7473,9 +7493,10 @@ async function refreshSongAndProjectDropdown(selectValue = null) {
   const [songsRes, projRes] = await Promise.all([fetch("/api/songs?labels=true"), fetch("/api/projects")]);
   const songsJson = songsRes.ok ? await songsRes.json() : { songs: [] };
   const projJson = projRes.ok ? await projRes.json() : { projects: [] };
-  const songs = songsJson.songs || [];
-  const tjaCharts = songsJson.tja_charts || [];
-  const projects = (projJson.projects || []).filter((p) => p.mode === "song");
+  const compare = (a, b) => String(a ?? "").localeCompare(String(b ?? ""), undefined, { sensitivity: "base", numeric: true });
+  const songs = [...(songsJson.songs || [])].sort((a, b) => compare(a.label || a.song_id, b.label || b.song_id) || compare(a.song_id, b.song_id));
+  const tjaCharts = [...(songsJson.tja_charts || [])].sort((a, b) => compare(`${a.song_id} / ${a.filename}`, `${b.song_id} / ${b.filename}`));
+  const projects = (projJson.projects || []).filter((p) => p.mode === "song").sort((a, b) => compare(a.project_name, b.project_name) || compare(a.project_id, b.project_id));
 
   const sel = document.getElementById("songSelect");
   const prev = selectValue ?? sel.value;

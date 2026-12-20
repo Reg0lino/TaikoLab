@@ -289,9 +289,53 @@ def resolve_opentaiko_box_dir(opentaiko_songs_dir: str) -> Path | None:
     return dest_root / AUTOCONTAINER_FOLDER
 
 
+# Background metadata is owned by the chart's destination (e.g. edited by TJAScener).
+_BACKGROUND_KEYS = frozenset({"BGMOVIE", "BGVIDEO", "BGIMAGE", "MOVIEOFFSET", "VIDEOOFFSET", "BGMOVIEOFFSET", "BGVIDEOOFFSET", "BGOFFSET"})
+
+
+def _decode_tja(raw: bytes) -> tuple[str, str]:
+    for encoding in ("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8", "cp932"):
+        try:
+            return raw.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("Could not decode the existing TJA safely.")
+
+
+def _header_end(lines: list[str]) -> int:
+    for i, line in enumerate(lines):
+        if line.partition(":")[0].strip().upper() == "COURSE" or line.strip().upper().startswith("#START"):
+            return i
+    return len(lines)
+
+
+def merge_background_headers(new: bytes, existing: bytes) -> bytes:
+    """Preserve exact destination-global video/image references and offsets, including blank values."""
+    old_text, _ = _decode_tja(existing)
+    old_lines = old_text.splitlines()
+    def key(line: str) -> str:
+        return line.partition(":")[0].strip().upper() if ":" in line else ""
+    inherited = [line for line in old_lines[:_header_end(old_lines)] if key(line) in _BACKGROUND_KEYS]
+    if not inherited:
+        return new
+    text, encoding = _decode_tja(new)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines()
+    end = _header_end(lines)
+    inherited_keys = {key(line) for line in inherited}
+    # Destination values win over stale workspace/draft values of the same key.
+    header = [line for line in lines[:end] if key(line) not in inherited_keys]
+    merged = newline.join(header + inherited + lines[end:]) + (newline if text.endswith(("\n", "\r")) else "")
+    try:
+        return merged.encode(encoding)
+    except UnicodeEncodeError:
+        return merged.encode("utf-8-sig")
+
+
 def _write_tja_wave_filename(tja_path: Path, wave_filename: str) -> None:
     """Make the exported TJA reference the normalized simulator audio filename."""
-    lines = tja_path.read_text(encoding="utf-8-sig").splitlines()
+    text, encoding = _decode_tja(tja_path.read_bytes())
+    lines = text.splitlines()
     wave_index = next(
         (index for index, line in enumerate(lines) if line.partition(":")[0].strip().casefold() == "wave"),
         None,
@@ -304,7 +348,11 @@ def _write_tja_wave_filename(tja_path: Path, wave_filename: str) -> None:
             None,
         )
         lines.insert(title_index + 1 if title_index is not None else 0, f"WAVE:{wave_filename}")
-    tja_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    updated = "\n".join(lines) + "\n"
+    try:
+        tja_path.write_bytes(updated.encode(encoding))
+    except UnicodeEncodeError:
+        tja_path.write_bytes(updated.encode("utf-8-sig"))
 
 
 def _export_full_mix_as_wav(audio_path: Path, destination: Path) -> None:
@@ -334,7 +382,9 @@ def _artist_title_audio_filename(tja_path: Path) -> str:
 
     title = ""
     artist = ""
-    for line in tja_path.read_text(encoding="utf-8-sig").splitlines():
+    text, _ = _decode_tja(tja_path.read_bytes())
+    lines = text.splitlines()
+    for line in lines[:_header_end(lines)]:
         key, separator, value = line.partition(":")
         if not separator:
             continue
@@ -379,7 +429,13 @@ def export_to_opentaiko(
     dest_dir = box_root / (folder_name or tja_path.stem)
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_tja = dest_dir / tja_path.name
-    shutil.copy2(tja_path, dest_tja)
+    previous = dest_tja.read_bytes() if dest_tja.is_file() else None
+    incoming = tja_path.read_bytes()
+    if previous is not None:
+        incoming = merge_background_headers(incoming, previous)
+    if dest_tja.is_symlink():
+        raise ValueError("Refusing to replace a linked TJA.")
+    dest_tja.write_bytes(incoming)
     if audio_path and audio_path.exists():
         dest_audio = dest_dir / _artist_title_audio_filename(dest_tja)
         _export_full_mix_as_wav(audio_path, dest_audio)
