@@ -6,7 +6,7 @@
 
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
-  <link rel="stylesheet" href="/static/styles.css?v=sprint-b3-profile-layout" />
+  <link rel="stylesheet" href="/static/styles.css?v=console-workbench-1" />
   <script src="/static/vendor/wavesurfer.min.js"></script>
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
@@ -70,7 +70,7 @@
         <div class="menu-setting-row">
           <label for="uiThemeSelect">Theme</label>
           <select id="uiThemeSelect">
-            <option value="taiko-dark" selected>Taiko Dark</option>
+            <option value="taiko-dark" selected>Taiko Black</option>
             <option value="taiko-light">Taiko Light</option>
             <option value="obsidian">Obsidian Slate</option>
             <option value="crimson">Crimson Arcade</option>
@@ -92,7 +92,7 @@
     <div class="banner-controls">
       <label>Theme
         <select id="topThemeSelect">
-          <option value="taiko-dark" selected>Taiko Dark</option>
+          <option value="taiko-dark" selected>Taiko Black</option>
           <option value="taiko-light">Taiko Light</option>
           <option value="obsidian">Obsidian</option>
           <option value="crimson">Crimson</option>
@@ -247,7 +247,7 @@
         <div title="Active course: scale the maximum note density." class="ctrl-item">
           <label>Course Max Density (<span id="lblCtrlDensity">100%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseDensity" min="50" max="250" step="5" value="100" />
+              <input type="range" id="ctrlCourseDensity" min="50" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." />
               <button type="button" class="btn-xs" id="btnResetCtrlDensity">Reset</button>
             </div>
           </label>
@@ -255,7 +255,7 @@
         <div title="Active course: vary Don and Ka colors in repeated patterns." class="ctrl-item">
           <label>Repeat Color Variation (<span id="lblCtrlVariation">0%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseVariation" min="0" max="100" step="5" value="0" />
+              <input type="range" id="ctrlCourseVariation" min="0" max="100" step="5" value="0" title="Vary Don/Ka colors in repeated phrases for the selected course." />
               <button type="button" class="btn-xs" id="btnResetCtrlVariation">Reset</button>
             </div>
           </label>
@@ -268,7 +268,7 @@
         <div title="Shared: threshold for treating guitar or mix midrange as quiet." class="ctrl-item">
           <label>Quiet Guitar / Mix-Midrange Threshold (<span id="lblCtrlQuiet">0.25</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlQuietThreshold" min="0.10" max="0.80" step="0.05" value="0.25" />
+              <input type="range" id="ctrlQuietThreshold" min="0.10" max="0.80" step="0.05" value="0.25" title="Quiet guitar/mix-midrange RMS threshold for simplifying low-energy sections." />
               <button type="button" class="btn-xs" id="btnResetCtrlQuiet">Reset</button>
             </div>
           </label>
@@ -284,7 +284,7 @@
         <div title="Shared: minimum vocal onset strength for mapping." class="ctrl-item">
           <label>Vocal Onset Threshold (<span id="lblCtrlVocalMin">0.36</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlVocalMin" min="0.15" max="0.85" step="0.03" value="0.36" />
+              <input type="range" id="ctrlVocalMin" min="0.15" max="0.85" step="0.03" value="0.36" title="Minimum vocal onset strength for candidate rhythmic events; higher rejects weaker candidates." />
               <button type="button" class="btn-xs" id="btnResetCtrlVocalMin">Reset</button>
             </div>
           </label>
@@ -292,7 +292,7 @@
         <div title="Shared: minimum guitar onset strength for mapping." class="ctrl-item">
           <label>Guitar Onset Threshold (<span id="lblCtrlGuitarMin">0.58</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlGuitarMin" min="0.20" max="0.90" step="0.03" value="0.58" />
+              <input type="range" id="ctrlGuitarMin" min="0.20" max="0.90" step="0.03" value="0.58" title="Minimum guitar onset strength for candidate rhythmic events; higher rejects weaker candidates." />
               <button type="button" class="btn-xs" id="btnResetCtrlGuitarMin">Reset</button>
             </div>
           </label>
@@ -300,7 +300,7 @@
         <div title="Shared: adjust cymbal inclusion." class="ctrl-item">
           <label>Cymbal Inclusion (<span id="lblCtrlCymbalSens">100%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCymbalSens" min="0" max="150" step="5" value="100" />
+              <input type="range" id="ctrlCymbalSens" min="0" max="150" step="5" value="100" title="Cymbal contribution sensitivity for chart rhythm selection." />
               <button type="button" class="btn-xs" id="btnResetCtrlCymbalSens">Reset</button>
             </div>
           </label>
@@ -322,7 +322,7 @@
         <div title="Active course: frequency of groove doubles." class="ctrl-item">
           <label>Groove Doubles Frequency (<span id="lblCtrlDoubles">0%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseDoubles" min="0" max="100" step="5" value="0" />
+              <input type="range" id="ctrlCourseDoubles" min="0" max="100" step="5" value="0" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain." />
               <button type="button" class="btn-xs" id="btnResetCtrlDoubles">Reset</button>
             </div>
           </label>
@@ -330,7 +330,7 @@
         <div title="Active course: frequency of groove triples." class="ctrl-item">
           <label>Groove Triples Density (<span id="lblCtrlTriples">45%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseTriples" min="0" max="100" step="5" value="45" />
+              <input type="range" id="ctrlCourseTriples" min="0" max="100" step="5" value="45" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count." />
               <button type="button" class="btn-xs" id="btnResetCtrlTriples">Reset</button>
             </div>
           </label>
@@ -338,7 +338,7 @@
         <div title="Active course: frequency of quads and short streams." class="ctrl-item">
           <label>Quads &amp; Mini-Streams (<span id="lblCtrlQuads">0%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseQuads" min="0" max="100" step="5" value="0" />
+              <input type="range" id="ctrlCourseQuads" min="0" max="100" step="5" value="0" title="Shared preference for four-hit pickups and mini-streams. Eligibility depends on difficulty, BPM, complexity and bar conditions." />
               <button type="button" class="btn-xs" id="btnResetCtrlQuads">Reset</button>
             </div>
           </label>
@@ -346,7 +346,7 @@
         <div title="Active course: increase variety of triple patterns." class="ctrl-item">
           <label>Phrase Complexity (<span id="lblCtrlTripleComp">35%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlTripleComp" min="0" max="100" step="5" value="35" />
+              <input type="range" id="ctrlTripleComp" min="0" max="100" step="5" value="35" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density." />
               <button type="button" class="btn-xs" id="btnResetCtrlTripleComp">Reset</button>
             </div>
           </label>
@@ -375,7 +375,7 @@
         <div title="Shared: chance of a triple around an upbeat snare." class="ctrl-item">
           <label>Snare-Upbeat Triple % (<span id="lblCtrlSnareUpbeat">15%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlSnareUpbeat" min="0" max="100" step="5" value="15" />
+              <input type="range" id="ctrlSnareUpbeat" min="0" max="100" step="5" value="15" title="Chance of allowing snare-upbeat triple motifs in eligible generated phrases." />
               <button type="button" class="btn-xs" id="btnResetCtrlSnareUpbeat">Reset</button>
             </div>
           </label>
@@ -383,7 +383,7 @@
         <div title="Shared: frequency of syncopated and galloping patterns." class="ctrl-item">
           <label>Gallop / Syncopation % (<span id="lblCtrlSyncopation">25%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlSyncopation" min="0" max="100" step="5" value="25" />
+              <input type="range" id="ctrlSyncopation" min="0" max="100" step="5" value="25" title="Variety of gallop and syncopated groove motifs." />
               <button type="button" class="btn-xs" id="btnResetCtrlSyncopation">Reset</button>
             </div>
           </label>
@@ -391,7 +391,7 @@
         <div title="Shared: balance Don and Ka in generated grooves." class="ctrl-item">
           <label>Don / Kat Balance (<span id="lblCtrlDonKatBalance">35%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlDonKatBalance" min="0" max="100" step="5" value="35" />
+              <input type="range" id="ctrlDonKatBalance" min="0" max="100" step="5" value="35" title="Bias generated pattern colors: lower favors Don, higher favors Ka. This is not a global Don/Ka ratio guarantee." />
               <button type="button" class="btn-xs" id="btnResetCtrlDonKatBalance">Reset</button>
             </div>
           </label>
@@ -399,7 +399,7 @@
         <div title="Shared: upper tempo limit for groove triple generation." class="ctrl-item">
           <label>Groove Triple Max BPM (<span id="lblCtrlTripleBpm">235</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlTripleMaxBpm" min="120" max="300" step="5" value="235" />
+              <input type="range" id="ctrlTripleMaxBpm" min="120" max="300" step="5" value="235" title="Maximum BPM for eligible groove triples; some courses and phrase types impose stricter limits." />
               <button type="button" class="btn-xs" id="btnResetCtrlTripleBpm">Reset</button>
             </div>
           </label>
@@ -407,7 +407,7 @@
         <div title="Shared: tendency to build toward phrase endings." class="ctrl-item">
           <label>Groove Triple Ending Ramp (<span id="lblCtrlTripleRamp">50%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlTripleRamp" min="0" max="100" step="5" value="50" />
+              <input type="range" id="ctrlTripleRamp" min="0" max="100" step="5" value="50" title="Bias groove phrase selection toward eligible endings and turnarounds." />
               <button type="button" class="btn-xs" id="btnResetCtrlTripleRamp">Reset</button>
             </div>
           </label>
@@ -415,7 +415,7 @@
         <div title="Shared: limit groove triple hits per bar." class="ctrl-item">
           <label>Groove Triple Max Hits/Bar (<span id="lblCtrlTripleMaxHits">6</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlTripleMaxHits" min="4" max="10" step="1" value="6" />
+              <input type="range" id="ctrlTripleMaxHits" min="4" max="10" step="1" value="6" title="Maximum existing hits in a bar or half-bar for applicable triple eligibility; not the maximum playable notes in an entire measure." />
               <button type="button" class="btn-xs" id="btnResetCtrlTripleMaxHits">Reset</button>
             </div>
           </label>
@@ -428,7 +428,7 @@
         <div title="Shared: minimum strength for larger notes." class="ctrl-item">
           <label>Big-Note Threshold (<span id="lblCtrlBig">0.88</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlBigNote" min="0.60" max="0.98" step="0.02" value="0.88" />
+              <input type="range" id="ctrlBigNote" min="0.60" max="0.98" step="0.02" value="0.88" title="Accent threshold for big notes; a higher threshold requires stronger accents." />
               <button type="button" class="btn-xs" id="btnResetCtrlBig">Reset</button>
             </div>
           </label>
@@ -436,7 +436,7 @@
         <div title="Active course: frequency of fill rolls and balloons." class="ctrl-item">
           <label>Fill-Roll &amp; Balloon Density (<span id="lblCtrlRolls">0%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" />
+              <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" title="Preference for fill rolls and balloons in eligible phrases." />
               <button type="button" class="btn-xs" id="btnResetCtrlRolls">Reset</button>
             </div>
           </label>
@@ -444,7 +444,7 @@
         <div title="Shared: share of eligible balloons converted to shaking balls." class="ctrl-item">
           <label>Shaking Ball (9) Share (<span id="lblCtrlKusudama">0%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlKusudamaDensity" min="0" max="100" step="5" value="0" />
+              <input type="range" id="ctrlKusudamaDensity" min="0" max="100" step="5" value="0" title="Shaking Ball (9) share/density in eligible climax and roll phrases." />
               <button type="button" class="btn-xs" id="btnResetCtrlKusudama">Reset</button>
             </div>
           </label>
@@ -461,7 +461,7 @@
         <div title="Shared: vary rhythmic arrangements across repeated sections." class="ctrl-item">
           <label>Section Phrase Variety (<span id="lblCtrlSecVariety">35%</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlSectionVariety" min="0" max="100" step="5" value="35" />
+              <input type="range" id="ctrlSectionVariety" min="0" max="100" step="5" value="35" title="Controls section-level rhythm-source variation when source policy permits rotation." />
               <button type="button" class="btn-xs" id="btnResetCtrlSecVariety">Reset</button>
             </div>
           </label>
@@ -497,7 +497,7 @@
         <div title="Shared: target visual highway speed, not the musical timing grid." class="ctrl-item">
           <label>Highway Speed (<span id="lblCtrlSpeed">101</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlHighwaySpeed" min="70" max="280" step="1" value="101.343" />
+              <input type="range" id="ctrlHighwaySpeed" min="70" max="280" step="1" value="101.343" title="Visual highway scroll speed; does not alter audio timing or note timestamps." />
               <button type="button" class="btn-xs" id="btnResetCtrlSpeed">Reset</button>
             </div>
           </label>
@@ -548,11 +548,11 @@
         </label>
         <label class="mixer-lbl" title="Set the volume of MIDI reference clicks independently from the music and chart clicks.">
           Ref level
-          <input type="range" id="referenceVol" min="0" max="1" step="0.05" value="0.8" />
+          <input type="range" id="referenceVol" min="0" max="1" step="0.05" value="0.8" title="MIDI reference hitsound volume." />
           <span id="lblReferenceVol">80%</span>
         </label>
-        <label class="mixer-lbl">Music <input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.30" /> <span id="lblMusicVol">30%</span></label>
-        <label class="mixer-lbl">Hits <input type="range" id="hitVol" min="0" max="5" step="0.05" value="2.00" /> <span id="lblHitVol">200%</span></label>
+        <label class="mixer-lbl">Music <input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.30" title="Playback music volume." /> <span id="lblMusicVol">30%</span></label>
+        <label class="mixer-lbl">Hits <input type="range" id="hitVol" min="0" max="5" step="0.05" value="2.00" title="Playable chart hitsound volume." /> <span id="lblHitVol">200%</span></label>
         <label class="mixer-lbl" title="Push (+) or pull (-) chart hit clicks in 1 ms steps to calibrate audio/visual sync without changing chart data.">Click Offset
           <input type="number" id="hitClickOffsetMs" min="-250" max="250" step="1" value="0" style="width:58px" />
           <span>ms</span>
@@ -585,7 +585,7 @@
           <span class="hint">Drag empty lane to box-select &bull; Shift+Click toggles &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
         </div>
         <div class="lane-tools">
-          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" /></label>
+          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" title="Magnify or compress the editor lane without changing chart timing." /></label>
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
           <label title="Stage the global in-game highway scroll speed (#SCROLL). The lane changes only in an explicit preview or after Apply.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="chartBuilderLaneState" class="badge mono" hidden role="status"></span>
@@ -700,7 +700,7 @@
       <canvas id="taikoCanvas" width="1600" height="260"></canvas>
       <div class="lane-scroll-row">
         <span class="label-sm">Chart Scroll</span>
-        <input type="range" id="laneScroll" min="0" max="1" step="0.01" value="0" title="Scrub or scroll horizontally through the chart." />
+        <input type="range" id="laneScroll" min="0" max="1" step="0.01" value="0" title="Navigate along the chart timeline." />
       </div>
       <div id="diagBar" class="diag-bar mono"></div>
     </section>
@@ -710,7 +710,7 @@
       <div class="wave-header">
         <strong>Audio Waveform &amp; Sections</strong>
         <div class="wave-controls">
-          <label title="Zoom the waveform horizontally to inspect transients and place exact clicks.">Wave Zoom <input type="range" id="waveZoom" min="0" max="400" step="10" value="0" /></label>
+          <label title="Zoom the waveform horizontally to inspect transients and place exact clicks.">Wave Zoom <input type="range" id="waveZoom" min="0" max="400" step="10" value="0" title="Zoom the waveform independently of application and highway zoom." /></label>
           <button type="button" id="btnWaveFit" title="Fit the entire song waveform into the window.">Fit</button>
         </div>
       </div>
@@ -743,11 +743,11 @@
           <button type="button" id="btnCreateMarkedSection" class="btn-primary" disabled>Create Section</button>
         </div>
         <div id="sectionList" class="section-list"></div>
-        <div class="tail-trim-card">
-          <div class="tail-trim-header">
+        <details class="tail-trim-card">
+          <summary class="tail-trim-header">
             <strong>Chart Tail</strong>
             <span class="hint">One shared cutoff for every difficulty</span>
-          </div>
+          </summary>
           <div class="tail-trim-controls">
             <label>Trim after shared barline
               <select id="trimCutoffSelect">
@@ -781,12 +781,13 @@
           <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
             Leave fade off for the full recording. Extra empty bars delay the game ending.
           </div>
-        </div>
+        </details>
       </div>
 
       <div class="card" id="inspectorCard">
         <div class="inspector-header">
           <strong>Section Builder</strong>
+          <span id="sectionInspectorScope" class="section-inspector-scope"></span>
           <span id="secRangeBadge" class="mono badge"></span>
         </div>
         <div id="inspectorBody" class="inspector-groups">
@@ -895,7 +896,7 @@
                 <div class="section-speed-control">
                   <label for="secScrollMult">Highway Speed (<span id="lblSecScrollMult">1.00x</span>)</label>
                   <div class="row-inline inspector-speed-row">
-                    <input type="range" id="secScrollMult" min="0.10" max="5.00" step="0.05" value="1.00" />
+                    <input type="range" id="secScrollMult" min="0.10" max="5.00" step="0.05" value="1.00" title="Visual highway scroll speed; does not alter audio timing or note timestamps." />
                     <button type="button" class="btn-xs sec-speed-preset" data-speed="0.20">0.2x</button>
                     <button type="button" class="btn-xs sec-speed-preset" data-speed="1.00">1.0x</button>
                     <button type="button" class="btn-xs sec-speed-preset" data-speed="2.50">2.5x</button>
@@ -910,7 +911,7 @@
           <div class="inspector-column">
             <div class="inspector-group">
               <strong><img src="/static/assets/ball.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Pattern &amp; Density</strong>
-              <div class="inspector-group-grid">
+              <div class="inspector-group-grid inspector-pattern-grid">
                 <div class="row-inline">
                   <label style="flex:1">Phrase Style
                     <select id="secTripleStyle">
@@ -937,65 +938,65 @@
                     <span>Section Triples %</span>
                     <span id="lblSecTriples" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secTripleDensity" min="-5" max="100" step="5" value="-5" />
+                  <input type="range" id="secTripleDensity" min="-5" max="100" step="5" value="-5" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Section Doubles %</span>
                     <span id="lblSecDoubles" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secDoubleDensity" min="-5" max="100" step="5" value="-5" />
+                  <input type="range" id="secDoubleDensity" min="-5" max="100" step="5" value="-5" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Section Quads / Streams %</span>
                     <span id="lblSecQuads" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secQuadDensity" min="-5" max="100" step="5" value="-5" />
+                  <input type="range" id="secQuadDensity" min="-5" max="100" step="5" value="-5" title="Shared preference for four-hit pickups and mini-streams. Eligibility depends on difficulty, BPM, complexity and bar conditions. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Section Density</span>
                     <span id="lblSecDensityScale" class="slider-badge">100%</span>
                   </div>
-                  <input type="range" id="secDensityScale" min="30" max="250" step="5" value="100" />
+                  <input type="range" id="secDensityScale" min="30" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Fill-Roll %</span>
                     <span id="lblSecRollDen" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" />
+                  <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" title="Preference for fill rolls and balloons in eligible phrases. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Shaking Ball (9) %</span>
                     <span id="lblSecKusuDen" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secKusudamaDensity" min="-5" max="100" step="5" value="-5" />
+                  <input type="range" id="secKusudamaDensity" min="-5" max="100" step="5" value="-5" title="Shaking Ball (9) share/density in eligible climax and roll phrases. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Big-Note Threshold</span>
                     <span id="lblSecBigThresh" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secBigNoteThresh" min="0.58" max="0.98" step="0.02" value="0.58" title="0.58 = Auto (inherit global)" />
+                  <input type="range" id="secBigNoteThresh" min="0.58" max="0.98" step="0.02" value="0.58" title="Accent threshold for big notes; a higher threshold requires stronger accents. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Phrase Complexity</span>
                     <span id="lblSecTripleComp" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secTripleComp" min="-5" max="100" step="5" value="-5" />
+                  <input type="range" id="secTripleComp" min="-5" max="100" step="5" value="-5" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <div class="row-inline">
                   <div class="slider-field" style="flex:1">
                     <div class="slider-header-row"><span>Snare-Upbeat %</span><span id="lblSecSnareUpbeat" class="slider-badge">Auto</span></div>
-                    <input type="range" id="secSnareUpbeat" min="-5" max="100" step="5" value="-5" />
+                    <input type="range" id="secSnareUpbeat" min="-5" max="100" step="5" value="-5" title="Chance of allowing snare-upbeat triple motifs in eligible generated phrases. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
                   <div class="slider-field" style="flex:1">
                     <div class="slider-header-row"><span>Syncopation %</span><span id="lblSecSyncopation" class="slider-badge">Auto</span></div>
-                    <input type="range" id="secSyncopation" min="-5" max="100" step="5" value="-5" />
+                    <input type="range" id="secSyncopation" min="-5" max="100" step="5" value="-5" title="Variety of gallop and syncopated groove motifs. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
                 </div>
                 <div class="slider-field">
@@ -1003,16 +1004,16 @@
                     <span>Don / Kat Balance</span>
                     <span id="lblSecDonKatBalance" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secDonKatBalance" min="-5" max="100" step="5" value="-5" />
+                  <input type="range" id="secDonKatBalance" min="-5" max="100" step="5" value="-5" title="Bias generated pattern colors: lower favors Don, higher favors Ka. This is not a global Don/Ka ratio guarantee. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <div class="row-inline">
                   <div class="slider-field" style="flex:1">
                     <div class="slider-header-row"><span>Max Hits</span><span id="lblSecTripleMaxHits" class="slider-badge">Auto</span></div>
-                    <input type="range" id="secTripleMaxHits" min="3" max="10" step="1" value="3" />
+                    <input type="range" id="secTripleMaxHits" min="3" max="10" step="1" value="3" title="Maximum existing hits in a bar or half-bar for applicable triple eligibility; not the maximum playable notes in an entire measure. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
                   <div class="slider-field" style="flex:1">
                     <div class="slider-header-row"><span>Max BPM</span><span id="lblSecTripleMaxBpm" class="slider-badge">Auto</span></div>
-                    <input type="range" id="secTripleMaxBpm" min="115" max="300" step="5" value="115" />
+                    <input type="range" id="secTripleMaxBpm" min="115" max="300" step="5" value="115" title="Maximum BPM for eligible groove triples; some courses and phrase types impose stricter limits. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
                 </div>
               </div>
@@ -1030,9 +1031,9 @@
                       <label for="secDrumSens">Drums</label>
                       <span id="lblDrumSens" class="slider-badge">1.00x</span>
                     </div>
-                    <input type="range" id="secDrumSens" min="0.3" max="2.0" step="0.05" value="1.0" />
+                    <input type="range" id="secDrumSens" min="0.3" max="2.0" step="0.05" value="1.0" title="Scale drum-source sensitivity in this section; 1.0 is unchanged." />
                   </div>
-                  <label style="flex:1" title="Maximum notes per second. Leave blank to use the automatic limit.">Max Notes/Second <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" /></label>
+                  <label style="flex:1" title="Maximum notes per second. Leave blank to use the automatic limit.">Max Notes/Second <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" title="Maximum notes per second; blank inherits the automatic limit." /></label>
                 </div>
                 <div class="row-inline">
                   <div class="inspector-slider-field" style="flex:1">
@@ -1040,14 +1041,14 @@
                       <label for="secVocalMin">Vocal Min</label>
                       <span id="lblSecVocalMin" class="slider-badge">Auto</span>
                     </div>
-                    <input type="range" id="secVocalMin" min="0.12" max="0.85" step="0.03" value="0.12" />
+                    <input type="range" id="secVocalMin" min="0.12" max="0.85" step="0.03" value="0.12" title="Minimum vocal onset strength for candidate rhythmic events; higher rejects weaker candidates. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
                   <div class="inspector-slider-field" style="flex:1">
                     <div class="slider-header-row">
                       <label for="secGuitarMin">Guitar Min</label>
                       <span id="lblSecGuitarMin" class="slider-badge">Auto</span>
                     </div>
-                    <input type="range" id="secGuitarMin" min="0.17" max="0.90" step="0.03" value="0.17" />
+                    <input type="range" id="secGuitarMin" min="0.17" max="0.90" step="0.03" value="0.17" title="Minimum guitar onset strength for candidate rhythmic events; higher rejects weaker candidates. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
                 </div>
                 <div class="inspector-slider-field">
@@ -1055,7 +1056,7 @@
                     <label for="secCymbalSens">Cymbal Sensitivity</label>
                     <span id="lblSecCymSens" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" />
+                  <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" title="Cymbal contribution sensitivity for chart rhythm selection. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
                 <label>Ride Mode
                   <select id="secRideMode">
@@ -1071,7 +1072,7 @@
                       <label for="secQuietThresh">Quiet Guitar / Mix Midrange</label>
                       <span id="lblSecQuietThresh" class="slider-badge">Auto</span>
                     </div>
-                    <input type="range" id="secQuietThresh" min="0.05" max="0.80" step="0.05" value="0.05" />
+                    <input type="range" id="secQuietThresh" min="0.05" max="0.80" step="0.05" value="0.05" title="Quiet guitar/mix-midrange RMS threshold for simplifying low-energy sections. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
                   <label style="flex:1">Quiet Behavior
                     <select id="secQuietBehavior">
@@ -1178,14 +1179,17 @@
   </div>
 
   <!-- Section Matrix Modal -->
-  <div id="sectionMatrixModal" class="modal-backdrop hidden">
+  <div id="sectionMatrixModal" class="modal-backdrop hidden matrix-maximized" role="dialog" aria-modal="true" aria-labelledby="matrixHeading">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <div>
-          <strong>Section Matrix</strong>
-          <span class="hint">Modified rows update the selected difficulties. Applying them recalculates the chart from the saved scan.</span>
+          <strong id="matrixHeading">Section Matrix</strong>
+          <span class="hint">Modified rows apply to target courses. Blank fields inherit. Existing row-level rebuild behavior.</span>
         </div>
-        <button type="button" id="btnCloseSectionMatrix">Close</button>
+        <div class="matrix-window-actions">
+          <button type="button" id="btnMatrixMaximize" aria-pressed="true" title="Restore a resizable window or maximize the matrix">Restore</button>
+          <button type="button" id="btnCloseSectionMatrix">Close</button>
+        </div>
       </div>
       <div class="matrix-scope-bar">
         <span class="label-sm"><strong>Target Difficulties:</strong></span>
@@ -1197,26 +1201,38 @@
         </div>
       </div>
 
-      <div class="matrix-table-wrap">
+      <div class="matrix-view-bar">
+        <label>Columns
+          <select id="matrixColumnView">
+            <option value="all">All parameters</option>
+            <option value="sources">Sources &amp; phrasing</option>
+            <option value="patterns">Density &amp; patterns</option>
+            <option value="expression">Expression &amp; effects</option>
+          </select>
+        </label>
+        <span id="matrixBaselineLabel" class="hint"></span>
+        <span class="hint">Scroll horizontally if needed; section names and headers stay visible.</span>
+      </div>
+      <div class="matrix-table-wrap" data-view="all">
         <table class="matrix-table">
           <thead>
             <tr>
-              <th>Section &amp; Timing</th>
-              <th>Rhythm Focus (Clear Sources)</th>
-              <th>Phrasing / Blend</th>
-              <th>Phrase Style &amp; Cadence</th>
-              <th>Relative Speed</th>
-              <th>Density</th>
-              <th>Triples %</th>
-              <th>Doubles %</th>
-              <th>Quads %</th>
-              <th>Complexity / Syncopation</th>
-              <th>Snare Upbeat / Don-Kat</th>
-              <th>Rolls %</th>
-              <th>Ball (9) %</th>
-              <th>Triple Max Hits</th>
-              <th>Effects &amp; Colors</th>
-              <th>Jump</th>
+              <th scope="col" title="Section name and audio time range">Section / time</th>
+              <th scope="col" title="D = drums, V = vocals, I = instruments; unchecked/all cleared selects course default">Rhythm sources</th>
+              <th scope="col" title="Simultaneous or alternating phrasing; first lead source">Blend / lead</th>
+              <th scope="col" title="Groove phrase style and multi-bar cadence">Style / cadence</th>
+              <th scope="col" title="Relative highway speed (not musical tempo)">Speed ×</th>
+              <th scope="col" title="Section note density">Density %</th>
+              <th scope="col" title="Triple preference">Triples %</th>
+              <th scope="col" title="Double preference">Doubles %</th>
+              <th scope="col" title="Shared quad / mini-stream preference">Quads %</th>
+              <th scope="col" title="Allowed pattern complexity and syncopation variety">Complexity / sync %</th>
+              <th scope="col" title="Snare-upbeat chance and generated color balance">Upbeat / D-K %</th>
+              <th scope="col" title="Fill-roll density">Rolls %</th>
+              <th scope="col" title="Shaking Ball density">Ball (9) %</th>
+              <th scope="col" title="Maximum existing hit count for applicable triple eligibility">Max hits</th>
+              <th scope="col" title="Invert Don/Ka, Go-Go and hide barlines">Effects</th>
+              <th scope="col" title="Seek to section">Jump</th>
             </tr>
           </thead>
           <tbody id="sectionMatrixBody"></tbody>
@@ -1286,6 +1302,6 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/app.js?v=rhythm-sources-1"></script>
+  <script src="/static/app.js?v=console-workbench-1"></script>
 </body>
 </html>

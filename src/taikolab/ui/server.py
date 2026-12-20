@@ -949,6 +949,16 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             if cand_src.is_file():
                 source_audio_path = str(cand_src)
 
+    def available_source(original: str, candidates: list[Path]) -> str:
+        if original and Path(original).is_file():
+            return original
+        return next((str(p.resolve()) for p in candidates if p.is_file()), "")
+
+    audio_candidates = [song_dir / f"audio{ext}" for ext in (".flac", ".mp3", ".wav", ".ogg")]
+    source_audio_path = available_source(source_audio_path, audio_candidates + [song_dir / "audio_clean.wav"])
+    source_midi_path = available_source(manifest.get("midi_source_path") or "", [song_dir / "input.mid", song_dir / "input.midi"])
+    source_gp_path = available_source(manifest.get("gp_source_path") or "", [song_dir / f"input{ext}" for ext in (".gp", ".gpx", ".gp5", ".gp4", ".gp3")])
+
     return ArrangeResponse(
         song_id=song_id,
         analysis_summary={
@@ -957,8 +967,8 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "duration_sec": analysis.duration_sec,
             "audio_path": analysis.audio_path,
             "source_audio_path": source_audio_path,
-            "source_midi_path": manifest.get("midi_source_path") or "",
-            "source_gp_path": manifest.get("gp_source_path") or "",
+            "source_midi_path": source_midi_path,
+            "source_gp_path": source_gp_path,
             "background": background,
             "stems_available": stems_avail,
             "drum_hits": len(analysis.drum_hits),
@@ -1281,7 +1291,22 @@ def create_app() -> FastAPI:
                 if song_dir.exists():
                     workspace_backup = song_dir.parent / "_backups" / f"{song_id}_{backup_stamp}"
                     workspace_backup.parent.mkdir(parents=True, exist_ok=True)
+                    # The wizard may be using staged inputs from this very workspace.
+                    # Resolve their archive locations before moving the directory.
+                    def archived_source(path: Path | None) -> Path | None:
+                        if path is None:
+                            return None
+                        try:
+                            relative = path.resolve().relative_to(song_dir.resolve())
+                        except ValueError:
+                            return path
+                        return workspace_backup / relative
+
+                    moved_audio = archived_source(audio_src)
+                    moved_midi = archived_source(midi_src)
+                    moved_gp = archived_source(gp_src)
                     shutil.move(str(song_dir), str(workspace_backup))
+                    audio_src, midi_src, gp_src = moved_audio, moved_midi, moved_gp
                 simulator_backup_root = songs_dir.parent / "_TaikoLabBackups" / song_id / backup_stamp
                 for index, root in enumerate(simulator_roots):
                     simulator_dir = root / song_id
@@ -2473,6 +2498,13 @@ def create_app() -> FastAPI:
             webview_zoom = 1.0
         if not 0.25 <= webview_zoom <= 5.0:
             webview_zoom = 1.0
+        def _specific_zoom(key: str) -> float:
+            try:
+                value = float(prefs.get(key, webview_zoom))
+            except (TypeError, ValueError):
+                return webview_zoom
+            return value if 0.25 <= value <= 5.0 else webview_zoom
+
         ui_theme = prefs.get("ui_theme", "taiko-dark")
         if ui_theme == "midnight":
             ui_theme = "taiko-dark"
@@ -2483,6 +2515,8 @@ def create_app() -> FastAPI:
             "undo_history_limit": max(5, min(100, history_limit)),
             "ui_scale": ui_scale,
             "ui_webview_zoom": webview_zoom,
+            "ui_builder_webview_zoom": _specific_zoom("ui_builder_webview_zoom"),
+            "ui_editor_webview_zoom": _specific_zoom("ui_editor_webview_zoom"),
             "ui_theme": ui_theme,
         }
 
@@ -2493,6 +2527,17 @@ def create_app() -> FastAPI:
         history_limit = None
         ui_scale = None
         webview_zoom = None
+        scoped_zooms = {}
+        for key in ("ui_builder_webview_zoom", "ui_editor_webview_zoom"):
+            if key not in payload:
+                continue
+            try:
+                value = float(payload[key])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail=f"{key} must be a number")
+            if not 0.25 <= value <= 5.0:
+                raise HTTPException(status_code=422, detail=f"{key} must be between 0.25 and 5.0")
+            scoped_zooms[key] = value
         ui_theme = None
         if "hit_click_offset_ms" in payload:
             try:
@@ -2533,6 +2578,7 @@ def create_app() -> FastAPI:
             ui_scale=ui_scale,
             ui_webview_zoom=webview_zoom,
             ui_theme=ui_theme,
+            **scoped_zooms,
         )
         return get_ui_preferences()
 

@@ -27,31 +27,93 @@ function bindRhythmSourceChecks() {
   });
 }
 
+// Workspace identity is shared with the console; an explicit URL always wins.
+const ACTIVE_WORKSPACE_KEY = "taikolab-active-workspace-v1";
+let activeWorkspace = "";
+let activeDraft = "";
+let projectMetadataKey = "";
+let wizardReady = false;
+
+function rememberWorkspace(songId) {
+  activeWorkspace = songId || "";
+  try {
+    if (activeWorkspace) localStorage.setItem(ACTIVE_WORKSPACE_KEY, activeWorkspace);
+    else localStorage.removeItem(ACTIVE_WORKSPACE_KEY);
+  } catch (_) {}
+  const url = new URL(window.location.href);
+  if (activeWorkspace) {
+    url.searchParams.set("song", activeWorkspace);
+    url.searchParams.delete("new");
+  }
+  else url.searchParams.delete("song");
+  if (activeDraft) url.searchParams.set("draft", activeDraft);
+  else url.searchParams.delete("draft");
+  history.replaceState(null, "", url);
+  document.getElementById("activeWorkspaceLabel").textContent = activeWorkspace || "New song";
+}
+
+function readWizardSession() {
+  try { return JSON.parse(localStorage.getItem(WIZARD_SESSION_KEY) || "null"); }
+  catch (_) { return null; }
+}
+
+function clearWorkspaceFields() {
+  for (const id of ["audioPathInput", "midiPathInput", "gpPathInput", "titleInput", "artistInput", "titleAppendInput"]) {
+    document.getElementById(id).value = "";
+  }
+  document.getElementById("chkAppendVersion").checked = false;
+}
+
 async function checkUrlSongParam() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const songParam = urlParams.get("song");
-  if (!songParam) return;
+  const params = new URLSearchParams(window.location.search);
+  let songParam = params.get("song");
+  if (!songParam && !params.has("new")) {
+    try { songParam = localStorage.getItem(ACTIVE_WORKSPACE_KEY); } catch (_) {}
+  }
+  if (!songParam) {
+    if (readWizardSession()?.workspaceId) clearWorkspaceFields();
+    rememberWorkspace("");
+    return;
+  }
+  activeDraft = params.get("draft") || "";
+  rememberWorkspace(songParam);
+  const saved = readWizardSession();
   try {
     const res = await fetch(`/api/songs/${encodeURIComponent(songParam)}`);
-    if (!res.ok) return;
+    if (!res.ok) throw new Error("Workspace unavailable");
     const songData = await res.json();
-    if (songData.analysis_summary) {
-      const summary = songData.analysis_summary;
-      if (summary.title) document.getElementById("titleInput").value = summary.title;
-      if (summary.artist) document.getElementById("artistInput").value = summary.artist;
-      if (summary.source_audio_path) {
-        document.getElementById("audioPathInput").value = summary.source_audio_path;
-      }
-      if (summary.source_midi_path) {
-        document.getElementById("midiPathInput").value = summary.source_midi_path;
-      }
-      if (summary.source_gp_path) {
-        document.getElementById("gpPathInput").value = summary.source_gp_path;
-      }
-      saveWizardSession();
-      updatePreview();
+    const summary = songData.analysis_summary;
+    let overrides = songData.overrides || {};
+    if (activeDraft) {
+      const draftRes = await fetch(`/api/projects/${encodeURIComponent(activeDraft)}/open`, {method:"POST"});
+      if (!draftRes.ok) throw new Error("Saved draft unavailable");
+      const {project} = await draftRes.json();
+      if (project.mode !== "song" || project.song_id !== songParam) throw new Error("Draft workspace mismatch");
+      overrides = project.overrides || overrides;
     }
-  } catch (_e) {}
+    const fullTitle = overrides.title || songData.chart?.title || summary.title || "";
+    const artist = overrides.artist || summary.artist || "";
+    const tag = overrides.editor_append_tag || "";
+    const tagged = !!tag && fullTitle.endsWith(" " + tag);
+    projectMetadataKey = JSON.stringify([fullTitle, artist, tag]);
+    if (saved?.workspaceId === songParam && (saved?.draftId || "") === activeDraft && saved?.metadataKey === projectMetadataKey) {
+      // Same workspace and unchanged saved metadata: preserve the in-progress builder draft.
+      return;
+    }
+    clearWorkspaceFields();
+    document.getElementById("titleInput").value = tagged ? fullTitle.slice(0, -tag.length - 1) : fullTitle;
+    document.getElementById("artistInput").value = artist;
+    document.getElementById("chkAppendVersion").checked = tagged;
+    document.getElementById("titleAppendInput").value = tagged ? tag : "";
+    document.getElementById("audioPathInput").value = summary.source_audio_path || "";
+    document.getElementById("midiPathInput").value = summary.source_midi_path || "";
+    document.getElementById("gpPathInput").value = summary.source_gp_path || "";
+    if (saved?.workspaceId !== songParam || (saved?.draftId || "") !== activeDraft) applyChartControls(overrides);
+  } catch (err) {
+    // Never let another song's staged files masquerade as this workspace.
+    if (saved?.workspaceId !== songParam) clearWorkspaceFields();
+    setProfileStatus(`Could not reopen ${songParam}. Choose New song or check that the workspace still exists.`);
+  }
 }
 // TaikoLab Web Wizard Frontend Controller
 
@@ -73,19 +135,21 @@ async function initWizard() {
   await loadWizardSettings();
   restoreBuildLog();
   await checkUrlSongParam();
+  wizardReady = true;
+  saveWizardSession();
   updatePreview();
 }
 
 async function loadDisplayPrefs() {
   let theme = normalizeTheme(localStorage.getItem("taikolab-theme"));
-  let webviewZoom = normalizeWebviewZoom(localStorage.getItem("taikolab-webview-zoom"));
+  let webviewZoom = normalizeWebviewZoom(localStorage.getItem("taikolab-builder-webview-zoom") ?? localStorage.getItem("taikolab-webview-zoom"));
   try {
     const response = await fetch("/api/ui-preferences");
     if (response.ok) {
       const prefs = await response.json();
       theme = normalizeTheme(prefs.ui_theme);
-      if (typeof prefs.ui_webview_zoom === "number") {
-        webviewZoom = normalizeWebviewZoom(prefs.ui_webview_zoom);
+      if (typeof (prefs.ui_builder_webview_zoom ?? prefs.ui_webview_zoom) === "number") {
+        webviewZoom = normalizeWebviewZoom(prefs.ui_builder_webview_zoom ?? prefs.ui_webview_zoom);
       }
     }
   } catch (error) {
@@ -147,12 +211,12 @@ async function applyWizardWebviewZoom(value, persist = true) {
   }
   wizardWebviewZoom = zoom;
   try {
-    localStorage.setItem("taikolab-webview-zoom", String(zoom));
+    localStorage.setItem("taikolab-builder-webview-zoom", String(zoom));
   } catch (error) {
     console.error("Could not save WebView zoom to local storage:", error);
   }
   renderWizardWebviewZoom();
-  if (persist) persistDisplayPreference({ ui_webview_zoom: zoom });
+  if (persist) persistDisplayPreference({ ui_builder_webview_zoom: zoom });
 }
 
 function persistDisplayPreference(patch) {
@@ -685,8 +749,23 @@ function setupEventListeners() {
 
   // Navigation Button
   document.getElementById("btnOpenConsole").addEventListener("click", () => {
-    window.location.href = "/console";
+    saveWizardSession();
+    const target = activeDraft ? `project:${activeDraft}` : activeWorkspace;
+    window.location.href = target ? `/console?song=${encodeURIComponent(target)}` : "/console?empty=1";
   });
+  document.getElementById("btnNewWorkspace").addEventListener("click", () => {
+    if (wizardState.building) return;
+    clearWorkspaceFields();
+    projectMetadataKey = "";
+    activeDraft = "";
+    rememberWorkspace("");
+    const url = new URL(window.location.href);
+    url.searchParams.set("new", "1");
+    history.replaceState(null, "", url);
+    saveWizardSession();
+    updatePreview();
+  });
+  window.addEventListener("pagehide", saveWizardSession);
 
   // Version Tag Buttons
   document.getElementById("btnClearTag").addEventListener("click", () => {
@@ -779,9 +858,6 @@ function setupEventListeners() {
           if (inputId === "songsDirInput") {
             await persistSongsDirectory();
           }
-          if (["audioPathInput", "midiPathInput", "gpPathInput"].includes(inputId)) {
-            saveWizardSession();
-          }
           if (endpoint === "audio" || endpoint === "midi" || endpoint === "gp") {
             wizardState.directories[endpoint] = json.path.replace(/[\\/][^\\/]+$/, "");
           }
@@ -789,6 +865,7 @@ function setupEventListeners() {
             document.getElementById("titleInput").value = json.title;
             if (json.artist) document.getElementById("artistInput").value = json.artist;
           }
+          saveWizardSession();
           updatePreview();
         }
       }
@@ -844,6 +921,7 @@ function handleWizardSessionInput(event) {
 }
 
 function saveWizardSession() {
+  if (!wizardReady) return;
   const sliders = Object.fromEntries(
     [...document.querySelectorAll('input[type="range"][id]')].map((control) => [
       control.id,
@@ -862,6 +940,9 @@ function saveWizardSession() {
     ]),
   );
   const session = {
+    workspaceId: activeWorkspace,
+    draftId: activeDraft,
+    metadataKey: projectMetadataKey,
     sliders,
     selects,
     checkboxes,
@@ -919,6 +1000,7 @@ function restoreWizardSession() {
       if (el) el.value = value;
     }
   }
+  for (const course of ["Easy", "Normal", "Hard", "Oni"]) syncRhythmSourceChecks(`follow${course}Select`);
   if (typeof session.title_append === "string") {
     const tagEl = document.getElementById("titleAppendInput");
     if (tagEl) tagEl.value = session.title_append;
@@ -986,8 +1068,15 @@ async function startBuild() {
 
   if (!audio) { labNotice("Please select an audio file first."); return; }
   if (!title || !artist) { labNotice("Please enter both title and artist."); return; }
-  if (!songsDir) { labNotice("Please choose your OpenTaiko / YataiDON Songs folder."); return; }
+  if (!songsDir) {
+    const exportSettings = document.getElementById("exportSettingsDrawer");
+    if (exportSettings) exportSettings.open = true;
+    labNotice("Please choose your OpenTaiko / YataiDON Songs folder.");
+    return;
+  }
 
+  const drawer = document.getElementById("monitorDrawer");
+  if (drawer) drawer.open = true;
   wizardState.building = true;
   const buildBtn = document.getElementById("btnBuildAndLaunch");
   buildBtn.disabled = true;
@@ -1085,6 +1174,15 @@ async function startBuild() {
     } else {
       data = await res.json();
     }
+    activeDraft = "";
+    rememberWorkspace(data.song_id);
+    projectMetadataKey = JSON.stringify([
+      payload.append_version && payload.version_tag ? `${payload.title} ${payload.version_tag}`.trim() : payload.title,
+      payload.artist, payload.append_version ? payload.version_tag : "",
+    ]);
+    // A replacement can move staged sources to an archive. Reload source paths on return.
+    if (payload.existing_action === "replace") projectMetadataKey = "";
+    saveWizardSession();
     appendBuildLog(`[BUILD SUCCESS] Chart ${data.song_id} created!`);
     appendBuildLog("Opening Customization Console...");
     spinner.textContent = "Complete!";

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .score_map import ScoreMap
 from .gp_reconciliation import GpReconciliation
+from .phase_audit import PhaseAudit
 
 
 class _Record(BaseModel):
@@ -109,6 +110,8 @@ class AlignmentArtifact(_Record):
     output_bars: tuple[OutputBarRecord, ...]
     diagnostics: tuple[str, ...] = ()
     gp_reconciliation: GpReconciliation | None = None
+    # Optional, non-authoritative evidence; old sidecars load with None.
+    phase_audit: PhaseAudit | None = None
 
     @model_validator(mode="after")
     def check_geometry(self) -> AlignmentArtifact:

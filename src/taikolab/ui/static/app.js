@@ -27,10 +27,20 @@ function bindRhythmSourceChecks() {
   });
 }
 
-function updateBuilderBackLink(songId) {
+const ACTIVE_WORKSPACE_KEY = "taikolab-active-workspace-v1";
+function updateBuilderBackLink(songId, draftId = null) {
   const btn = document.getElementById("btnBackToBuilder");
-  if (btn && songId) {
-    btn.href = `/wizard?song=${encodeURIComponent(songId)}`;
+  if (btn) btn.href = songId ? `/wizard?song=${encodeURIComponent(songId)}${draftId ? "&draft=" + encodeURIComponent(draftId) : ""}` : "/wizard?new=1";
+  try {
+    if (songId) localStorage.setItem(ACTIVE_WORKSPACE_KEY, songId);
+    else localStorage.removeItem(ACTIVE_WORKSPACE_KEY);
+  } catch (_) {}
+  if (songId) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("empty");
+    url.searchParams.delete("import_id");
+    url.searchParams.set("song", draftId ? `project:${draftId}` : songId);
+    history.replaceState(null, "", url);
   }
 }
 // Forward uncaught UI/JS errors to the command window for instant debugging
@@ -2303,23 +2313,24 @@ function effectiveSectionSource(sec, diff) {
   return rule;
 }
 
-function formatSectionBadge(sec) {
-  const courseRules = state.data?.overrides?.difficulty_overrides || {};
-  const custom = Object.entries({...courseRules, ...(sec.difficulty_rules || {})})
-    .map(([d]) => [d, effectiveSectionSource(sec, d)]);
-  let base = sec.follow_mode || "auto";
-  if (custom.length > 0) {
-    base = custom.map(([d, r]) => `${d[0].toUpperCase()}:${r.follow_mode || "auto"}${r.inherited ? "*" : ""}`).join(" ");
-  }
-  const bStyle = sec.blend_style && sec.blend_style !== "simultaneous"
-    ? sec.blend_style
-    : (custom.find(([, r]) => r.blend_style && r.blend_style !== "simultaneous")?.[1]?.blend_style || "");
-  const blendTag = bStyle ? ` [${bStyle.replace("alt_", "").toUpperCase()}]` : "";
-  return base + blendTag;
+function formatSectionBadge(sec, diff = document.getElementById("diffSelect").value) {
+  const rule = effectiveSectionSource(sec, diff);
+  const labels = {
+    auto: "Automatic", drums: "Drums", vocals: "Vocals", guitar: "Instruments",
+    drums_vocals: "Drums + vocals", hybrid: "Drums + inst.",
+    vocals_guitar: "Vocals + inst.", all_balanced: "All sources", chaos_roll: "Chaos rolls",
+  };
+  const source = labels[rule.follow_mode || "auto"] || "Custom sources";
+  const policy = {strict:"Strict", preferred:"Preferred", automatic:"Automatic"}[rule.source_policy];
+  const scope = rule.inherited ? "Inherited" : (rule.follow_mode === "auto" ? "Default" : (sec.difficulty_rules?.[diff] ? "Custom" : "Section"));
+  const blend = {alt_2bar:"2-bar alternation", alt_4bar:"4-bar alternation", adaptive:"Adaptive blend"}[rule.blend_style];
+  return [source, scope, policy, blend].filter(Boolean).join(" · ");
 }
 
 function renderSectionList() {
   const container = document.getElementById("sectionList");
+  const previousScroll = container.scrollTop;
+  const keepFocus = container.contains(document.activeElement);
   container.innerHTML = "";
   const secs = state.data?.overrides?.sections || [];
   const sectionLimit = getSectionTrimLimitSec();
@@ -2338,17 +2349,34 @@ function renderSectionList() {
     div.className = "section-item" + (idx === state.selectedSectionIdx ? " active" : "");
     div.innerHTML = `
       <div>
-        <div><strong>${sec.label || `Part ${idx + 1}`}</strong></div>
-        <div class="sec-meta">${fmtTime(sec.start_sec)} &ndash; ${fmtTime(visibleEnd)}</div>
+        <div><strong class="section-display-name"></strong></div>
+        <div class="sec-meta">${fmtTime(sec.start_sec)} – ${fmtTime(visibleEnd)}</div>
       </div>
-      <span class="badge">${formatSectionBadge(sec)}</span>
+      <span class="section-source-summary"></span>
     `;
+    div.querySelector(".section-display-name").textContent = sec.label || `Part ${idx + 1}`;
+    const sourceSummary = div.querySelector(".section-source-summary");
+    sourceSummary.textContent = formatSectionBadge(sec);
+    sourceSummary.title = (state.data?.chart?.courses || []).map(c =>
+      `${COURSE_LABELS[c.difficulty] || c.difficulty}: ${formatSectionBadge(sec, c.difficulty)}`
+    ).join("\n");
+    div.tabIndex = 0;
+    div.setAttribute("role", "button");
+    div.setAttribute("aria-current", idx === state.selectedSectionIdx ? "true" : "false");
+    div.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        div.click();
+      }
+    });
     div.onclick = () => {
       selectSection(idx);
       seekToSec(sec.start_sec);
     };
     container.appendChild(div);
   });
+  container.scrollTop = previousScroll;
+  if (keepFocus) container.querySelector(".section-item.active")?.focus({preventScroll:true});
   refreshTailTrimControls();
 }
 
@@ -2600,6 +2628,7 @@ function populateInspector() {
   document.getElementById("secRangeBadge").textContent =
     `${fmtTime(sec.start_sec)} - ${fmtTime(visibleEnd)}${clippedNote}`;
   document.getElementById("secLabel").value = sec.label || "";
+  document.getElementById("sectionInspectorScope").textContent = `${sec.label || "Section"} · ${COURSE_LABELS[diff] || diff}`;
   const sourceRule = effectiveSectionSource(sec, diff);
   document.getElementById("secFollow").dataset.sourceDirty = "0";
   document.getElementById("secSourcePolicy").value = sourceRule.source_policy || "";
@@ -2967,10 +2996,9 @@ window.addEventListener("beforeunload", e => {
 editorField("btnBackToBuilder").addEventListener("click", event => {
   if (!hasEdits()) return;
   event.preventDefault();
-  const href = event.currentTarget.href;
   switchEditor(() => {
     checkpoint();
-    window.location.assign(href);
+    window.location.assign(editorField("btnBackToBuilder").href);
   });
 });
 async function switchEditor(action) {
@@ -3488,6 +3516,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   scheduleEditorSliderSessionSave(true);
   state.importId = importId;
   state.songId = importId;
+  updateBuilderBackLink(null);
   state.sourceTjaPath = sourcePath;
   state.lastRegionKey = "";
   state.viewTime = 0;
@@ -3649,12 +3678,12 @@ async function applyEditorWebviewZoom(factor, persist = true) {
   }
   editorWebviewZoom = zoom;
   try {
-    localStorage.setItem("taikolab-webview-zoom", String(zoom));
+    localStorage.setItem("taikolab-editor-webview-zoom", String(zoom));
   } catch (error) {
     console.error("Could not save WebView zoom to local storage:", error);
   }
   renderWebviewZoomControls();
-  if (persist) persistDisplayPreference({ ui_webview_zoom: zoom });
+  if (persist) persistDisplayPreference({ ui_editor_webview_zoom: zoom });
 }
 
 document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
@@ -3698,7 +3727,7 @@ async function loadUiPreferences() {
     if (cached !== null && cached !== "") val = Math.round(Number(cached) || 0);
   } catch (_e) {}
   try {
-    const cachedZoom = Number(localStorage.getItem("taikolab-webview-zoom"));
+    const cachedZoom = Number(localStorage.getItem("taikolab-editor-webview-zoom") ?? localStorage.getItem("taikolab-webview-zoom"));
     if (Number.isFinite(cachedZoom) && cachedZoom > 0) webviewZoom = cachedZoom;
   } catch (_e) {}
   try {
@@ -3712,7 +3741,7 @@ async function loadUiPreferences() {
         histLimit = Math.max(5, Math.min(100, Math.round(data.undo_history_limit)));
       }
       if (typeof data.ui_theme === "string") uiTheme = data.ui_theme;
-      if (typeof data.ui_webview_zoom === "number") webviewZoom = data.ui_webview_zoom;
+      if (typeof (data.ui_editor_webview_zoom ?? data.ui_webview_zoom) === "number") webviewZoom = data.ui_editor_webview_zoom ?? data.ui_webview_zoom;
     }
   } catch (_e) {}
   val = Math.max(-250, Math.min(250, val));
@@ -3841,13 +3870,17 @@ async function init() {
 
   const songs = await refreshSongAndProjectDropdown();
   if (new URLSearchParams(window.location.search).has("empty")) {
+    updateBuilderBackLink(null);
     editorField("songSelect").selectedIndex = -1;
     editorField("songModeBadge").textContent = "Choose a song";
     editorField("btnDeleteSong").disabled = true;
     requestAnimationFrame(drawLoop);
     return;
   }
-  const requested = new URLSearchParams(window.location.search).get("song");
+  let requested = new URLSearchParams(window.location.search).get("song");
+  if (!requested) {
+    try { requested = localStorage.getItem(ACTIVE_WORKSPACE_KEY); } catch (_) {}
+  }
   if (requested) {
     const songSelect = document.getElementById("songSelect");
     if ([...songSelect.options].some((option) => option.value === requested)) {
@@ -3855,7 +3888,11 @@ async function init() {
     }
     if (requested.startsWith("project:")) await loadSavedProject(requested.slice(8));
     else if (songs.some(s => s.song_id === requested)) await loadSong(requested);
-    else editorField("songSelect").selectedIndex = -1;
+    else {
+      editorField("songSelect").selectedIndex = -1;
+      updateBuilderBackLink(null);
+      showToast(`Workspace unavailable: ${requested}. Choose a song.`);
+    }
   } else if (songs.length > 0) {
     const preferred = songs.find((s) => s.song_id === "dumpweed")?.song_id || songs[0].song_id;
     document.getElementById("songSelect").value = preferred;
@@ -6583,6 +6620,7 @@ document.getElementById("presetSelect").addEventListener("change", () => {
 });
 document.getElementById("diffSelect").addEventListener("change", () => {
   clearSelection();
+  renderSectionList();
   renderDiagnostics();
   populateChartControls();
   populateInspector();
@@ -7456,7 +7494,10 @@ document.getElementById("btnConfirmSaveProject").addEventListener("click", async
   const saved = await res.json();
   state.activeProjectName = saved.project_name;
   state.activeProjectId = saved.project_id;
-  if (!state.importId) await refreshSongAndProjectDropdown(`project:${saved.project_id}`);
+  if (!state.importId) {
+    updateBuilderBackLink(state.songId, saved.project_id);
+    await refreshSongAndProjectDropdown(`project:${saved.project_id}`);
+  }
   updateSongModeBadge();
   document.getElementById("projectModal").classList.add("hidden");
   showToast(`Saved draft → ★ ${saved.project_name}`);
@@ -7532,6 +7573,7 @@ async function loadSavedProject(projectId) {
 
   state.activeProjectName = project.project_name;
   state.activeProjectId = projectId;
+  if (project.mode === "song") updateBuilderBackLink(project.song_id, projectId);
   state.data.overrides = project.overrides;
   state.data.overrides.song_id = state.songId;
   if (project.chart_snapshot) state.data.chart = project.chart_snapshot;
@@ -7577,15 +7619,15 @@ refreshSliderProfiles();
 
 // --- Section Customizer Matrix Modal & Save-As-New (-s) ---
 const MATRIX_MODE_LABELS = {
-  auto: "Course Default (Untouched)",
-  drums: "Drums Only",
-  vocals: "Vocals Only",
-  guitar: "Instruments Only",
+  auto: "Inherit course",
+  drums: "Drums only",
+  vocals: "Vocals only",
+  guitar: "Instruments only",
   drums_vocals: "Drums + Vocals",
   hybrid: "Drums + Instruments",
   vocals_guitar: "Vocals + Instruments",
-  all_balanced: "All Balanced (Drums Lead)",
-  chaos_roll: "Chaos Drumroll",
+  all_balanced: "All sources (drums lead)",
+  chaos_roll: "Chaos drumroll",
 };
 
 function matrixChecksFromMode(mode) {
@@ -7633,6 +7675,9 @@ function renderSectionMatrixModal() {
 
   const tbody = document.getElementById("sectionMatrixBody");
   tbody.innerHTML = "";
+  const baseline = courses.some(c => c.difficulty === "hard") ? "hard" : document.getElementById("diffSelect").value;
+  document.getElementById("matrixBaselineLabel").textContent =
+    `Starting values: ${COURSE_LABELS[baseline] || baseline}. Edited rows update selected courses.`;
   const secs = state.data.overrides.sections || [];
   const baseTriplePct = "";
   const baseMaxHits = "";
@@ -7686,15 +7731,15 @@ function renderSectionMatrixModal() {
     tr.dataset.dirty = "0";
     tr.innerHTML = `
       <td>
-        <div><strong>${sec.label || `Part ${idx + 1}`}</strong></div>
-        <div class="sec-meta mono">${fmtTime(sec.start_sec)} &ndash; ${fmtTime(sec.end_sec)}</div>
+        <div><strong class="matrix-section-name"></strong></div>
+        <div class="sec-meta mono">${fmtTime(sec.start_sec)} – ${fmtTime(sec.end_sec)}</div>
       </td>
       <td>
         <div class="matrix-focus-cell">
           <div class="matrix-src-checks">
-            <label class="inline-check"><input type="checkbox" class="mx-src-d" ${bd ? "checked" : ""} /> Drums</label>
-            <label class="inline-check"><input type="checkbox" class="mx-src-v" ${bv ? "checked" : ""} /> Vocals</label>
-            <label class="inline-check"><input type="checkbox" class="mx-src-g" ${bg ? "checked" : ""} /> Instruments</label>
+            <label class="inline-check"><input type="checkbox" title="Drums" aria-label="Drums" class="mx-src-d" ${bd ? "checked" : ""} /> D</label>
+            <label class="inline-check"><input type="checkbox" title="Vocals" aria-label="Vocals" class="mx-src-v" ${bv ? "checked" : ""} /> V</label>
+            <label class="inline-check"><input type="checkbox" title="Instruments" aria-label="Instruments" class="mx-src-g" ${bg ? "checked" : ""} /> I</label>
           </div>
           <select class="mx-follow">
             ${Object.entries(MATRIX_MODE_LABELS).map(([k, txt]) => `<option value="${k}" ${k === mode ? "selected" : ""}>${txt}</option>`).join("")}
@@ -7736,25 +7781,25 @@ function renderSectionMatrixModal() {
           </select>
         </div>
       </td>
-      <td><input type="number" class="matrix-num mx-speed" min="0.10" max="5.00" step="0.05" value="${speedVal}" title="Relative highway speed multiplier (0.10x crawl to 5.00x hyper)" /> x</td>
-      <td><input type="number" class="matrix-num mx-density" min="30" max="250" step="5" value="${densPct}" title="Section note density %" /> %</td>
-      <td><input type="number" class="matrix-num mx-triples" min="0" max="100" step="5" value="${triVal}" placeholder="Auto" title="Blank = inherit global/course triple %" /> %</td>
-      <td><input type="number" class="matrix-num mx-doubles" min="0" max="100" step="5" value="${dblVal}" placeholder="Auto" title="Blank = inherit global/course double %" /> %</td>
-      <td><input type="number" class="matrix-num mx-quads" min="0" max="100" step="5" value="${quadVal}" placeholder="Auto" title="Blank = inherit global/course quad &amp; stream %" /> %</td>
+      <td><input type="number" class="matrix-num mx-speed" min="0.10" max="5.00" step="0.05" value="${speedVal}" title="Relative highway speed multiplier (0.10x crawl to 5.00x hyper)" /></td>
+      <td><input type="number" class="matrix-num mx-density" min="30" max="250" step="5" value="${densPct}" title="Section note density %" /></td>
+      <td><input type="number" class="matrix-num mx-triples" min="0" max="100" step="5" value="${triVal}" placeholder="Auto" title="Blank = inherit global/course triple %" /></td>
+      <td><input type="number" class="matrix-num mx-doubles" min="0" max="100" step="5" value="${dblVal}" placeholder="Auto" title="Blank = inherit global/course double %" /></td>
+      <td><input type="number" class="matrix-num mx-quads" min="0" max="100" step="5" value="${quadVal}" placeholder="Auto" title="Blank = inherit global/course quad &amp; stream %" /></td>
       <td>
         <div class="matrix-blend-cell" style="min-width:110px;">
-          <label class="inline-check">Cpx <input type="number" class="matrix-num mx-comp" min="0" max="100" step="5" value="${compVal}" placeholder="Auto" /> %</label>
-          <label class="inline-check">Syn <input type="number" class="matrix-num mx-syncopation" min="0" max="100" step="5" value="${syncVal}" placeholder="Auto" /> %</label>
+          <label class="inline-check">Cpx <input type="number" class="matrix-num mx-comp" min="0" max="100" step="5" value="${compVal}" placeholder="Auto" /></label>
+          <label class="inline-check">Syn <input type="number" class="matrix-num mx-syncopation" min="0" max="100" step="5" value="${syncVal}" placeholder="Auto" /></label>
         </div>
       </td>
       <td>
         <div class="matrix-blend-cell" style="min-width:110px;">
-          <label class="inline-check">Snr <input type="number" class="matrix-num mx-snare-up" min="0" max="100" step="5" value="${snUpVal}" placeholder="Auto" /> %</label>
-          <label class="inline-check">D/K <input type="number" class="matrix-num mx-donkat" min="0" max="100" step="5" value="${dkVal}" placeholder="Auto" /> %</label>
+          <label class="inline-check">Snr <input type="number" class="matrix-num mx-snare-up" min="0" max="100" step="5" value="${snUpVal}" placeholder="Auto" /></label>
+          <label class="inline-check">D/K <input type="number" class="matrix-num mx-donkat" min="0" max="100" step="5" value="${dkVal}" placeholder="Auto" /></label>
         </div>
       </td>
-      <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /> %</td>
-      <td><input type="number" class="matrix-num mx-kusu" min="0" max="100" step="5" value="${kusuVal}" placeholder="Auto" title="Blank = inherit global Shaking Ball %" /> %</td>
+      <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /></td>
+      <td><input type="number" class="matrix-num mx-kusu" min="0" max="100" step="5" value="${kusuVal}" placeholder="Auto" title="Blank = inherit global Shaking Ball %" /></td>
       <td><input type="number" class="matrix-num mx-maxhits" min="4" max="10" step="1" value="${hitsVal}" placeholder="Auto" title="Max hits per bar eligible for triples (4-10)" /></td>
       <td>
         <div class="matrix-blend-cell">
@@ -7766,6 +7811,7 @@ function renderSectionMatrixModal() {
       <td><button type="button" class="btn-xs mx-jump">Go</button></td>
     `;
 
+    tr.querySelector(".matrix-section-name").textContent = sec.label || `Part ${idx + 1}`;
     const markDirty = () => {
       tr.dataset.dirty = "1";
       tr.classList.add("matrix-row-dirty");
@@ -7929,6 +7975,20 @@ function applySectionMatrixToOverrides() {
   });
   return dirtyCount;
 }
+
+const matrixModal = document.getElementById("sectionMatrixModal");
+const matrixWindow = matrixModal.querySelector(".modal-card");
+const matrixMaxButton = document.getElementById("btnMatrixMaximize");
+matrixMaxButton.addEventListener("click", () => {
+  const maximized = matrixModal.classList.toggle("matrix-maximized");
+  matrixWindow.style.removeProperty("width");
+  matrixWindow.style.removeProperty("height");
+  matrixMaxButton.textContent = maximized ? "Restore" : "Maximize";
+  matrixMaxButton.setAttribute("aria-pressed", String(maximized));
+});
+document.getElementById("matrixColumnView").addEventListener("change", event => {
+  matrixModal.querySelector(".matrix-table-wrap").dataset.view = event.target.value;
+});
 
 document.getElementById("btnOpenSectionMatrix").addEventListener("click", () => {
   if (!state.data || state.importId) return;

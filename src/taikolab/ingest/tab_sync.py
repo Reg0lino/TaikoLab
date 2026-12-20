@@ -3291,11 +3291,26 @@ def import_midi_aligned(
             f"{len(gp_hints.palm_mute_bars)} palm-mute bars"
         )
 
+    phase_report = None
+    phase_diagnostics = ()
     if manual_offset_sec is None and len(warped_bars) >= 4:
         _print_honest_sync_audit(warped_bars, warped_drums, real_drums, flux=align_flux)
         from taikolab.ingest.alignment.local_refinement import class_audit
         for audit_line in class_audit(warped_drums, real_drums, warped_bars):
             print(f"[TaikoLab SyncAudit] {audit_line}")
+
+        # Read-only: compare whole-bar alternatives against already detected
+        # real drums. Never alter knots, events, meter, or the accepted chart.
+        try:
+            from taikolab.ingest.alignment.phase_audit import audit_phases, summarize
+            phase_report = audit_phases(warped_bars, kept_solver_indices, warped_drums, real_drums)
+            phase_diagnostics = summarize(phase_report)
+        except Exception as exc:
+            # Diagnostic failure must not block a working import.
+            phase_report = None
+            phase_diagnostics = (f"Phase audit unavailable ({type(exc).__name__}).",)
+        for diagnostic in phase_diagnostics:
+            print(f"[TaikoLab Alignment] {diagnostic}")
 
     beats: list[BeatEvent] = []
     regions: list[TempoRegion] = []
@@ -3375,8 +3390,9 @@ def import_midi_aligned(
             from taikolab.ingest.alignment.intro_guard import missing_source_summary
             summary = missing_source_summary(artifact)
             artifact = artifact.model_copy(update={
-                "diagnostics": artifact.diagnostics + intro_diagnostics
+                "diagnostics": artifact.diagnostics + intro_diagnostics + phase_diagnostics
                     + ((summary,) if summary else ()),
+                "phase_audit": phase_report,
             })
         except (OSError, ValueError) as exc:
             analysis.alignment_id = None
