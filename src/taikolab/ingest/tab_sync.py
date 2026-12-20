@@ -3107,24 +3107,58 @@ def import_midi_aligned(
             kept_solver_indices.append(solver_idx)
 
     gp_hints = None
+    raw_gp_hints = None
+    gp_report = None
     if gp_path is not None and gp_path.is_file():
         from taikolab.ingest.gp_parser import parse_gp_hints
+        from taikolab.ingest.alignment.gp_reconciliation import (
+            read_navigation, reconcile_gp, project_gp_hints, score_spans, summarize,
+        )
 
-        gp_hints = parse_gp_hints(gp_path)
-        for sec in gp_hints.sections:
-            if 0 <= sec.bar_idx < len(raw_midi_bars):
-                sec.time_sec = round(max(0.0, warp(raw_midi_bars[sec.bar_idx][0])), 4)
-        if gp_hints.bar_meters:
-            updated_bars = []
-            for b_idx, (b_ws, b_we, b_bpm, b_n, b_d, b_orig_s, b_orig_dur) in enumerate(warped_bars):
-                if b_idx in gp_hints.bar_meters:
-                    gp_n, gp_d = gp_hints.bar_meters[b_idx]
-                    if (gp_n, gp_d) != (b_n, b_d):
-                        new_bpm = max(30.0, min(360.0, 240.0 * gp_n / (gp_d * max(0.15, b_orig_dur))))
-                        updated_bars.append((b_ws, b_we, new_bpm, gp_n, gp_d, b_orig_s, b_orig_dur))
-                        continue
-                updated_bars.append((b_ws, b_we, b_bpm, b_n, b_d, b_orig_s, b_orig_dur))
-            warped_bars = updated_bars
+        raw_gp_hints = parse_gp_hints(gp_path)
+        gp_hints = raw_gp_hints.model_copy(deep=True)
+        if source_score is not None:
+            raw_spans = score_spans(source_score)
+            repeat_spans, nav_warnings = read_navigation(gp_path)
+            gp_report = reconcile_gp(
+                raw_gp_hints, raw_spans, bars, kept_solver_indices, warped_bars,
+                repeats=repeat_spans, navigation_warnings=nav_warnings,
+            )
+            projected = project_gp_hints(
+                raw_gp_hints, gp_report, raw_spans, bars, kept_solver_indices, warped_bars,
+            )
+            print(f"[TaikoLab Alignment] {summarize(gp_report)}")
+            if projected is not None:
+                gp_hints = projected
+            else:
+                # Preserve existing sectioning as a compatibility fallback;
+                # its positional mapping is NOT accepted as source provenance.
+                print("[TaikoLab Alignment] GP sections/articulations remain legacy hints; "
+                      "GP meter override disabled pending structural review.")
+                for sec in gp_hints.sections:
+                    if 0 <= sec.bar_idx < len(raw_midi_bars):
+                        sec.time_sec = round(max(0.0, warp(raw_midi_bars[sec.bar_idx][0])), 4)
+                gp_hints.bar_meters = {
+                    i: (b[3], b[4]) for i, b in enumerate(warped_bars)
+                }
+            # In the source-aware path only MIDI/solver meter defines output.
+            # GP written indices must never relabel a split or clipped bar.
+        else:
+            # Source capture unavailable: retain the legacy import semantics.
+            for sec in gp_hints.sections:
+                if 0 <= sec.bar_idx < len(raw_midi_bars):
+                    sec.time_sec = round(max(0.0, warp(raw_midi_bars[sec.bar_idx][0])), 4)
+            if gp_hints.bar_meters:
+                updated_bars = []
+                for b_idx, (b_ws, b_we, b_bpm, b_n, b_d, b_orig_s, b_orig_dur) in enumerate(warped_bars):
+                    if b_idx in gp_hints.bar_meters:
+                        gp_n, gp_d = gp_hints.bar_meters[b_idx]
+                        if (gp_n, gp_d) != (b_n, b_d):
+                            new_bpm = max(30.0, min(360.0, 240.0 * gp_n / (gp_d * max(0.15, b_orig_dur))))
+                            updated_bars.append((b_ws, b_we, new_bpm, gp_n, gp_d, b_orig_s, b_orig_dur))
+                            continue
+                    updated_bars.append((b_ws, b_we, b_bpm, b_n, b_d, b_orig_s, b_orig_dur))
+                warped_bars = updated_bars
         print(
             f"[TaikoLab TabSync] Parsed GP sidecar ({gp_path.name}): "
             f"{len(gp_hints.sections)} sections, {len(gp_hints.accent_bars)} accent bars, "
@@ -3198,7 +3232,8 @@ def import_midi_aligned(
                 alignment_id=analysis.alignment_id, analysis_bytes=analysis_bytes,
                 audio_sha256=audio_identity.digest, input_audio_sha256=input_audio_identity.digest,
                 gp_sha256=gp_identity.digest if gp_identity is not None else None,
-                gp_bar_meters=gp_hints.bar_meters if gp_hints is not None else None,
+                gp_bar_meters=raw_gp_hints.bar_meters if raw_gp_hints is not None else None,
+                gp_reconciliation=gp_report,
             )
         except (OSError, ValueError) as exc:
             analysis.alignment_id = None

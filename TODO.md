@@ -183,3 +183,5 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 - [ ] Work on `feat/midi-alignment-refinement`, not master.
 - [ ] Start T2.1: inspect authoritative source and write focused pure synthetic reproductions for immutable score membership and one-to-one matching. Do not start with a wholesale solver/UI rewrite.
 - [ ] Keep documentation current, stop on failing tests, get user playtest where behavior matters, then commit/push the chosen incremental patch.
+
+- [ ] T2.2b2: GP written-to-performed meter reconciliation, explicit simple-repeat candidates, safe source-to-output projection, no positional GP meter override when source map available. Uncertain GP section/articulation hints remain legacy-compatible and are flagged; no guessed structural correction. Read-only existing-song audit via taikolab.ingest.alignment.gp_reconciliation. Validate local full suite and odd-meter import before marking complete. Next: authoritative quantizer and structural/audio confidence.

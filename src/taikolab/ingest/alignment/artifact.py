@@ -19,6 +19,7 @@ from typing import Literal, Sequence
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .score_map import ScoreMap
+from .gp_reconciliation import GpReconciliation
 
 
 class _Record(BaseModel):
@@ -107,6 +108,7 @@ class AlignmentArtifact(_Record):
     audio_knots_sec: tuple[float, ...]
     output_bars: tuple[OutputBarRecord, ...]
     diagnostics: tuple[str, ...] = ()
+    gp_reconciliation: GpReconciliation | None = None
 
     @model_validator(mode="after")
     def check_geometry(self) -> AlignmentArtifact:
@@ -195,6 +197,7 @@ def capture_artifact(
     input_audio_sha256: str,
     gp_sha256: str | None = None,
     gp_bar_meters: dict[int, tuple[int, int]] | None = None,
+    gp_reconciliation: GpReconciliation | None = None,
 ) -> AlignmentArtifact:
     """Describe what the existing solver actually retained; do not fix it here."""
     if score.source_sha256 is None:
@@ -269,7 +272,7 @@ def capture_artifact(
         track_names=tuple(track_names), source_bars=source_bars, source_events=source_events,
         source_tempos=source_tempos, score_knots_sec=tuple(map(float, score_knots)),
         audio_knots_sec=tuple(map(float, audio_knots)), output_bars=tuple(outputs),
-        diagnostics=tuple(diagnostics),
+        diagnostics=tuple(diagnostics), gp_reconciliation=gp_reconciliation,
     )
 
 
