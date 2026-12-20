@@ -56,9 +56,7 @@ Audio-only chart generation is supported, but the most reliable results come fro
 - **MIDI is strongly recommended for timing and note placement.** TaikoLab reads MIDI events and aligns them against the audio, using the recorded performance to help correct timing drift and place events against the actual track. A reasonably accurate MIDI that matches the recording can make a substantial difference.
 - **Guitar Pro is recommended for musical structure.** Its measures, section markers, meter information, and musical cues can help TaikoLab identify sections and organize the chart. This is especially useful for sectioning.
 - Use files that match the exact version or arrangement of the audio as closely as possible. A MIDI or GP file from a different edit, live performance, or arrangement can introduce mismatches rather than improve alignment.
-- Songsterr is one source I personally use for MIDI and Guitar Pro material. It is a paid service, but TaikoLab is not tied to Songsterr; compatible files from other sources can be used. Make sure you have the right to use any files you supply.
-
-Without MIDI or GP files, TaikoLab falls back to audio analysis. Treat that result as a starting point that may need more manual timing and section edits.
+- Songsterr is one source I personally use for MIDI and Guitar Pro material. It is a paid service, but TaikoLab is not tied to Songsterr; compatible files from other sources can be used. Psst. Take a look here. https://github.com/Metaphysics0/songsterr-downloader
 
 ### What the pipeline does
 

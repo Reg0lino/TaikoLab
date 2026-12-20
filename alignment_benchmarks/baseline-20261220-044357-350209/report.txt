@@ -1,0 +1,36 @@
+TaikoLab T1 alignment baseline
+Songs audited: 94
+Git commit: bbd56d1e9e8325cb9ffb9afe7a1495f2892dd9b7
+
+Largest raw-grid changes versus saved references (PROXIES):
+slipknot-eyeless-auto-v6 | workspace overrides (reconstructed) | p95 2216.3 ms | worst 2819.7 ms | >35 ms: 74
+slipknot-eyeless-auto-v6 | slipknot-eyeless-auto-v6.taikolab.json | p95 2216.3 ms | worst 2819.7 ms | >35 ms: 74
+converge-fault-and-fracture-auto-v7 | workspace overrides (reconstructed) | p95 1261.0 ms | worst 1370.2 ms | >35 ms: 23
+converge-fault-and-fracture-auto-v7 | converge-fault-and-fracture-auto-v7.taikolab.json | p95 1261.0 ms | worst 1370.2 ms | >35 ms: 21
+converge-fault-and-fracture-auto-v7-s2 | workspace overrides (reconstructed) | p95 1261.0 ms | worst 1370.2 ms | >35 ms: 23
+converge-fault-and-fracture-auto-v7-s2 | converge-fault-and-fracture-auto-v7-s2.taikolab.json | p95 1261.0 ms | worst 1370.2 ms | >35 ms: 23
+converge-fault-and-fracture-auto | workspace overrides (reconstructed) | p95 1119.5 ms | worst 1319.6 ms | >35 ms: 16
+converge-fault-and-fracture-auto | converge-fault-and-fracture-auto.taikolab.json | p95 1119.5 ms | worst 1319.6 ms | >35 ms: 16
+afi-the-days-of-the-phoenix-auto | workspace overrides (reconstructed) | p95 880.8 ms | worst 1005.6 ms | >35 ms: 27
+the-distillers-i-am-a-revenant-auto | workspace overrides (reconstructed) | p95 724.9 ms | worst 740.1 ms | >35 ms: 22
+the-distillers-i-am-a-revenant-auto | the-distillers-i-am-a-revenant-auto.taikolab.json | p95 724.9 ms | worst 740.1 ms | >35 ms: 22
+converge-concubine-auto | workspace overrides (reconstructed) | p95 639.4 ms | worst 664.0 ms | >35 ms: 19
+converge-concubine-auto | converge-concubine-auto.taikolab.json | p95 639.4 ms | worst 664.0 ms | >35 ms: 19
+slipknot-eyeless-auto-v0-2 | workspace overrides (reconstructed) | p95 528.7 ms | worst 739.4 ms | >35 ms: 37
+nofx-180-degrees-auto-v0-2 | workspace overrides (reconstructed) | p95 490.4 ms | worst 527.3 ms | >35 ms: 89
+nofx-180-degrees-auto-v0-2 | nofx-180-degrees-auto-v0-2.taikolab.json | p95 490.4 ms | worst 527.3 ms | >35 ms: 89
+nofx-my-vagina-auto | workspace overrides (reconstructed) | p95 403.9 ms | worst 936.8 ms | >35 ms: 13
+the-distillers-the-hunger-auto | workspace overrides (reconstructed) | p95 367.6 ms | worst 817.5 ms | >35 ms: 32
+system-of-a-down-needles-auto | workspace overrides (reconstructed) | p95 326.0 ms | worst 451.6 ms | >35 ms: 45
+afi-a-single-second-auto | workspace overrides (reconstructed) | p95 192.0 ms | worst 813.8 ms | >35 ms: 15
+
+Trusted audio comparisons:
+
+No audio analysis, rebuild or export was performed.
+Default offset is current config, not historical. Proxy comparisons are raw grid only, not accuracy measurements.
+Matching counts and meter do not prove source measure identity. Structural mismatches are not scored.
+Anchor indices are zero-based; the final index is the final measure edge. Leave uncertain times blank.
+Grid build time is quantizer time only, not full alignment pipeline runtime.
+
+Issues:
+None
