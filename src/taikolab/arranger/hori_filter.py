@@ -7,9 +7,9 @@ from bisect import bisect_left
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
 from taikolab.arranger.quantizer import MeasureSlot
-from taikolab.arranger.section_builder import MeasurePlan
+from taikolab.arranger.section_builder import MeasurePlan, source_allowed_at_time
 from taikolab.config import AppConfig
-from taikolab.schemas import ChartMeasure, DifficultyLevel, SongAnalysis, TaikoNote
+from taikolab.schemas import ChartMeasure, DifficultyLevel, SongAnalysis, SongOverrides, TaikoNote
 
 _MIN_ROLL_SPACING_MEASURES = 4
 
@@ -176,8 +176,11 @@ def _find_sustained_break_roll(
     plan: MeasurePlan,
     analysis: SongAnalysis | None,
     min_duration_sec: float,
+    overrides: SongOverrides | None = None,
 ) -> tuple[int, int, int, float, float] | None:
     """Offer a longer roll ONLY on true drum-free vocal holds (>=0.75s) right at a break/transition."""
+    if plan.rhythm_sources is not None and plan.follow_mode not in ("vocals", "drums_vocals", "vocals_guitar", "all_balanced"):
+        return None
     if analysis is None or plan.low_energy_guitar or len(bar_dict) > 2:
         return None
     real_bar_drums = sum(
@@ -189,6 +192,7 @@ def _find_sustained_break_roll(
     sustained = [
         ev for ev in analysis.vocal_events
         if slot.start_sec <= ev.time_sec < slot.end_sec and ev.duration_sec >= max(0.75, min_duration_sec)
+        and source_allowed_at_time("vocals", ev.time_sec, plan, overrides)
     ]
     if not sustained:
         return None
@@ -211,6 +215,7 @@ def build_ergonomic_measures_with_balloons(
     cfg: AppConfig,
     difficulty: DifficultyLevel,
     analysis: SongAnalysis | None = None,
+    overrides: SongOverrides | None = None,
 ) -> tuple[list[ChartMeasure], list[int]]:
     """Apply Hori limits, phrasing, multi-drum fill rolls, and climax balloons."""
     med_bar_hits, bar_drum_stats = _compute_song_drum_stats(analysis, slots)
@@ -279,7 +284,7 @@ def build_ergonomic_measures_with_balloons(
                         found = (s0, s1, len(keys), sp, 0.86)
             if found is None:
                 found = _find_sustained_break_roll(
-                    m_idx, bar_dict, slot, plan, analysis, cfg.hori.min_roll_duration_sec
+                    m_idx, bar_dict, slot, plan, analysis, cfg.hori.min_roll_duration_sec, overrides
                 )
             if found is not None:
                 start_slot, end_slot, hit_count, span_sec, avg_prio = found

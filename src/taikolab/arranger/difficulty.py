@@ -12,7 +12,8 @@ from taikolab.arranger.mapper_fusion import apply_guitar_fusion
 from taikolab.arranger.mapper_vocals import map_vocal_cadence, weave_hybrid_vocal_hooks
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
 from taikolab.arranger.roll_integrity import balloon_positions, prune_invalid_rolls
-from taikolab.arranger.section_builder import _find_section_override, build_measure_plans
+from taikolab.arranger.section_builder import _find_section_override, build_measure_plans, source_allowed_at_time
+from taikolab.arranger.rhythm_sources import candidate_source
 from taikolab.config import AppConfig
 from taikolab.schemas import (
     ChartDifficulty,
@@ -387,11 +388,27 @@ def build_course(
     )
     if not (overrides and overrides.ride_cymbal_mode == "ignore"):
         fused = _add_repeated_phrase_ride_accents(fused, drum_cands, drum_hits, slots, effective_rule_diff)
+    # Final source audit, including secondary anchors and synthetic cymbal accents.
+    fused = {key: cand for key, cand in fused.items()
+             if source_allowed_at_time(candidate_source(cand.source), cand.time_sec,
+                                       plans[key[0]], overrides)
+             and source_allowed_at_time(candidate_source(cand.source),
+                 slots[key[0]].start_sec + (key[1] / slots[key[0]].grid_size)
+                 * (slots[key[0]].end_sec - slots[key[0]].start_sec),
+                 plans[key[0]], overrides)}
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
-        fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis
+        fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis,
+        **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {})
     )
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
     protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence}
+    active_bars = {key[0] for key in fused}
+    protected_fills.update(i for i, plan in enumerate(plans)
+                           if plan.rhythm_sources is not None and i not in active_bars)
+    if overrides and any(p.rhythm_sources is not None for p in plans):
+        boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)}
+        protected_fills.update(i for i, slot in enumerate(slots)
+                               if any(slot.start_sec < t < slot.end_sec for t in boundaries))
     if protected_fills:
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
                                         protected_bars=protected_fills)

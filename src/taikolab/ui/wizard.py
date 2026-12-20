@@ -538,6 +538,11 @@ class TaikoWizard:
             )
             return source_labels.get(mode, "Automatic")
 
+        self.source_policies = {
+            difficulty: tk.StringVar(value=(chart_controls.difficulty_overrides.get(difficulty).source_policy
+                if chart_controls.difficulty_overrides.get(difficulty) else None) or "strict")
+            for difficulty in ("easy", "normal", "hard", "oni")
+        }
         self.source_modes = {
             difficulty: tk.StringVar(
                 value=source_mode_label(difficulty)
@@ -929,6 +934,11 @@ class TaikoWizard:
                 state="readonly",
                 width=18,
             ).grid(row=idx_c, column=1, sticky="w", pady=1)
+
+            ttk.Combobox(
+                sec_phrasing, textvariable=self.source_policies[difficulty],
+                values=("strict", "preferred", "automatic"), state="readonly", width=12,
+            ).grid(row=idx_c, column=2, sticky="w", pady=1)
 
         # --- Drawer 2: Density, Highway & Big Notes (Collapsed by default) ---
         sec_density = self._make_collapsible_section(
@@ -1907,6 +1917,8 @@ class TaikoWizard:
                 self.phrase_variations[d].set(rule.phrase_variation * 100.0)
             if d in self.source_modes and rule.follow_mode is not None:
                 self.source_modes[d].set(source_labels.get(rule.follow_mode, "Automatic"))
+            if d in self.source_policies:
+                self.source_policies[d].set(rule.source_policy or "strict")
         self.metadata_status.set(f"Loaded slider profile '{name}'.")
 
     def _delete_slider_profile(self) -> None:
@@ -1930,6 +1942,7 @@ class TaikoWizard:
         difficulty_overrides = {
             difficulty: DifficultyRuleOverride(
                 follow_mode=source_modes[self.source_modes[difficulty].get()],
+                source_policy=self.source_policies[difficulty].get(),
                 density_scale=float(self.density_scales[difficulty].get()) / 100.0,
                 phrase_variation=(
                     float(self.phrase_variations[difficulty].get()) / 100.0

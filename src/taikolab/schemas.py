@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 DrumClass = Literal["kick", "snare", "hihat", "tom", "crash", "ride", "unknown"]
 DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
+RhythmSourcePolicy = Literal["strict", "preferred", "automatic"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
 GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal"]
@@ -162,6 +163,7 @@ class TempoAnchor(BaseModel):
 
 
 class SectionDifficultyRule(BaseModel):
+    source_policy: RhythmSourcePolicy | None = None
     follow_mode: FollowMode = "auto"
     drum_sensitivity: float = Field(default=1.0, ge=0.1, le=3.0)
     vocal_sensitivity: float = Field(default=1.0, ge=0.1, le=3.0)
@@ -199,6 +201,7 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    source_policy: RhythmSourcePolicy | None = None
     start_sec: float = Field(ge=0.0)
     end_sec: float = Field(gt=0.0)
     label: str = ""
@@ -259,6 +262,8 @@ class DownbeatMarker(BaseModel):
 
 class DifficultyRuleOverride(BaseModel):
     follow_mode: FollowMode | None = None
+    source_policy: RhythmSourcePolicy | None = None
+    honor_section_sources: bool = True
     max_nps: float | None = Field(default=None, gt=0.5, le=30.0)
     star_rating: int | None = Field(default=None, ge=1, le=12)
     density_scale: float | None = Field(default=None, ge=0.5, le=2.5)

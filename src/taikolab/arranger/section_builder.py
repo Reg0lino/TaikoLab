@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from taikolab.arranger.quantizer import MeasureSlot
+from taikolab.arranger.rhythm_sources import (
+    MODES, allowed_mode, choose_phrase_voice, explicit_rule, select_mode, sources_present,
+)
 from taikolab.config import AppConfig
 from taikolab.schemas import (
     BlendStyle,
@@ -66,6 +69,9 @@ class MeasurePlan:
     gogo_time: bool = False
     barline_off: bool = False
     free_timing: bool = False
+    rhythm_sources: frozenset[str] | None = None
+    source_section: SectionOverride | None = None
+    course_source_mode: FollowMode | None = None
 
 
 def _default_mode_for_difficulty(difficulty: DifficultyLevel, cfg: AppConfig) -> FollowMode:
@@ -74,6 +80,22 @@ def _default_mode_for_difficulty(difficulty: DifficultyLevel, cfg: AppConfig) ->
     if difficulty == "hard":
         return cfg.preset.hard_follow_mode
     return cfg.preset.oni_follow_mode
+
+
+def _explicit_mode_at_time(time_sec, plan, overrides):
+    section = _find_section_override(time_sec, overrides)
+    rule = explicit_rule(overrides, plan.difficulty, section, plan.course_source_mode)
+    if rule is None:
+        return None
+    if section is plan.source_section and plan.rhythm_sources is not None:
+        return plan.follow_mode
+    # Mid-bar boundary: respect the exact section, not the midpoint's settings.
+    return rule[1]
+
+
+def source_allowed_at_time(source, time_sec, plan, overrides):
+    mode = _explicit_mode_at_time(time_sec, plan, overrides)
+    return mode is None or source in MODES.get(mode, frozenset())
 
 
 def resolve_section_context_at_time(
@@ -85,11 +107,13 @@ def resolve_section_context_at_time(
     """Resolve (follow_mode, drum_sens, vocal_sens, enable_big) at exact hit timestamp."""
     ov = _find_section_override(time_sec, overrides)
     if ov is None:
-        return plan.follow_mode, plan.drum_sensitivity, plan.vocal_sensitivity, plan.enable_big_notes
+        return (_explicit_mode_at_time(time_sec, plan, overrides) or plan.follow_mode,
+                plan.drum_sensitivity, plan.vocal_sensitivity, plan.enable_big_notes)
 
     rule = ov.difficulty_rules.get(plan.difficulty)
     rule_obj = rule if rule is not None else ov
     mode = rule_obj.follow_mode
+    explicit_mode = _explicit_mode_at_time(time_sec, plan, overrides)
 
     # Only lock to plan.follow_mode (alternating assignment) if hit is inside the SAME section as the bar
     mid_ov = _find_section_override(measure_mid_sec, overrides) if measure_mid_sec is not None else ov
@@ -100,7 +124,7 @@ def resolve_section_context_at_time(
         eff_mode = mode if mode != "auto" else plan.follow_mode
 
     return (
-        eff_mode,
+        explicit_mode or eff_mode,
         rule_obj.drum_sensitivity,
         rule_obj.vocal_sensitivity,
         rule_obj.enable_big_notes,
@@ -141,6 +165,9 @@ def resolve_follow_mode_at_time(
     overrides: SongOverrides | None,
 ) -> FollowMode:
     """Resolve section follow_mode at exact hit timestamp (supports mid-measure section splits & alternating phrases)."""
+    explicit_mode = _explicit_mode_at_time(time_sec, plan, overrides)
+    if explicit_mode is not None:
+        return explicit_mode
     ov = _find_section_override(time_sec, overrides)
     if ov is None:
         return plan.follow_mode
@@ -176,7 +203,9 @@ def build_measure_plans(
 
     if overrides and difficulty in overrides.difficulty_overrides:
         diff_ov = overrides.difficulty_overrides[difficulty]
-        if diff_ov.follow_mode is not None:
+        if diff_ov.source_policy == "automatic":
+            base_mode = "auto"
+        elif diff_ov.follow_mode is not None:
             base_mode = diff_ov.follow_mode
         if diff_ov.max_nps is not None:
             base_max_nps = diff_ov.max_nps
@@ -478,6 +507,28 @@ def build_measure_plans(
                 else "pockets"
             )
 
+        policy_rule = explicit_rule(overrides, difficulty, ov, base_mode)
+        rhythm_sources = None
+        if policy_rule is not None:
+            policy, selected_mode = policy_rule
+            mode = select_mode(policy, selected_mode, sources_present(analysis, s))
+            rhythm_sources = MODES[mode]
+            course_rule = overrides.difficulty_overrides.get(difficulty) if overrides else None
+            local_rule = (ov.difficulty_rules.get(difficulty) or ov) if ov is not None else None
+            use_local = (local_rule is not None and local_rule.source_policy in ("strict", "preferred")
+                         and local_rule.follow_mode in MODES
+                         and (course_rule is None or course_rule.honor_section_sources))
+            if use_local:
+                sec_blend, sec_lead = local_rule.blend_style, local_rule.phrasing_lead
+            else:
+                sec_blend = ((course_rule.blend_style if course_rule else None)
+                             or (overrides.default_blend_style if overrides else None) or "simultaneous")
+                sec_lead = ((course_rule.phrasing_lead if course_rule else None)
+                            or (overrides.default_phrasing_lead if overrides else None) or "auto")
+            if len(rhythm_sources) == 1:
+                sec_blend = "simultaneous"
+                sec_lead = "auto"
+
         plans.append(
             MeasurePlan(
                 measure_idx=s.measure_idx,
@@ -489,8 +540,11 @@ def build_measure_plans(
                 fold_blasts_to_rolls=fold_blasts,
                 max_nps=max_nps,
                 min_gap_ms=base_min_gap_ms,
-                is_blast_zone=is_blast,
+                is_blast_zone=is_blast and (rhythm_sources is None or "drums" in rhythm_sources),
                 low_energy_guitar=low_energy_guitar and mode in ("guitar", "hybrid"),
+                rhythm_sources=rhythm_sources,
+                source_section=ov,
+                course_source_mode=base_mode,
                 quiet_guitar_behavior=sec_quiet_beh,
                 max_fill_rolls=max_fill_rolls,
                 groove_triple_density=(0.0 if sec_free_timing else sec_triple_density),
@@ -501,7 +555,8 @@ def build_measure_plans(
                 ride_cymbal_mode=sec_ride_mode,
                 cymbal_sensitivity=sec_cymbal_sens,
                 gp_accent=bool(analysis.gp_hints and s.measure_idx in analysis.gp_hints.accent_bars),
-                gp_tremolo=bool(analysis.gp_hints and s.measure_idx in analysis.gp_hints.tremolo_bars),
+                gp_tremolo=bool(analysis.gp_hints and s.measure_idx in analysis.gp_hints.tremolo_bars
+                                and (rhythm_sources is None or "guitar" in rhythm_sources)),
                 scroll_multiplier=sec_scroll_mult,
                 density_scale=sec_density_scale,
                 groove_triple_max_hits=sec_triple_max_hits,
@@ -535,6 +590,13 @@ def build_measure_plans(
         else 0.35
     )
     _apply_section_phrase_variation(plans, slots, analysis, difficulty, overrides, variety)
+    # A second cap prevents any later planner pass from widening the source set.
+    for plan in plans:
+        if plan.rhythm_sources is not None:
+            if not allowed_mode(plan.follow_mode, plan.rhythm_sources):
+                raise ValueError("Rhythm planner selected an unpermitted source")
+            if "guitar" not in MODES[plan.follow_mode]:
+                plan.low_energy_guitar = False
     return plans
 
 
@@ -548,6 +610,24 @@ def _apply_phrase_alternation(
     """Intelligently alternate focus (e.g. 2-bar/4-bar vocal lead <-> drum groove) in blended sections."""
     if not plans or not slots:
         return
+
+    start = 0
+    last_section = object()
+    for i, plan in enumerate(plans):
+        if plan.source_section is not last_section:
+            start = i
+            last_section = plan.source_section
+        if plan.rhythm_sources is None or len(plan.rhythm_sources) < 2:
+            continue
+        if plan.blend_style == "simultaneous":
+            continue
+        if overrides and overrides.selective_phrase_parts and plan.source_section is not None:
+            label = plan.source_section.label.lower()
+            if any(tag in label for tag in ("chorus", "drive", "outro", "climax")):
+                continue
+        plan.follow_mode = choose_phrase_voice(
+            plan.rhythm_sources, sources_present(analysis, slots[i]),
+            plan.phrasing_lead, plan.blend_style, i - start)
 
     sections = overrides.sections if overrides and overrides.sections else []
     ranges: list[tuple[int, int, SectionOverride | None]] = []
@@ -630,6 +710,8 @@ def _apply_phrase_alternation(
 
         for m_pos, m_idx in enumerate(range(r_start, r_end)):
             plan = plans[m_idx]
+            if plan.rhythm_sources is not None:
+                continue
             slot = slots[m_idx]
             plan.blend_style = sec_blend
             plan.phrasing_lead = lead_pref
@@ -717,7 +799,8 @@ def _rules_for_section_role(role: str, has_vocals: bool, has_drums: bool) -> tup
     return "auto", {}
 
 
-def auto_build_sections(analysis: SongAnalysis, slots: list[MeasureSlot]) -> list[SectionOverride]:
+def auto_build_sections(analysis: SongAnalysis, slots: list[MeasureSlot],
+                        overrides: SongOverrides | None = None) -> list[SectionOverride]:
     """Build bar-aligned musical sections from GP markers when present, else energy/stem transitions."""
     if not slots:
         return []
@@ -793,6 +876,11 @@ def auto_build_sections(analysis: SongAnalysis, slots: list[MeasureSlot]) -> lis
         has_v = sum(stats[k][1] for k in range(b_start, b_end)) >= max(2, (b_end - b_start))
         has_d = sum(stats[k][0] for k in range(b_start, b_end)) >= max(2, (b_end - b_start))
         base_mode, diff_rules = _rules_for_section_role(role, has_v, has_d)
+        if overrides:
+            for diff, course in overrides.difficulty_overrides.items():
+                if course.source_policy in ("strict", "preferred") and course.follow_mode in MODES:
+                    if diff in diff_rules:
+                        diff_rules[diff].follow_mode = "auto"
         out.append(
             SectionOverride(
                 start_sec=seg_start,
@@ -876,4 +964,6 @@ def _apply_section_phrase_variation(
 
             if chosen is not None:
                 for k in range(b0, b1):
-                    plans[k].follow_mode = chosen
+                    permitted = plans[k].rhythm_sources
+                    if permitted is None or (len(permitted) > 1 and allowed_mode(chosen, permitted)):
+                        plans[k].follow_mode = chosen

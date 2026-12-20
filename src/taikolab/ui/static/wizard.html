@@ -295,19 +295,31 @@
               </div>
             </div>
 
-            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Source Followed by Each Course:</strong>
+            <strong style="margin-top:4px; color:var(--text); font-size:12px;">Rhythm Sources by Course</strong>
             <div class="studio-slider-grid">
               <div class="slider-field">
                 <label>Easy Follow Mode
                   <select id="followEasySelect">
                     <option value="auto">Automatic</option>
                     <option value="drums">Drums</option>
-                    <option value="hybrid">Balanced</option>
+                    <option value="hybrid">Drums + Instruments</option>
                     <option value="drums_vocals">Drums + Vocals</option>
                     <option value="vocals_guitar">Vocals + Inst</option>
                     <option value="all_balanced">All Balanced</option>
                     <option value="vocals" selected>Vocals</option>
                     <option value="guitar">Guitar</option>
+                  </select>
+                </label>
+                <div class="checks-row" data-rhythm-mode="followEasySelect" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" /> Drums</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" /> Vocals</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" /> Inst</label>
+                  </div>
+                <label>Source policy
+                  <select id="policyEasySelect">
+                    <option value="strict">Strict — selected sources only</option>
+                    <option value="preferred">Preferred — fallback in empty bars</option>
+                    <option value="automatic">Automatic — section-aware</option>
                   </select>
                 </label>
               </div>
@@ -316,12 +328,24 @@
                   <select id="followNormalSelect">
                     <option value="auto">Automatic</option>
                     <option value="drums">Drums</option>
-                    <option value="hybrid">Balanced</option>
+                    <option value="hybrid">Drums + Instruments</option>
                     <option value="drums_vocals">Drums + Vocals</option>
                     <option value="vocals_guitar">Vocals + Inst</option>
                     <option value="all_balanced">All Balanced</option>
                     <option value="vocals" selected>Vocals</option>
                     <option value="guitar">Guitar</option>
+                  </select>
+                </label>
+                <div class="checks-row" data-rhythm-mode="followNormalSelect" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" /> Drums</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" /> Vocals</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" /> Inst</label>
+                  </div>
+                <label>Source policy
+                  <select id="policyNormalSelect">
+                    <option value="strict">Strict — selected sources only</option>
+                    <option value="preferred">Preferred — fallback in empty bars</option>
+                    <option value="automatic">Automatic — section-aware</option>
                   </select>
                 </label>
               </div>
@@ -330,12 +354,24 @@
                   <select id="followHardSelect">
                     <option value="auto">Automatic</option>
                     <option value="drums" selected>Drums</option>
-                    <option value="hybrid">Balanced</option>
+                    <option value="hybrid">Drums + Instruments</option>
                     <option value="drums_vocals">Drums + Vocals</option>
                     <option value="vocals_guitar">Vocals + Inst</option>
                     <option value="all_balanced">All Balanced</option>
                     <option value="vocals">Vocals</option>
                     <option value="guitar">Guitar</option>
+                  </select>
+                </label>
+                <div class="checks-row" data-rhythm-mode="followHardSelect" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" /> Drums</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" /> Vocals</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" /> Inst</label>
+                  </div>
+                <label>Source policy
+                  <select id="policyHardSelect">
+                    <option value="strict">Strict — selected sources only</option>
+                    <option value="preferred">Preferred — fallback in empty bars</option>
+                    <option value="automatic">Automatic — section-aware</option>
                   </select>
                 </label>
               </div>
@@ -344,12 +380,24 @@
                   <select id="followOniSelect">
                     <option value="auto">Automatic</option>
                     <option value="drums">Drums</option>
-                    <option value="hybrid" selected>Balanced</option>
+                    <option value="hybrid" selected>Drums + Instruments</option>
                     <option value="drums_vocals">Drums + Vocals</option>
                     <option value="vocals_guitar">Vocals + Inst</option>
                     <option value="all_balanced">All Balanced</option>
                     <option value="vocals">Vocals</option>
                     <option value="guitar">Guitar</option>
+                  </select>
+                </label>
+                <div class="checks-row" data-rhythm-mode="followOniSelect" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" /> Drums</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" /> Vocals</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" /> Inst</label>
+                  </div>
+                <label>Source policy
+                  <select id="policyOniSelect">
+                    <option value="strict">Strict — selected sources only</option>
+                    <option value="preferred">Preferred — fallback in empty bars</option>
+                    <option value="automatic">Automatic — section-aware</option>
                   </select>
                 </label>
               </div>
@@ -787,6 +835,6 @@
 
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/wizard.js?v=sprint-a"></script>
+  <script src="/static/wizard.js?v=rhythm-sources-1"></script>
 </body>
 </html>

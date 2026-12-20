@@ -98,7 +98,7 @@ def _cmd_arrange(args: argparse.Namespace) -> None:
         from taikolab.arranger.quantizer import build_measure_slots
         from taikolab.arranger.section_builder import auto_build_sections
 
-        auto_secs = auto_build_sections(analysis, build_measure_slots(analysis, overrides))
+        auto_secs = auto_build_sections(analysis, build_measure_slots(analysis, overrides), overrides)
         if auto_secs:
             if overrides is None:
                 overrides = SongOverrides(

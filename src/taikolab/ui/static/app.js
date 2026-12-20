@@ -1,3 +1,32 @@
+// Source checkboxes and the canonical follow-mode dropdown stay in sync.
+const rhythmSourceModes = {
+  drums:["drums"], vocals:["vocals"], guitar:["guitar"],
+  hybrid:["drums","guitar"], drums_vocals:["drums","vocals"],
+  vocals_guitar:["vocals","guitar"], all_balanced:["drums","vocals","guitar"],
+};
+function syncRhythmSourceChecks(id) {
+  const select = document.getElementById(id);
+  const sources = rhythmSourceModes[select?.value] || [];
+  document.querySelectorAll(`[data-rhythm-mode="${id}"] [data-rhythm-source]`).forEach(
+    box => { box.checked = sources.includes(box.dataset.rhythmSource); });
+}
+function bindRhythmSourceChecks() {
+  document.querySelectorAll("[data-rhythm-mode]").forEach(row => {
+    const id = row.dataset.rhythmMode;
+    const select = document.getElementById(id);
+    if (!select) return;
+    select.addEventListener("change", () => syncRhythmSourceChecks(id));
+    row.addEventListener("change", () => {
+      const sources = [...row.querySelectorAll("[data-rhythm-source]:checked")].map(b => b.dataset.rhythmSource);
+      select.value = Object.keys(rhythmSourceModes).find(
+        mode => rhythmSourceModes[mode].length === sources.length &&
+                sources.every(s => rhythmSourceModes[mode].includes(s))) || "auto";
+      select.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    syncRhythmSourceChecks(id);
+  });
+}
+
 function updateBuilderBackLink(songId) {
   const btn = document.getElementById("btnBackToBuilder");
   if (btn && songId) {
@@ -1458,6 +1487,9 @@ function populateChartControls(overrideValues = null) {
 
   const diffOv = ov.difficulty_overrides?.[diff] || {};
   document.getElementById("ctrlCourseFollow").value = diffOv.follow_mode || "";
+  document.getElementById("ctrlCoursePolicy").value = diffOv.source_policy || "";
+  document.getElementById("ctrlHonorSectionSources").checked = diffOv.honor_section_sources !== false;
+  syncRhythmSourceChecks("ctrlCourseFollow");
 
   const densityPct = Math.round((diffOv.density_scale ?? 1.0) * 100);
   document.getElementById("ctrlCourseDensity").value = String(densityPct);
@@ -1643,6 +1675,8 @@ function applyChartControlsToOverrides(ov) {
   ov.difficulty_overrides[diff] = {
     ...existing,
     follow_mode: followVal || null,
+    source_policy: document.getElementById("ctrlCoursePolicy").value || null,
+    honor_section_sources: document.getElementById("ctrlHonorSectionSources").checked,
     density_scale: parseFloat(document.getElementById("ctrlCourseDensity").value) / 100.0,
     phrase_variation: parseFloat(document.getElementById("ctrlCourseVariation").value) / 100.0,
   };
@@ -2256,11 +2290,26 @@ function renderRegions(force = false) {
   });
 }
 
+function effectiveSectionSource(sec, diff) {
+  const ov = state.data?.overrides || {};
+  const rule = sec.difficulty_rules?.[diff] || sec;
+  const course = ov.difficulty_overrides?.[diff] || {};
+  if (course.honor_section_sources !== false && ["strict","preferred"].includes(rule.source_policy) && rule.follow_mode !== "auto") {
+    return {...rule, source_policy:rule.source_policy};
+  }
+  if (["strict","preferred"].includes(course.source_policy) && course.follow_mode && course.follow_mode !== "auto") {
+    return {...rule, follow_mode:course.follow_mode, source_policy:null, inherited:true};
+  }
+  return rule;
+}
+
 function formatSectionBadge(sec) {
-  const custom = sec.difficulty_rules ? Object.entries(sec.difficulty_rules) : [];
+  const courseRules = state.data?.overrides?.difficulty_overrides || {};
+  const custom = Object.entries({...courseRules, ...(sec.difficulty_rules || {})})
+    .map(([d]) => [d, effectiveSectionSource(sec, d)]);
   let base = sec.follow_mode || "auto";
   if (custom.length > 0) {
-    base = custom.map(([d, r]) => `${d[0].toUpperCase()}:${r.follow_mode}`).join(" ");
+    base = custom.map(([d, r]) => `${d[0].toUpperCase()}:${r.follow_mode || "auto"}${r.inherited ? "*" : ""}`).join(" ");
   }
   const bStyle = sec.blend_style && sec.blend_style !== "simultaneous"
     ? sec.blend_style
@@ -2551,8 +2600,12 @@ function populateInspector() {
   document.getElementById("secRangeBadge").textContent =
     `${fmtTime(sec.start_sec)} - ${fmtTime(visibleEnd)}${clippedNote}`;
   document.getElementById("secLabel").value = sec.label || "";
-  document.getElementById("secFollow").value = activeRule.follow_mode || "auto";
-  syncSourceCheckboxesFromFollow(activeRule.follow_mode || "auto");
+  const sourceRule = effectiveSectionSource(sec, diff);
+  document.getElementById("secFollow").dataset.sourceDirty = "0";
+  document.getElementById("secSourcePolicy").value = sourceRule.source_policy || "";
+  document.getElementById("secFollow").value = sourceRule.follow_mode || "auto";
+  syncSourceCheckboxesFromFollow(sourceRule.follow_mode || "auto");
+  if (scopeLbl && sourceRule.inherited) scopeLbl.textContent = `${diff.toUpperCase()} INHERITED`;
   document.getElementById("secShiftMs").value = sec.offset_shift_ms || 0;
   document.getElementById("secBpm").value = sec.bpm || "";
   document.getElementById("secBpmMult").value = String(sec.bpm_multiplier || 1);
@@ -2673,7 +2726,10 @@ function buildSectionRuleFromInspector() {
   const bpmRaw = parseFloat(document.getElementById("secTripleMaxBpm")?.value ?? "115");
 
   return {
-    follow_mode: document.getElementById("secFollow").value,
+    follow_mode: document.getElementById("secFollow").dataset.sourceDirty === "1"
+      ? document.getElementById("secFollow").value : (activeRule.follow_mode || "auto"),
+    source_policy: document.getElementById("secFollow").dataset.sourceDirty === "1"
+      ? (document.getElementById("secSourcePolicy").value || null) : (activeRule.source_policy || null),
     drum_sensitivity: parseFloat(document.getElementById("secDrumSens").value || "1"),
     vocal_sensitivity: vocalSensitivityInput
       ? parseFloat(vocalSensitivityInput.value || "1")
@@ -2739,13 +2795,16 @@ function readInspectorIntoSelected(targetDifficulties = null) {
       if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
         delete sec.difficulty_rules[d];
       } else {
-        sec.difficulty_rules[d] = { ...rule };
+        const priorSource = sec.difficulty_rules[d] || sec;
+        sec.difficulty_rules[d] = document.getElementById("secFollow").dataset.sourceDirty === "1"
+          ? {...rule} : {...rule, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
       }
     }
     return;
   }
 
   sec.follow_mode = rule.follow_mode;
+  sec.source_policy = rule.source_policy;
   sec.drum_sensitivity = rule.drum_sensitivity;
   sec.vocal_sensitivity = rule.vocal_sensitivity;
   sec.max_nps = rule.max_nps;
@@ -5997,13 +6056,22 @@ function stageChartControl(id) {
       ctrlDefaultBlendStyle:"default_blend_style", ctrlDefaultPhrasingLead:"default_phrasing_lead",
       ctrlSelectivePhraseParts:"selective_phrase_parts",
     };
-    const courseFields = {ctrlCourseFollow:"follow_mode",ctrlCourseDensity:"density_scale",ctrlCourseVariation:"phrase_variation"};
+    const courseFields = {ctrlCourseFollow:"follow_mode",ctrlCoursePolicy:"source_policy",ctrlHonorSectionSources:"honor_section_sources",ctrlCourseDensity:"density_scale",ctrlCourseVariation:"phrase_variation"};
     if (courseFields[id]) {
       const key = courseFields[id];
       draft.overrides.difficulty_overrides ||= {};
       draft.overrides.difficulty_overrides[draft.diff] = {
         ...draft.overrides.difficulty_overrides[draft.diff], [key]:values.difficulty_overrides[draft.diff][key]
       };
+      if (id === "ctrlCourseFollow") {
+        const rule = draft.overrides.difficulty_overrides[draft.diff];
+        if (rule.follow_mode === "auto") {
+          rule.source_policy = "automatic";
+        } else if (rule.follow_mode && (!rule.source_policy || rule.source_policy === "automatic")) {
+          rule.source_policy = "strict";
+        }
+        document.getElementById("ctrlCoursePolicy").value = rule.source_policy || "";
+      }
     } else if (fields[id]) {
       draft.overrides[fields[id]] = values[fields[id]];
       if (id === "ctrlCourseRolls") draft.overrides.fill_rolls_by_course = values.fill_rolls_by_course;
@@ -6449,7 +6517,7 @@ document.getElementById("btnDeleteSliderProfile").addEventListener("click", asyn
   showToast(`Deleted profile '${name}'`);
 });
 
-["ctrlQuietBehavior", "ctrlCourseFollow"].forEach((id) => {
+["ctrlQuietBehavior", "ctrlCourseFollow", "ctrlCoursePolicy", "ctrlHonorSectionSources"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
     stageChartControl(id);
   });
@@ -6818,14 +6886,26 @@ document.getElementById("btnAutoSplitSections").addEventListener("click", async 
 
 ["secSrcDrums", "secSrcVocals", "secSrcGuitar"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
+    document.getElementById("secFollow").dataset.sourceDirty = "1";
     document.getElementById("secFollow").value = followModeFromSourceCheckboxes();
+    document.getElementById("secSourcePolicy").value = document.getElementById("secFollow").value === "auto" ? "" : "strict";
   });
 });
 
 document.getElementById("secFollow").addEventListener("change", (e) => {
+  e.target.dataset.sourceDirty = "1";
   syncSourceCheckboxesFromFollow(e.target.value);
+  document.getElementById("secSourcePolicy").value = e.target.value === "auto" ? "" : "strict";
 });
 
+document.getElementById("secSourcePolicy")?.addEventListener("change", (e) => {
+  const follow = document.getElementById("secFollow");
+  follow.dataset.sourceDirty = "1";
+  if (!e.target.value) {
+    follow.value = "auto";
+    syncSourceCheckboxesFromFollow("auto");
+  }
+});
 document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
   const leadEl = document.getElementById("secPhrasingLead");
   if (leadEl) leadEl.disabled = e.target.value === "simultaneous";
@@ -7697,6 +7777,7 @@ function renderSectionMatrixModal() {
 
     [chkD, chkV, chkG].forEach((c) => c.addEventListener("change", () => {
       selF.value = matrixModeFromChecks(chkD.checked, chkV.checked, chkG.checked);
+      tr.dataset.sourceDirty = "1";
       markDirty();
     }));
     selF.addEventListener("change", () => {
@@ -7704,6 +7785,7 @@ function renderSectionMatrixModal() {
       chkD.checked = nd;
       chkV.checked = nv;
       chkG.checked = ng;
+      tr.dataset.sourceDirty = "1";
       markDirty();
     });
     const selBlend = tr.querySelector(".mx-blend");
@@ -7791,6 +7873,7 @@ function applySectionMatrixToOverrides() {
     const newRule = {
       ...baseRule,
       follow_mode: mode,
+      source_policy: tr.dataset.sourceDirty === "1" ? (mode === "auto" ? null : "strict") : baseRule.source_policy || null,
       scroll_multiplier: scrollMult,
       density_scale: densScale,
       groove_triple_style: tStyleVal,
@@ -7814,7 +7897,10 @@ function applySectionMatrixToOverrides() {
 
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     if (applyToAll) {
-      sec.follow_mode = mode;
+      if (tr.dataset.sourceDirty === "1") {
+        sec.follow_mode = mode;
+        sec.source_policy = newRule.source_policy;
+      }
       sec.scroll_multiplier = scrollMult;
       sec.density_scale = densScale;
       sec.groove_triple_style = tStyleVal;
@@ -7836,7 +7922,9 @@ function applySectionMatrixToOverrides() {
       sec.phrasing_lead = phrasingLead;
     }
     for (const d of targetDiffs) {
-      sec.difficulty_rules[d] = { ...newRule };
+      const prior = sec.difficulty_rules[d] || sec;
+      sec.difficulty_rules[d] = tr.dataset.sourceDirty === "1" ? {...newRule}
+        : {...newRule, follow_mode:prior.follow_mode || "auto", source_policy:prior.source_policy || null};
     }
   });
   return dirtyCount;
@@ -8185,3 +8273,4 @@ document.getElementById("topThemeSelect")?.addEventListener("change", (e) => {
   const tSel = document.getElementById("topThemeSelect");
   if (tSel && [...tSel.options].some((o) => o.value === savedT)) tSel.value = savedT;
 })();
+bindRhythmSourceChecks();

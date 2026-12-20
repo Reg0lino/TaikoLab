@@ -213,16 +213,35 @@
         <details class="chart-builder-group" open>
           <summary title="Active course source and complexity limits.">Course &amp; difficulty</summary>
           <div class="chart-controls-grid">
-        <div title="Active course: choose which musical source drives note generation. Section rules may override this." class="ctrl-item">
+        <div title="Active course: set permitted sources and whether deliberate section exceptions take precedence." class="ctrl-item">
           <label>Course Source Mode
             <select id="ctrlCourseFollow">
               <option value="">Default (Profile)</option>
               <option value="auto">Automatic</option>
               <option value="drums">Drums</option>
-              <option value="hybrid">Balanced</option>
+              <option value="hybrid">Drums + Instruments</option>
+              <option value="drums_vocals">Drums + Vocals</option>
+              <option value="vocals_guitar">Vocals + Instruments</option>
+              <option value="all_balanced">All Sources</option>
               <option value="vocals">Vocals</option>
               <option value="guitar">Guitar</option>
             </select>
+          </label>
+          <div class="checks-row" data-rhythm-mode="ctrlCourseFollow" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" /> Drums</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" /> Vocals</label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" /> Inst</label>
+                  </div>
+          <label>Source policy
+            <select id="ctrlCoursePolicy">
+              <option value="">Legacy (existing arrangement)</option>
+              <option value="strict">Strict — selected sources only</option>
+                    <option value="preferred">Preferred — fallback in empty bars</option>
+                    <option value="automatic">Automatic — section-aware</option>
+            </select>
+          </label>
+          <label class="inline-check" title="Strict/Preferred only. Off: ignore explicit section source exceptions for this course. Other section settings are kept.">
+            <input type="checkbox" id="ctrlHonorSectionSources" checked /> Preserve explicit section source overrides
           </label>
         </div>
         <div title="Active course: scale the maximum note density." class="ctrl-item">
@@ -784,6 +803,13 @@
                     <label class="inline-check"><input type="checkbox" id="secSrcVocals" /> Vocals</label>
                     <label class="inline-check"><input type="checkbox" id="secSrcGuitar" /> Inst</label>
                   </div>
+                  <label>Source policy
+                    <select id="secSourcePolicy">
+                      <option value="">Inherit course (legacy if unset)</option>
+                      <option value="strict">Custom — selected sources only</option>
+                      <option value="preferred">Custom — allow fallback in empty bars</option>
+                    </select>
+                  </label>
                   <select id="secFollow">
                     <option value="auto">Course Default (Untouched)</option>
                     <option value="drums">Drums Only</option>
@@ -1260,6 +1286,6 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/app.js?v=sprint-t2-2b-source-pins"></script>
+  <script src="/static/app.js?v=rhythm-sources-1"></script>
 </body>
 </html>

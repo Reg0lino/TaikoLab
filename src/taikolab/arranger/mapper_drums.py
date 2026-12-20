@@ -6,6 +6,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
+from taikolab.arranger.section_builder import source_allowed_at_time
 from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time, resolve_section_context_at_time, resolve_section_thresholds_at_time
 from taikolab.config import AppConfig
 from taikolab.schemas import DrumHit, SongOverrides, TaikoNote, TaikoTarget
@@ -363,6 +364,8 @@ def map_drum_hits(
         big_thresh = sec_thresh["big_note_threshold"]
         eff_big_thresh = float(big_thresh) if big_thresh is not None else cfg.preset.big_note_threshold
 
+        if not source_allowed_at_time("drums", hit.time_sec, plan, overrides):
+            continue
         is_solo_fill = (hit_idx in fill_breakthrough and plan.difficulty != "easy" and plan.blend_style == "simultaneous")
         if eff_mode in ("vocals", "guitar", "vocals_guitar") and not is_solo_fill:
             continue

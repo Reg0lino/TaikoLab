@@ -1,3 +1,32 @@
+// Source checkboxes and the canonical follow-mode dropdown stay in sync.
+const rhythmSourceModes = {
+  drums:["drums"], vocals:["vocals"], guitar:["guitar"],
+  hybrid:["drums","guitar"], drums_vocals:["drums","vocals"],
+  vocals_guitar:["vocals","guitar"], all_balanced:["drums","vocals","guitar"],
+};
+function syncRhythmSourceChecks(id) {
+  const select = document.getElementById(id);
+  const sources = rhythmSourceModes[select?.value] || [];
+  document.querySelectorAll(`[data-rhythm-mode="${id}"] [data-rhythm-source]`).forEach(
+    box => { box.checked = sources.includes(box.dataset.rhythmSource); });
+}
+function bindRhythmSourceChecks() {
+  document.querySelectorAll("[data-rhythm-mode]").forEach(row => {
+    const id = row.dataset.rhythmMode;
+    const select = document.getElementById(id);
+    if (!select) return;
+    select.addEventListener("change", () => syncRhythmSourceChecks(id));
+    row.addEventListener("change", () => {
+      const sources = [...row.querySelectorAll("[data-rhythm-source]:checked")].map(b => b.dataset.rhythmSource);
+      select.value = Object.keys(rhythmSourceModes).find(
+        mode => rhythmSourceModes[mode].length === sources.length &&
+                sources.every(s => rhythmSourceModes[mode].includes(s))) || "auto";
+      select.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    syncRhythmSourceChecks(id);
+  });
+}
+
 async function checkUrlSongParam() {
   const urlParams = new URLSearchParams(window.location.search);
   const songParam = urlParams.get("song");
@@ -382,6 +411,8 @@ function applyChartControls(controls) {
     setControlValue(`density${cap}Input`, rule.density_scale, 100);
     if (variationInputs[difficulty]) setControlValue(variationInputs[difficulty], rule.phrase_variation, 100);
     setControlValue(`follow${cap}Select`, rule.follow_mode);
+    setControlValue(`policy${cap}Select`, rule.source_policy || "strict");
+    syncRhythmSourceChecks(`follow${cap}Select`);
   });
 }
 
@@ -397,6 +428,7 @@ function collectChartControls() {
     const cap = difficulty[0].toUpperCase() + difficulty.slice(1);
     difficultyOverrides[difficulty] = {
       follow_mode: selectValue(`follow${cap}Select`, { easy: "vocals", normal: "vocals", hard: "drums", oni: "hybrid" }[difficulty]),
+      source_policy: selectValue(`policy${cap}Select`, "strict"),
       density_scale: number(`density${cap}Input`, 100),
       phrase_variation: ["hard", "oni"].includes(difficulty)
         ? number(difficulty === "hard" ? "varHardInput" : "varOniInput", 100)
@@ -1128,3 +1160,4 @@ async function monitorBackgroundBuild(jobId, spinner) {
 }
 
 initWizard();
+bindRhythmSourceChecks();
