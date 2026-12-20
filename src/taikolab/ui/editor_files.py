@@ -7,6 +7,7 @@ import shutil
 import uuid
 
 from fastapi import HTTPException
+from taikolab.exporters.tja_writer import game_tja_paths
 
 
 def storage_id(value):
@@ -78,32 +79,22 @@ def delete_live(cfg, song_id, box, projects, token, scope="both"):
         raise HTTPException(422, "Refusing a linked workspace.")
     if ws.exists() and not (ws / "analysis.json").is_file():
         raise HTTPException(422, "This folder is not an analyzed workspace song.")
-    if scope not in {"both", "game", "workspace"}:
+    if scope not in {"both", "game", "workspace", "all"}:
         raise HTTPException(422, "Select a valid backup destination.")
     paths = [ws] if ws.is_dir() and scope != "game" else []
     game = None
     if box and scope != "workspace":
         songs = Path(cfg.settings.opentaiko_songs_dir)
-        current = box / key
-        legacy = songs / key
-        candidates = [current] if current.exists() else []
-        # Only consider an older direct export while the matching workspace exists.
-        if ws.is_dir() and legacy != current and (legacy / f"{key}.tja").is_file():
-            candidates.append(legacy)
-        if len(candidates) > 1:
-            raise HTTPException(422, "Both old and current game folders match. No files moved.")
-        if candidates:
-            game = candidates[0]
-            charts = [p for p in game.iterdir() if p.suffix.lower() == ".tja"] if game.is_dir() else []
-            match = game / f"{key}.tja"
-            if (game.is_symlink() or game.resolve().parent != game.parent.resolve()
-                    or charts != [match] or not match.is_file() or match.is_symlink()
-                    or game.resolve() == ws.resolve() or game.resolve() in ws.resolve().parents
+        try:
+            charts = game_tja_paths(str(songs), key)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if charts:
+            game = charts[0].parent
+            if (game.resolve() == ws.resolve() or game.resolve() in ws.resolve().parents
                     or ws.resolve() in game.resolve().parents):
-                raise HTTPException(422, "The game folder does not uniquely match this song. No files moved.")
+                raise HTTPException(422, "The game folder overlaps the workspace.")
             paths.append(game)
-    if not paths:
-        raise HTTPException(404, "No matching chart was found at the selected location.")
     linked = []
     for path in projects.glob("*.taikolab.json"):
         try:
@@ -112,28 +103,51 @@ def delete_live(cfg, song_id, box, projects, token, scope="both"):
             continue
         if isinstance(data, dict) and str(data.get("song_id")).casefold() == key.casefold():
             linked.append(path.name)
-    if linked and ws in paths:
-        raise HTTPException(422, "These drafts need this workspace. Save separate copies or remove the drafts first: " + ", ".join(linked))
-    confirm_files(paths, token, f"Move selected folders to backup ({scope})?",
-                  "All files inside these folders will move. Other songs and drafts stay in place.")
+    draft_paths = []
+    if scope == "all":
+        for name in linked:
+            project_path = projects / name
+            companion = projects / (name.removesuffix(".taikolab.json") + ".draft.tja")
+            for path in (project_path, companion):
+                if path.is_symlink():
+                    raise HTTPException(422, "Refusing a linked draft.")
+                if path.is_file():
+                    draft_paths.append(path)
+        paths.extend(draft_paths)
+    elif linked and ws in paths:
+        raise HTTPException(422, "These drafts need this workspace. Select Archive entire project or remove the drafts first: " + ", ".join(linked))
+    if not paths:
+        raise HTTPException(404, "No matching chart was found at the selected location.")
+    confirm_files(paths, token, f"Move selected files to backup ({scope})?",
+                  "The listed items will move. Other songs, external media and unrelated drafts stay in place.")
     stamp = uuid.uuid4().hex
     destinations = {}
     if ws in paths:
         destinations[ws] = ws.parent / "_backups" / f"{key}_deleted_{stamp}"
     if game is not None:
         destinations[game] = songs.parent / "_TaikoLabBackups" / key / f"deleted_{stamp}"
+    for path in draft_paths:
+        destinations[path] = ws.parent / "_backups" / f"{key}_drafts_{stamp}" / path.name
     moved = []
     try:
         for src, dst in destinations.items():
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dst))
+            src.rename(dst)
             moved.append((src, dst))
     except OSError as exc:
+        recovery_errors = []
         for src, dst in reversed(moved):
-            if not src.exists():
-                shutil.move(str(dst), str(src))
-        raise HTTPException(500, f"Could not archive chart: {exc}") from exc
+            try:
+                if not src.exists():
+                    dst.rename(src)
+            except OSError as rollback_exc:
+                recovery_errors.append(f"{dst} -> {src}: {rollback_exc}")
+        message = f"Could not archive chart: {exc}"
+        if recovery_errors:
+            message += "; restore manually: " + "; ".join(recovery_errors)
+        raise HTTPException(500, message) from exc
     return {"deleted": key, "backup": str(next(iter(destinations.values()))),
             "workspace_backup": str(destinations[ws]) if ws in destinations else None,
             "simulator_removed": str(game) if game else None,
-            "simulator_backup": str(destinations[game]) if game else None}
+            "simulator_backup": str(destinations[game]) if game else None,
+            "draft_backups": [str(destinations[p]) for p in draft_paths]}

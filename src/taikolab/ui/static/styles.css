@@ -699,7 +699,7 @@ body.imported-tja #btnOpenSectionMatrix { display: none; }
 .matrix-focus-cell { display: flex; flex-direction: column; gap: 5px; min-width: 225px; }
 .matrix-src-checks { display: flex; gap: 10px; flex-wrap: wrap; }
 .matrix-num { width: 72px; }
-body.imported-tja #btnDeleteSong { display: none; }
+body.imported-tja #btnDeleteSong { display: inline-block; }
 
 .mode-badge-live { border-color: #2c6e49; color: var(--accent); font-weight: 700; }
 .mode-badge-draft { border-color: #9c7222; background: #2b210f; color: #ffd06b; font-weight: 700; }
@@ -1149,3 +1149,16 @@ body.imported-tja #menuSectionMatrix { display: none; }
 #songInfo .top-controls { padding:6px 0; }
 #matrixNameTitleInput { width:min(320px,50vw); }
 #matrixNameTag { width:130px; }
+.background-info { width:100%; padding:6px 0; color:var(--text); font-size:12px; overflow-wrap:anywhere; }
+.background-path { display:block; user-select:text; margin-top:3px; }
+.lab-overlay .archive-card { width:min(840px,96vw); }
+.archive-options { display:grid; gap:6px; }
+.archive-option { display:grid !important; grid-template-columns:22px minmax(0,1fr); align-items:start; gap:10px; border:1px solid #465264; padding:10px; cursor:pointer; }
+.archive-option input[type=radio] { appearance:auto; width:16px !important; height:16px; margin:3px 0 0; accent-color:#6eb4ff; }
+.archive-option:has(input:checked) { border-color:#88bdff; outline:1px solid #88bdff; background:#233345; }
+.archive-option:has(input:disabled) { opacity:.55; cursor:default; }
+.archive-option small { display:block; color:#b5c4d6; line-height:1.4; overflow-wrap:anywhere; }
+.archive-path { user-select:text; margin-top:4px; font-family:monospace; }
+.archive-warning { color:#ffcb80; overflow-wrap:anywhere; }
+.archive-card details { padding:6px 0; }
+.archive-card summary { cursor:pointer; }

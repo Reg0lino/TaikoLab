@@ -22,7 +22,7 @@
         <button type="button" id="menuExportChart">Export / Save Chart <span class="menu-kbd">Ctrl+S</span></button>
         <button type="button" id="menuAttachAudio" class="hidden">Attach Audio&hellip;</button>
         <hr class="menu-sep" />
-        <button type="button" id="menuDeleteChart" class="menu-danger">Manage Files&hellip;</button>
+        <button type="button" id="menuDeleteChart" class="menu-danger" title="Review and archive this song, its drafts or the game export.">Delete / Archive&hellip;</button>
       </div>
     </div>
     <div class="menu-group">
@@ -184,9 +184,10 @@
       <input type="file" id="tjaFileInput" accept=".tja" class="hidden" />
       <input type="file" id="tjaAudioFileInput" accept=".ogg,.wav,.mp3,.flac" class="hidden" />
       <button type="button" id="btnAttachTjaAudio" class="btn-warn hidden">Attach Audio&hellip;</button>
-      <button type="button" id="btnDeleteSong" class="btn-danger">Manage Files&hellip;</button>
+      <button type="button" id="btnDeleteSong" class="btn-danger" title="Move selected song files to recoverable backups.">Delete / Archive&hellip;</button>
       <button id="btnExport" class="btn-primary">Export to OpenTaiko / YataiDON</button>
     </div>
+    <div id="backgroundInfo" class="background-info" role="status" title="Read from the actual exported TJA. Background media is independent of the scene preset." hidden></div>
     <details id="songInfo" open hidden>
       <summary>Song Information</summary>
       <div class="top-controls" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">

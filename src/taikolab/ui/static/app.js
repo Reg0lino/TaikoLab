@@ -2664,6 +2664,7 @@ function syncCourseDropdown() {
 }
 
 function renderDiagnostics() {
+  renderBackgroundInfo();
   syncCourseDropdown();
   const diff = document.getElementById("diffSelect").value;
   const d = (state.data?.diagnostics || []).find((x) => x.difficulty === diff);
@@ -2802,10 +2803,53 @@ function refreshSongInfo() {
   panel.hidden = !state.data || !!state.importId;
   if (!panel.hidden) showName("matrixName");
 }
+function renderBackgroundInfo() {
+  const el = editorField("backgroundInfo");
+  if (!el) return;
+  const bg = state.data?.analysis_summary?.background;
+  el.hidden = !state.data;
+  el.replaceChildren();
+  if (!bg || bg.status === "not_exported") {
+    el.textContent = "Background video: no existing game chart";
+    return;
+  }
+  if (bg.status === "error") {
+    el.textContent = "Background metadata could not be checked: " + bg.message;
+    return;
+  }
+  const title = document.createElement("strong");
+  title.textContent = bg.inherited ? "Inherited background:" : "Background (game TJA):";
+  el.append(title);
+  if (!bg.assets.length) el.append(" No background assigned");
+  for (const asset of bg.assets) {
+    const row = document.createElement("span");
+    row.className = "background-path";
+    row.textContent = asset.key + ": " + asset.reference + (asset.exists ? " ✓" : " — file not found (reference retained)");
+    row.title = asset.resolved;
+    el.append(row);
+  }
+  el.title = bg.source_tja || "";
+}
 async function manageFiles() {
   if (!state.data || editorBusy || state.rebuildInFlight) return showToast("Wait for the current operation to finish.");
   if (state.importId) {
-    if (state.activeProjectId) await removeEditorItem(state.activeProjectId);
+    const id = state.importId;
+    const choices = [["cancel","Cancel"],["game","Review game TJA","btn-warn"]];
+    if (state.activeProjectId) choices.push(["draft","Review draft","btn-warn"]);
+    const action = await labDialog("Delete / Archive imported chart", "Archive the exact opened TJA from the configured Songs folder, or the saved draft. Other files stay untouched.\n" + (state.data.analysis_summary.source_tja_path || ""), choices);
+    if (state.importId !== id || action === "cancel") return;
+    if (action === "draft") return removeEditorItem(state.activeProjectId);
+    if (hasEdits() && !await labConfirm("Unsaved changes","Discard unsaved edits if archiving succeeds?")) return;
+    editorBusy = true;
+    try {
+      const res = await guardedWrite("/api/imported/" + encodeURIComponent(id) + "/archive", {method:"DELETE"});
+      if (!res) return;
+      if (!res.ok) return labNotice(String((await res.json()).detail));
+      await labNotice("Game TJA archived.\n" + (await res.json()).backup);
+      state.data = null; state.songId = state.activeProjectId = state.importId = null;
+      if (wavesurfer) {wavesurfer.destroy(); wavesurfer = null;}
+      window.location.replace("/console?empty=1");
+    } finally {editorBusy = false;}
     return;
   }
   const id = state.songId;
@@ -2813,56 +2857,65 @@ async function manageFiles() {
   if (!response.ok) return labNotice("Cannot locate this workspace song.");
   const info = await response.json();
   if (state.songId !== id) return;
-  const choice = await labDialog("Manage files • "+state.data.chart.title,
-    "Choose what to move to backup. Removing the game copy alone keeps your workspace and drafts.",
-    [["cancel","Cancel"],["review","Review selected folders","btn-warn"]],card=>{
-      const checks = {};
-      function row(name, path, enabled, key) {
-        const line = document.createElement("label");
-        line.className = "lab-file";
-        const input = document.createElement("input");
-        input.type="checkbox";
-        input.disabled=!enabled;
-        checks[key]=input;
-        const detail=document.createElement("small");
-        detail.textContent=path;
-        line.append(input," "+name,detail);
-        card.append(line);
+  const choice = await labDialog("Delete / Archive • " + state.data.chart.title,
+    "Choose one operation. Files move to backups; nothing is permanently deleted.",
+    [["cancel","Cancel"],["review","Review archive","btn-warn"]], card => {
+      card.classList.add("archive-card");
+      const controls = [];
+      const list = document.createElement("div");
+      list.className = "archive-options";
+      card.append(list);
+      const gameOk = info.game.length === 1 && !info.game_problem;
+      function option(value, title, detail, paths, available, tip) {
+        const label = document.createElement("label");
+        label.className = "archive-option";
+        const radio = document.createElement("input");
+        radio.type = "radio"; radio.name = "archive-operation"; radio.value = value;
+        radio.disabled = !available;
+        radio.title = tip;
+        const body = document.createElement("div");
+        const heading = document.createElement("strong"); heading.textContent = title;
+        const description = document.createElement("small"); description.textContent = detail;
+        body.append(heading, description);
+        for (const path of paths) {
+          const p = document.createElement("small"); p.className = "archive-path"; p.textContent = path;
+          body.append(p);
+        }
+        label.append(radio, body);
+        list.append(label);
+        controls.push(radio);
       }
-      row("YataiDON export",info.game.join("\n") || "No matching export",info.game.length===1,"game");
-      if(info.game.length>1) card.append("Multiple export folders matched. No game folder will be moved.");
-      row("Workspace song",info.workspace || "No workspace found",!!info.workspace && !info.drafts.length,"workspace");
-      if (info.drafts.length) card.append("The workspace is required by these drafts. Archive each separately if needed.");
+      option("game", "Archive YataiDON export", "Keep workspace and saved drafts.", info.game.length ? info.game : ["No matching export"], gameOk, "Move the matching game song folder only.");
+      option("workspace", "Archive workspace", info.drafts.length ? "Linked drafts require the workspace. Use Archive entire project instead." : "Keep any game export.", info.workspace ? [info.workspace] : ["No workspace"], !!info.workspace && !info.drafts.length, "Move the analyzed song workspace.");
       for (const draft of info.drafts) {
-        const btn=document.createElement("button");
-        btn.textContent="Review draft removal • "+draft.project_name;
-        btn.onclick=()=>{selected=draft.project_id;card.querySelector(".modal-actions .btn-warn").click();};
-        card.append(btn);
+        option("draft:" + draft.project_id, "Archive draft: " + draft.project_name, "Keep workspace and game export.", [draft.project_id], true, "Move this saved draft and its companion TJA.");
       }
-      let selected=null;
+      option("all", "Archive entire project", "Move the workspace, linked drafts and matching game export together.", [...(info.workspace ? [info.workspace] : []), ...info.game, ...info.drafts.map(d => "Draft: " + d.project_name)], !info.game_problem && (!!info.workspace || gameOk || !!info.drafts.length), "All listed project files move to backups. External background media is not followed.");
+      if (info.game_problem) {
+        const warning = document.createElement("div"); warning.className = "archive-warning";
+        warning.textContent = info.game_problem; card.append(warning);
+      }
+      const backups = document.createElement("details");
+      const summary = document.createElement("summary"); summary.textContent = "Backup locations";
+      backups.append(summary); card.append(backups);
       for (const [name,path] of Object.entries(info.backups)) {
-        const line=document.createElement("div");
-        line.className="lab-file";
-        const copy=document.createElement("button");
-        copy.textContent="Copy path";
-        copy.title="Paste into File Explorer. The folder is created on first backup.";
-        copy.onclick=async()=>{try{await navigator.clipboard.writeText(path);copy.textContent="Copied";}catch{copy.textContent="Select the path below";}};
-        const detail=document.createElement("small");
-        detail.textContent=path;
-        line.append(name+" ",copy,detail);
-        card.append(line);
+        const line = document.createElement("div"); line.className = "lab-file";
+        const copy = document.createElement("button"); copy.type = "button"; copy.textContent = "Copy path";
+        copy.title = "Copy the backup location to the clipboard.";
+        copy.onclick = async () => {try {await navigator.clipboard.writeText(path); copy.textContent = "Copied";} catch {copy.textContent = "Select path below";}};
+        const detail = document.createElement("small"); detail.textContent = path;
+        line.append(name + " ",copy,detail); backups.append(line);
       }
-      const hint=document.createElement("span");
-      card.append(hint);
+      const hint = document.createElement("div"); hint.setAttribute("role","status"); card.append(hint);
       return () => {
-        if (selected) return {draft:selected};
-        if (!checks.game.checked && !checks.workspace.checked) { hint.textContent="Select at least one location."; return; }
-        return {scope:checks.game.checked ? (checks.workspace.checked ? "both" : "game") : "workspace"};
+        const selected = controls.find(r => r.checked && !r.disabled)?.value;
+        if (!selected) {hint.textContent = "Select an archive operation."; return;}
+        return selected.startsWith("draft:") ? {draft:selected.slice(6)} : {scope:selected};
       };
     });
-  if (choice==="cancel" || state.songId!==id) return;
+  if (choice === "cancel" || state.songId !== id) return;
   if (choice.draft) return removeEditorItem(choice.draft);
-  await removeEditorItem(null,null,choice.scope);
+  await removeEditorItem(null, null, choice.scope);
 }
 
 async function removeEditorItem(projectId = null, unlinkedId = null, scope = "both") {
@@ -2889,6 +2942,10 @@ async function removeEditorItem(projectId = null, unlinkedId = null, scope = "bo
         if (unlinkedId) await refreshProjectList();
       }
       return;
+    }
+    if (res.ok && scope === "all") {
+      const moved = await res.json();
+      await labNotice("Project archived.\n" + [moved.workspace_backup, moved.simulator_backup, ...(moved.draft_backups || [])].filter(Boolean).join("\n"));
     }
     if (active) {
       state.data = null;
@@ -7473,11 +7530,11 @@ function updateSongModeBadge() {
   const badge = document.getElementById("songModeBadge");
   if (!badge) return;
   const del = editorField("btnDeleteSong");
-  del.disabled = !state.data || Boolean(state.importId && !state.activeProjectId);
+  del.disabled = !state.data;
   const menu = editorField("menuDeleteChart");
-  del.textContent = state.importId && state.activeProjectId ? "Archive Draft…" : "Manage Files…";
+  del.textContent = "Delete / Archive…";
   if (menu) menu.textContent = del.textContent;
-  del.title = "Archive the game export, workspace or individual drafts separately.";
+  del.title = "Review archive options for the game export, workspace, drafts, or entire project.";
   if (state.activeProjectId) {
     badge.textContent = "★ DRAFT";
     badge.className = "badge mode-badge-draft";

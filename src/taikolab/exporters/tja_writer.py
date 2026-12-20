@@ -309,6 +309,104 @@ def _header_end(lines: list[str]) -> int:
     return len(lines)
 
 
+def game_tja_paths(songs_dir: str, song_id: str) -> list[Path]:
+    """Find the actual chart in exact-ID generated or legacy folders, never by fuzzy title."""
+    box = resolve_opentaiko_box_dir(songs_dir)
+    if box is None:
+        return []
+    if not song_id or song_id in (".", "..") or "/" in song_id or "\\" in song_id:
+        raise ValueError("Invalid export identifier.")
+    songs = Path(songs_dir)
+    paths = []
+    for root in dict.fromkeys((box, songs)):
+        folder = root / song_id
+        if not folder.exists() and not folder.is_symlink():
+            continue
+        if folder.is_symlink() or not folder.is_dir() or folder.resolve().parent != root.resolve():
+            raise ValueError("Linked or invalid game folder: " + str(folder))
+        charts = sorted(p for p in folder.iterdir() if p.suffix.casefold() == ".tja")
+        if len(charts) > 1 or any(p.is_symlink() or not p.is_file() for p in charts):
+            raise ValueError("Multiple or invalid TJA files in " + str(folder))
+        paths.extend(charts)
+    if len(paths) > 1:
+        raise ValueError("Multiple matching export folders. No files changed.")
+    return paths
+
+
+def export_target_tja(songs_dir: str, song_id: str, filename: str) -> Path | None:
+    box = resolve_opentaiko_box_dir(songs_dir)
+    if box is None:
+        return None
+    paths = game_tja_paths(songs_dir, song_id)
+    return paths[0] if paths else box / song_id / filename
+
+
+def capture_background(path: Path) -> dict:
+    text, _ = _decode_tja(path.read_bytes())
+    lines = text.splitlines()
+    rows = [line for line in lines[:_header_end(lines)]
+            if ":" in line and line.partition(":")[0].strip().upper() in _BACKGROUND_KEYS]
+    return {"source_tja": str(path.absolute()), "rows": rows}
+
+
+def inherited_background(song_dir: Path) -> dict | None:
+    hint = song_dir / "background-inheritance.json"
+    if not hint.is_file():
+        return None
+    import json
+    value = json.loads(hint.read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or not isinstance(value.get("source_tja"), str) or not isinstance(value.get("rows"), list):
+        raise ValueError("Invalid saved background metadata.")
+    return value
+
+
+def _asset_path(parent: Path, value: str) -> Path:
+    # TJA accepts forward slashes; Windows backslashes are also common.
+    return (parent / value.replace("\\", "/")).resolve()
+
+
+def rebased_background(snapshot: dict, target: Path) -> bytes:
+    import os
+    import ntpath
+    parent = Path(snapshot["source_tja"]).parent
+    rows = []
+    for row in snapshot["rows"]:
+        if not isinstance(row, str) or "\n" in row or "\r" in row:
+            raise ValueError("Invalid background header.")
+        key, sep, value = row.partition(":")
+        if not sep or key.strip().upper() not in _BACKGROUND_KEYS:
+            raise ValueError("Unexpected background header.")
+        if key.strip().upper() in {"BGMOVIE", "BGVIDEO", "BGIMAGE"} and value.strip():
+            raw = value.strip()
+            if not ntpath.isabs(raw) and not Path(raw).is_absolute():
+                resolved = _asset_path(parent, raw)
+                try:
+                    value = os.path.relpath(resolved, target.parent.resolve()).replace("\\", "/")
+                except ValueError:  # Different Windows drives.
+                    value = str(resolved).replace("\\", "/")
+        rows.append(key + ":" + value)
+    return ("\n".join(rows) + "\n").encode("utf-8")
+
+
+def background_summary(path: Path | None = None, snapshot: dict | None = None) -> dict:
+    try:
+        info = capture_background(path) if path is not None else snapshot
+        if not info:
+            return {"status": "not_exported", "assets": []}
+        parent = Path(info["source_tja"]).parent
+        assets = []
+        for row in info["rows"]:
+            key, _, value = row.partition(":")
+            if key.strip().upper() in {"BGMOVIE", "BGVIDEO", "BGIMAGE"} and value.strip():
+                resolved = _asset_path(parent, value.strip())
+                assets.append({"key": key.strip().upper(), "reference": value.strip(),
+                               "resolved": str(resolved), "exists": resolved.is_file()})
+        return {"status": "found" if assets else "none", "source_tja": info["source_tja"],
+                "inherited": path is None, "assets": assets}
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {"status": "error", "message": str(exc), "assets": []}
+
+
 def merge_background_headers(new: bytes, existing: bytes) -> bytes:
     """Preserve exact destination-global video/image references and offsets, including blank values."""
     old_text, _ = _decode_tja(existing)
@@ -426,13 +524,21 @@ def export_to_opentaiko(
     box_def = box_root / "box.def"
     if not box_def.exists():
         box_def.write_text(DEFAULT_BOX_DEF, encoding="utf-8")
-    dest_dir = box_root / (folder_name or tja_path.stem)
+    dest_tja = (export_target_tja(opentaiko_songs_dir, folder_name or tja_path.stem, tja_path.name)
+                if audio_path is not None else box_root / (folder_name or tja_path.stem) / tja_path.name)
+    assert dest_tja is not None
+    dest_dir = dest_tja.parent
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest_tja = dest_dir / tja_path.name
     previous = dest_tja.read_bytes() if dest_tja.is_file() else None
     incoming = tja_path.read_bytes()
     if previous is not None:
         incoming = merge_background_headers(incoming, previous)
+    else:
+        inherited = inherited_background(tja_path.parent)
+        if inherited:
+            incoming = merge_background_headers(incoming, rebased_background(inherited, dest_tja))
+        elif audio_path is None:
+            incoming = merge_background_headers(incoming, rebased_background(capture_background(tja_path), dest_tja))
     if dest_tja.is_symlink():
         raise ValueError("Refusing to replace a linked TJA.")
     dest_tja.write_bytes(incoming)
