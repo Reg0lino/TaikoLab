@@ -499,6 +499,11 @@ class FillGapsRequest(BaseModel):
     taps: list[DownbeatMarker]
 
 
+class TimingGridRequest(BaseModel):
+    overrides: SongOverrides
+    measure_count: int
+
+
 class SyncPinsRequest(BaseModel):
     barline_times: list[float]
     start_bar: int
@@ -989,13 +994,13 @@ def create_app() -> FastAPI:
     def index(request: Request):
         # If song or import_id is requested, load Customization Console; otherwise default to Auto Chart Builder (Page 1)
         if request.query_params.get("song") or request.query_params.get("import_id") or request.query_params.get("console"):
-            return FileResponse(str(STATIC_DIR / "index.html"))
+            return FileResponse(str(STATIC_DIR / "index.html"), headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
         return FileResponse(str(STATIC_DIR / "wizard.html"))
 
     @app.get("/console")
     @app.get("/editor")
     def console_page():
-        return FileResponse(str(STATIC_DIR / "index.html"))
+        return FileResponse(str(STATIC_DIR / "index.html"), headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
     @app.get("/wizard")
     def wizard_page():
@@ -2279,6 +2284,42 @@ def create_app() -> FastAPI:
     def fill_gaps_api(song_id: str, req: FillGapsRequest):
         filled, added = fill_missed_double_gaps(req.taps)
         return {"taps": [m.model_dump() for m in filled], "added_count": added}
+
+    @app.post("/api/songs/{song_id}/grid/derive-timing")
+    def derive_timing_grid(song_id: str, req: TimingGridRequest):
+        from taikolab.arranger.quantizer import build_base_and_warped_slots
+
+        try:
+            storage_id(song_id)
+            if req.overrides.song_id != song_id or req.measure_count < 1:
+                raise ValueError("Timing request does not match the active chart.")
+            cfg = load_config(req.overrides.preset)
+            path = cfg.song_dir(song_id) / "analysis.json"
+            if not path.is_file():
+                raise HTTPException(404, "Cached analysis not found.")
+            analysis = SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+            if analysis.song_id != song_id:
+                raise ValueError("Cached analysis belongs to a different song.")
+            _, slots = build_base_and_warped_slots(analysis, req.overrides)
+            if req.overrides.trim_end_sec is not None and slots:
+                # A trimmed chart is a prefix of the source. Check the nearest
+                # candidate boundary to the existing cutoff before taking that
+                # prefix, so inserted/deleted taps cannot shift note bar indices.
+                nearest = min(range(len(slots)), key=lambda i: abs(
+                    slots[i].end_sec - req.overrides.trim_end_sec
+                )) + 1
+                slots = slots[:nearest]
+            if len(slots) != req.measure_count:
+                raise ValueError(
+                    f"Proposed grid has {len(slots)} bars, but the chart has {req.measure_count}. "
+                    "Timing-only edits cannot add or remove bars. Existing notes were not changed."
+                )
+            return {
+                "barline_times": [slot.start_sec for slot in slots] + [slots[-1].end_sec],
+                "meters": [[slot.numerator, slot.denominator] for slot in slots],
+            }
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/songs/{song_id}/grid/sync-between-pins")
     def sync_between_pins_api(song_id: str, req: SyncPinsRequest):

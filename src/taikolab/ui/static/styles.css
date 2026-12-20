@@ -1163,7 +1163,9 @@ body.imported-tja #menuSectionMatrix { display: none; }
 .archive-card details { padding:6px 0; }
 .archive-card summary { cursor:pointer; }
 
-.chart-builder-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.chart-builder-footer { display:grid; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid #384454; }
+.chart-builder-footer .chart-builder-hint, .chart-builder-footer .chart-builder-status { margin:0; }
+.chart-builder-actions { display:flex; align-items:center; justify-content:flex-end; gap:6px; flex-wrap:wrap; }
 .chart-builder-actions > label { display:flex; align-items:center; gap:6px; }
 .chart-builder-hint { margin:0 0 10px; }
 .chart-builder-groups { display:grid; gap:6px; }

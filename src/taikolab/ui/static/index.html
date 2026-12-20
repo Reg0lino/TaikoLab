@@ -6,7 +6,7 @@
 
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
-  <link rel="stylesheet" href="/static/styles.css?v=sprint-a" />
+  <link rel="stylesheet" href="/static/styles.css?v=sprint-b3-profile-layout" />
   <script src="/static/vendor/wavesurfer.min.js"></script>
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
@@ -208,23 +208,7 @@
     <section id="chartControlsCard" class="card chart-controls-card hidden">
       <div class="chart-controls-header">
         <strong>Chart Builder (<span id="lblCtrlCourseName">ONI</span>)</strong>
-        <div class="chart-builder-actions">
-          <label title="Choose which courses are previewed or rebuilt. Shared settings are still shared.">Scope
-            <select id="chartBuilderLiveScope">
-              <option value="current">Active course only</option>
-              <option value="all">All courses</option>
-            </select>
-          </label>
-          <button type="button" id="btnExpandChartGroups" title="Open every slider category.">Expand all</button>
-          <button type="button" id="btnCollapseChartGroups" title="Close every slider category.">Collapse all</button>
-          <label title="Automatically display a temporary preview. The accepted chart will not change."><input type="checkbox" id="chkChartBuilderLive" /> Live preview</label>
-          <button type="button" id="btnPreviewChartBuilder" disabled title="Generate a temporary preview without editing the working chart.">Preview</button>
-          <button type="button" id="btnDiscardChartBuilder" disabled title="Discard all staged settings and previews (Escape).">Discard</button>
-          <button type="button" id="btnRebuildWholeChart" class="btn-accent" title="Apply staged settings as one undoable, grid-locked operation.">Apply rebuild…</button>
-        </div>
       </div>
-      <p class="hint chart-builder-hint">Adjust settings, preview, then apply or discard. No regeneration on slider release. Grid locked; export separately.</p>
-      <div id="chartBuilderPendingStatus" class="chart-builder-status" role="status" aria-live="polite">No pending changes.</div>
       <div class="chart-builder-groups">
         <details class="chart-builder-group" open>
           <summary title="Active course source and complexity limits.">Course &amp; difficulty</summary>
@@ -499,7 +483,7 @@
             </div>
           </label>
         </div>
-        <div title="Apply or manage reusable arrangement settings. Applying a profile updates the preview without moving bars." class="ctrl-item">
+        <div title="Stage or manage reusable arrangement settings. Selecting a profile never rebuilds or previews automatically. Click Apply rebuild when ready." class="ctrl-item">
           <label>Saved Slider Profile
             <div class="ctrl-row">
               <select id="sliderProfileSelect"><option value="">-- Select Profile --</option></select>
@@ -510,6 +494,24 @@
         </div>
           </div>
         </details>
+      </div>
+      <div class="chart-builder-footer">
+        <p class="hint chart-builder-hint">Sliders and profiles stage settings only. Preview is optional. Selecting a profile turns Live preview off. Apply commits; Discard restores accepted settings.</p>
+        <div id="chartBuilderPendingStatus" class="chart-builder-status" role="status" aria-live="polite">No pending changes.</div>
+        <div class="chart-builder-actions">
+          <label title="Choose which courses are previewed or rebuilt. Shared settings are still shared.">Scope
+            <select id="chartBuilderLiveScope">
+              <option value="current">Active course only</option>
+              <option value="all">All courses</option>
+            </select>
+          </label>
+          <button type="button" id="btnExpandChartGroups" title="Open every slider category.">Expand all</button>
+          <button type="button" id="btnCollapseChartGroups" title="Close every slider category.">Collapse all</button>
+          <label title="Automatically display a temporary preview. The accepted chart will not change."><input type="checkbox" id="chkChartBuilderLive" autocomplete="off" /> Live preview</label>
+          <button type="button" id="btnPreviewChartBuilder" disabled title="Generate a temporary preview without editing the working chart.">Preview</button>
+          <button type="button" id="btnDiscardChartBuilder" disabled title="Discard all staged settings and previews (Escape).">Discard</button>
+          <button type="button" id="btnRebuildWholeChart" class="btn-accent" title="Apply staged settings as one undoable, grid-locked operation.">Apply rebuild…</button>
+        </div>
       </div>
     </section>
 
@@ -548,7 +550,7 @@
         <span class="label-sm" title="Shift the playable chart against the audio. The MIDI ghost reference remains on its aligned source timeline.">Global Offset:</span>
         <button class="nudge-global" data-ms="-25">-25ms</button>
         <button class="nudge-global" data-ms="-5">-5ms</button>
-        <input type="number" id="globalOffsetInput" step="1" value="0" style="width:68px" />
+        <input type="number" id="globalOffsetInput" title="Move the entire chart relative to the recording without rebuilding notes or changing the grid. Undo restores the previous offset." step="1" value="0" style="width:68px" />
         <span class="label-sm">ms</span>
         <button class="nudge-global" data-ms="5">+5ms</button>
         <button class="nudge-global" data-ms="25">+25ms</button>
@@ -566,7 +568,8 @@
         <div class="lane-tools">
           <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" /></label>
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
-          <label title="Adjust global in-game highway scroll speed (#SCROLL) after initial pipeline build.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
+          <label title="Stage the global in-game highway scroll speed (#SCROLL). The lane changes only in an explicit preview or after Apply.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
+          <span id="chartBuilderLaneState" class="badge mono" hidden role="status"></span>
           <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (global speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
           <label class="inline-check" title="On: snap edits to the selected musical grid. Off: free off-grid millisecond placement (240 micro-slots/bar) across any time signature.">
             <input type="checkbox" id="snapToggle" checked /> Snap
@@ -596,7 +599,7 @@
           <button type="button" class="tool-btn active" data-tool="select" title="Select, box-select, move notes/groups, or drag roll edges (A)">
             <span class="tool-swatch swatch-select"></span>Select <span class="tool-key">A</span>
           </button>
-          <button type="button" class="tool-btn" data-tool="grid" title="Click a barline to pin a stretch anchor; drag barlines to warp timing. Drag the final barline to extend the chart and last section toward the song end (G).">
+          <button type="button" class="tool-btn" data-tool="grid" title="Click a barline to pin a stretch anchor; drag to warp timing only. Existing notes, rolls and bar subdivisions are preserved. Drag the final barline to adjust the end (G).">
             <span class="tool-swatch swatch-grid"></span>Grid <span class="tool-key">G</span>
           </button>
           <button type="button" class="tool-btn" data-tool="1" title="Place or replace Don note (D)">
@@ -634,9 +637,9 @@
             <label class="inline-check" title="When dragging a barline, also shift all later barlines by the same amount instead of absorbing into the next bar (or hold Alt).">
               <input type="checkbox" id="chkShiftFollowing" /> Shift following
             </label>
-            <button type="button" id="btnAutoSyncPins" class="btn-primary" title="Pin a barline, place playhead at the end barline (or select notes), and auto-align bars to the audio transients between them.">Auto-Sync Between Pins</button>
-            <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM.">Straighten Range</button>
-            <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines & BPMs">Reset Grid</button>
+            <button type="button" id="btnAutoSyncPins" class="btn-primary" title="Pin a barline, place playhead at the end barline (or select notes), and auto-align bars to the audio transients between them. Existing notes and rolls stay in their original slots.">Auto-Sync Between Pins</button>
+            <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM without regenerating notes.">Straighten Range</button>
+            <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines and BPMs without regenerating notes; rejected if the bar count changes.">Reset Grid</button>
           </div>
           <label id="balloonCountControl" class="balloon-control hidden" title="Required hits to burst the new or currently selected Balloon / Shaking Ball.">
             Pop hits
@@ -1257,6 +1260,6 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/app.js?v=sprint-a"></script>
+  <script src="/static/app.js?v=sprint-b3-profile-layout"></script>
 </body>
 </html>

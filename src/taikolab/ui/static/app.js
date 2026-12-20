@@ -503,7 +503,7 @@ function seekToSec(t) {
 
 function currentGlobalHighwaySpeed() {
   const speed = Number(
-    state.previewHighwaySpeed
+    (getVisibleChartBuilderPreview() ? chartBuilderDraft.overrides.target_highway_speed : null)
       ?? state.data?.overrides?.target_highway_speed
       ?? DEFAULT_HIGHWAY_SPEED
   );
@@ -674,9 +674,10 @@ function syncLastSectionEndWithChartEnd(originalEnd, endSec) {
 
 function getImportedOffsetDeltaSec() {
   const requestedDelta = (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
-  const sourceOffset = Number(state.data?.analysis_summary?.source_offset_sec);
+  const times = state.data?.overrides?.barline_times;
+  const sourceOffset = times?.length ? times[0] : Number(state.data?.analysis_summary?.source_offset_sec);
   if (!Number.isFinite(sourceOffset)) return requestedDelta;
-  return Math.max(0.0, sourceOffset + requestedDelta) - sourceOffset;
+  return Math.max(0.0, sourceOffset + requestedDelta) - Math.max(0.0, sourceOffset);
 }
 
 function getBaseBarlinesForCourse(course) {
@@ -956,6 +957,202 @@ function computeBarlineDragResult(origTimes, course, barIdx, rawTargetTime, anch
     times,
     status: `Bar #${barIdx - 1}: ${formatBpm(barIdx - 1)} BPM | #${barIdx}: ${formatBpm(barIdx)} BPM`,
   };
+}
+
+// TIMING-ONLY GRID: work from the accepted chart, never the arranger.
+function timingEditAllowed() {
+  if (!state.data || chartBuilderDraft || state.rebuildInFlight || editorBusy || state.tapArmed || state.drag) {
+    showToast("Finish the current editor operation before changing timing.");
+    return false;
+  }
+  return true;
+}
+
+function timingRawBarlines(course) {
+  const delta = state.importId ? getImportedOffsetDeltaSec() : 0;
+  return [...course.measures.map(m => m.start_sec - delta), course.measures.at(-1).end_sec - delta];
+}
+
+function applyTimingBarlines(times, label = "Adjust Grid", patch = {}, meters = null, syncEnd = false) {
+  if (!timingEditAllowed()) return false;
+  const original = state.data.chart;
+  const ov = structuredClone(state.data.overrides);
+  Object.assign(ov, structuredClone(patch));
+  const chart = structuredClone(original);
+  const first = chart.courses[0];
+  const oldTimes = first?.measures.length ? timingRawBarlines(original.courses[0]) : [];
+  if (!first || !first.measures.length || times.length !== first.measures.length + 1 ||
+      times.some(t => !Number.isFinite(t) || t < 0) ||
+      (meters && meters.length !== first.measures.length)) {
+    showToast("Grid change rejected: the new bar count or timing is invalid. Notes unchanged.");
+    return false;
+  }
+  const requested = (ov.global_offset_ms || 0) / 1000;
+  const resetting = label === "Reset Grid" || label === "Clear Taps";
+  const sourceOffset = Number(state.data.analysis_summary?.source_offset_sec);
+  const importBase = resetting && Number.isFinite(sourceOffset) ? sourceOffset : times[0];
+  const importHeader = requested === 0 ? importBase : Math.max(0, importBase + requested);
+  const delta = state.importId ? Math.max(0, importHeader) - Math.max(0, importBase) : 0;
+  for (let c = 0; c < chart.courses.length; c++) {
+    const course = chart.courses[c];
+    const previous = original.courses[c];
+    const previousTimes = previous.measures.length ? timingRawBarlines(previous) : [];
+    if (previousTimes.length !== oldTimes.length ||
+        previousTimes.some((value,i) => Math.abs(value-oldTimes[i]) > 0.025) ||
+        previous.measures.some((m,i) => i+1<previous.measures.length && Math.abs(m.end_sec-previous.measures[i+1].start_sec)>0.025)) {
+      showToast("Grid change rejected: difficulties do not share one timing grid. Notes unchanged.");
+      return false;
+    }
+    for (let i = 0; i < course.measures.length; i++) {
+      const m = course.measures[i];
+      const dur = times[i+1] - times[i];
+      const [n,d] = meters ? meters[i] : [m.numerator,m.denominator];
+      const bpm = 240*n/(d*dur);
+      if (!Number.isInteger(n) || !Number.isInteger(d) || n<1 || d<1 || n>32 || d>32 ||
+          dur < 0.12 || !(bpm > 20 && bpm < 500)) {
+        showToast(`Grid change rejected: bar #${i} would have invalid timing or BPM. Notes unchanged.`);
+        return false;
+      }
+      m.start_sec = times[i]+delta;
+      m.end_sec = times[i+1]+delta;
+      m.bpm = bpm;
+      m.numerator = n;
+      m.denominator = d;
+    }
+  }
+  ov.barline_times = label === "Reset Grid" || label === "Clear Taps" ? [] : [...times];
+  if (ov.trim_end_sec != null) ov.trim_end_sec = times.at(-1);
+  chart.offset_sec = state.importId ? importHeader : times[0]+requested;
+  // Base BPM is a header reference; per-bar BPM is authoritative.
+  if (!state.importId) {
+    const bpms = first.measures.map(m => m.bpm).sort((a,b)=>a-b);
+    chart.base_bpm = (bpms[(bpms.length-1)>>1]+bpms[bpms.length>>1])/2;
+  }
+  saveUndoPoint(label);
+  state.data = {...state.data, chart, overrides:ov};
+  if (syncEnd) syncLastSectionEndWithChartEnd(oldTimes.at(-1), times.at(-1));
+  finishTimingEdit();
+  return true;
+}
+
+function finishTimingEdit() {
+  finishLocalNoteEdit();
+  updateTapStatusBadge();
+  updateGridUI();
+  renderSectionList();
+  renderRegions(false);
+  refreshEditorAudio();
+  // Timeline extent may change, but selection and note identities do not.
+  const scroll = document.getElementById("laneScroll");
+  if (scroll) scroll.max = String(getChartDuration() || 1);
+}
+
+function applyTimingOffset(value) {
+  const input = document.getElementById("globalOffsetInput");
+  const before = state.data?.overrides?.global_offset_ms || 0;
+  if (!timingEditAllowed() || !Number.isFinite(value) || Math.abs(value)>60000) {
+    if (input) input.value = String(before);
+    return false;
+  }
+  if (value === before) return true;
+  const chart = structuredClone(state.data.chart);
+  const ov = {...state.data.overrides, global_offset_ms:value};
+  if (state.importId) {
+    const rawOffset = ov.barline_times?.length ? ov.barline_times[0] : Number(state.data.analysis_summary?.source_offset_sec);
+    const basis = Number.isFinite(rawOffset) ? rawOffset : chart.offset_sec-before/1000;
+    const nextOffset = value === 0 ? basis : Math.max(0,basis+value/1000);
+    const actual = Math.max(0,nextOffset)-Math.max(0,chart.offset_sec);
+    chart.offset_sec = nextOffset;
+    for (const course of chart.courses) for (const m of course.measures) {
+      m.start_sec += actual;
+      m.end_sec += actual;
+    }
+  } else {
+    chart.offset_sec = chart.courses[0].measures[0].start_sec + value/1000;
+  }
+  saveUndoPoint("Global Offset");
+  state.data = {...state.data,chart,overrides:ov};
+  if (input) input.value = String(value);
+  finishTimingEdit();
+  return true;
+}
+
+function timingRequestStamp() {
+  return {song:state.songId, imported:state.importId, seq:state.editSeq, stamp:editStamp()};
+}
+function timingRequestCurrent(token) {
+  return !!token && token.song===state.songId && token.imported===state.importId &&
+    token.seq===state.editSeq && token.stamp===editStamp() && !chartBuilderDraft && !state.tapArmed && !state.drag && !editorBusy && !state.rebuildInFlight;
+}
+
+async function deriveTimingGrid(patch, label) {
+  if (!timingEditAllowed()) return false;
+  if (state.importId && label !== "Reset Grid") {
+    showToast("Tap-derived timing requires cached song analysis.");
+    renderRegions(true);
+    return false;
+  }
+  const count = getActiveCourse()?.measures.length;
+  if (!count) return false;
+  const token = timingRequestStamp();
+  try {
+    if (state.importId) {
+      const res = await fetch(`/api/imported/${encodeURIComponent(state.importId)}`);
+      const json = await res.json();
+      if (!timingRequestCurrent(token)) return false;
+      const active = getActiveCourse().difficulty;
+      const original = json.chart?.courses.find(c=>c.difficulty===active);
+      const bars = original?.measures?.slice(0,count);
+      if (!res.ok || bars?.length !== count || (state.data.overrides.trim_end_sec == null && original.measures.length !== count)) {
+        showToast("Cannot restore an imported grid with a different bar count. Notes unchanged.");
+        return false;
+      }
+      return applyTimingBarlines([...bars.map(m=>m.start_sec),bars.at(-1).end_sec],label,patch,bars.map(m=>[m.numerator,m.denominator]));
+    }
+    const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}/grid/derive-timing`, {
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({overrides:{...state.data.overrides,...patch},measure_count:count}),
+    });
+    const json = await res.json();
+    if (!timingRequestCurrent(token)) return false;
+    if (!res.ok) {
+      showToast(typeof json.detail==="string"?json.detail:"Timing change rejected.");
+      renderRegions(true);
+      return false;
+    }
+    const course = getActiveCourse();
+    if (json.meters?.some(([n,d],i)=>n!==course.measures[i]?.numerator || d!==course.measures[i]?.denominator)) {
+      showToast("Proposed grid changes time signatures. Existing grid and notes unchanged.");
+      renderRegions(true);
+      return false;
+    }
+    const ok = applyTimingBarlines(json.barline_times,label,patch);
+    if (!ok) renderRegions(true);
+    return ok;
+  } catch (error) {
+    if (timingRequestCurrent(token)) { showToast(error.message || "Timing calculation failed."); renderRegions(true); }
+    return false;
+  }
+}
+
+async function runTapTimingTool(endpoint, body, label) {
+  if (!timingEditAllowed() || state.importId) return false;
+  const token = timingRequestStamp();
+  try {
+    const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}/taps/${endpoint}`, {
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
+    });
+    const json = await res.json();
+    if (!timingRequestCurrent(token)) return false;
+    if (!res.ok || !Array.isArray(json.taps)) {
+      showToast(typeof json.detail==="string"?json.detail:"Tap correction failed.");
+      return false;
+    }
+    return deriveTimingGrid({custom_downbeats:json.taps,barline_times:[]},label);
+  } catch (error) {
+    if (timingRequestCurrent(token)) showToast(error.message || "Tap correction failed.");
+    return false;
+  }
 }
 
 function computeFlattenedEvents(course) {
@@ -1386,9 +1583,7 @@ function applyChartControlsToOverrides(ov) {
   if (!state.data || state.importId || !ov) return;
   const diff = document.getElementById("diffSelect").value;
 
-  if (state.previewHighwaySpeed !== null) {
-    ov.target_highway_speed = state.previewHighwaySpeed;
-  } else if (ov.target_highway_speed === null || ov.target_highway_speed === undefined) {
+  if (ov.target_highway_speed === null || ov.target_highway_speed === undefined) {
     ov.target_highway_speed = DEFAULT_HIGHWAY_SPEED;
   }
   ov.big_note_threshold = parseFloat(document.getElementById("ctrlBigNote").value);
@@ -1473,17 +1668,19 @@ function setEditorTool(value) {
 }
 
 function sanitizeOverridesForClone(overrides) {
+  // Identify malformed nested rule references without deleting anything from
+  // the accepted overrides. Undo/preview creation must be read-only.
+  const nestedRules = new WeakSet();
   for (const sec of overrides?.sections || []) {
     if (sec?.difficulty_rules && typeof sec.difficulty_rules === "object") {
       for (const rule of Object.values(sec.difficulty_rules)) {
-        if (rule && typeof rule === "object" && "difficulty_rules" in rule) {
-          delete rule.difficulty_rules;
-        }
+        if (rule && typeof rule === "object") nestedRules.add(rule);
       }
     }
   }
   const seen = new WeakSet();
-  return JSON.parse(JSON.stringify(overrides || {}, (k, v) => {
+  return JSON.parse(JSON.stringify(overrides || {}, function(k, v) {
+    if (k === "difficulty_rules" && nestedRules.has(this)) return undefined;
     if (v && typeof v === "object") {
       if (seen.has(v)) return undefined;
       seen.add(v);
@@ -1838,7 +2035,7 @@ function finishLocalNoteEdit() {
   updateUndoButtons();
 }
 function updateTapStatusBadge() {
-  const taps = state.data?.overrides?.custom_downbeats || [];
+  const taps = (state.tapArmed && state.pendingRecordedTaps) || state.data?.overrides?.custom_downbeats || [];
   const badge = document.getElementById("tapStatus");
   if (!badge) return;
   if (taps.length >= 2) {
@@ -1972,12 +2169,10 @@ function initWaveSurfer(audioUrl) {
       e.stopPropagation();
       const idx = parseInt(region.id.replace("tap-", ""), 10);
       if (!Number.isNaN(idx) && state.data?.overrides?.custom_downbeats) {
-        state.data.overrides.custom_downbeats.splice(idx, 1);
-        state.data.overrides.barline_times = [];
-        updateTapStatusBadge();
-        state.editSeq += 1;
-        rebuildChart(false);
-        showToast("Deleted tapped downbeat marker");
+        const next = state.data.overrides.custom_downbeats.filter((_, i) => i !== idx);
+        deriveTimingGrid({custom_downbeats:next,barline_times:[]}, "Delete Downbeat").then(ok => {
+          if (ok) showToast("Deleted tapped downbeat (notes locked).");
+        });
       }
     }
   });
@@ -2005,19 +2200,16 @@ function initWaveSurfer(audioUrl) {
         renderSectionList();
         renderRegions(true);
         if (idx === state.selectedSectionIdx) populateInspector();
-        state.editSeq += 1;
-        rebuildChart(false);
+        finishLocalNoteEdit();
       }
     } else if (region.id.startsWith("tap-")) {
       const idx = parseInt(region.id.replace("tap-", ""), 10);
       const taps = state.data?.overrides?.custom_downbeats || [];
       if (!Number.isNaN(idx) && taps[idx]) {
-        taps[idx].time_sec = Number(region.start.toFixed(4));
-        taps.sort((a, b) => a.time_sec - b.time_sec);
-        state.data.overrides.barline_times = [];
-        state.lastRegionKey = "";
-        state.editSeq += 1;
-        rebuildChart(false);
+        const next = structuredClone(taps);
+        next[idx].time_sec = Number(region.start.toFixed(4));
+        next.sort((a, b) => a.time_sec - b.time_sec);
+        deriveTimingGrid({custom_downbeats:next,barline_times:[]}, "Move Downbeat").then(() => renderRegions(true));
       }
     }
   });
@@ -2026,7 +2218,7 @@ function initWaveSurfer(audioUrl) {
 function renderRegions(force = false) {
   if (!regionsPlugin || !state.data || !waveformRegionsReady || !hasWaveAudio()) return;
   const secs = state.data.overrides.sections || [];
-  const taps = state.data.overrides.custom_downbeats || [];
+  const taps = (state.tapArmed && state.pendingRecordedTaps) || state.data.overrides.custom_downbeats || [];
   const offsetDelta = state.importId ? 0.0 : (state.data.overrides.global_offset_ms || 0) / 1000.0;
   const sectionLimit = getSectionTrimLimitSec() + offsetDelta;
   const sig = JSON.stringify({
@@ -2198,8 +2390,7 @@ function carveSectionRange(startSec, endSec, label) {
   );
   selectSection(finalIdx >= 0 ? finalIdx : 0);
   renderRegions(true);
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
   return true;
 }
 
@@ -2226,8 +2417,7 @@ function splitSectionAtPlayhead() {
   secs.splice(idx + 1, 0, right);
   selectSection(idx + 1);
   renderRegions(true);
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
   showToast(`Split section cleanly at barline ${fmtTime(t)}`);
 }
 
@@ -2292,7 +2482,6 @@ function straightenSelectedSectionBpm() {
     totalWeight += w;
   }
 
-  saveUndoPoint();
   let acc = 0.0;
   for (let offset = 0; offset < weights.length - 1; offset++) {
     acc += weights[offset];
@@ -2300,9 +2489,7 @@ function straightenSelectedSectionBpm() {
       (spanStart + (acc / totalWeight) * totalSpan).toFixed(4)
     );
   }
-  state.data.overrides.barline_times = barlines;
-  state.editSeq += 1;
-  rebuildChart(false);
+  if (!applyTimingBarlines(barlines, "Straighten Section Timing")) return;
   const avgBpm = ((240.0 * totalWeight) / totalSpan).toFixed(1);
   showToast(`Straightened ${matching.length} bars to ${avgBpm} BPM (notes locked)`);
 }
@@ -2677,7 +2864,7 @@ function renderDiagnostics() {
   renderBackgroundInfo();
   syncCourseDropdown();
   const diff = document.getElementById("diffSelect").value;
-  const d = (chartBuilderDraft?.preview?.diagnostics || state.data?.diagnostics || []).find((x) => x.difficulty === diff);
+  const d = (getVisibleChartBuilderPreview()?.diagnostics || state.data?.diagnostics || []).find((x) => x.difficulty === diff);
   const bar = document.getElementById("diagBar");
   if (!d) { bar.innerHTML = ""; return; }
   bar.innerHTML = `
@@ -2732,6 +2919,7 @@ async function switchEditor(action) {
   select.value = editorSelection;
   if (editorBusy || state.rebuildInFlight) return showToast("Wait for the current operation to finish.");
   if (chartBuilderDraft) return showToast("Apply or discard Chart Builder changes before switching songs.");
+  if (state.tapArmed) return showToast("Finish recording downbeats before switching songs.");
   if (hasEdits()) {
     const answer = await labDialog("Unsaved chart changes","Save your work before switching?",
       [["cancel","Cancel"],["discard","Discard edits","btn-warn"],["save","Save draft and continue","btn-accent"]]);
@@ -3087,6 +3275,7 @@ async function rebuildChart(exportToSim = false, locked = null) {
 
 // --- Numpad-0 Tap Recording Logic ---
 function toggleTapArm() {
+  if (!state.tapArmed && (!timingEditAllowed() || state.importId)) return;
   state.tapArmed = !state.tapArmed;
   const btn = document.getElementById("btnArmTap");
   btn.classList.toggle("armed", state.tapArmed);
@@ -3095,16 +3284,21 @@ function toggleTapArm() {
   if (state.tapArmed) {
     ensureAudioCtx();
     state.sessionTaps = [];
+    state.pendingRecordedTaps = null;
+    state.punchStartToken = timingRequestStamp();
     state.punchStartBaseline = [...(state.data?.overrides?.custom_downbeats || [])];
     btn.textContent = "RECORDING [Tap Numpad 0] — Click to Finish";
     showToast("Tap Numpad 0 on Beat 1 of each bar!");
   } else {
     btn.textContent = "Record Downbeats [Numpad 0]";
-    if (state.sessionTaps.length >= 2) {
-      state.data.overrides.barline_times = [];
-      state.editSeq += 1;
-      rebuildChart(false);
-      showToast(`Applied ${state.sessionTaps.length} tapped downbeats!`);
+    const taps = state.pendingRecordedTaps;
+    state.pendingRecordedTaps = null;
+    updateTapStatusBadge();
+    renderRegions(true);
+    if (state.sessionTaps.length >= 2 && taps && timingRequestCurrent(state.punchStartToken)) {
+      deriveTimingGrid({custom_downbeats:taps,barline_times:[]}, "Record Downbeats").then(ok => {
+        if (ok) showToast("Applied tapped downbeats (notes locked).");
+      });
     }
   }
 }
@@ -3136,7 +3330,7 @@ function recordNumpadTap() {
     merged.push({ time_sec: st, numerator: null, denominator: null, locked: true });
   }
   merged.sort((a, b) => a.time_sec - b.time_sec);
-  state.data.overrides.custom_downbeats = merged;
+  state.pendingRecordedTaps = merged;
 
   updateTapStatusBadge();
   renderRegions(false);
@@ -3167,6 +3361,7 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
     return false;
   }
   const incoming = await res.json();
+  setChartBuilderLiveEnabled(false);
   if (![...editorField("songSelect").options].some(o => o.value === songId)) await refreshSongAndProjectDropdown(songId);
   state.editSeq += 1;
   state.activeProjectId = null;
@@ -3228,6 +3423,7 @@ async function loadImportedTja(importId, sourcePath = null) {
     return false;
   }
   const incoming = await response.json();
+  setChartBuilderLiveEnabled(false);
   state.editSeq += 1;
   state.activeProjectId = null;
   scheduleEditorSliderSessionSave(true);
@@ -3921,7 +4117,7 @@ function drawLoop(rafTimestamp) {
   ctx.arc(hitX, chartY, 26, 0, Math.PI * 2);
   ctx.stroke();
 
-  const course = chartBuilderDraft?.preview?.chart?.courses.find(c => c.difficulty === document.getElementById("diffSelect").value) || getActiveCourse();
+  const course = getVisibleChartBuilderPreview()?.chart?.courses.find(c => c.difficulty === document.getElementById("diffSelect").value) || getActiveCourse();
   const curT = getCurrentTimeSec();
   const highwayT = getHighwayDisplayTime(curT, rafTimestamp);
   const dur = getChartDuration();
@@ -4007,7 +4203,7 @@ function drawLoop(rafTimestamp) {
     }
     state.lastPlayTime = curT;
 
-    const offsetDelta = (state.data.overrides.global_offset_ms || 0) / 1000.0;
+    const offsetDelta = state.importId ? getImportedOffsetDeltaSec() : (state.data.overrides.global_offset_ms || 0) / 1000.0;
     const snapOn = document.getElementById("snapToggle").checked;
     const gridChoice = document.getElementById("editGrid").value;
     const previewTimes = state.gridPreviewTimes;
@@ -4987,7 +5183,6 @@ function straightenGridRange() {
     totalWeight += w;
   }
 
-  saveUndoPoint();
   let acc = 0.0;
   for (let offset = 0; offset < weights.length - 1; offset++) {
     acc += weights[offset];
@@ -4995,9 +5190,7 @@ function straightenGridRange() {
       (spanStart + (acc / totalWeight) * totalSpan).toFixed(4)
     );
   }
-  state.data.overrides.barline_times = barlines;
-  state.editSeq += 1;
-  rebuildChart(false);
+  if (!applyTimingBarlines(barlines, "Straighten Grid Range")) return;
   const bpm = ((240.0 * totalWeight) / totalSpan).toFixed(1);
   showToast(`Straightened bars #${startBar}–#${endBar - 1} to ${bpm} BPM`);
 }
@@ -5199,20 +5392,7 @@ function finishCanvasEdit(event) {
       return;
     }
     if (preview && preview.length === drag.origTimes.length) {
-      saveUndoPoint();
-      state.data.overrides.barline_times = preview;
-      if (drag.barIdx === drag.course.measures.length) {
-        syncLastSectionEndWithChartEnd(
-          drag.origTimes[drag.barIdx],
-          preview[preview.length - 1]
-        );
-      }
-      if (state.importId) {
-        state.data.overrides.global_offset_ms = 0;
-        document.getElementById("globalOffsetInput").value = "0";
-      }
-      state.editSeq += 1;
-      rebuildChart(false);
+      applyTimingBarlines(preview, "Drag Barline", {}, null, drag.barIdx === drag.course.measures.length);
     }
     return;
   }
@@ -5460,7 +5640,7 @@ function handleCanvasPointerMove(event) {
     state.drag.currentX = x;
     state.drag.moved = state.drag.moved || Math.abs(x - state.drag.startX) > 3;
     if (state.drag.moved) {
-      const offsetDelta = (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
+      const offsetDelta = state.importId ? getImportedOffsetDeltaSec() : (state.data?.overrides?.global_offset_ms || 0) / 1000.0;
       const isFinalBarline = state.drag.barIdx === state.drag.course.measures.length;
       const displayTargetTime = laneTimeAtX(
         x,
@@ -5596,15 +5776,13 @@ document.querySelectorAll("select").forEach((sel) => {
   sel.addEventListener("change", () => sel.blur());
 });
 
-document.getElementById("btnResetGrid").addEventListener("click", () => {
-  if (!state.data) return;
-  saveUndoPoint();
-  state.data.overrides.barline_times = [];
-  state.gridAnchorIdx = null;
-  state.gridPreviewTimes = null;
-  state.editSeq += 1;
-  rebuildChart(false);
-  showToast("Restored original barlines");
+document.getElementById("btnResetGrid").addEventListener("click", async () => {
+  if (await deriveTimingGrid({barline_times:[]}, "Reset Grid")) {
+    state.gridAnchorIdx = null;
+    state.gridPreviewTimes = null;
+    updateGridUI();
+    showToast("Restored original barlines (notes locked).");
+  }
 });
 
 document.getElementById("btnStraightenGridRange").addEventListener("click", straightenGridRange);
@@ -5666,6 +5844,8 @@ document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () =
     return;
   }
 
+  if (!timingEditAllowed()) return;
+  const timingToken = timingRequestStamp();
   const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}/grid/sync-between-pins`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -5677,11 +5857,10 @@ document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () =
     return;
   }
   const json = await res.json();
-  saveUndoPoint("Auto-Sync Between Pins");
-  state.data.overrides.barline_times = json.barline_times;
-  state.editSeq += 1;
-  await rebuildChart(false);
-  showToast(`Auto-synced bars #${startBar}–#${endBar - 1} to audio transients!`);
+  if (!timingRequestCurrent(timingToken)) return;
+  if (applyTimingBarlines(json.barline_times, "Auto-Sync Between Pins")) {
+    showToast(`Auto-synced bars #${startBar}–#${endBar - 1} to audio transients (notes locked)!`);
+  }
 });
 document.getElementById("btnInchLeft").addEventListener("click", () => nudgeSelection(-1));
 document.getElementById("btnInchRight").addEventListener("click", () => nudgeSelection(1));
@@ -5709,6 +5888,25 @@ document.getElementById("btnCollapseChartGroups").addEventListener("click", () =
   document.querySelectorAll(".chart-builder-group").forEach(group => group.open = false);
 });
 // CHART BUILDER TRANSACTION: accepted state.data is never assigned during preview.
+// Never infer preview permission from a checkbox restored by the browser.
+let chartBuilderLiveOptIn = false;
+function setChartBuilderLiveEnabled(enabled) {
+  chartBuilderLiveOptIn = enabled === true;
+  const checkbox = document.getElementById("chkChartBuilderLive");
+  if (checkbox) checkbox.checked = chartBuilderLiveOptIn;
+}
+setChartBuilderLiveEnabled(false);
+
+function getVisibleChartBuilderPreview() {
+  const draft = chartBuilderDraft;
+  if (!draft || draft.applying || draft.songId !== state.songId ||
+      draft.previewVersion !== draft.version || !draft.preview) return null;
+  if (draft.previewMode === "manual" || (draft.previewMode === "live" && chartBuilderLiveOptIn)) {
+    return draft.preview;
+  }
+  return null;
+}
+
 function beginChartBuilderDraft() {
   if (!state.data || state.importId || state.rebuildInFlight || editorBusy || state.tapArmed || state.drag) {
     showToast("Wait for the current operation, or open a generated song.");
@@ -5724,6 +5922,8 @@ function beginChartBuilderDraft() {
       arrangementChanged: false,
       version: 0,
       preview: null,
+      previewMode: null,
+      previewVersion: -1,
       applying: false,
       timer: null,
     };
@@ -5745,7 +5945,12 @@ function chartBuilderCurrent(draft, version) {
 function updateChartBuilderStatus(message = "") {
   const draft = chartBuilderDraft;
   const status = document.getElementById("chartBuilderPendingStatus");
-  status.textContent = message || (draft ? "Unapplied changes — working chart untouched." : "No pending changes.");
+  status.textContent = message || (draft ? "Unapplied changes — displaying accepted chart." : "No pending changes.");
+  const laneState = document.getElementById("chartBuilderLaneState");
+  if (laneState) {
+    laneState.hidden = !draft;
+    laneState.textContent = getVisibleChartBuilderPreview() ? "PREVIEW — not applied" : "Accepted chart — changes pending";
+  }
   status.classList.toggle("pending", Boolean(draft));
   document.getElementById("btnDiscardChartBuilder").disabled = !draft || draft.applying;
   document.getElementById("btnPreviewChartBuilder").disabled = !draft || draft.applying;
@@ -5763,7 +5968,6 @@ function stageChartControl(id) {
   if (id === "ctrlHighwaySpeed") {
     const speed = Number(document.getElementById("ctrlHighwaySpeed").value);
     draft.overrides.target_highway_speed = speed;
-    state.previewHighwaySpeed = speed;
   } else {
     // Read the existing controls into a copy, then stage only the field actually edited.
     const values = JSON.parse(JSON.stringify(draft.overrides));
@@ -5807,13 +6011,16 @@ function invalidateChartBuilderPreview() {
   const draft = chartBuilderDraft;
   if (!draft || draft.applying) return;
   clearTimeout(draft.timer);
+  const hadPreview = Boolean(getVisibleChartBuilderPreview());
   draft.version += 1;
   draft.preview = null;
-  state.previewHighwaySpeed = draft.overrides.target_highway_speed ?? null;
-  renderDiagnostics();
+  draft.previewMode = null;
+  draft.previewVersion = -1;
+  state.previewHighwaySpeed = null;
+  if (hadPreview) renderDiagnostics();
   updateChartBuilderStatus();
-  if (document.getElementById("chkChartBuilderLive").checked) {
-    draft.timer = setTimeout(() => previewChartBuilder(), 140);
+  if (chartBuilderLiveOptIn) {
+    draft.timer = setTimeout(() => previewChartBuilder("live"), 180);
   }
 }
 
@@ -5823,6 +6030,7 @@ function discardChartBuilderDraft() {
   clearTimeout(draft.timer);
   draft.version += 1;
   chartBuilderDraft = null;
+  setChartBuilderLiveEnabled(false);
   state.previewHighwaySpeed = null;
   populateChartControls();
   renderDiagnostics();
@@ -5845,21 +6053,28 @@ async function requestChartBuilder(draft, difficulties, keepManualEdits, recover
   return result;
 }
 
-async function previewChartBuilder() {
+async function previewChartBuilder(mode = "manual") {
   const draft = chartBuilderDraft;
-  if (!draft || draft.applying) return;
+  if (!draft || draft.applying || (mode === "live" && !chartBuilderLiveOptIn)) return;
   clearTimeout(draft.timer);
   const version = ++draft.version;
+  draft.preview = null;
+  draft.previewMode = null;
+  renderDiagnostics();
   if (!draft.arrangementChanged) {
-    state.previewHighwaySpeed = draft.overrides.target_highway_speed;
+    draft.preview = {};
+    draft.previewMode = mode;
+    draft.previewVersion = version;
     updateChartBuilderStatus("Temporary speed preview — notes unchanged.");
     return;
   }
   updateChartBuilderStatus("Generating temporary preview…");
   try {
     const result = await requestChartBuilder(draft, chartBuilderScope(), true, false);
-    if (!chartBuilderCurrent(draft, version)) return;
+    if (!chartBuilderCurrent(draft, version) || (mode === "live" && !chartBuilderLiveOptIn)) return;
     draft.preview = result;
+    draft.previewMode = mode;
+    draft.previewVersion = version;
     renderDiagnostics();
     const before = state.data.diagnostics.find(c => c.difficulty === draft.diff)?.total_notes;
     const after = result.diagnostics.find(c => c.difficulty === draft.diff)?.total_notes;
@@ -5886,6 +6101,7 @@ async function applyChartBuilder() {
     pushUndoSnapshot(draft.snapshot);
     state.data.overrides.target_highway_speed = draft.overrides.target_highway_speed;
     chartBuilderDraft = null;
+    setChartBuilderLiveEnabled(false);
     state.previewHighwaySpeed = null;
     state.editSeq += 1;
     populateChartControls();
@@ -5894,6 +6110,10 @@ async function applyChartBuilder() {
   }
   clearTimeout(draft.timer);
   const version = ++draft.version;
+  draft.preview = null;
+  draft.previewMode = null;
+  renderDiagnostics();
+  updateChartBuilderStatus("Awaiting rebuild confirmation — displaying accepted chart.");
   const result = await labDialog("Apply chart rebuild — timing locked",
     "Replace notes in the selected difficulties using the staged settings. Existing barlines, section boundaries, audio and offsets stay fixed. This will not export to YataiDON. Cancel discards the experiment.",
     [["cancel","Cancel and discard",""],["rebuild","Apply rebuild","btn-accent"]], card => {
@@ -5931,6 +6151,7 @@ async function applyChartBuilder() {
     pushUndoSnapshot(draft.snapshot);
     state.data = {...state.data, chart:payload.chart, overrides:payload.overrides, diagnostics:payload.diagnostics};
     chartBuilderDraft = null;
+    setChartBuilderLiveEnabled(false);
     state.previewHighwaySpeed = null;
     state.editSeq += 1;
     clearSelection();
@@ -5950,13 +6171,17 @@ async function applyChartBuilder() {
 }
 
 document.getElementById("btnRebuildWholeChart").addEventListener("click", applyChartBuilder);
-document.getElementById("btnPreviewChartBuilder").addEventListener("click", previewChartBuilder);
+document.getElementById("btnPreviewChartBuilder").addEventListener("click", () => previewChartBuilder("manual"));
 document.getElementById("btnDiscardChartBuilder").addEventListener("click", discardChartBuilderDraft);
 document.getElementById("chartBuilderLiveScope").addEventListener("change", invalidateChartBuilderPreview);
-document.getElementById("chkChartBuilderLive").addEventListener("change", () => {
+document.getElementById("chkChartBuilderLive").addEventListener("change", event => {
+  setChartBuilderLiveEnabled(event.target.checked);
   if (!chartBuilderDraft) return;
-  if (document.getElementById("chkChartBuilderLive").checked) previewChartBuilder();
-  else invalidateChartBuilderPreview();
+  if (chartBuilderLiveOptIn) previewChartBuilder("live");
+  else {
+    invalidateChartBuilderPreview();
+    renderDiagnostics();
+  }
 });
 
 // Do not allow editing, switching, saving, or exporting from a candidate preview.
@@ -6003,24 +6228,23 @@ const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
   inp.addEventListener("input", () => {
     lbl.textContent = fmt(parseFloat(inp.value));
     if (inputId === "ctrlHighwaySpeed") {
-      state.previewHighwaySpeed = parseFloat(inp.value);
       const lane = document.getElementById("laneHighwaySpeed");
       const laneLabel = document.getElementById("lblLaneSpeed");
       if (lane) lane.value = inp.value;
       if (laneLabel) laneLabel.textContent = lbl.textContent;
     }
+    stageChartControl(inputId);
   });
   inp.addEventListener("change", () => stageChartControl(inputId));
   inp.addEventListener("pointercancel", () => {
     populateChartControls(chartBuilderDraft?.overrides);
-    state.previewHighwaySpeed = chartBuilderDraft?.overrides?.target_highway_speed ?? null;
+    state.previewHighwaySpeed = null;
   });
   if (resetBtnId) {
     document.getElementById(resetBtnId).addEventListener("click", () => {
       const val = typeof defaultVal === "function" ? defaultVal() : defaultVal;
       inp.value = String(val);
       inp.dispatchEvent(new Event("input", {bubbles:true}));
-      stageChartControl(inputId);
     });
   }
 };
@@ -6032,10 +6256,10 @@ const laneSpeedLblEl = document.getElementById("lblLaneSpeed");
 if (laneSpeedInpEl && laneSpeedLblEl) {
   laneSpeedInpEl.addEventListener("input", e => {
     const value = Number(e.target.value);
-    state.previewHighwaySpeed = value;
     laneSpeedLblEl.textContent = String(Math.round(value));
     document.getElementById("ctrlHighwaySpeed").value = String(value);
     document.getElementById("lblCtrlSpeed").textContent = String(Math.round(value));
+    stageChartControl("ctrlHighwaySpeed");
   });
   laneSpeedInpEl.addEventListener("change", () => {
     if (!state.data || state.importId) return;
@@ -6043,7 +6267,7 @@ if (laneSpeedInpEl && laneSpeedLblEl) {
   });
   laneSpeedInpEl.addEventListener("pointercancel", () => {
     populateChartControls(chartBuilderDraft?.overrides);
-    state.previewHighwaySpeed = chartBuilderDraft?.overrides?.target_highway_speed ?? null;
+    state.previewHighwaySpeed = null;
   });
 }
 bindSliderPair("ctrlBigNote", "lblCtrlBig", (v) => v.toFixed(2), 0.88, "btnResetCtrlBig");
@@ -6153,13 +6377,35 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   const name = e.target.value;
   if (!name || !cachedSliderProfiles[name] || !state.data) return;
   const draft = beginChartBuilderDraft();
-  if (!draft) return;
-  const { scene_preset: _scene, ...profileControls } = cachedSliderProfiles[name];
-  Object.assign(draft.overrides, profileControls);
+  if (!draft || draft.applying) return;
+  // Choosing a profile is a staging operation, even if Live preview was on.
+  // Cancel queued/in-flight previews and restore the accepted lane immediately.
+  setChartBuilderLiveEnabled(false);
+  const profile = cachedSliderProfiles[name];
+  const profileFields = [
+    "target_highway_speed", "big_note_threshold", "quiet_guitar_rms_threshold",
+    "quiet_guitar_behavior", "fill_rolls_by_course", "fill_roll_density_by_course",
+    "fill_rolls_per_course", "groove_triple_density_by_course", "groove_double_density_by_course",
+    "groove_triples_by_course", "groove_triple_complexity_by_course", "groove_triple_complexity",
+    "groove_triple_ramp", "groove_triple_max_bpm", "groove_triple_max_hits",
+    "section_phrase_variety", "enable_big_notes", "fold_blasts_to_rolls",
+    "ride_cymbal_mode", "cymbal_sensitivity", "vocal_min_strength",
+    "guitar_min_strength", "default_blend_style", "default_phrasing_lead",
+    "selective_phrase_parts", "groove_triple_style", "groove_phrase_cadence",
+    "groove_quad_density_by_course", "snare_upbeat_triple_chance", "groove_syncopation_variety",
+    "groove_don_kat_balance", "kusudama_density", "difficulty_overrides",
+  ];
+  for (const key of profileFields) {
+    if (Object.prototype.hasOwnProperty.call(profile, key)) {
+      draft.overrides[key] = JSON.parse(JSON.stringify(profile[key]));
+    }
+  }
   draft.arrangementChanged = true;
   populateChartControls(draft.overrides);
   invalidateChartBuilderPreview();
-  showToast(`Staged slider profile '${name}'`);
+  renderDiagnostics();
+  updateChartBuilderStatus(`Profile "${name}" staged — displaying accepted chart. Click Apply rebuild when ready.`);
+  showToast(`Profile '${name}' staged — not applied.`);
 });
 
 document.getElementById("btnSaveSliderProfile").addEventListener("click", async () => {
@@ -6218,8 +6464,8 @@ document.getElementById("balloonCount").addEventListener("change", (e) => {
   while (counts.length <= idx) counts.push(10);
   counts[idx] = parsed;
   state.data.overrides.balloon_counts_by_course[difficulty] = counts;
-  state.editSeq += 1;
-  rebuildChart(false);
+  course.balloon_counts = [...counts];
+  finishLocalNoteEdit();
 });
 
 document.getElementById("songSelect").addEventListener("change", async (e) => {
@@ -6491,18 +6737,13 @@ document.getElementById("btnArmTap")?.addEventListener("click", toggleTapArm);
 
 document.getElementById("btnSeedTaps")?.addEventListener("click", () => {
   const course = getActiveCourse();
-  if (!course || !course.measures.length) return;
+  if (!course?.measures.length || !timingEditAllowed() || state.importId) return;
+  const times = timingRawBarlines(course);
+  const taps = course.measures.map((m,i) => ({time_sec:times[i],numerator:m.numerator,denominator:m.denominator,locked:true}));
   saveUndoPoint("Seed Taps");
-  state.data.overrides.custom_downbeats = course.measures.map((m) => ({
-    time_sec: Number(m.start_sec.toFixed(4)),
-    numerator: null,
-    denominator: null,
-    locked: true,
-  }));
-  state.data.overrides.barline_times = [];
-  state.editSeq += 1;
-  rebuildChart(false);
-  showToast(`Seeded ${course.measures.length} downbeat markers from current grid!`);
+  state.data.overrides.custom_downbeats = taps;
+  finishTimingEdit();
+  showToast(`Seeded ${taps.length} markers without changing the grid or notes.`);
 });
 
 // Auto-rebuild immediately when Section Inspector dropdowns/checkboxes change
@@ -6562,9 +6803,8 @@ document.getElementById("btnAutoSplitSections").addEventListener("click", async 
   renderSectionList();
   populateInspector();
   renderRegions(true);
-  state.editSeq += 1;
-  rebuildChart(false);
-  showToast(`Detected ${sections.length} musical sections`);
+  finishLocalNoteEdit();
+  showToast(`Detected ${sections.length} musical sections (notes unchanged).`);
 });
 
 ["secSrcDrums", "secSrcVocals", "secSrcGuitar"].forEach((id) => {
@@ -6582,141 +6822,71 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
   if (leadEl) leadEl.disabled = e.target.value === "simultaneous";
 });
 
-["secBpmMult", "secMeter"].forEach((id) => {
-  document.getElementById(id).addEventListener("change", (ev) => {
-    if (id === "secMeter" && ev.target.value === "free") { const bo = document.getElementById("secBarlineOff"); if (bo) bo.checked = true; }
-    readInspectorIntoSelected(null);
-    if (id === "secMeter" && state.data?.overrides?.custom_downbeats?.length) {
-      const sec = state.data.overrides.sections[state.selectedSectionIdx];
-      if (sec) {
-        state.data.overrides.custom_downbeats.forEach((tp) => {
-          if (tp.time_sec >= sec.start_sec - 0.05 && tp.time_sec < sec.end_sec) {
-            tp.numerator = null;
-            tp.denominator = null;
-          }
-        });
-      }
+["secBpmMult", "secMeter"].forEach(id => {
+  document.getElementById(id).addEventListener("change", ev => {
+    if (id === "secMeter" && ev.target.value === "free") {
+      const bo = document.getElementById("secBarlineOff");
+      if (bo) bo.checked = true;
     }
-    state.editSeq += 1;
-    rebuildChart(false);
+    showToast("Section setting staged. Use Apply Section to rebuild.");
   });
 });
 
-// Per-Bar Time Signature Switcher right at the Playhead
+// Per-Bar Time Signature Switcher: same duration, same slots, new meter/BPM.
 document.getElementById("barMeterSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
-  if (!val || !state.data) return;
-  const [n, d] = val.split("/").map(Number);
-  const curT = getCurrentTimeSec();
-  const course = getActiveCourse();
-  if (!course || !course.measures.length) return;
-
-  if (!state.data.overrides.custom_downbeats || state.data.overrides.custom_downbeats.length < 2) {
-    saveUndoPoint("Seed Taps");
-  state.data.overrides.custom_downbeats = course.measures.map((m) => ({
-      time_sec: Number(m.start_sec.toFixed(4)),
-      numerator: m.numerator,
-      denominator: m.denominator,
-      locked: true,
-    }));
-  }
-
-  const taps = state.data.overrides.custom_downbeats;
-  let targetIdx = taps.findIndex((tp, idx) => {
-    const nextT = idx + 1 < taps.length ? taps[idx + 1].time_sec : 999999;
-    return curT >= tp.time_sec - 0.05 && curT < nextT;
-  });
-  if (targetIdx < 0) targetIdx = 0;
-  taps[targetIdx].numerator = n;
-  taps[targetIdx].denominator = d;
-  state.data.overrides.barline_times = [];
-  state.editSeq += 1;
-  rebuildChart(false);
-  showToast(`Set bar #${targetIdx} at ${fmtTime(curT)} to ${n}/${d}!`);
   e.target.value = "";
+  if (!val || !timingEditAllowed()) return;
+  const [n,d] = val.split("/").map(Number);
+  const course = getActiveCourse();
+  if (!course?.measures.length) return;
+  const times = timingRawBarlines(course);
+  const curT = getCurrentTimeSec() - (state.importId ? getImportedOffsetDeltaSec() : (state.data.overrides.global_offset_ms || 0)/1000);
+  const idx = times.findIndex((t,i) => i<times.length-1 && curT>=t && curT<times[i+1]);
+  if (idx<0) return showToast("Move the playhead inside a bar first.");
+  const meters = course.measures.map((m,i) => i===idx?[n,d]:[m.numerator,m.denominator]);
+  const patch = state.importId ? {} : {custom_downbeats:meters.map(([numerator,denominator],i)=>({
+    time_sec:times[i],numerator,denominator,locked:true
+  }))};
+  if (applyTimingBarlines(times, "Change Bar Meter", patch, meters)) {
+    showToast(`Set bar #${idx} to ${n}/${d} (notes locked).`);
+  }
 });
 
 document.getElementById("btnSnapTaps")?.addEventListener("click", async () => {
   const taps = state.data?.overrides?.custom_downbeats || [];
-  if (taps.length < 2) { showToast("Record or seed at least 2 taps first"); return; }
-  const res = await fetch(`/api/songs/${state.songId}/taps/snap`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ taps, window_ms: 45.0, tap_latency_ms: 0.0 }),
-  });
-  const json = await res.json();
-  state.data.overrides.custom_downbeats = json.taps;
-  state.data.overrides.barline_times = [];
-  state.editSeq += 1;
-  await rebuildChart(false);
-  showToast(`Magnet-snapped ${json.snapped_count}/${taps.length} taps to exact audio hits!`);
+  if (taps.length < 2) return showToast("Record or seed at least 2 taps first.");
+  if (await runTapTimingTool("snap",{taps,window_ms:45,tap_latency_ms:0},"Snap Taps")) showToast("Snapped taps (notes locked).");
 });
-
 document.getElementById("btnStraightenTaps")?.addEventListener("click", async () => {
   const taps = state.data?.overrides?.custom_downbeats || [];
-  if (taps.length < 4) { showToast("Need at least 4 taps to straighten BPM"); return; }
-  const res = await fetch(`/api/songs/${state.songId}/taps/straighten`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ taps, tolerance_pct: 5.5 }),
-  });
-  const json = await res.json();
-  state.data.overrides.custom_downbeats = json.taps;
-  state.data.overrides.barline_times = [];
-  state.editSeq += 1;
-  await rebuildChart(false);
-  showToast("Straightened steady sections to flat BPM!");
+  if (taps.length < 4) return showToast("Need at least 4 taps to straighten BPM.");
+  if (await runTapTimingTool("straighten",{taps,tolerance_pct:5.5},"Straighten Taps")) showToast("Straightened taps (notes locked).");
 });
-
 document.getElementById("btnFillGaps")?.addEventListener("click", async () => {
   const taps = state.data?.overrides?.custom_downbeats || [];
   if (taps.length < 3) return;
-  const res = await fetch(`/api/songs/${state.songId}/taps/fill-gaps`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ taps }),
-  });
-  const json = await res.json();
-  state.data.overrides.custom_downbeats = json.taps;
-  state.data.overrides.barline_times = [];
-  state.editSeq += 1;
-  await rebuildChart(false);
-  showToast(`Filled ${json.added_count} skipped 2x bar gaps!`);
+  if (await runTapTimingTool("fill-gaps",{taps},"Fill Tap Gaps")) showToast("Filled tap gaps (notes locked).");
 });
-
-document.getElementById("btnClearTaps")?.addEventListener("click", () => {
-  if (!state.data) return;
-  saveUndoPoint("Clear Taps");
-  state.data.overrides.custom_downbeats = [];
-  state.data.overrides.barline_times = [];
-  state.sessionTaps = [];
-  state.editSeq += 1;
-  rebuildChart(false);
-  showToast("Cleared custom taps — reverted to auto grid");
+document.getElementById("btnClearTaps")?.addEventListener("click", async () => {
+  if (await deriveTimingGrid({custom_downbeats:[],barline_times:[]}, "Clear Taps")) {
+    state.sessionTaps = [];
+    showToast("Cleared custom taps (notes locked).");
+  }
 });
-
-document.querySelectorAll(".nudge-global").forEach((btn) => {
+document.querySelectorAll(".nudge-global").forEach(btn => {
   btn.addEventListener("click", () => {
     const inp = document.getElementById("globalOffsetInput");
-    saveUndoPoint();
-    inp.value = parseFloat(inp.value || "0") + parseFloat(btn.dataset.ms);
-    state.editSeq += 1;
-    rebuildChart(false);
+    applyTimingOffset(Number(inp.value || 0)+Number(btn.dataset.ms));
   });
 });
-document.getElementById("globalOffsetInput").addEventListener("change", () => {
-  saveUndoPoint();
-  state.editSeq += 1;
-  rebuildChart(false);
-});
+document.getElementById("globalOffsetInput").addEventListener("change", e => applyTimingOffset(Number(e.target.value || 0)));
 
 document.querySelectorAll(".nudge-sec").forEach((btn) => {
   btn.addEventListener("click", () => {
     const inp = document.getElementById("secShiftMs");
     inp.value = parseFloat(inp.value || "0") + parseFloat(btn.dataset.ms);
-    readInspectorIntoSelected();
-    state.editSeq += 1;
-    rebuildChart(false);
+    showToast("Section shift staged. Use Apply Section to rebuild.");
   });
 });
 
@@ -6919,10 +7089,7 @@ document.getElementById("btnClearTailTrim").addEventListener("click", async () =
 });
 document.getElementById("btnQuantizeSection").addEventListener("click", straightenSelectedSectionBpm);
 document.getElementById("secBpm").addEventListener("change", () => {
-  readInspectorIntoSelected();
-  state.data.overrides.barline_times = [];
-  state.editSeq += 1;
-  rebuildChart(false);
+  showToast("Section BPM staged. Use Apply Section to rebuild.");
 });
 
 document.getElementById("btnDeleteSection").addEventListener("click", () => {
@@ -6936,8 +7103,7 @@ document.getElementById("btnDeleteSection").addEventListener("click", () => {
   secs[state.selectedSectionIdx - 1].end_sec = cur.end_sec;
   secs.splice(state.selectedSectionIdx, 1);
   selectSection(state.selectedSectionIdx - 1);
-  state.editSeq += 1;
-  rebuildChart(false);
+  finishLocalNoteEdit();
 });
 
 document.getElementById("btnResetEdits").addEventListener("click", () => {
