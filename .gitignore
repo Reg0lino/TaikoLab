@@ -1,4 +1,4 @@
-.venv/
+﻿.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -24,7 +24,6 @@ configs/wizard_settings.json.tmp
 *.log
 *.tmp
 *.bak
-HANDOVER.md
 /_*.py
 Thumbs.db
 .DS_Store
@@ -49,9 +48,6 @@ songs_to_download.txt
 /.taikolab_patch_backup/
 
 # Local handover notes and scratch documentation
-/handover12-6.md
-README2.md
-TODO.md
 githubcopilotmem.md
 
 # Local-only asset
