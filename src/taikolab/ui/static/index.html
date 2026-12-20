@@ -208,42 +208,24 @@
     <section id="chartControlsCard" class="card chart-controls-card hidden">
       <div class="chart-controls-header">
         <strong>Chart Builder (<span id="lblCtrlCourseName">ONI</span>)</strong>
-        <span class="hint">Changing arrangement sliders recalculates the chart from the saved scan. Export separately to update YataiDON.</span>
-      </div>
-      <div class="chart-controls-grid">
-        <div class="ctrl-item">
-          <label>Highway Speed (<span id="lblCtrlSpeed">101</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlHighwaySpeed" min="70" max="280" step="1" value="101.343" />
-              <button type="button" class="btn-xs" id="btnResetCtrlSpeed">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
-          <label>Big-Note Threshold (<span id="lblCtrlBig">0.88</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlBigNote" min="0.60" max="0.98" step="0.02" value="0.88" />
-              <button type="button" class="btn-xs" id="btnResetCtrlBig">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
-          <label>Quiet Guitar / Mix-Midrange Threshold (<span id="lblCtrlQuiet">0.25</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlQuietThreshold" min="0.10" max="0.80" step="0.05" value="0.25" />
-              <button type="button" class="btn-xs" id="btnResetCtrlQuiet">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
-          <label>Quiet Intro Treatment
-            <select id="ctrlQuietBehavior">
-              <option value="downbeat">One downbeat</option>
-              <option value="empty">Leave empty</option>
+        <div class="chart-builder-actions">
+          <label title="Choose whether live slider recalculation replaces all courses or only the currently selected difficulty. Shared settings are still shared.">Live preview
+            <select id="chartBuilderLiveScope">
+              <option value="all">All courses</option>
+              <option value="current">Active course only</option>
             </select>
           </label>
+          <button type="button" id="btnExpandChartGroups" title="Open every slider category.">Expand all</button>
+          <button type="button" id="btnCollapseChartGroups" title="Close every slider category.">Collapse all</button>
+          <button type="button" id="btnRebuildWholeChart" class="btn-accent" title="Regenerate selected or all difficulties from the saved analysis, with chart timing locked.">Rebuild chart…</button>
         </div>
-        <div class="ctrl-item">
+      </div>
+      <p class="hint chart-builder-hint">Live recalculation keeps the existing grid. Shared settings are reused across courses; course settings apply to the active difficulty. Export separately to update YataiDON.</p>
+      <div class="chart-builder-groups">
+        <details class="chart-builder-group" open>
+          <summary title="Active course source and complexity limits.">Course &amp; difficulty</summary>
+          <div class="chart-controls-grid">
+        <div title="Active course: choose which musical source drives note generation. Section rules may override this." class="ctrl-item">
           <label>Course Source Mode
             <select id="ctrlCourseFollow">
               <option value="">Default (Profile)</option>
@@ -255,7 +237,7 @@
             </select>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Active course: scale the maximum note density." class="ctrl-item">
           <label>Course Max Density (<span id="lblCtrlDensity">100%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlCourseDensity" min="50" max="250" step="5" value="100" />
@@ -263,7 +245,7 @@
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Active course: vary Don and Ka colors in repeated patterns." class="ctrl-item">
           <label>Repeat Color Variation (<span id="lblCtrlVariation">0%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlCourseVariation" min="0" max="100" step="5" value="0" />
@@ -271,15 +253,98 @@
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
-          <label>Fill-Roll &amp; Balloon Density (<span id="lblCtrlRolls">0%</span>)
+          </div>
+        </details>
+        <details class="chart-builder-group">
+          <summary title="Choose which musical events produce notes.">Instrument selection &amp; sensitivity</summary>
+          <div class="chart-controls-grid">
+        <div title="Shared: threshold for treating guitar or mix midrange as quiet." class="ctrl-item">
+          <label>Quiet Guitar / Mix-Midrange Threshold (<span id="lblCtrlQuiet">0.25</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" />
-              <button type="button" class="btn-xs" id="btnResetCtrlRolls">Reset</button>
+              <input type="range" id="ctrlQuietThreshold" min="0.10" max="0.80" step="0.05" value="0.25" />
+              <button type="button" class="btn-xs" id="btnResetCtrlQuiet">Reset</button>
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Shared: place a downbeat or leave quiet passages empty." class="ctrl-item">
+          <label>Quiet Intro Treatment
+            <select id="ctrlQuietBehavior">
+              <option value="downbeat">One downbeat</option>
+              <option value="empty">Leave empty</option>
+            </select>
+          </label>
+        </div>
+        <div title="Shared: minimum vocal onset strength for mapping." class="ctrl-item">
+          <label>Vocal Onset Threshold (<span id="lblCtrlVocalMin">0.36</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlVocalMin" min="0.15" max="0.85" step="0.03" value="0.36" />
+              <button type="button" class="btn-xs" id="btnResetCtrlVocalMin">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Shared: minimum guitar onset strength for mapping." class="ctrl-item">
+          <label>Guitar Onset Threshold (<span id="lblCtrlGuitarMin">0.58</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlGuitarMin" min="0.20" max="0.90" step="0.03" value="0.58" />
+              <button type="button" class="btn-xs" id="btnResetCtrlGuitarMin">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Shared: adjust cymbal inclusion." class="ctrl-item">
+          <label>Cymbal Inclusion (<span id="lblCtrlCymbalSens">100%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCymbalSens" min="0" max="150" step="5" value="100" />
+              <button type="button" class="btn-xs" id="btnResetCtrlCymbalSens">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Shared: choose when ride cymbals become Ka notes." class="ctrl-item">
+          <label>Ride Cymbal Mode
+            <select id="ctrlRideMode">
+              <option value="accents_and_solo">Solo &amp; Phrase Accents</option>
+              <option value="full_kat">Full Ride as Ka</option>
+              <option value="ignore">Ignore Ride</option>
+            </select>
+          </label>
+        </div>
+          </div>
+        </details>
+        <details class="chart-builder-group">
+          <summary title="Control doubles, triples, quads and rhythmic phrasing.">Grooves &amp; note patterns</summary>
+          <div class="chart-controls-grid">
+        <div title="Active course: frequency of groove doubles." class="ctrl-item">
+          <label>Groove Doubles Frequency (<span id="lblCtrlDoubles">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCourseDoubles" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlDoubles">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Active course: frequency of groove triples." class="ctrl-item">
+          <label>Groove Triples Density (<span id="lblCtrlTriples">45%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCourseTriples" min="0" max="100" step="5" value="45" />
+              <button type="button" class="btn-xs" id="btnResetCtrlTriples">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Active course: frequency of quads and short streams." class="ctrl-item">
+          <label>Quads &amp; Mini-Streams (<span id="lblCtrlQuads">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCourseQuads" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlQuads">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Active course: increase variety of triple patterns." class="ctrl-item">
+          <label>Phrase Complexity (<span id="lblCtrlTripleComp">35%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlTripleComp" min="0" max="100" step="5" value="35" />
+              <button type="button" class="btn-xs" id="btnResetCtrlTripleComp">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Shared: choose pockets, phrases, or both." class="ctrl-item">
           <label>Groove Phrase Style
             <select id="ctrlTripleStyle">
               <option value="pockets">Single Accents (Pockets)</option>
@@ -289,7 +354,7 @@
             </select>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Shared: choose the multi-bar phrase shape." class="ctrl-item">
           <label>Multi-Bar Cadence
             <select id="ctrlPhraseCadence">
               <option value="classic_4bar" selected>Classic 4-Bar</option>
@@ -300,39 +365,7 @@
             </select>
           </label>
         </div>
-        <div class="ctrl-item">
-          <label>Groove Triples Density (<span id="lblCtrlTriples">45%</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlCourseTriples" min="0" max="100" step="5" value="45" />
-              <button type="button" class="btn-xs" id="btnResetCtrlTriples">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
-          <label>Groove Doubles Frequency (<span id="lblCtrlDoubles">0%</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlCourseDoubles" min="0" max="100" step="5" value="0" />
-              <button type="button" class="btn-xs" id="btnResetCtrlDoubles">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
-          <label>Quads &amp; Mini-Streams (<span id="lblCtrlQuads">0%</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlCourseQuads" min="0" max="100" step="5" value="0" />
-              <button type="button" class="btn-xs" id="btnResetCtrlQuads">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
-          <label>Shaking Ball (9) Share (<span id="lblCtrlKusudama">0%</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlKusudamaDensity" min="0" max="100" step="5" value="0" />
-              <button type="button" class="btn-xs" id="btnResetCtrlKusudama">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
+        <div title="Shared: chance of a triple around an upbeat snare." class="ctrl-item">
           <label>Snare-Upbeat Triple % (<span id="lblCtrlSnareUpbeat">15%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlSnareUpbeat" min="0" max="100" step="5" value="15" />
@@ -340,7 +373,7 @@
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Shared: frequency of syncopated and galloping patterns." class="ctrl-item">
           <label>Gallop / Syncopation % (<span id="lblCtrlSyncopation">25%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlSyncopation" min="0" max="100" step="5" value="25" />
@@ -348,7 +381,7 @@
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Shared: balance Don and Ka in generated grooves." class="ctrl-item">
           <label>Don / Kat Balance (<span id="lblCtrlDonKatBalance">35%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlDonKatBalance" min="0" max="100" step="5" value="35" />
@@ -356,15 +389,7 @@
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
-          <label>Phrase Complexity (<span id="lblCtrlTripleComp">35%</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlTripleComp" min="0" max="100" step="5" value="35" />
-              <button type="button" class="btn-xs" id="btnResetCtrlTripleComp">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
+        <div title="Shared: upper tempo limit for groove triple generation." class="ctrl-item">
           <label>Groove Triple Max BPM (<span id="lblCtrlTripleBpm">235</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlTripleMaxBpm" min="120" max="300" step="5" value="235" />
@@ -372,7 +397,7 @@
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Shared: tendency to build toward phrase endings." class="ctrl-item">
           <label>Groove Triple Ending Ramp (<span id="lblCtrlTripleRamp">50%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlTripleRamp" min="0" max="100" step="5" value="50" />
@@ -380,14 +405,53 @@
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Shared: limit groove triple hits per bar." class="ctrl-item">
           <label>Groove Triple Max Hits/Bar (<span id="lblCtrlTripleMaxHits">6</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlTripleMaxHits" min="4" max="10" step="1" value="6" />
               <button type="button" class="btn-xs" id="btnResetCtrlTripleMaxHits">Reset</button>
             </div>
           </label>
-        </div>        <div class="ctrl-item">
+        </div>
+          </div>
+        </details>
+        <details class="chart-builder-group">
+          <summary title="Control special notes and dense passages.">Rolls, balloons &amp; accents</summary>
+          <div class="chart-controls-grid">
+        <div title="Shared: minimum strength for larger notes." class="ctrl-item">
+          <label>Big-Note Threshold (<span id="lblCtrlBig">0.88</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlBigNote" min="0.60" max="0.98" step="0.02" value="0.88" />
+              <button type="button" class="btn-xs" id="btnResetCtrlBig">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Active course: frequency of fill rolls and balloons." class="ctrl-item">
+          <label>Fill-Roll &amp; Balloon Density (<span id="lblCtrlRolls">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlRolls">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Shared: share of eligible balloons converted to shaking balls." class="ctrl-item">
+          <label>Shaking Ball (9) Share (<span id="lblCtrlKusudama">0%</span>)
+            <div class="ctrl-row">
+              <input type="range" id="ctrlKusudamaDensity" min="0" max="100" step="5" value="0" />
+              <button type="button" class="btn-xs" id="btnResetCtrlKusudama">Reset</button>
+            </div>
+          </label>
+        </div>
+        <div title="Shared: allow big notes and optionally convert blast beats to rolls." class="ctrl-item checks-row">
+          <label class="inline-check"><input type="checkbox" id="ctrlEnableBigNotes" checked /> Big Notes</label>
+          <label class="inline-check"><input type="checkbox" id="ctrlFoldBlasts" /> Fold Blasts</label>
+        </div>
+          </div>
+        </details>
+        <details class="chart-builder-group">
+          <summary title="Default musical phrasing when section rules permit.">Section phrasing &amp; source blend</summary>
+          <div class="chart-controls-grid">
+        <div title="Shared: vary rhythmic arrangements across repeated sections." class="ctrl-item">
           <label>Section Phrase Variety (<span id="lblCtrlSecVariety">35%</span>)
             <div class="ctrl-row">
               <input type="range" id="ctrlSectionVariety" min="0" max="100" step="5" value="35" />
@@ -395,7 +459,7 @@
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Shared: default simultaneous or alternating source blend." class="ctrl-item">
           <label>Default Phrasing Blend
             <select id="ctrlDefaultBlendStyle">
               <option value="simultaneous">Simultaneous (Layered)</option>
@@ -405,7 +469,7 @@
             </select>
           </label>
         </div>
-        <div class="ctrl-item">
+        <div title="Shared: default lead instrument for phrase alternation." class="ctrl-item">
           <label>Default Lead Source
             <select id="ctrlDefaultPhrasingLead">
               <option value="auto">Auto</option>
@@ -415,47 +479,23 @@
             </select>
           </label>
         </div>
-        <div class="ctrl-item checks-row">
+        <div title="Shared: restrict alternation to selected section types." class="ctrl-item checks-row">
           <label class="inline-check" title="Apply alternation only to Verses/Breaks, keeping Choruses dense and layered."><input type="checkbox" id="ctrlSelectivePhraseParts" /> Selective Parts (Chorus Dense)</label>
         </div>
-        <div class="ctrl-item">
-          <label>Vocal Onset Threshold (<span id="lblCtrlVocalMin">0.36</span>)
+          </div>
+        </details>
+        <details class="chart-builder-group">
+          <summary title="Preview speed and reusable chart settings.">Highway &amp; slider profiles</summary>
+          <div class="chart-controls-grid">
+        <div title="Shared: target visual highway speed, not the musical timing grid." class="ctrl-item">
+          <label>Highway Speed (<span id="lblCtrlSpeed">101</span>)
             <div class="ctrl-row">
-              <input type="range" id="ctrlVocalMin" min="0.15" max="0.85" step="0.03" value="0.36" />
-              <button type="button" class="btn-xs" id="btnResetCtrlVocalMin">Reset</button>
+              <input type="range" id="ctrlHighwaySpeed" min="70" max="280" step="1" value="101.343" />
+              <button type="button" class="btn-xs" id="btnResetCtrlSpeed">Reset</button>
             </div>
           </label>
         </div>
-        <div class="ctrl-item">
-          <label>Guitar Onset Threshold (<span id="lblCtrlGuitarMin">0.58</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlGuitarMin" min="0.20" max="0.90" step="0.03" value="0.58" />
-              <button type="button" class="btn-xs" id="btnResetCtrlGuitarMin">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
-          <label>Cymbal Inclusion (<span id="lblCtrlCymbalSens">100%</span>)
-            <div class="ctrl-row">
-              <input type="range" id="ctrlCymbalSens" min="0" max="150" step="5" value="100" />
-              <button type="button" class="btn-xs" id="btnResetCtrlCymbalSens">Reset</button>
-            </div>
-          </label>
-        </div>
-        <div class="ctrl-item">
-          <label>Ride Cymbal Mode
-            <select id="ctrlRideMode">
-              <option value="accents_and_solo">Solo &amp; Phrase Accents</option>
-              <option value="full_kat">Full Ride as Ka</option>
-              <option value="ignore">Ignore Ride</option>
-            </select>
-          </label>
-        </div>
-        <div class="ctrl-item checks-row">
-          <label class="inline-check"><input type="checkbox" id="ctrlEnableBigNotes" checked /> Big Notes</label>
-          <label class="inline-check"><input type="checkbox" id="ctrlFoldBlasts" /> Fold Blasts</label>
-        </div>
-        <div class="ctrl-item">
+        <div title="Apply or manage reusable arrangement settings. Applying a profile updates the preview without moving bars." class="ctrl-item">
           <label>Saved Slider Profile
             <div class="ctrl-row">
               <select id="sliderProfileSelect"><option value="">-- Select Profile --</option></select>
@@ -464,6 +504,8 @@
             </div>
           </label>
         </div>
+          </div>
+        </details>
       </div>
     </section>
 

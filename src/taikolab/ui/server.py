@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from taikolab.arranger.engine import arrange_song
+from taikolab.arranger.chart_rebuild import rebuild_locked_chart
 from taikolab.exporters.tja_writer import (export_audio_name, game_tja_paths, export_target_tja,
     capture_background, inherited_background, background_summary)
 from taikolab.ui.editor_files import archive, backup_files, confirm_files, delete_live, display_name, storage_id
@@ -38,6 +39,7 @@ from taikolab.exporters.tja_writer import (
 )
 from taikolab.schemas import (
     ChartControlSettings,
+    DifficultyLevel,
     DownbeatMarker,
     SavedProject,
     SectionOverride,
@@ -514,6 +516,14 @@ class SaveAsSongRequest(BaseModel):
 class SongEditorExportRequest(BaseModel):
     overrides: SongOverrides
     chart_snapshot: TaikoChart
+
+
+class LockedRebuildRequest(BaseModel):
+    overrides: SongOverrides
+    chart_snapshot: TaikoChart
+    difficulties: list[DifficultyLevel] | None = None
+    keep_manual_edits: bool = True
+    recovery: bool = False
 
 
 class ImportedTjaExportRequest(SongOverrides):
@@ -2107,6 +2117,45 @@ def create_app() -> FastAPI:
             "audio_path": str(document.audio_path) if document.audio_path else None,
             "candidate_audio_paths": [str(path) for path in document.candidate_audio_paths],
         }
+
+    @app.post("/api/songs/{song_id}/rebuild-locked")
+    def rebuild_locked_api(song_id: str, req: LockedRebuildRequest):
+        # No pipeline, audio rendering, TJA writing, or overrides persistence.
+        try:
+            storage_id(song_id)
+            if req.overrides.song_id != song_id:
+                raise ValueError("Rebuild request does not match the workspace song.")
+            cfg = load_config(req.overrides.preset)
+            folder = cfg.song_dir(song_id)
+            path = folder / "analysis.json"
+            if not path.is_file():
+                raise HTTPException(404, "Cached analysis not found; rebuild requires a generated song.")
+            analysis = SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+            if analysis.song_id != song_id:
+                raise ValueError("Cached analysis belongs to a different song.")
+            if not req.keep_manual_edits and not req.recovery:
+                raise ValueError("Replacing manual edits requires a recovery snapshot.")
+            chart, overrides = rebuild_locked_chart(
+                analysis, cfg, req.overrides, req.chart_snapshot,
+                req.difficulties, req.keep_manual_edits,
+            )
+            _validate_manual_rolls(chart)
+            recovery_path = None
+            if req.recovery:
+                backup = folder.parent / "_backups" / "chart-rebuilds" / song_id
+                backup.mkdir(parents=True, exist_ok=True)
+                recovery_path = backup / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12] + ".taikolab.json")
+                project = SavedProject(project_name="Before chart rebuild " + recovery_path.stem,
+                    mode="song", song_id=song_id, overrides=req.overrides,
+                    chart_snapshot=req.chart_snapshot,
+                    active_difficulty=(req.difficulties or [req.chart_snapshot.courses[0].difficulty])[0])
+                with recovery_path.open("x", encoding="utf-8") as stream:
+                    stream.write(project.model_dump_json(indent=2))
+            return {"chart": chart.model_dump(), "overrides": overrides.model_dump(),
+                    "diagnostics": [vars(analyze_course(c)) for c in chart.courses],
+                    "recovery_path": str(recovery_path) if recovery_path else None}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/songs/{song_id}/arrange")
     def arrange_song_api(song_id: str, overrides: SongOverrides, preview_only: bool = False):
