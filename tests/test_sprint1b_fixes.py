@@ -103,7 +103,13 @@ def test_delete_song_endpoint_archives_workspace_and_simulator(tmp_path: Path, m
     monkeypatch.setattr("taikolab.ui.server.load_config", lambda *_a, **_kw: base_cfg.model_copy(deep=True))
 
     client = TestClient(create_app())
-    res = client.delete("/api/songs/bad-song")
+    review = client.delete("/api/songs/bad-song")
+    assert review.status_code == 409
+    details = review.json()["detail"]
+    assert set(details["paths"]) == {str(ws / "bad-song"), str(sim / "bad-song")}
+    assert (ws / "bad-song" / "analysis.json").is_file()
+    assert (sim / "bad-song" / "bad-song.tja").is_file()
+    res = client.delete("/api/songs/bad-song", params={"confirmation": details["token"]})
     assert res.status_code == 200
     assert not (ws / "bad-song").exists()
     assert not (sim / "bad-song").exists()

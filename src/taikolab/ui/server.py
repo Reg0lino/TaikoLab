@@ -21,6 +21,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from taikolab.arranger.engine import arrange_song
+from taikolab.exporters.tja_writer import (export_audio_name, game_tja_paths, export_target_tja,
+    capture_background, inherited_background, background_summary)
+from taikolab.ui.editor_files import archive, backup_files, confirm_files, delete_live, display_name, storage_id
 from taikolab.config import (
     apply_chart_controls_to_config,
     load_config,
@@ -439,6 +442,9 @@ def _render_trimmed_audio(
         if fade_duration_sec is not None:
             raise HTTPException(status_code=422, detail="An audio fade requires a chart tail trim.")
         return source_path
+    # A shared chart endpoint alone must leave the recording intact.
+    if fade_duration_sec is None:
+        return source_path
     try:
         return render_tail_audio(
             source_path,
@@ -448,7 +454,6 @@ def _render_trimmed_audio(
         )
     except AudioEditError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
 
 def _effective_offset_delta_ms(base_offset_sec: float, global_offset_ms: float) -> float:
     requested_offset_sec = global_offset_ms / 1000.0
@@ -541,6 +546,7 @@ def _imported_chart_payload(
             "source_offset_sec": document.chart.offset_sec,
             "audio_path": str(document.audio_path) if document.audio_path else "",
             "source_tja_path": str(document.path),
+            "background": background_summary(document.path),
             "stems_available": ["mix"] if document.audio_path else [],
             "drum_hits": 0,
             "vocal_events": 0,
@@ -778,7 +784,7 @@ def _validate_manual_rolls(chart, auto_heal: bool = False) -> None:
             )
 
 
-def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, export_sim: bool = False, chart_snapshot: TaikoChart | None = None) -> ArrangeResponse:
+def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, export_sim: bool = False, chart_snapshot: TaikoChart | None = None, *, preview_only: bool = False, check_export: bool = False, confirmation: str = "") -> ArrangeResponse:
     persist_overrides = overrides is not None
     cfg = load_config(overrides.preset if overrides else None)
     song_dir = cfg.song_dir(song_id)
@@ -825,11 +831,16 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         if course.difficulty in overrides.balloon_counts_by_course:
             course.balloon_counts = overrides.balloon_counts_by_course[course.difficulty]
     if chart_snapshot is None and overrides.trim_end_sec is not None:
-        trim_chart_tail(chart, overrides.trim_end_sec)
+        try:
+            overrides.trim_end_sec = trim_chart_tail(chart, overrides.trim_end_sec)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     _validate_manual_rolls(chart)
     tja_path = song_dir / f"{song_id}.tja"
     audio_file = song_dir / analysis.audio_path
-    if overrides.trim_end_sec is not None and audio_file.is_file():
+    if audio_file.is_file() and (
+        overrides.trim_end_sec is not None or (chart.wave_filename or "").startswith(".taikolab-edit-")
+    ):
         audio_file = _render_trimmed_audio(
             audio_file,
             overrides.trim_end_sec,
@@ -840,20 +851,50 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         chart.wave_filename = audio_file.name
     elif overrides.audio_fade_duration_sec is not None:
         raise HTTPException(status_code=422, detail="Audio fade was requested, but no source audio is available.")
-    if persist_overrides and overrides is not None:
-        overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
-    write_tja_file(
-        chart,
-        tja_path,
-        bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
-        normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
-        target_highway_speed=cfg.settings.target_highway_speed,
-    )
+    if export_sim and check_export:
+        storage_id(song_id)
+        display_name(chart.title)
+        if chart.subtitle:
+            display_name(chart.subtitle)
+        box = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
+        targets = [tja_path, overrides_path]
+        if box:
+            try:
+                target_tja = export_target_tja(cfg.settings.opentaiko_songs_dir, song_id, tja_path.name)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            dest = target_tja.parent
+            targets += [target_tja, dest / export_audio_name(chart.subtitle or "", chart.title, song_id),
+                        dest / "audio.wav", dest / "audio_clean.wav"]
+        backup_files(confirm_files(targets, confirmation, note=f"Export {chart.title} — {chart.subtitle or ''}. Backups will be kept."))
+    # Only a first open can create a missing workspace TJA. Draft previews never publish.
+    first_open = preview_only and not persist_overrides and not tja_path.exists()
+    if not preview_only or first_open:
+        if persist_overrides and overrides is not None:
+            overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
+        write_tja_file(
+            chart,
+            tja_path,
+            create_only=first_open,
+            outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
+            bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
+            normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
+            target_highway_speed=cfg.settings.target_highway_speed,
+        )
 
     exported_str = None
     if export_sim:
-        copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir, folder_name=song_id)
+        try:
+            copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir, folder_name=song_id)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
         exported_str = str(copied) if copied else None
+    try:
+        existing_game = game_tja_paths(cfg.settings.opentaiko_songs_dir, song_id)
+        background = background_summary(existing_game[0] if existing_game else None,
+                                        inherited_background(song_dir) if not existing_game else None)
+    except (OSError, ValueError) as exc:
+        background = {"status": "error", "message": str(exc), "assets": []}
 
     diag = [vars(analyze_course(c)) for c in chart.courses]
     stems_avail = ["mix"]
@@ -890,6 +931,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "source_audio_path": source_audio_path,
             "source_midi_path": manifest.get("midi_source_path") or "",
             "source_gp_path": manifest.get("gp_source_path") or "",
+            "background": background,
             "stems_available": stems_avail,
             "drum_hits": len(analysis.drum_hits),
             "vocal_events": len(analysis.vocal_events),
@@ -958,8 +1000,8 @@ def create_app() -> FastAPI:
             "edition": edition,
             "ingest_mode": "cpu_hpss" if edition != "ML" else prefs.get("ingest_mode", "cpu_hpss"),
             "demucs_model": "htdemucs" if edition != "ML" else prefs.get("demucs_model", "htdemucs"),
-            "append_version_tag": prefs.get("append_version_tag", True),
-            "title_append_text": prefs.get("title_append_text", "v1"),
+            "append_version_tag": prefs.get("append_version_tag", False),
+            "title_append_text": prefs.get("title_append_text", ""),
             "slider_profiles": prefs.get("slider_profiles", {}),
             "builtin_profiles": BUILTIN_SLIDER_PROFILES,
         }
@@ -1168,8 +1210,6 @@ def create_app() -> FastAPI:
             while output_exists(song_id):
                 version_num += 1
                 song_id = f"{base_song_id}-v{version_num}"
-            if append_version and (not version_tag or re.fullmatch(r"v\d+", version_tag, re.IGNORECASE)):
-                version_tag = f"v{version_num}"
         else:
             song_id = base_song_id
             version_num = next_version
@@ -1236,6 +1276,7 @@ def create_app() -> FastAPI:
                 song_id=song_id,
                 title=chart_title,
                 artist=artist,
+                editor_append_tag=version_tag if append_version else "",
                 preset="taiko_auto",
                 **controls_dump,
             )
@@ -1626,7 +1667,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/imported/{import_id}/export")
-    def save_imported_tja(import_id: str, overrides: ImportedTjaExportRequest):
+    def save_imported_tja(import_id: str, overrides: ImportedTjaExportRequest, confirmation: str = "", review: bool = False):
         document = imported_tja.get(import_id)
         if document is None:
             raise HTTPException(status_code=404, detail="This imported chart session has expired; open the TJA again.")
@@ -1671,16 +1712,17 @@ def create_app() -> FastAPI:
                 existing_target = target_dir / folder_name / source_path.name
                 target_path = existing_target
                 export_to_songs = True
-                if existing_target.is_file():
-                    backup_path = existing_target.with_suffix(existing_target.suffix + ".bak")
-                    if not backup_path.exists():
-                        shutil.copy2(existing_target, backup_path)
-                    else:
-                        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-                        shutil.copy2(
-                            existing_target,
-                            existing_target.with_name(f"{existing_target.name}.bak.{stamp}"),
-                        )
+
+            if review:
+                targets = [target_path]
+                if document.audio_path and overrides.audio_fade_duration_sec is None:
+                    destination = target_path.parent / document.audio_path.name
+                    if document.audio_path.resolve() != destination.resolve():
+                        targets.append(destination)
+                confirm_files(targets, confirmation, "Save over these imported chart files?",
+                              "Existing files will be backed up.")
+            if target_path.is_file():
+                backup_files([target_path])
 
             if document.audio_path is not None:
                 audio_path = _render_trimmed_audio(
@@ -1697,6 +1739,8 @@ def create_app() -> FastAPI:
                     target_path.parent.mkdir(parents=True, exist_ok=True)
                     copied_audio = target_path.parent / audio_path.name
                     if audio_path.resolve() != copied_audio.resolve():
+                        if copied_audio.exists():
+                            backup_files([copied_audio])
                         shutil.copy2(audio_path, copied_audio)
                     audio_path = copied_audio
                 _set_imported_wave_filename(document, chart, audio_path.name)
@@ -1740,6 +1784,28 @@ def create_app() -> FastAPI:
             },
         )
         return _imported_chart_payload(import_id, document, saved_overrides, str(path))
+
+    @app.delete("/api/imported/{import_id}/archive")
+    def archive_imported_chart(import_id: str, confirmation: str = ""):
+        document = imported_tja.get(import_id)
+        if document is None:
+            raise HTTPException(404, "Imported chart session has expired.")
+        cfg = load_config()
+        if not cfg.settings.opentaiko_songs_dir.strip():
+            raise HTTPException(422, "Configure the Songs directory before archiving a game TJA.")
+        root = Path(cfg.settings.opentaiko_songs_dir).expanduser()
+        if not root.is_absolute():
+            root = cfg.root_dir / root
+        root = root.resolve()
+        path = document.path
+        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(root):
+            raise HTTPException(422, "Only the opened TJA inside the configured Songs folder can be archived here.")
+        targets = confirm_files([path], confirmation, "Archive this exact game TJA?",
+                                "Only the TJA moves. Sibling files and video library stay untouched.")
+        backup = archive(targets, root.parent / "_TaikoLabBackups" / "imported-tja")
+        imported_tja.pop(import_id, None)
+        uploaded_tja_ids.discard(import_id)
+        return {"backup": backup, "deleted": str(path)}
 
     @app.get("/api/imported/{import_id}/audio")
     def stream_imported_audio(
@@ -1835,18 +1901,34 @@ def create_app() -> FastAPI:
             })
         return {"projects": items}
 
+    @app.get("/api/editor/unlinked-exports")
+    def unlinked_exports():
+        cfg = load_config()
+        box = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
+        ids = []
+        if box and box.is_dir():
+            for folder in box.iterdir():
+                if (folder.is_dir() and not folder.is_symlink()
+                        and not cfg.song_dir(folder.name).exists()
+                        and (folder / f"{folder.name}.tja").is_file()):
+                    ids.append(folder.name)
+        return {"ids": sorted(ids)}
+
     @app.post("/api/projects/save")
-    def save_project(project: SavedProject):
+    def save_project(project: SavedProject, confirmation: str = ""):
         proj_dir = _saved_projects_dir()
         slug = re.sub(r"[^a-z0-9._-]+", "-", project.project_name.strip().lower()).strip("-") or "project"
+        if slug in {".", ".."} or slug.startswith((".", "_")) or Path(slug).is_reserved():
+            slug = "draft-" + slug.strip("._")
         saved = project.model_copy(
             update={"saved_at": datetime.now().isoformat(timespec="seconds")}
         )
         proj_path = proj_dir / f"{slug}.taikolab.json"
         draft_path = proj_dir / f"{slug}.draft.tja"
-
-        # 1. ALWAYS write the project draft JSON first so user edits are NEVER lost!
-        proj_path.write_text(saved.model_dump_json(indent=2), encoding="utf-8")
+        backup_files(confirm_files([proj_path, draft_path], confirmation, "Replace this saved draft?"))
+        temporary = proj_path.with_suffix("." + uuid.uuid4().hex + ".tmp")
+        temporary.write_text(saved.model_dump_json(indent=2), encoding="utf-8")
+        os.replace(temporary, proj_path)
 
         # 2. Attempt to render companion draft .tja with auto-healing
         try:
@@ -1871,9 +1953,14 @@ def create_app() -> FastAPI:
                     else:
                         draft_chart = arrange_song(analysis, cfg, overrides=saved.overrides)
                         _auto_heal_chart_rolls_and_balloons(draft_chart, saved.overrides)
+                    if saved.overrides.title:
+                        draft_chart.title = saved.overrides.title
+                    if saved.overrides.artist:
+                        draft_chart.subtitle = saved.overrides.artist
                     write_tja_file(
                         draft_chart,
                         draft_path,
+                        outro_bars=saved.overrides.outro_bars if saved.overrides.trim_end_sec and not saved.overrides.audio_fade_duration_sec else 0,
                         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
                         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
                         target_highway_speed=cfg.settings.target_highway_speed,
@@ -1915,19 +2002,19 @@ def create_app() -> FastAPI:
         return {"project": proj.model_dump(), "import_id": None}
 
     @app.delete("/api/projects/{project_id}")
-    def delete_project(project_id: str):
-        safe_id = Path(project_id).name
+    def delete_project(project_id: str, confirmation: str = ""):
+        safe_id = storage_id(project_id)
         proj_dir = _saved_projects_dir()
         proj_path = proj_dir / f"{safe_id}.taikolab.json"
         draft_path = proj_dir / f"{safe_id}.draft.tja"
         if not proj_path.is_file():
-            raise HTTPException(status_code=404, detail="Saved project not found.")
-        proj_path.unlink(missing_ok=True)
-        draft_path.unlink(missing_ok=True)
-        return {"deleted": safe_id}
+            raise HTTPException(404, "Saved project already absent.")
+        targets = confirm_files([proj_path, draft_path], confirmation, "Move this draft to backup?",
+                                "The base song and exported chart will remain untouched.")
+        return {"deleted": safe_id, "backup": archive(targets, proj_dir.parent / "_backups")}
 
     @app.get("/api/songs")
-    def list_songs():
+    def list_songs(labels: bool = False):
         cfg = load_config()
         ws = Path(cfg.settings.workspace_dir)
         if not ws.is_absolute():
@@ -1939,7 +2026,15 @@ def create_app() -> FastAPI:
                 if not d.is_dir() or d.name == "saved_projects" or d.name.startswith("_"):
                     continue
                 if (d / "analysis.json").is_file():
-                    songs.append({"song_id": d.name, "has_overrides": (d / "overrides.json").exists()})
+                    item = {"song_id": d.name, "has_overrides": (d / "overrides.json").exists()}
+                    if labels:
+                        try:
+                            if item["has_overrides"]:
+                                meta = json.loads((d / "overrides.json").read_text(encoding="utf-8-sig"))
+                                item["label"] = " — ".join(filter(None, (meta.get("title"), meta.get("artist"))))
+                        except (ValueError, OSError, TypeError, AttributeError):
+                            pass
+                    songs.append(item)
                     continue
                 tja_charts.extend(
                     {"song_id": d.name, "filename": tja_path.name}
@@ -1948,36 +2043,39 @@ def create_app() -> FastAPI:
                 )
         return {"songs": songs, "tja_charts": tja_charts}
 
-    @app.delete("/api/songs/{song_id}")
-    def delete_song_api(song_id: str):
-        import shutil
-
+    @app.get("/api/editor/files/{song_id}")
+    def editor_locations(song_id: str):
         cfg = load_config()
-        safe_id = Path(song_id).name
-        song_dir = cfg.song_dir(safe_id)
-        if not song_dir.is_dir():
-            raise HTTPException(status_code=404, detail=f"Song '{safe_id}' not found")
+        key = storage_id(song_id)
+        ws = cfg.song_dir(key)
+        box = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
+        game_dirs = []
+        roots = {}
+        if box:
+            songs = Path(cfg.settings.opentaiko_songs_dir)
+            for folder in dict.fromkeys([box / key, songs / key]):
+                if folder.is_dir() and any(p.suffix.lower() == ".tja" for p in folder.iterdir()):
+                    game_dirs.append(str(folder))
+            roots["YataiDON backups"] = str(songs.parent / "_TaikoLabBackups" / key)
+        roots["Workspace backups"] = str(ws.parent / "_backups")
+        drafts = [item for item in list_projects()["projects"] if item["song_id"] == key]
+        problem = None
+        try:
+            game_tja_paths(cfg.settings.opentaiko_songs_dir, key)
+        except ValueError as exc:
+            problem = str(exc)
+        return {"game": game_dirs, "workspace": str(ws) if ws.is_dir() else None,
+                "drafts": drafts, "backups": roots, "game_problem": problem}
 
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        ws_backup = song_dir.parent / "_backups" / f"{safe_id}_deleted_{stamp}"
-        ws_backup.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(song_dir), str(ws_backup))
-
-        sim_removed = None
-        if cfg.settings.opentaiko_songs_dir.strip():
-            songs_root = Path(cfg.settings.opentaiko_songs_dir)
-            box_root = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
-            for candidate_dir in [d for d in (box_root / safe_id if box_root else None, songs_root / safe_id) if d and d.is_dir()]:
-                sim_backup = songs_root.parent / "_TaikoLabBackups" / safe_id / f"deleted_{stamp}"
-                sim_backup.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(candidate_dir), str(sim_backup))
-                sim_removed = str(candidate_dir)
-
-        return {"deleted": safe_id, "workspace_backup": str(ws_backup), "simulator_removed": sim_removed}
+    @app.delete("/api/songs/{song_id}")
+    def delete_song_api(song_id: str, confirmation: str = "", scope: str = "both"):
+        cfg = load_config()
+        box = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
+        return delete_live(cfg, song_id, box, _saved_projects_dir(), confirmation, scope)
 
     @app.get("/api/songs/{song_id}")
     def get_song(song_id: str):
-        return _build_chart_payload(song_id, overrides=None, export_sim=False)
+        return _build_chart_payload(song_id, overrides=None, export_sim=False, preview_only=True)
 
     @app.post("/api/workspace-tja/{song_id}")
     def import_workspace_tja(song_id: str, filename: str = Query(...)):
@@ -2011,20 +2109,20 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/api/songs/{song_id}/arrange")
-    def arrange_song_api(song_id: str, overrides: SongOverrides):
-        return _build_chart_payload(song_id, overrides=overrides, export_sim=False)
+    def arrange_song_api(song_id: str, overrides: SongOverrides, preview_only: bool = False):
+        return _build_chart_payload(song_id, overrides=overrides, export_sim=False, preview_only=preview_only)
 
     @app.post("/api/songs/{song_id}/export")
-    def export_song_api(song_id: str, overrides: SongOverrides):
-        return _build_chart_payload(song_id, overrides=overrides, export_sim=True)
+    def export_song_api(song_id: str, overrides: SongOverrides, confirmation: str = ""):
+        return _build_chart_payload(song_id, overrides=overrides, export_sim=True, check_export=True, confirmation=confirmation)
 
     @app.post("/api/songs/{song_id}/export-editor")
-    def export_song_editor_api(song_id: str, request: SongEditorExportRequest):
+    def export_song_editor_api(song_id: str, request: SongEditorExportRequest, confirmation: str = ""):
         return _build_chart_payload(
             song_id,
             overrides=request.overrides,
-            export_sim=True,
-            chart_snapshot=None,
+            export_sim=True, check_export=True, confirmation=confirmation,
+            chart_snapshot=request.chart_snapshot,
         )
 
     @app.post("/api/songs/{song_id}/save-as")
@@ -2038,22 +2136,38 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail=f"Missing analysis.json for '{song_id}'")
 
         analysis = SongAnalysis.model_validate_json(analysis_path.read_text(encoding="utf-8"))
-        base_new_id = re.sub(r"[^a-z0-9._-]+", "-", (req.new_song_id or f"{song_id}-s").strip().lower()).strip("-")
-        if not base_new_id:
-            base_new_id = f"{song_id}-s"
+        new_title = display_name(req.new_title or req.overrides.title or analysis.title)
+        artist = (req.overrides.artist or analysis.artist or "").strip()
+        if not req.new_song_id:
+            from taikolab.song_setup import make_song_id
+            try:
+                base_new_id = make_song_id(artist, new_title)
+            except ValueError:
+                base_new_id = f"{song_id}-s"
+        else:
+            base_new_id = re.sub(r"[^a-z0-9._-]+", "-", req.new_song_id.strip().lower()).strip("-")
+        storage_id(base_new_id)
 
         ws_root = src_dir.parent
         sim_root = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
         candidate_id = base_new_id
         suffix_num = 2
-        while (ws_root / candidate_id).exists() or (sim_root is not None and (sim_root / candidate_id).exists()):
+        game_root = Path(cfg.settings.opentaiko_songs_dir) if sim_root is not None else None
+        while (ws_root / candidate_id).exists() or (sim_root is not None and ((sim_root / candidate_id).exists() or (game_root / candidate_id).exists())):
             stem_base = re.sub(r"-s\d*$", "", base_new_id)
             candidate_id = f"{stem_base}-s{suffix_num}"
             suffix_num += 1
 
-        dst_dir = cfg.song_dir(candidate_id)
-        dst_dir.mkdir(parents=True, exist_ok=True)
         try:
+            game = game_tja_paths(cfg.settings.opentaiko_songs_dir, song_id)
+            background = capture_background(game[0]) if game else inherited_background(src_dir)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        dst_dir = cfg.song_dir(candidate_id)
+        dst_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            if background and background.get("rows"):
+                (dst_dir / "background-inheritance.json").write_text(json.dumps(background, ensure_ascii=False), encoding="utf-8")
             copied_files: set[str] = set()
             for fname in (analysis.audio_path, "audio_clean.wav"):
                 if not fname or fname in copied_files:
@@ -2063,12 +2177,11 @@ def create_app() -> FastAPI:
                     shutil.copy2(src_file, dst_dir / fname)
                     copied_files.add(fname)
 
-            new_title = req.new_title.strip() or f"{analysis.title}-s"
-            cloned_analysis = analysis.model_copy(update={"song_id": candidate_id, "title": new_title})
+            cloned_analysis = analysis.model_copy(update={"song_id": candidate_id, "title": new_title, "artist": artist})
             (dst_dir / "analysis.json").write_text(cloned_analysis.model_dump_json(indent=2), encoding="utf-8")
 
-            new_overrides = req.overrides.model_copy(update={"song_id": candidate_id, "title": new_title})
-            return _build_chart_payload(candidate_id, overrides=new_overrides, export_sim=req.export_to_sim, chart_snapshot=None)
+            new_overrides = req.overrides.model_copy(update={"song_id": candidate_id, "title": new_title, "artist": artist})
+            return _build_chart_payload(candidate_id, overrides=new_overrides, export_sim=req.export_to_sim, chart_snapshot=req.chart_snapshot, check_export=True)
         except Exception:
             shutil.rmtree(dst_dir, ignore_errors=True)
             raise

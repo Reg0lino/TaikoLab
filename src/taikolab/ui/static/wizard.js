@@ -151,7 +151,7 @@ document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
       await applyWizardWebviewZoom(nextZoom);
     } catch (error) {
       console.error("Could not change WebView zoom:", error);
-      window.alert(`Could not change WebView zoom: ${error.message || error}`);
+      labNotice(`Could not change WebView zoom: ${error.message || error}`);
     }
   });
 });
@@ -672,7 +672,7 @@ function setupEventListeners() {
     const input = document.getElementById("apiKeyInput");
     const key = input?.value.trim() || "";
     if (!key) {
-      alert(input?.dataset.savedKey === "true"
+      labNotice(input?.dataset.savedKey === "true"
         ? "An Audiometa key is already saved. Enter a new key to replace it."
         : "Enter an Audiometa API key first.");
       return;
@@ -688,9 +688,9 @@ function setupEventListeners() {
       input.value = "";
       input.dataset.savedKey = "true";
       input.placeholder = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved; enter a new key to replace)";
-      alert("Audiometa API key saved securely. Any previously saved key was replaced.");
+      labNotice("Audiometa API key saved securely. Any previously saved key was replaced.");
     } catch (error) {
-      alert(`Could not save Audiometa API key: ${error.message || error}`);
+      labNotice(`Could not save Audiometa API key: ${error.message || error}`);
     }
   });
 
@@ -700,7 +700,7 @@ function setupEventListeners() {
     const title = document.getElementById("titleInput").value.trim();
     const key = document.getElementById("apiKeyInput").value.trim();
     const status = document.getElementById("lblMetaStatus");
-    if (!artist && !title) { alert("Enter title or artist first."); return; }
+    if (!artist && !title) { labNotice("Enter title or artist first."); return; }
     if (status) status.textContent = "Searching Audiometa over HTTPS...";
     try {
       const res = await fetch("/api/wizard/search-metadata", {
@@ -952,9 +952,9 @@ async function startBuild() {
   const artist = document.getElementById("artistInput").value.trim();
   const songsDir = document.getElementById("songsDirInput").value.trim();
 
-  if (!audio) { alert("Please select an audio file first."); return; }
-  if (!title || !artist) { alert("Please enter both title and artist."); return; }
-  if (!songsDir) { alert("Please choose your OpenTaiko / YataiDON Songs folder."); return; }
+  if (!audio) { labNotice("Please select an audio file first."); return; }
+  if (!title || !artist) { labNotice("Please enter both title and artist."); return; }
+  if (!songsDir) { labNotice("Please choose your OpenTaiko / YataiDON Songs folder."); return; }
 
   wizardState.building = true;
   const buildBtn = document.getElementById("btnBuildAndLaunch");

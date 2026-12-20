@@ -226,6 +226,9 @@ def render_tja_text(
                 target_highway_speed=target_highway_speed,
             )
         )
+        bars = kwargs.get("outro_bars", 0)
+        if bars and body[-1].strip() == "#END":
+            body[-1:-1] = ["#BARLINEOFF", *(["0,"] * bars)]
         body.append("")
 
     return "\n".join(header + body).rstrip() + "\n"
@@ -247,8 +250,16 @@ def write_tja_file(
         bpm_deadzone=bpm_deadzone,
         normalize_scroll=normalize_scroll,
         target_highway_speed=target_highway_speed,
+        outro_bars=kwargs.get("outro_bars", 0),
     )
-    output_path.write_text(text, encoding="utf-8")
+    if kwargs.get("create_only"):
+        try:
+            with output_path.open("x", encoding="utf-8") as target:
+                target.write(text)
+        except FileExistsError:
+            pass  # Another process created the chart during rendering.
+    else:
+        output_path.write_text(text, encoding="utf-8")
     return output_path
 
 
@@ -278,9 +289,151 @@ def resolve_opentaiko_box_dir(opentaiko_songs_dir: str) -> Path | None:
     return dest_root / AUTOCONTAINER_FOLDER
 
 
+# Background metadata is owned by the chart's destination (e.g. edited by TJAScener).
+_BACKGROUND_KEYS = frozenset({"BGMOVIE", "BGVIDEO", "BGIMAGE", "MOVIEOFFSET", "VIDEOOFFSET", "BGMOVIEOFFSET", "BGVIDEOOFFSET", "BGOFFSET"})
+
+
+def _decode_tja(raw: bytes) -> tuple[str, str]:
+    for encoding in ("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8", "cp932"):
+        try:
+            return raw.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("Could not decode the existing TJA safely.")
+
+
+def _header_end(lines: list[str]) -> int:
+    for i, line in enumerate(lines):
+        if line.partition(":")[0].strip().upper() == "COURSE" or line.strip().upper().startswith("#START"):
+            return i
+    return len(lines)
+
+
+def game_tja_paths(songs_dir: str, song_id: str) -> list[Path]:
+    """Find the actual chart in exact-ID generated or legacy folders, never by fuzzy title."""
+    box = resolve_opentaiko_box_dir(songs_dir)
+    if box is None:
+        return []
+    if not song_id or song_id in (".", "..") or "/" in song_id or "\\" in song_id:
+        raise ValueError("Invalid export identifier.")
+    songs = Path(songs_dir)
+    paths = []
+    for root in dict.fromkeys((box, songs)):
+        folder = root / song_id
+        if not folder.exists() and not folder.is_symlink():
+            continue
+        if folder.is_symlink() or not folder.is_dir() or folder.resolve().parent != root.resolve():
+            raise ValueError("Linked or invalid game folder: " + str(folder))
+        charts = sorted(p for p in folder.iterdir() if p.suffix.casefold() == ".tja")
+        if len(charts) > 1 or any(p.is_symlink() or not p.is_file() for p in charts):
+            raise ValueError("Multiple or invalid TJA files in " + str(folder))
+        paths.extend(charts)
+    if len(paths) > 1:
+        raise ValueError("Multiple matching export folders. No files changed.")
+    return paths
+
+
+def export_target_tja(songs_dir: str, song_id: str, filename: str) -> Path | None:
+    box = resolve_opentaiko_box_dir(songs_dir)
+    if box is None:
+        return None
+    paths = game_tja_paths(songs_dir, song_id)
+    return paths[0] if paths else box / song_id / filename
+
+
+def capture_background(path: Path) -> dict:
+    text, _ = _decode_tja(path.read_bytes())
+    lines = text.splitlines()
+    rows = [line for line in lines[:_header_end(lines)]
+            if ":" in line and line.partition(":")[0].strip().upper() in _BACKGROUND_KEYS]
+    return {"source_tja": str(path.absolute()), "rows": rows}
+
+
+def inherited_background(song_dir: Path) -> dict | None:
+    hint = song_dir / "background-inheritance.json"
+    if not hint.is_file():
+        return None
+    import json
+    value = json.loads(hint.read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or not isinstance(value.get("source_tja"), str) or not isinstance(value.get("rows"), list):
+        raise ValueError("Invalid saved background metadata.")
+    return value
+
+
+def _asset_path(parent: Path, value: str) -> Path:
+    # TJA accepts forward slashes; Windows backslashes are also common.
+    return (parent / value.replace("\\", "/")).resolve()
+
+
+def rebased_background(snapshot: dict, target: Path) -> bytes:
+    import os
+    import ntpath
+    parent = Path(snapshot["source_tja"]).parent
+    rows = []
+    for row in snapshot["rows"]:
+        if not isinstance(row, str) or "\n" in row or "\r" in row:
+            raise ValueError("Invalid background header.")
+        key, sep, value = row.partition(":")
+        if not sep or key.strip().upper() not in _BACKGROUND_KEYS:
+            raise ValueError("Unexpected background header.")
+        if key.strip().upper() in {"BGMOVIE", "BGVIDEO", "BGIMAGE"} and value.strip():
+            raw = value.strip()
+            if not ntpath.isabs(raw) and not Path(raw).is_absolute():
+                resolved = _asset_path(parent, raw)
+                try:
+                    value = os.path.relpath(resolved, target.parent.resolve()).replace("\\", "/")
+                except ValueError:  # Different Windows drives.
+                    value = str(resolved).replace("\\", "/")
+        rows.append(key + ":" + value)
+    return ("\n".join(rows) + "\n").encode("utf-8")
+
+
+def background_summary(path: Path | None = None, snapshot: dict | None = None) -> dict:
+    try:
+        info = capture_background(path) if path is not None else snapshot
+        if not info:
+            return {"status": "not_exported", "assets": []}
+        parent = Path(info["source_tja"]).parent
+        assets = []
+        for row in info["rows"]:
+            key, _, value = row.partition(":")
+            if key.strip().upper() in {"BGMOVIE", "BGVIDEO", "BGIMAGE"} and value.strip():
+                resolved = _asset_path(parent, value.strip())
+                assets.append({"key": key.strip().upper(), "reference": value.strip(),
+                               "resolved": str(resolved), "exists": resolved.is_file()})
+        return {"status": "found" if assets else "none", "source_tja": info["source_tja"],
+                "inherited": path is None, "assets": assets}
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {"status": "error", "message": str(exc), "assets": []}
+
+
+def merge_background_headers(new: bytes, existing: bytes) -> bytes:
+    """Preserve exact destination-global video/image references and offsets, including blank values."""
+    old_text, _ = _decode_tja(existing)
+    old_lines = old_text.splitlines()
+    def key(line: str) -> str:
+        return line.partition(":")[0].strip().upper() if ":" in line else ""
+    inherited = [line for line in old_lines[:_header_end(old_lines)] if key(line) in _BACKGROUND_KEYS]
+    if not inherited:
+        return new
+    text, encoding = _decode_tja(new)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines()
+    end = _header_end(lines)
+    inherited_keys = {key(line) for line in inherited}
+    # Destination values win over stale workspace/draft values of the same key.
+    header = [line for line in lines[:end] if key(line) not in inherited_keys]
+    merged = newline.join(header + inherited + lines[end:]) + (newline if text.endswith(("\n", "\r")) else "")
+    try:
+        return merged.encode(encoding)
+    except UnicodeEncodeError:
+        return merged.encode("utf-8-sig")
+
+
 def _write_tja_wave_filename(tja_path: Path, wave_filename: str) -> None:
     """Make the exported TJA reference the normalized simulator audio filename."""
-    lines = tja_path.read_text(encoding="utf-8-sig").splitlines()
+    text, encoding = _decode_tja(tja_path.read_bytes())
+    lines = text.splitlines()
     wave_index = next(
         (index for index, line in enumerate(lines) if line.partition(":")[0].strip().casefold() == "wave"),
         None,
@@ -293,7 +446,11 @@ def _write_tja_wave_filename(tja_path: Path, wave_filename: str) -> None:
             None,
         )
         lines.insert(title_index + 1 if title_index is not None else 0, f"WAVE:{wave_filename}")
-    tja_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    updated = "\n".join(lines) + "\n"
+    try:
+        tja_path.write_bytes(updated.encode(encoding))
+    except UnicodeEncodeError:
+        tja_path.write_bytes(updated.encode("utf-8-sig"))
 
 
 def _export_full_mix_as_wav(audio_path: Path, destination: Path) -> None:
@@ -323,7 +480,9 @@ def _artist_title_audio_filename(tja_path: Path) -> str:
 
     title = ""
     artist = ""
-    for line in tja_path.read_text(encoding="utf-8-sig").splitlines():
+    text, _ = _decode_tja(tja_path.read_bytes())
+    lines = text.splitlines()
+    for line in lines[:_header_end(lines)]:
         key, separator, value = line.partition(":")
         if not separator:
             continue
@@ -331,6 +490,12 @@ def _artist_title_audio_filename(tja_path: Path) -> str:
             title = value.strip()
         elif key.strip().upper() == "SUBTITLE":
             artist = value.strip().lstrip("-").strip()
+
+    return export_audio_name(artist, title, tja_path.stem)
+
+
+def export_audio_name(artist: str, title: str, fallback: str = "Untitled") -> str:
+    import re
 
     def safe_part(value: str, fallback: str) -> str:
         value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", value)
@@ -342,8 +507,8 @@ def _artist_title_audio_filename(tja_path: Path) -> str:
             value = f"_{value}"
         return value
 
-    safe_artist = safe_part(artist, "Unknown Artist")
-    safe_title = safe_part(title, tja_path.stem)
+    safe_artist = safe_part(artist.strip().lstrip("-").strip(), "Unknown Artist")
+    safe_title = safe_part(title, fallback)
     return f"{safe_artist}_{safe_title}.wav"
 
 def export_to_opentaiko(
@@ -359,10 +524,24 @@ def export_to_opentaiko(
     box_def = box_root / "box.def"
     if not box_def.exists():
         box_def.write_text(DEFAULT_BOX_DEF, encoding="utf-8")
-    dest_dir = box_root / (folder_name or tja_path.stem)
+    dest_tja = (export_target_tja(opentaiko_songs_dir, folder_name or tja_path.stem, tja_path.name)
+                if audio_path is not None else box_root / (folder_name or tja_path.stem) / tja_path.name)
+    assert dest_tja is not None
+    dest_dir = dest_tja.parent
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest_tja = dest_dir / tja_path.name
-    shutil.copy2(tja_path, dest_tja)
+    previous = dest_tja.read_bytes() if dest_tja.is_file() else None
+    incoming = tja_path.read_bytes()
+    if previous is not None:
+        incoming = merge_background_headers(incoming, previous)
+    else:
+        inherited = inherited_background(tja_path.parent)
+        if inherited:
+            incoming = merge_background_headers(incoming, rebased_background(inherited, dest_tja))
+        elif audio_path is None:
+            incoming = merge_background_headers(incoming, rebased_background(capture_background(tja_path), dest_tja))
+    if dest_tja.is_symlink():
+        raise ValueError("Refusing to replace a linked TJA.")
+    dest_tja.write_bytes(incoming)
     if audio_path and audio_path.exists():
         dest_audio = dest_dir / _artist_title_audio_filename(dest_tja)
         _export_full_mix_as_wav(audio_path, dest_audio)

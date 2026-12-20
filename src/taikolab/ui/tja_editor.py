@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from math import lcm
 from pathlib import Path
 
-from taikolab.exporters.tja_writer import render_course_tja
+from taikolab.exporters.tja_writer import merge_background_headers, render_course_tja
 from taikolab.schemas import (
     ChartDifficulty,
     ChartMeasure,
@@ -515,31 +515,59 @@ def apply_tja_edits(document: TjaDocument, overrides: SongOverrides) -> TaikoCha
         raw_sc = overrides.scene_preset.strip()
         chart.scene_preset = "" if raw_sc.lower() in ("", "none", "auto", "(auto / none)") else raw_sc
     if overrides.trim_end_sec is not None:
-        trim_chart_tail(chart, overrides.trim_end_sec + actual_delta_sec)
+        effective_cutoff_sec = trim_chart_tail(chart, overrides.trim_end_sec + actual_delta_sec)
+        effective_base_cutoff_sec = effective_cutoff_sec - actual_delta_sec
+        if effective_base_cutoff_sec <= 0.0:
+            raise ValueError("The shared trim barline falls before the usable audio start.")
+        overrides.trim_end_sec = effective_base_cutoff_sec
     return chart
 
 
-def trim_chart_tail(chart: TaikoChart, cutoff_sec: float) -> None:
-    """Keep complete measures through a shared cutoff, then close any crossing rolls."""
+def trim_chart_tail(chart: TaikoChart, cutoff_sec: float) -> float:
+    """Trim every course at the latest shared internal barline not after the cutoff.
+
+    Regenerated charts can have slightly different measure boundaries from the preview.
+    Snapping backward to one common boundary keeps all difficulties and the audio unified.
+    """
     if cutoff_sec <= 0.0:
         raise ValueError("The chart cutoff must be after the start of the song.")
+    if not chart.courses or not chart.courses[0].measures:
+        raise ValueError("The chart has no measures available for tail trimming.")
 
-    kept_measure_counts: dict[str, int] = {}
-    for course in chart.courses:
-        kept_count = next(
-            (
-                idx + 1
-                for idx, measure in enumerate(course.measures)
-                if abs(measure.end_sec - cutoff_sec) <= 0.025
-            ),
-            0,
-        )
-        if kept_count == 0:
-            raise ValueError(
-                f"The cutoff must land on a barline shared by every difficulty "
-                f"({course.difficulty.title()} has no barline at {cutoff_sec:.3f}s)."
+    tolerance_sec = 0.025
+    reference_course = chart.courses[0]
+    shared_boundaries: list[tuple[float, dict[str, int]]] = []
+
+    # Exclude each course's final endpoint: trimming there would remove no measures.
+    for reference_measure in reference_course.measures[:-1]:
+        boundary_sec = reference_measure.end_sec
+        kept_counts: dict[str, int] = {}
+        for course in chart.courses:
+            kept_count = next(
+                (
+                    idx + 1
+                    for idx, measure in enumerate(course.measures[:-1])
+                    if abs(measure.end_sec - boundary_sec) <= tolerance_sec
+                ),
+                0,
             )
-        kept_measure_counts[course.difficulty] = kept_count
+            if kept_count == 0:
+                break
+            kept_counts[course.difficulty] = kept_count
+        else:
+            shared_boundaries.append((boundary_sec, kept_counts))
+
+    eligible = [
+        item for item in shared_boundaries
+        if item[0] <= cutoff_sec + tolerance_sec
+    ]
+    if not eligible:
+        raise ValueError(
+            f"No internal barline shared by every difficulty exists at or before "
+            f"the requested cutoff ({cutoff_sec:.3f}s)."
+        )
+
+    effective_cutoff_sec, kept_measure_counts = max(eligible, key=lambda item: item[0])
 
     from taikolab.exporters.tja_writer import _sanitize_measures_rolls
 
@@ -557,6 +585,8 @@ def trim_chart_tail(chart: TaikoChart, cutoff_sec: float) -> None:
         )
         course.balloon_counts = course.balloon_counts[:balloon_total]
         course.balloon_counts.extend([10] * (balloon_total - len(course.balloon_counts)))
+
+    return effective_cutoff_sec
 
 
 def _course_normalizes_scroll(measures: list[ChartMeasure]) -> float | None:
@@ -767,6 +797,10 @@ def render_tja_edits(
     if appends:
         out_lines.extend(appends)
 
+    if overrides and overrides.trim_end_sec and overrides.outro_bars and not overrides.audio_fade_duration_sec:
+        for idx in range(len(out_lines) - 1, -1, -1):
+            if out_lines[idx].strip().upper() == "#END":
+                out_lines[idx:idx] = ["#BARLINEOFF", *(["0,"] * overrides.outro_bars)]
     text = document.newline.join(out_lines)
     if document.trailing_newline or appends:
         text += document.newline
@@ -784,7 +818,10 @@ def save_tja_edits(
 
     temporary_path = document.path.with_name(document.path.name + ".tmp")
     try:
-        temporary_path.write_bytes(render_tja_edits(document, chart, overrides=overrides))
+        rendered = render_tja_edits(document, chart, overrides=overrides)
+        if document.path.is_file():
+            rendered = merge_background_headers(rendered, document.path.read_bytes())
+        temporary_path.write_bytes(rendered)
         os.replace(temporary_path, document.path)
     except OSError:
         temporary_path.unlink(missing_ok=True)

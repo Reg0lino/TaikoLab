@@ -43,13 +43,14 @@ def render_tail_audio(
     if sample_rate <= 0 or audio.shape[0] == 0:
         raise AudioEditError(f"Audio file has no usable samples: {source_path}")
 
-    frame_count = min(audio.shape[0], max(1, round(trim_end_sec * sample_rate)))
+    original_frame_count = audio.shape[0]
+    frame_count = min(original_frame_count, max(1, round(trim_end_sec * sample_rate)))
     audio = audio[:frame_count]
     if fade_duration_sec is not None:
         fade_frames = min(frame_count, max(1, round(fade_duration_sec * sample_rate)))
         fade = np.linspace(1.0, 0.0, fade_frames, endpoint=True, dtype=np.float32)
         audio[-fade_frames:] *= fade[:, None]
-    elif frame_count == audio.shape[0] and trim_end_sec * sample_rate >= audio.shape[0]:
+    elif frame_count == original_frame_count:
         return source_path
 
     try:
