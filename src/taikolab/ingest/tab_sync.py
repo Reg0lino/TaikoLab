@@ -7,14 +7,21 @@ try:
 except Exception:
     pass
 
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 import mido
 import numpy as np
 import soundfile as sf
 
 from taikolab.edition import get_install_edition
+from taikolab.ingest.alignment.artifact import (
+    atomic_write_bytes, capture_artifact, fingerprint_file,
+)
+from taikolab.ingest.alignment.score_map import build_score_map
 from taikolab.ingest.stem_loader import (
     configure_runtime_threads,
     discover_song_files,
@@ -212,6 +219,16 @@ def _build_tick_to_sec(mid: mido.MidiFile) -> tuple[callable, list[tuple[int, in
     return tick_to_sec, ts_events, max_tick
 
 
+class _MidiParseResult(tuple):
+    """Five legacy return values plus raw metadata from the very same MIDI bytes."""
+
+    def __new__(cls, values, source_score, track_names):
+        result = super().__new__(cls, values)
+        result.source_score = source_score
+        result.track_names = track_names
+        return result
+
+
 def _parse_midi_unified(
     midi_path: Path,
 ) -> tuple[
@@ -222,7 +239,16 @@ def _parse_midi_unified(
     list[tuple[float, float, int, bool]],
 ]:
     """Parse bars, drums, vocals, guitars, and sustained synth guide notes on ONE mido timeline."""
-    mid = mido.MidiFile(str(midi_path))
+    midi_bytes = midi_path.read_bytes()
+    mid = mido.MidiFile(file=BytesIO(midi_bytes))
+    source_score = None
+    try:
+        source_score = build_score_map(mid, source_sha256=sha256(midi_bytes).hexdigest())
+    except ValueError as exc:
+        # Strict source geometry may reject a legacy-compatible MIDI.
+        # Keep the existing import behavior, without inventing provenance.
+        print(f"[TaikoLab Alignment] Raw score capture unavailable: {exc}")
+    track_names = tuple(tr.name or "" for tr in mid.tracks)
     ppq = mid.ticks_per_beat
     tick_to_sec, ts_events, max_tick = _build_tick_to_sec(mid)
 
@@ -328,7 +354,9 @@ def _parse_midi_unified(
         else:
             guitars.append(g)
 
-    return bars, drums, vocals, guitars, synth_guide
+    return _MidiParseResult(
+        (bars, drums, vocals, guitars, synth_guide), source_score, track_names,
+    )
 
 
 def _synthesize_midi_guide(
@@ -2870,7 +2898,24 @@ def import_midi_aligned(
             if "cuda" in str(exc).lower():
                 effective_device = "cpu"
 
-    bars, drums, vocals, guitars, synth_guide = _parse_midi_unified(midi_path)
+    parsed = _parse_midi_unified(midi_path)
+    bars, drums, vocals, guitars, synth_guide = parsed
+    source_score = getattr(parsed, "source_score", None)
+    source_track_names = getattr(parsed, "track_names", ())
+    audio_identity = input_audio_identity = gp_identity = None
+    if source_score is not None:
+        try:
+            audio_identity = fingerprint_file(main_audio)
+            input_audio_identity = (
+                audio_identity if main_audio.resolve() == raw_main_audio.resolve()
+                else fingerprint_file(raw_main_audio)
+            )
+            if gp_path is not None and gp_path.is_file():
+                gp_identity = fingerprint_file(gp_path)
+        except (OSError, ValueError) as exc:
+            print(f"[TaikoLab Alignment] Source fingerprints unavailable: {exc}")
+            source_score = None
+
     print(
         f"[TaikoLab TabSync] Parsed MIDI (pure mido): {len(bars)} bars | "
         f"{len(drums)} drums | {len(vocals)} vocals | {len(guitars)} guitar strokes"
@@ -2881,6 +2926,7 @@ def import_midi_aligned(
     real_drums: list[DrumHit] = []
     align_flux: dict | None = None
     if manual_offset_sec is not None:
+        selected_solver = "manual-offset"
         knots_m = np.array([0.0, duration], dtype=np.float64)
         knots_a = knots_m + manual_offset_sec
         print(f"[TaikoLab TabSync] Manual offset override: {manual_offset_sec:+.3f}s")
@@ -2962,6 +3008,7 @@ def import_midi_aligned(
                 dp_flux_pct = float(np.mean(pk_dp >= 0.28))
 
         if dp_res is not None and (dp_pct >= 0.56 or (dp_flux_pct >= 0.72 and dp_pct >= 0.45)):
+            selected_solver = "rolling-dp"
             knots_m, knots_a, _ = dp_res
             print(
                 f"[TaikoLab TabSync] Rolling Viterbi DP locked {dp_pct * 100:.1f}% of Kick/Snare hits "
@@ -2993,9 +3040,11 @@ def import_midi_aligned(
             dtw_matches, dtw_tot = _score_drum_warp(drums, real_drums, dtw_m, dtw_a)
             dtw_pct = (dtw_matches / float(max(1, dtw_tot)))
             if dp_res is not None and dp_pct >= dtw_pct:
+                selected_solver = "rolling-dp"
                 knots_m, knots_a, _ = dp_res
                 print(f"[TaikoLab TabSync] Selected Rolling DP ({dp_pct * 100:.1f}% vs DTW {dtw_pct * 100:.1f}%).")
             else:
+                selected_solver = "synctoolbox-dtw"
                 knots_m, knots_a = dtw_m, dtw_a
 
     def warp(t: float) -> float:
@@ -3024,7 +3073,8 @@ def import_midi_aligned(
     ]
 
     warped_bars: list[tuple[float, float, float, int, int, float, float]] = []
-    for s, e, _, num, den in bars:
+    kept_solver_indices: list[int] = []
+    for solver_idx, (s, e, _, num, den) in enumerate(bars):
         warped_start = warp(s)
         warped_end = warp(e)
         if warped_end <= 0.05 or warped_start >= duration - 0.1:
@@ -3038,6 +3088,7 @@ def import_midi_aligned(
         if we - ws >= 0.30 and warped_duration > 0.0:
             wbpm = max(30.0, min(360.0, 240.0 * num / (den * warped_duration)))
             warped_bars.append((ws, we, wbpm, num, den, warped_start, warped_duration))
+            kept_solver_indices.append(solver_idx)
 
     gp_hints = None
     if gp_path is not None and gp_path.is_file():
@@ -3113,6 +3164,43 @@ def import_midi_aligned(
 
 
     out_json = song_dir / "analysis.json"
-    out_json.write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
+    artifact = None
+    if source_score is not None and audio_identity is not None and input_audio_identity is not None:
+        try:
+            if (not audio_identity.still_matches_stat(main_audio)
+                    or not input_audio_identity.still_matches_stat(raw_main_audio)
+                    or (gp_identity is not None and not gp_identity.still_matches_stat(gp_path))
+                    or (gp_hints is not None and gp_identity is None)):
+                raise ValueError("Recording or GP source changed during alignment")
+            analysis.alignment_id = uuid4().hex
+            analysis_bytes = analysis.model_dump_json(indent=2).encode("utf-8")
+            artifact = capture_artifact(
+                score=source_score, track_names=source_track_names, solver_bars=bars,
+                warped_bars=warped_bars, kept_indices=kept_solver_indices,
+                score_knots=knots_m, audio_knots=knots_a, reference_duration=duration,
+                solver=selected_solver, ingest_mode=effective_mode,
+                alignment_id=analysis.alignment_id, analysis_bytes=analysis_bytes,
+                audio_sha256=audio_identity.digest, input_audio_sha256=input_audio_identity.digest,
+                gp_sha256=gp_identity.digest if gp_identity is not None else None,
+                gp_bar_meters=gp_hints.bar_meters if gp_hints is not None else None,
+            )
+        except (OSError, ValueError) as exc:
+            analysis.alignment_id = None
+            print(f"[TaikoLab Alignment] Capture rejected; legacy analysis retained: {exc}")
+    # Publish analysis first. A missing/stale sidecar cannot match the new ID
+    # and byte digest, so interrupted writes remain safe for legacy loading.
+    analysis_bytes = analysis.model_dump_json(indent=2).encode("utf-8")
+    atomic_write_bytes(out_json, analysis_bytes)
+    if artifact is not None:
+        try:
+            atomic_write_bytes(song_dir / "alignment.json",
+                               artifact.model_dump_json().encode("utf-8"))
+        except OSError as exc:
+            print(f"[TaikoLab Alignment] Sidecar unavailable; legacy analysis retained: {exc}")
+        else:
+            print(f"[TaikoLab Alignment] Captured {len(artifact.source_bars)} raw bars, "
+                  f"{len(artifact.output_bars)} output spans ({artifact.solver}).")
+            for diagnostic in artifact.diagnostics:
+                print(f"[TaikoLab Alignment] Review: {diagnostic}")
     print(f"[TaikoLab TabSync] Saved DTW-aligned analysis -> {out_json} ({len(warped_bars)} measures, {len(regions)} regions)")
     return analysis

@@ -23,7 +23,8 @@ This is the canonical active task list. See [HANDOVER.md](HANDOVER.md) for conte
 
 Both MIDI and Guitar Pro accompany the recording in the primary workflow. Audio-only remains compatible, but is not the target of this sprint.
 
-- [ ] T2.1: pure immutable source-note/bar map and sparse class-aware one-to-one matcher. Validate synthetic fixtures and the real mido round trip; do not change production alignment selection.
+- [x] T2.1: pure immutable source-note/bar map and sparse class-aware one-to-one matcher; local Windows focused tests 16 passed, full suite 320 passed / 1 skipped. Production solver unchanged.
+- [ ] T2.2a: capture raw MIDI identity from the same parsed bytes, the selected legacy warp, file fingerprints and explicit kept/split/clipped output lineage in versioned local alignment.json. Bind to analysis ID and byte digest; fail open to legacy analysis on unavailable/stale capture. Diagnostic only: no pin/quantizer behavior change until validated. GP structure reconciliation and authoritative grid remain T2.2b.
 - [ ] T2.2: persist versioned score-to-audio map, exact source identities and source-to-output lineage. Reconcile MIDI/GP repeats, alternate endings, meter, role mappings and lead-ins before alignment. Preserve old caches and manual work. Unmarked pickups or mismatched structure must not be guessed.
 - [ ] T2.2/T2.3: exact pins and authoritative MIDI geometry downstream; report local match coverage, residuals, alternate phase and uncertainty. Calibrate feature time coordinates (decode, FFT windows, filters, stems) with known signals. Finish T1 trusted anchors/holdout in parallel.
 - [ ] T3.1: compare direct symbolic-to-audio alignment (Peter/Hu/Widmer 2026, https://arxiv.org/abs/2605.20014; Parangonar) with existing SyncToolbox/rolling DP in an isolated experiment; piano results are not rock validation. Use independent annotations and baseline/candidate diagnostics.

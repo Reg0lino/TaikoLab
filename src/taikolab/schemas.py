@@ -120,6 +120,8 @@ class SongAnalysis(BaseModel):
     guitar_events: list[OnsetEvent] = Field(default_factory=list)
     energy_curve: list[EnergyPoint] = Field(default_factory=list)
     gp_hints: GpHints | None = None
+    # Optional binding to an independently versioned, local alignment sidecar.
+    alignment_id: str | None = None
 
 
 # ---------------------------------------------------------------------------
