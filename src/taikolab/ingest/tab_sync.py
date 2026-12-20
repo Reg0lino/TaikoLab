@@ -3222,7 +3222,14 @@ def import_midi_aligned(
                     or (gp_identity is not None and not gp_identity.still_matches_stat(gp_path))
                     or (gp_hints is not None and gp_identity is None)):
                 raise ValueError("Recording or GP source changed during alignment")
+            from taikolab.schemas import MidiMeasureSpan
+
             analysis.alignment_id = uuid4().hex
+            analysis.midi_measure_spans = tuple(
+                MidiMeasureSpan(solver_bar_index=si, start_sec=b[0], end_sec=b[1],
+                                numerator=b[3], denominator=b[4])
+                for si, b in zip(kept_solver_indices, warped_bars)
+            )
             analysis_bytes = analysis.model_dump_json(indent=2).encode("utf-8")
             artifact = capture_artifact(
                 score=source_score, track_names=source_track_names, solver_bars=bars,
@@ -3237,6 +3244,7 @@ def import_midi_aligned(
             )
         except (OSError, ValueError) as exc:
             analysis.alignment_id = None
+            analysis.midi_measure_spans = None
             print(f"[TaikoLab Alignment] Capture rejected; legacy analysis retained: {exc}")
     # Publish analysis first. A missing/stale sidecar cannot match the new ID
     # and byte digest, so interrupted writes remain safe for legacy loading.
@@ -3253,5 +3261,12 @@ def import_midi_aligned(
                   f"{len(artifact.output_bars)} output spans ({artifact.solver}).")
             for diagnostic in artifact.diagnostics:
                 print(f"[TaikoLab Alignment] Review: {diagnostic}")
+            from taikolab.arranger.quantizer import midi_grid_problem
+            grid_problem = midi_grid_problem(analysis)
+            if grid_problem:
+                print(f"[TaikoLab Alignment] MIDI grid requires review; legacy quantizer: {grid_problem}")
+            else:
+                print(f"[TaikoLab Alignment] Exact MIDI measure grid available: "
+                      f"{len(analysis.midi_measure_spans)} measures.")
     print(f"[TaikoLab TabSync] Saved DTW-aligned analysis -> {out_json} ({len(warped_bars)} measures, {len(regions)} regions)")
     return analysis

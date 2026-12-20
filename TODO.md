@@ -185,3 +185,5 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 - [ ] Keep documentation current, stop on failing tests, get user playtest where behavior matters, then commit/push the chosen incremental patch.
 
 - [ ] T2.2b2: GP written-to-performed meter reconciliation, explicit simple-repeat candidates, safe source-to-output projection, no positional GP meter override when source map available. Uncertain GP section/articulation hints remain legacy-compatible and are flagged; no guessed structural correction. Read-only existing-song audit via taikolab.ingest.alignment.gp_reconciliation. Validate local full suite and odd-meter import before marking complete. Next: authoritative quantizer and structural/audio confidence.
+
+- [ ] T2.2b3: persist accepted MIDI output spans in analysis, validate against downbeats/meter regions, bypass heuristic splitting/filtering/end extrapolation when valid. Explicit user overrides and legacy projects retain precedence. Structural audit now explains stale binding. No raw subdivision or solver changes yet. Validate odd-meter real-song regression and full suite before marking complete.

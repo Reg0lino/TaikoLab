@@ -214,6 +214,32 @@ def audit_workspace(folder: Path) -> GpReconciliation:
     from taikolab.ingest.gp_parser import parse_gp_hints
     artifact = load_alignment_artifact(folder, verify_audio=False)
     if artifact is None:
+        # Report why the structural audit refused rather than implying the
+        # MIDI file itself is bad. Do not bypass binding or repair anything.
+        import json
+        from hashlib import sha256
+        from .artifact import AlignmentArtifact
+        analysis_file = folder / "analysis.json"
+        sidecar = folder / "alignment.json"
+        if not analysis_file.is_file():
+            raise ValueError("analysis.json missing")
+        if not sidecar.is_file():
+            raise ValueError("alignment.json missing")
+        payload = analysis_file.read_bytes()
+        try:
+            header = json.loads(payload)
+        except (ValueError, UnicodeError) as exc:
+            raise ValueError("analysis.json unreadable") from exc
+        if not isinstance(header, dict) or not header.get("alignment_id"):
+            raise ValueError("analysis has no captured alignment ID")
+        try:
+            captured = AlignmentArtifact.model_validate_json(sidecar.read_bytes())
+        except ValueError as exc:
+            raise ValueError("alignment sidecar schema or geometry invalid") from exc
+        if captured.alignment_id != header["alignment_id"]:
+            raise ValueError("analysis and sidecar alignment IDs differ")
+        if captured.analysis_sha256 != sha256(payload).hexdigest():
+            raise ValueError("analysis bytes changed since capture; sidecar stale")
         raise ValueError("No valid analysis-bound alignment artifact")
     matches = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".gp"
                and fingerprint_file(p).digest == artifact.gp_sha256]

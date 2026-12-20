@@ -105,6 +105,25 @@ class GpHints(BaseModel):
     track_roles: list[str] = Field(default_factory=list)
 
 
+class MidiMeasureSpan(BaseModel):
+    """One retained MIDI solver span, in decoded audio coordinates.
+
+    This is the accepted output geometry, not an assertion that the source
+    recording or original MIDI arrangement is correct.
+    """
+    solver_bar_index: int = Field(ge=0)
+    start_sec: float = Field(ge=0.0, allow_inf_nan=False)
+    end_sec: float = Field(gt=0.0, allow_inf_nan=False)
+    numerator: int = Field(ge=1, le=32)
+    denominator: int = Field(ge=1, le=32)
+
+    @model_validator(mode="after")
+    def _validate_span(self) -> MidiMeasureSpan:
+        if self.end_sec <= self.start_sec:
+            raise ValueError("MIDI measure must have positive duration")
+        return self
+
+
 class SongAnalysis(BaseModel):
     schema_version: str = "1.0"
     song_id: str
@@ -122,6 +141,9 @@ class SongAnalysis(BaseModel):
     gp_hints: GpHints | None = None
     # Optional binding to an independently versioned, local alignment sidecar.
     alignment_id: str | None = None
+    # Exact retained MIDI output spans, published with the analysis itself.
+    # Old projects intentionally retain their pre-existing quantizer path.
+    midi_measure_spans: tuple[MidiMeasureSpan, ...] | None = None
 
 
 # ---------------------------------------------------------------------------
