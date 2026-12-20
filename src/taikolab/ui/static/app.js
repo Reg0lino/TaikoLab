@@ -2981,8 +2981,20 @@ function checkpoint() {
   refreshSongInfo();
   updateSongModeBadge();
 }
+function hasPendingMatrixEdits() {
+  const modal = document.getElementById("sectionMatrixModal");
+  return Boolean(modal && !modal.classList.contains("hidden") &&
+    modal.querySelector('#sectionMatrixBody tr[data-dirty="1"]'));
+}
+function markMatrixRowsApplied() {
+  document.querySelectorAll('#sectionMatrixBody tr[data-dirty="1"]').forEach(row => {
+    row.dataset.dirty = "0";
+    row.dataset.sourceDirty = "0";
+    row.classList.remove("matrix-row-dirty");
+  });
+}
 function hasEdits() {
-  if (chartBuilderDraft) return true;
+  if (chartBuilderDraft || hasPendingMatrixEdits()) return true;
   if (!state.data) return false;
   if (!state.importId && !editorField("songInfo").hidden) {
     const n=readName("matrixName"), old=currentName();
@@ -4195,19 +4207,20 @@ function drawLoop(rafTimestamp) {
   const ghostY = Math.round(H * 0.76);
   const laneZoom = parseFloat(document.getElementById("laneZoom").value || String(DEFAULT_LANE_ZOOM));
 
+  const blackHighway = document.body.dataset.theme === "taiko-dark";
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = "#161a22";
+  ctx.fillStyle = blackHighway ? "#111111" : "#161a22";
   ctx.fillRect(0, 32, W, H - 48);
-  ctx.fillStyle = "#121720";
+  ctx.fillStyle = blackHighway ? "#090909" : "#121720";
   ctx.fillRect(0, ghostY - 28, W, H - ghostY + 4);
-  ctx.strokeStyle = "#2a303d";
+  ctx.strokeStyle = blackHighway ? "#303030" : "#2a303d";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, ghostY - 40);
   ctx.lineTo(W, ghostY - 40);
   ctx.stroke();
 
-  ctx.strokeStyle = state.tapArmed ? "#e12d39" : "#5a657d";
+  ctx.strokeStyle = state.tapArmed ? "#e12d39" : (blackHighway ? "#676767" : "#5a657d");
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(hitX, chartY, 26, 0, Math.PI * 2);
@@ -4370,7 +4383,7 @@ function drawLoop(rafTimestamp) {
           for (let s = 1; s < subdivisions; s++) {
             const sx = xBar + s * stepPx;
             const isBeat = (s % beatEvery) === 0;
-            ctx.strokeStyle = isBeat ? "#2b3342" : "#1c222e";
+            ctx.strokeStyle = blackHighway ? (isBeat ? "#343434" : "#202020") : (isBeat ? "#2b3342" : "#1c222e");
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(sx, 42);
@@ -4381,7 +4394,7 @@ function drawLoop(rafTimestamp) {
           const beatStepPx = (xEnd - xBar) / Math.max(1, m.numerator);
           for (let b = 1; b < m.numerator; b++) {
             const bx = xBar + b * beatStepPx;
-            ctx.strokeStyle = "#2b3342";
+            ctx.strokeStyle = blackHighway ? "#343434" : "#2b3342";
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(bx, 42);
@@ -4405,7 +4418,7 @@ function drawLoop(rafTimestamp) {
             ? "rgba(90, 100, 120, 0.35)"
             : (state.data.overrides.custom_downbeats?.length >= 2 || state.data.overrides.barline_times?.length)
               ? "#8a6d29"
-              : "#3a4254";
+              : (blackHighway ? "#4c4c4c" : "#3a4254");
       ctx.lineWidth = isPinned ? 3 : 2;
       if (m.barline_off && !isPinned && !isGridTool) ctx.setLineDash([4, 6]);
       ctx.beginPath();
@@ -4509,7 +4522,7 @@ function drawLoop(rafTimestamp) {
         ctx.fillRect(x1 - 2, barY - 2, 4, barH + 4);
         ctx.fillRect(x2 - 2, barY - 2, 4, barH + 4);
       }
-      ctx.fillStyle = "#101319";
+      ctx.fillStyle = blackHighway ? "#101010" : "#101319";
       ctx.font = "bold 11px sans-serif";
       ctx.fillText(
         r.kusudama ? "BALL (9)" : r.balloon ? "BALLOON" : r.big ? "BIG ROLL" : "ROLL",
@@ -6695,6 +6708,16 @@ document.getElementById("btnLoopSec").addEventListener("click", (e) => {
 // Capture Space strictly for Play/Pause on both keydown and keyup
 window.addEventListener("keydown", (e) => {
   if (e.target?.closest?.(".lab-overlay")) return;
+  if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) {
+    // The modal owns keyboard focus. Never route keys to note editing or playback.
+    if (e.code === "Escape" && document.getElementById("saveAsModal").classList.contains("hidden") &&
+        !document.querySelector(".lab-overlay")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void closeSectionMatrix();
+    }
+    return;
+  }
   if (e.code === "Space" && !isTextInputElement(e.target)) {
     e.preventDefault();
     e.stopPropagation();
@@ -6813,6 +6836,7 @@ window.addEventListener("keydown", (e) => {
 }, { capture: true });
 
 window.addEventListener("keyup", (e) => {
+  if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) return;
   if (e.code === "Space" && !isTextInputElement(e.target)) {
     e.preventDefault();
     e.stopPropagation();
@@ -7842,6 +7866,7 @@ function renderSectionMatrixModal() {
     });
     tr.querySelectorAll(".mx-lead, .mx-tstyle, .mx-cadence, .mx-speed, .mx-density, .mx-triples, .mx-doubles, .mx-quads, .mx-comp, .mx-syncopation, .mx-snare-up, .mx-donkat, .mx-rolls, .mx-kusu, .mx-maxhits, .mx-invert, .mx-gogo, .mx-baroff").forEach((el) => {
       el.addEventListener("change", markDirty);
+      if (el instanceof HTMLInputElement && el.type === "number") el.addEventListener("input", markDirty);
     });
     tr.querySelector(".mx-jump").addEventListener("click", () => {
       selectSection(idx);
@@ -7994,6 +8019,7 @@ document.getElementById("btnOpenSectionMatrix").addEventListener("click", () => 
   if (!state.data || state.importId) return;
   renderSectionMatrixModal();
   document.getElementById("sectionMatrixModal").classList.remove("hidden");
+  document.getElementById("btnCloseSectionMatrix").focus({preventScroll:true});
 });
 editorField("resetSongName").onclick = refreshSongInfo;
 editorField("applySongName").onclick = () => {
@@ -8003,9 +8029,29 @@ editorField("applySongName").onclick = () => {
   showName("matrixName");
   editorField("matrixNamePreview").textContent += " • Applied to editor. Save a draft or export to keep.";
 };
-document.getElementById("btnCloseSectionMatrix").addEventListener("click", () => {
-  document.getElementById("sectionMatrixModal").classList.add("hidden");
-});
+let matrixClosePending = false;
+async function closeSectionMatrix() {
+  if (matrixClosePending || matrixModal.classList.contains("hidden")) return;
+  if (state.rebuildInFlight) {
+    showToast("Wait for the chart rebuild to finish before closing the matrix.");
+    return;
+  }
+  matrixClosePending = true;
+  try {
+    if (hasPendingMatrixEdits()) {
+      const answer = await labDialog("Unapplied Section Matrix edits",
+        "These changes have not been applied to the chart. Close the matrix and discard them?",
+        [["cancel","Keep editing"],["discard","Discard and close","btn-danger"]]);
+      if (answer !== "discard") return;
+      markMatrixRowsApplied();
+    }
+    matrixModal.classList.add("hidden");
+    document.getElementById("btnOpenSectionMatrix")?.focus({preventScroll:true});
+  } finally {
+    matrixClosePending = false;
+  }
+}
+document.getElementById("btnCloseSectionMatrix").addEventListener("click", closeSectionMatrix);
 document.getElementById("btnMatrixAllDiffs").addEventListener("click", () => {
   document.querySelectorAll(".matrix-diff-chk").forEach((c) => { c.checked = true; });
 });
@@ -8055,6 +8101,9 @@ document.getElementById("btnPreviewSectionMatrix").addEventListener("click", asy
   if (!commitName("matrixName")) return;
   const changed = applySectionMatrixToOverrides();
   if (changed < 0) return;
+  // The edited rows now live in state.data.overrides, not only in matrix controls.
+  // They remain unsaved at the editor checkpoint even if the rebuild needs retrying.
+  markMatrixRowsApplied();
   state.editSeq += 1;
   await rebuildChart(false);
   populateInspector();

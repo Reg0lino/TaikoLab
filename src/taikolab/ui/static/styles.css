@@ -1472,3 +1472,16 @@ body.editor-page[data-theme="taiko-dark"], body.editor-page:not([data-theme]) {
 :is(.editor-page,.wizard-page)[data-theme="taiko-dark"] .lab-overlay .archive-option:has(input:checked) {
   outline:1px solid #62b0ff; background:var(--surface-alt);
 }
+
+
+/* Safe Close: conspicuous local matrix action, independent of OS window close. */
+.editor-page #btnCloseSectionMatrix {
+  background:#e21c32 !important;
+  color:#fff !important;
+  border:1px solid #ff6572 !important;
+  font-weight:800;
+  padding:7px 12px;
+  border-radius:0 !important;
+}
+.editor-page #btnCloseSectionMatrix:hover:not(:disabled) { background:#ff3045 !important; }
+.editor-page #btnCloseSectionMatrix:focus-visible { outline:2px solid #fff; outline-offset:2px; }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import tkinter as tk
+from tkinter import messagebox
 from collections.abc import Callable
 from pathlib import Path
 
@@ -73,6 +74,17 @@ def main() -> None:
     webview.navigate(base_url)
 
     def on_closing() -> None:
+        # Destroying WebView directly bypasses its JavaScript beforeunload handler.
+        # Do not depend on a browser dirty-state notification arriving in time.
+        if not messagebox.askyesno(
+            "Exit TaikoLab?",
+            "Close the entire program? Unsaved edits or in-progress builds may be lost.\n\n"
+            "To close only the Section Matrix, choose No and use the red Close Matrix button.",
+            parent=root,
+            default=messagebox.NO,
+            icon=messagebox.WARNING,
+        ):
+            return
         try:
             webview.destroy_webview()
             server.stop()
