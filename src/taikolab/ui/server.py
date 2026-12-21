@@ -62,7 +62,9 @@ from taikolab.ui.tja_editor import (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
+from taikolab.ui.chart_profiles import BUILTIN_PROFILES, PROFILE_INFO
+
+LEGACY_SLIDER_PROFILES: dict[str, dict[str, object]] = {
     "Pure Drums - Zero Triples - Fast Scroll": {
         "target_highway_speed": 180.0,
         "big_note_threshold": 0.94,
@@ -434,6 +436,8 @@ BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
     },
 }
 
+
+BUILTIN_SLIDER_PROFILES = {**BUILTIN_PROFILES, **LEGACY_SLIDER_PROFILES}
 
 def _render_trimmed_audio(
     source_path: Path,
@@ -1052,6 +1056,7 @@ def create_app() -> FastAPI:
             "title_append_text": prefs.get("title_append_text", ""),
             "slider_profiles": prefs.get("slider_profiles", {}),
             "builtin_profiles": BUILTIN_SLIDER_PROFILES,
+            "builtin_profile_info": PROFILE_INFO,
         }
 
     @app.post("/api/wizard/settings")
@@ -2458,7 +2463,7 @@ def create_app() -> FastAPI:
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
         profiles = prefs.get("slider_profiles") or {}
-        return {"profiles": profiles if isinstance(profiles, dict) else {}, "builtin_profiles": BUILTIN_SLIDER_PROFILES}
+        return {"profiles": profiles if isinstance(profiles, dict) else {}, "builtin_profiles": BUILTIN_SLIDER_PROFILES, "builtin_profile_info": PROFILE_INFO}
 
     @app.post("/api/slider-profiles/{name}")
     def save_slider_profile(name: str, controls: dict):

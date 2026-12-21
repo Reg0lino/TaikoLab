@@ -306,6 +306,7 @@ async function loadWizardSettings() {
     applyChartControls(data.chart_controls || {});
     wizardState.profiles = data.slider_profiles || {};
     wizardState.builtinProfiles = data.builtin_profiles || {};
+    wizardState.builtinProfileInfo = data.builtin_profile_info || {};
     populateProfiles();
   } catch (err) {
     console.error("Failed to load wizard settings:", err);
@@ -327,36 +328,18 @@ function configurePipelineEdition() {
   }
 }
 
+function updateWizardProfileDetails() {
+  const key = document.getElementById("sliderProfileSelect").value;
+  TaikoProfiles.detail(document.getElementById("wizardProfileDetails"), key,
+    wizardState.builtinProfileInfo || {},
+    TaikoProfiles.resolve(key, wizardState.builtinProfiles || {}, wizardState.profiles || {}));
+}
 function populateProfiles() {
   const sel = document.getElementById("sliderProfileSelect");
   if (!sel) return;
-  sel.innerHTML = '<option value="">-- Choose Profile --</option>';
-
-  const builtins = Object.keys(wizardState.builtinProfiles || {});
-  if (builtins.length > 0) {
-    const grpBuilt = document.createElement("optgroup");
-    grpBuilt.label = "Built-In Presets (Descriptive)";
-    builtins.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = `__builtin__:${name}`;
-      opt.textContent = name;
-      grpBuilt.appendChild(opt);
-    });
-    sel.appendChild(grpBuilt);
-  }
-
-  const saved = Object.keys(wizardState.profiles || {}).sort();
-  if (saved.length > 0) {
-    const grpSaved = document.createElement("optgroup");
-    grpSaved.label = "My Saved Profiles";
-    saved.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      grpSaved.appendChild(opt);
-    });
-    sel.appendChild(grpSaved);
-  }
+  TaikoProfiles.populate(sel, wizardState.builtinProfiles || {}, wizardState.profiles || {},
+    wizardState.builtinProfileInfo || {});
+  updateWizardProfileDetails();
 }
 
 function setControlValue(id, value, multiplier = 1) {
@@ -680,6 +663,7 @@ function setupEventListeners() {
   });
 
   document.getElementById("sliderProfileSelect")?.addEventListener("change", (event) => {
+    updateWizardProfileDetails();
     const nameInput = document.getElementById("sliderProfileNameInput");
     const val = event.target.value || "";
     if (!nameInput || !val) return;
@@ -709,6 +693,7 @@ function setupEventListeners() {
       wizardState.profiles = data.profiles || {};
       populateProfiles();
       if (sel) sel.value = data.name;
+      updateWizardProfileDetails();
       if (nameInput) nameInput.value = data.name;
       setProfileStatus(`Saved profile "${data.name}".`);
     } catch (err) {
@@ -730,8 +715,16 @@ function setupEventListeners() {
       setProfileStatus("Select a preset or saved profile to load.");
       return;
     }
-    resetStudioControlsToDefaults();
-    applyChartControls(profile);
+    const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
+    if (starter) {
+      // New starter profiles are complete arrangement settings only.
+      // Preserve project options, including optional Ura and visual highway speed.
+      applyChartControls({...profile, include_ura: document.getElementById("chkIncludeUra").checked});
+    } else {
+      resetStudioControlsToDefaults();
+      applyChartControls(profile);
+    }
+    updateWizardProfileDetails();
     saveWizardSession();
     const nameInput = document.getElementById("sliderProfileNameInput");
     if (nameInput) nameInput.value = displayName;

@@ -1,0 +1,16 @@
+.profile-details { min-width:0; color:var(--muted,#a6a6a6); font-size:12px; line-height:1.4; margin:4px 0; }
+.profile-details:empty { display:none; }
+.profile-stats { color:var(--accent,#75baff); font-size:11px; }
+.profile-motif-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.profile-motif { display:inline-flex; align-items:center; justify-content:center; gap:3px; padding:3px 6px; border:1px solid #414141; background:#111; }
+.profile-motif i { display:inline-block; width:9px; height:9px; border-radius:50%; border:1px solid #ddd; }
+.profile-motif .profile-don { background:#e74c32; }
+.profile-motif .profile-ka { background:#5ba6e5; }
+.profile-motif .profile-rest { width:3px; height:3px; background:#777; border:0; margin:0 3px; }
+.profile-picker { display:flex; gap:5px; align-items:center; flex-wrap:wrap; }
+.profile-picker select { max-width:100%; min-width:0; flex:1; }
+#secProfileSelect { width:100%; }
+.matrix-row-profile { max-width:155px; width:100%; margin-top:4px; font-size:11px; }
+.matrix-profile-staged td:not(:first-child) { opacity:.65; }
+.matrix-profile-staged .matrix-section-name { color:var(--accent,#75baff); }
+.matrix-profile-staged .mx-jump { opacity:1; }

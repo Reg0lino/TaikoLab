@@ -227,3 +227,10 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 - [x] Chart Rebuilder labels and bounded pattern previews.
 - [ ] Verify metronome live (variable BPM, loop, seek, speed, global offset) and preview layout.
 - [ ] Next: default profile overhaul on successful Hybrid engine.
+
+## Chart profile catalog
+
+- [x] Eleven starter profiles, including eight-bar call and response; legacy and saved profiles retained.
+- [x] Shared profile selectors in Auto Builder, Chart Rebuilder, Section Builder and Section Matrix.
+- [ ] Play-test starter profiles and tune against user-authored profiles and Chart DNA.
+- [ ] Future: promote selected user profiles, refine descriptions, and consider additional local-only controls.

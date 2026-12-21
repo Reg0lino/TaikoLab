@@ -2801,6 +2801,49 @@ function populateInspector() {
   if (barEl) barEl.checked = Boolean(activeRule.barline_off);
 }
 
+document.getElementById("btnStageSectionProfile").addEventListener("click", () => {
+  const sec = state.data?.overrides?.sections?.[state.selectedSectionIdx];
+  if (!sec || state.importId || chartBuilderDraft || state.rebuildInFlight) return;
+  const key = document.getElementById("secProfileSelect").value;
+  const profile = selectedProfile(key);
+  if (!key || !profile) return showToast("Select a section profile first.");
+  const diff = document.getElementById("diffSelect").value;
+  const patch = TaikoProfiles.sectionPatch(profile, diff);
+  // Update source controls as a unit so the change handler cannot reset policy.
+  if (patch.follow_mode || patch.source_policy) {
+    const follow = document.getElementById("secFollow");
+    if (patch.follow_mode) follow.value = patch.follow_mode;
+    syncSourceCheckboxesFromFollow(follow.value);
+    follow.dataset.sourceDirty = "1";
+    document.getElementById("secSourcePolicy").value = patch.source_policy || "";
+  }
+  const inputs = {
+    density_scale:["secDensityScale",100], groove_triple_density:["secTripleDensity",100],
+    groove_double_density:["secDoubleDensity",100], groove_quad_density:["secQuadDensity",100],
+    groove_triple_complexity:["secTripleComp",100], fill_roll_density:["secFillRollDensity",100],
+    kusudama_density:["secKusudamaDensity",100], groove_don_kat_balance:["secDonKatBalance",100],
+    snare_upbeat_triple_chance:["secSnareUpbeat",100], groove_syncopation_variety:["secSyncopation",100],
+    groove_triple_max_hits:["secTripleMaxHits"], groove_triple_max_bpm:["secTripleMaxBpm"],
+    groove_triple_style:["secTripleStyle"], groove_phrase_cadence:["secPhraseCadence"],
+    blend_style:["secBlendStyle"], phrasing_lead:["secPhrasingLead"],
+    big_note_threshold:["secBigNoteThresh"], vocal_min_strength:["secVocalMin"],
+    guitar_min_strength:["secGuitarMin"], cymbal_sensitivity:["secCymbalSens",100],
+    quiet_guitar_rms_threshold:["secQuietThresh"], quiet_guitar_behavior:["secQuietBehavior"],
+    ride_cymbal_mode:["secRideMode"], enable_big_notes:["secBigNotes"], fold_blasts_to_rolls:["secFoldRolls"]
+  };
+  for (const [field,[id,mult]] of Object.entries(inputs)) {
+    if (!Object.hasOwn(patch,field)) continue;
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (el.type === "checkbox") el.checked = patch[field];
+    else el.value = String(mult ? Math.round(patch[field]*mult) : patch[field]);
+    el.dispatchEvent(new Event(el.type === "range" ? "input" : "change", {bubbles:true}));
+  }
+  const honor = state.data.overrides.difficulty_overrides?.[diff]?.honor_section_sources !== false;
+  showToast("Section settings loaded — Rebuild Section to apply visible values. " +
+    (honor ? "Density is relative to the course." : "Course currently ignores section source overrides."));
+});
+
 function buildSectionRuleFromInspector() {
   const activeSection = state.data?.overrides?.sections?.[state.selectedSectionIdx];
   const activeDifficulty = document.getElementById("diffSelect").value;
@@ -6661,55 +6704,47 @@ bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`
 });
 
 let cachedSliderProfiles = {};
+let cachedBuiltinProfiles = {};
+let cachedProfileInfo = {};
+function selectedProfile(key) {
+  return TaikoProfiles.resolve(key, cachedBuiltinProfiles, cachedSliderProfiles);
+}
+function renderProfileDetails(selectId, hostId) {
+  const key = document.getElementById(selectId).value;
+  const diff = document.getElementById("diffSelect").value;
+  TaikoProfiles.detail(document.getElementById(hostId), key, cachedProfileInfo, selectedProfile(key), diff);
+}
 async function refreshSliderProfiles() {
   const res = await fetch("/api/slider-profiles");
   if (!res.ok) return;
   const data = await res.json();
-  const userProfiles = data.profiles || {};
-  const builtins = data.builtin_profiles || {};
-  cachedSliderProfiles = { ...builtins, ...userProfiles };
-  const sel = document.getElementById("sliderProfileSelect");
-  const prev = sel.value;
-  sel.innerHTML = '<option value="">-- Select Profile --</option>';
-
-  const bKeys = Object.keys(builtins);
-  if (bKeys.length > 0) {
-    const grpB = document.createElement("optgroup");
-    grpB.label = "Built-In Presets (Descriptive)";
-    bKeys.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      grpB.appendChild(opt);
-    });
-    sel.appendChild(grpB);
+  cachedSliderProfiles = data.profiles || {};
+  cachedBuiltinProfiles = data.builtin_profiles || {};
+  cachedProfileInfo = data.builtin_profile_info || {};
+  for (const [id, host] of [["sliderProfileSelect","rebuilderProfileDetails"],["secProfileSelect","secProfileDetails"]]) {
+    TaikoProfiles.populate(document.getElementById(id), cachedBuiltinProfiles, cachedSliderProfiles,
+      cachedProfileInfo);
+    renderProfileDetails(id, host);
   }
-
-  const uKeys = Object.keys(userProfiles).sort();
-  if (uKeys.length > 0) {
-    const grpU = document.createElement("optgroup");
-    grpU.label = "My Saved Profiles";
-    uKeys.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      grpU.appendChild(opt);
-    });
-    sel.appendChild(grpU);
-  }
-
-  if (cachedSliderProfiles[prev]) sel.value = prev;
 }
-
+document.getElementById("secProfileSelect").addEventListener("change", () =>
+  renderProfileDetails("secProfileSelect","secProfileDetails"));
+document.getElementById("diffSelect").addEventListener("change", () => {
+  renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
+  renderProfileDetails("secProfileSelect","secProfileDetails");
+});
 document.getElementById("sliderProfileSelect").addEventListener("change", (e) => {
-  const name = e.target.value;
-  if (!name || !cachedSliderProfiles[name] || !state.data) return;
+  const key = e.target.value;
+  renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
+  const name = TaikoProfiles.title(key);
+  const profile = selectedProfile(key);
+  if (!key || !profile || !state.data) return;
   const draft = beginChartBuilderDraft();
   if (!draft || draft.applying) return;
   // Choosing a profile is a staging operation, even if Live preview was on.
   // Cancel queued/in-flight previews and restore the accepted lane immediately.
   setChartBuilderLiveEnabled(false);
-  const profile = cachedSliderProfiles[name];
+  const starter = TaikoProfiles.isBuiltin(key) && Boolean(cachedProfileInfo[name]);
   const profileFields = [
     "target_highway_speed", "big_note_threshold", "quiet_guitar_rms_threshold",
     "quiet_guitar_behavior", "fill_rolls_by_course", "fill_roll_density_by_course",
@@ -6725,9 +6760,18 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   ];
   draft.overrides.hihat_mode = "legacy";
   draft.overrides.groove_stream_density_by_course = {}; // Older profiles explicitly reset the new preference.
+  if (starter) {
+    // Clear obsolete competing count caps; the named profiles use percentages.
+    draft.overrides.fill_rolls_by_course = {};
+    draft.overrides.fill_rolls_per_course = null;
+    draft.overrides.groove_triples_by_course = {};
+    draft.overrides.groove_triple_complexity = null;
+  }
   for (const key of profileFields) {
     if (Object.prototype.hasOwnProperty.call(profile, key)) {
-      draft.overrides[key] = JSON.parse(JSON.stringify(profile[key]));
+      draft.overrides[key] = key === "difficulty_overrides"
+        ? TaikoProfiles.mergeCourseRules(draft.overrides[key], profile[key], starter)
+        : JSON.parse(JSON.stringify(profile[key]));
     }
   }
   draft.arrangementChanged = true;
@@ -6755,7 +6799,8 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
   });
   if (res.ok) {
     await refreshSliderProfiles();
-    document.getElementById("sliderProfileSelect").value = name.trim();
+    document.getElementById("sliderProfileSelect").value = name.trim().slice(0,60);
+    renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
     showToast(`Saved profile '${name.trim()}'`);
   }
 });
@@ -6763,6 +6808,7 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
 document.getElementById("btnDeleteSliderProfile").addEventListener("click", async () => {
   const name = document.getElementById("sliderProfileSelect").value;
   if (!name) return;
+  if (TaikoProfiles.isBuiltin(name)) return showToast("Built-in profiles cannot be deleted. Save a named copy instead.");
   if (!await labConfirm("Delete slider profile?",name,"Delete profile")) return;
   const response = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
   if (!response.ok) return labNotice("Could not delete the profile.");
@@ -7358,7 +7404,7 @@ document.getElementById("btnApplySection").addEventListener("click", () => {
   const activeDiff = document.getElementById("diffSelect").value;
   const mode = document.getElementById("secFollow").value;
   document.getElementById("lblSectionApplySummary").textContent =
-    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) to the selected difficulties? TaikoLab recalculates the chart from the saved scan. Other notes may change. This does not export to YataiDON.`;
+    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) to the selected difficulties? The visible course settings are copied to each checked difficulty. TaikoLab recalculates the chart from the saved scan. Other notes may change. This does not export to YataiDON.`;
   document.querySelectorAll(".sec-diff-chk").forEach((chk) => {
     chk.disabled = !state.data.chart.courses.some(c => c.difficulty === chk.value);
     chk.checked = !chk.disabled && chk.value === activeDiff;
@@ -8056,6 +8102,34 @@ function renderSectionMatrixModal() {
     `;
 
     tr.querySelector(".matrix-section-name").textContent = sec.label || `Part ${idx + 1}`;
+    const profileSelect = document.createElement("select");
+    profileSelect.className = "matrix-row-profile";
+    profileSelect.setAttribute("aria-label", "Profile for " + (sec.label || `Part ${idx + 1}`));
+    TaikoProfiles.populate(profileSelect, cachedBuiltinProfiles, cachedSliderProfiles, cachedProfileInfo, "Row profile…");
+    tr.firstElementChild.append(profileSelect);
+    const controls = [...tr.querySelectorAll("input,select")].filter(el => el !== profileSelect);
+    let priorDirty = "0";
+    let priorDisabled = [];
+    profileSelect.addEventListener("change", () => {
+      const profile = selectedProfile(profileSelect.value);
+      if (profile && !tr._stagedProfile) {
+        priorDirty = tr.dataset.dirty;
+        priorDisabled = controls.map(el => el.disabled);
+      }
+      tr._stagedProfile = profile ? structuredClone(profile) : null;
+      if (profile) {
+        controls.forEach(el => el.disabled = true);
+        markDirty();
+        profileSelect.title = (cachedProfileInfo[TaikoProfiles.title(profileSelect.value)]?.description || "Saved profile") +
+          " · Applies course-specific settings on Preview/Export. Other row fields are not changed.";
+      } else {
+        controls.forEach((el,i) => el.disabled = priorDisabled[i] || false);
+        tr.dataset.dirty = priorDirty;
+        tr.classList.toggle("matrix-row-dirty", priorDirty === "1");
+        profileSelect.title = "Select a profile or edit settings manually.";
+      }
+      tr.classList.toggle("matrix-profile-staged", Boolean(profile));
+    });
     const markDirty = () => {
       tr.dataset.dirty = "1";
       tr.classList.add("matrix-row-dirty");
@@ -8117,6 +8191,19 @@ function applySectionMatrixToOverrides() {
     const sec = secs[idx];
     if (!sec) return;
     dirtyCount += 1;
+    if (tr._stagedProfile) {
+      sec.difficulty_rules ||= {};
+      for (const d of targetDiffs) {
+        const prior = sec.difficulty_rules[d] || sec;
+        const patch = TaikoProfiles.sectionPatch(tr._stagedProfile, d);
+        // Only arrangement fields, preserve per-course effects, speed and timing.
+        sec.difficulty_rules[d] = {...prior, ...patch};
+        for (const k of ["difficulty_rules","start_sec","end_sec","label","bpm","bpm_multiplier","offset_shift_ms","numerator","denominator"]) {
+          delete sec.difficulty_rules[d][k];
+        }
+      }
+      return;
+    }
 
     const mode = tr.querySelector(".mx-follow").value;
     const scrollMult = Math.max(0.10, Math.min(5.0, parseFloat(tr.querySelector(".mx-speed").value || "1") || 1.0));
@@ -8321,11 +8408,17 @@ document.getElementById("btnPreviewSectionMatrix").addEventListener("click", asy
   if (!commitName("matrixName")) return;
   const changed = applySectionMatrixToOverrides();
   if (changed < 0) return;
+  const profileRows = [...document.querySelectorAll("#sectionMatrixBody tr")].some(row => row._stagedProfile);
+  const targets = [...document.querySelectorAll(".matrix-diff-chk:checked")].map(c => c.value);
   // The edited rows now live in state.data.overrides, not only in matrix controls.
   // They remain unsaved at the editor checkpoint even if the rebuild needs retrying.
   markMatrixRowsApplied();
   state.editSeq += 1;
   await rebuildChart(false);
+  if (profileRows) {
+    renderSectionMatrixModal();
+    document.querySelectorAll(".matrix-diff-chk").forEach(c => c.checked = targets.includes(c.value));
+  }
   populateInspector();
   renderSectionList();
   showToast(changed > 0 ? `Applied ${changed} modified section(s) to preview` : "Preview refreshed");

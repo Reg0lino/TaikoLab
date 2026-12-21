@@ -7,6 +7,7 @@
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
   <link rel="stylesheet" href="/static/styles.css?v=console-workbench-1" />
+  <link rel="stylesheet" href="/static/chart-profiles.css?v=1" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=2" />
 </head>
 <body class="wizard-page" data-theme="taiko-dark" data-scale="100">
@@ -227,7 +228,7 @@
             <div class="dropzone-row">
               <span class="label-sm">Profile:</span>
               <input type="text" id="sliderProfileNameInput" maxlength="60" placeholder="Profile name" style="width:130px;" />
-              <select id="sliderProfileSelect" style="width:150px;" title="Choose a built-in or saved set of arrangement settings, then click Load to populate the controls.">
+              <select id="sliderProfileSelect" style="width:220px;max-width:100%;" title="Choose a built-in or saved set of arrangement settings, then click Load to populate the controls.">
                 <option value="">-- Choose Profile --</option>
               </select>
               <button type="button" id="btnLoadProfile" class="btn-xs btn-primary" title="Load the selected profile into the controls. Does not start a build.">Load</button>
@@ -235,6 +236,7 @@
               <button type="button" id="btnDeleteProfile" class="btn-xs btn-danger" title="Delete the selected saved profile, not the song or chart.">Del</button>
               <button type="button" id="btnResetAllStudio" class="btn-xs btn-warn" title="Restore the default chart control settings. Does not change the staged source files.">Reset All</button>
             </div>
+            <div id="wizardProfileDetails" class="profile-details" aria-live="polite"></div>
           </div>
 
 <div class="workbench-studio"><div class="matrix-panel"><h2 class="workbench-heading orange">Rhythm &amp; course settings</h2><div class="matrix-scroll"><table class="course-matrix" aria-label="Course settings"><thead><tr><th scope="col">Parameter</th><th scope="col" class="course-easy">Easy</th><th scope="col" class="course-normal">Normal</th><th scope="col" class="course-hard">Hard</th><th scope="col" class="course-oni">Oni</th></tr></thead><tbody><tr><th scope="row" title="Which rhythmic sources the chart follows">Follow mode</th><td><select title="Easy: choose the rhythm sources for this course. Drums, vocals, instruments or combinations. Use Strict with a specific selection for no unselected-source fallback." aria-label="Easy follow" id="followEasySelect">
@@ -686,9 +688,10 @@
   </div>
 
   <script src="/static/pattern-visuals.js?v=2"></script>
+  <script src="/static/chart-profiles.js?v=1"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/wizard.js?v=musical-hybrid-1"></script>
+  <script src="/static/wizard.js?v=profiles-1"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
 </body>
 </html>

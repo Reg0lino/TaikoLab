@@ -10,6 +10,7 @@
   <script src="/static/vendor/wavesurfer.min.js"></script>
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
+  <link rel="stylesheet" href="/static/chart-profiles.css?v=1" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=3" />
 </head>
 <body class="editor-page">
@@ -332,6 +333,7 @@
               <button type="button" class="btn-xs" id="btnSaveSliderProfile" title="Save the current slider settings as a reusable profile, without applying or exporting the chart.">Save&hellip;</button>
               <button type="button" class="btn-xs btn-danger" id="btnDeleteSliderProfile" title="Delete the selected saved slider profile. Does not delete a song or chart.">Del</button>
             </div>
+            <div id="rebuilderProfileDetails" class="profile-details" aria-live="polite"></div>
           </label>
         </div>
           </div>
@@ -820,6 +822,11 @@
           <span id="sectionInspectorScope" class="section-inspector-scope"></span>
           <span id="secRangeBadge" class="mono badge"></span>
         </div>
+        <div class="profile-picker">
+          <select id="secProfileSelect" title="Load compatible arrangement settings for the visible course. Rebuild Section applies the visible values to chosen courses. Global hi-hat, ramp and stream settings cannot be overridden here."><option value="">-- Section profile --</option></select>
+          <button id="btnStageSectionProfile" type="button" class="btn-xs">Load settings</button>
+        </div>
+        <div id="secProfileDetails" class="profile-details" aria-live="polite"></div>
         <div id="inspectorBody" class="inspector-groups">
           <!-- COLUMN 1: Rhythm Focus & Timing -->
           <div class="inspector-column">
@@ -1217,7 +1224,7 @@
       <div class="modal-header">
         <div>
           <strong id="matrixHeading">Section Matrix</strong>
-          <span class="hint">Modified rows apply to target courses. Blank fields inherit. Existing row-level rebuild behavior.</span>
+          <span class="hint">Edited rows apply to target courses. Choose a row profile to stage course-specific arrangement settings; clear it to edit the row manually. Density is relative to the course.</span>
         </div>
         <div class="matrix-window-actions">
           <button type="button" id="btnMatrixMaximize" aria-pressed="true" title="Restore a resizable window or maximize the matrix">Restore</button>
@@ -1334,10 +1341,11 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/pattern-visuals.js?v=3"></script>
+  <script src="/static/chart-profiles.js?v=1"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
   <script src="/static/chart-metronome.js?v=1"></script>
-  <script src="/static/app.js?v=metronome-1"></script>
+  <script src="/static/app.js?v=profiles-1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
 </body>
