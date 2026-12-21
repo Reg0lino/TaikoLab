@@ -221,6 +221,8 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
     stats["native_empty_chunks"]=0
     stats["selected_patterns"]={}
     stats["valid_proposals"]={}
+    stats["recovery_bars"]=0
+    stats["recovery_removed"]=0
     if strict_at is None:
         strict_at=strict_source_at
     rows=_groups(bars,data.get("drum_hits") or [])
@@ -262,6 +264,16 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
             families=list(reversed(list(_families(plans[chunk[0]]))))
             budgets={length:max(0,int(len(chunk)*min(1.,amount)+.5)) for length,amount in families if amount>0}
             proposals={}
+            # Reserve only bars where actual tail recovery is safe.
+            # Zero pattern budgets remain a no-op. A fully failed native
+            # chunk still falls back to Classic, without thinning first.
+            from .groove_recovery import recovery_candidate
+            recovery={}
+            if any(budgets.values()):
+                for i in chunk:
+                    candidate=recovery_candidate(measures[i],plans[i],i,candidates,rows[i],phases[i],hat_full,run.family)
+                    if candidate is not None:
+                        recovery[i]=candidate
 
             def propose(i,length,preferred=None):
                 cache_key=(i,length,preferred)
@@ -300,7 +312,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 choices=[]
                 for i in chunk:
                     old=recalls[i]
-                    if i in selected or old is None or old.length!=length:continue
+                    if i in selected or i in recovery or old is None or old.length!=length:continue
                     proposed=propose(i,length,old)
                     score=match_score(old,measures[i].notes,proposed) if proposed is not None else 0
                     if score:
@@ -320,7 +332,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 if not budgets.get(length):continue
                 choices=[]
                 for i in chunk:
-                    if i in selected or i in resting:continue
+                    if i in selected or i in resting or i in recovery:continue
                     candidate=propose(i,length)
                     if candidate is not None:
                         choices.append((cadence_rank(i),i,candidate))
@@ -341,9 +353,16 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
             # Never overwrite it with a later variation or a failed recall.
             for i in chunk:
                 old=measures[i].notes
-                length,notes=selected.get(i,(0,old))
+                length,notes=selected.get(i,(0,recovery.get(i,old)))
                 memory.remember(keys[i],memory.position(i)[1],length,old,notes)
-                if not length:continue
+                if not length:
+                    if notes!=old:
+                        out[i]=measures[i].model_copy(update={"notes":notes})
+                        stats["recovery_bars"]+=1
+                        count=sum(a in HITS and b==0 for a,b in zip(old,notes))
+                        stats["recovery_removed"]+=count
+                        stats["removed"]+=count
+                    continue
                 stats["selected_patterns"][length]=stats["selected_patterns"].get(length,0)+1
                 out[i]=measures[i].model_copy(update={"notes":notes})
                 stats["changed"]+=1

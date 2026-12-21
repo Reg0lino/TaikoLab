@@ -55,7 +55,9 @@ class MotifTests(unittest.TestCase):
         for p in ps:p.groove_phrase_cadence="escalate_4bar"
         out,st=run(a,ms,ps,c)
         self.assertEqual(st["motifs_reused"],2)
-        self.assertEqual(sum(m.notes!=n.notes for m,n in zip(ms[8:],out[8:])),3)
+        # Two additional changes are the deliberately reserved recovery bars.
+        self.assertEqual(sum(m.notes!=n.notes for i,(m,n) in enumerate(zip(ms[8:],out[8:])) if i not in (0,4)),3)
+        self.assertEqual(st["recovery_bars"],4)
         self.assertEqual([m.notes for m in out[:2]],[m.notes for m in out[8:10]])
 
     def test_different_labels_and_settings_not_reused(self):
