@@ -6,6 +6,8 @@ from dataclasses import replace
 from math import gcd, lcm
 
 from taikolab.arranger.groove_triples import apply_groove_triples
+from taikolab.arranger.paced_patterns import find_runs as find_paced_runs, apply_runs as apply_paced_runs
+from taikolab.arranger.groove_aware import STYLES as GROOVE_AWARE_STYLES, apply_groove_aware, strict_source_at, wants_groove, recognized_bars
 from taikolab.arranger.collision_subdivisions import refine_collision_slots
 from taikolab.arranger.source_patterns import STYLE as SOURCE_PATTERN_STYLE, apply_source_patterns
 from taikolab.arranger.phrase_placement import EVIDENCE_STYLES
@@ -419,6 +421,7 @@ def build_course(
     # Secondary phrase accents must honor the same cymbal controls as mapping.
     hats = allowed_hat_indices(drum_hits, slots, time_to_measure_slot,
                                overrides.hihat_mode if overrides else "legacy")
+    confirmed_groove_bars = recognized_bars(analysis, slots, plans, warped=warped)
     eligible_cymbals = []
     for i, hit in enumerate(drum_hits):
         if hit.drum_class not in ("ride", "hihat"):
@@ -442,6 +445,17 @@ def build_course(
         strength = min(1.0, hit.velocity * scale * drum_sens)
         if strength < 0.25:
             continue
+        # The opt-in groove pass uses core timing; don't add secondary
+        # hat/ride accents merely because a phrase repeats. Explicit full
+        # modes and strict-source arrangements retain their original behavior.
+        if (loc[0] in confirmed_groove_bars and wants_groove(plan)
+                and not strict_source_at(hit.time_sec, plan, overrides)
+                and not plan.free_timing and not plan.is_blast_zone
+                and not slots[loc[0]].midi_triplet_evidence):
+            full = ((hit.drum_class == "hihat" and overrides is not None and overrides.hihat_mode == "full")
+                    or (hit.drum_class == "ride" and threshold["ride_cymbal_mode"] == "full_kat"))
+            if not full:
+                continue
         eligible_cymbals.append(hit.model_copy(update={"velocity": strength}))
     fused = _add_repeated_phrase_ride_accents(fused, drum_cands, eligible_cymbals, slots, effective_rule_diff)
     # Final source audit, including secondary anchors and synthetic cymbal accents.
@@ -484,9 +498,19 @@ def build_course(
         boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)}
         protected_fills.update(i for i, slot in enumerate(slots)
                                if any(slot.start_sec < t < slot.end_sec for t in boundaries))
+    pace_runs = find_paced_runs(
+        analysis, measures, plans, overrides,
+        protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+        warped=warped,
+    )
+    paced_originals = list(measures) if pace_runs else None
+    if pace_runs:
+        paced_originals = [m.model_copy(deep=True) for m in measures]
+        protected_fills.update(j for run in pace_runs for i in run for j in (i, i+1))
     source_pattern_bars = {i for i, plan in enumerate(plans)
                            if plan.groove_triple_style == SOURCE_PATTERN_STYLE}
-    legacy_protected = protected_fills | source_pattern_bars | evidence_bars
+    groove_aware_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in GROOVE_AWARE_STYLES}
+    legacy_protected = protected_fills | source_pattern_bars | evidence_bars | groove_aware_bars
     if legacy_protected:
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
                                         protected_bars=legacy_protected)
@@ -500,6 +524,21 @@ def build_course(
             protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
         )
 
+    if pace_runs:
+        measures, pace_stats = apply_paced_runs(
+            measures, paced_originals, plans, drum_cands, fused,
+            pace_runs, effective_rule_diff,
+        )
+        print(f"[TaikoLab Phrasing] {effective_rule_diff}: logical half-pace "
+              f"{pace_stats['pairs']} pairs; {pace_stats['changed']} changed; "
+              f"{pace_stats['rejected']} safety rejections. Original grid retained.")
+    if groove_aware_bars:
+        measures, groove_stats = apply_groove_aware(
+            analysis, measures, plans, fused, overrides,
+            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+            warped=warped,
+        )
+        print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
     if audit is not None:
         audit.measures("patterns", measures)
 

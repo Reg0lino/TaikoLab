@@ -8094,6 +8094,8 @@ function renderSectionMatrixModal() {
             <option value="source_patterns" ${tStyleVal === "source_patterns" ? "selected" : ""}>Source-Locked Patterns</option>
             <option value="evidence_phrases" ${tStyleVal === "evidence_phrases" ? "selected" : ""}>Evidence-Guided Phrases</option>
             <option value="musical_hybrid" ${tStyleVal === "musical_hybrid" ? "selected" : ""}>Musical Hybrid (anchored)</option>
+            <option value="groove_aware" ${tStyleVal === "groove_aware" ? "selected" : ""} title="Opt-in Hard/Oni/Ura drums: recognize repeating fast 4/4 grooves and gallops from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. Other grooves retain the baseline.">Groove-Aware (fast drums)</option>
+            <option value="groove_expanded" ${tStyleVal === "groove_expanded" ? "selected" : ""} title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors, adding limited offbeat hits at physically safe spacing. Preserve gallop spacing, accents, fills and strict rules. Falls back to Groove-Aware thinning if expansion is unsafe.">Groove-Aware (creative bursts)</option>
           </select>
           <select class="mx-cadence" title="Multi-Bar Cadence">
             <option value="" ${cadenceVal === "" ? "selected" : ""}>Cadence: Auto</option>

@@ -1,0 +1,293 @@
+"""Opt-in fast groove shaping and separately selectable creative expansion."""
+from collections import defaultdict
+from dataclasses import dataclass
+from statistics import median
+from .musical_tempo_audit import _bars, _groups, _gp_markers, _windows
+
+STYLE = "groove_aware"
+EXPANDED_STYLE = "groove_expanded"
+STYLES = frozenset((STYLE, EXPANDED_STYLE))
+HITS = {1,2,3,4}
+CORE = {"kick","snare"}
+MIN_REPEAT = 4
+
+@dataclass
+class GrooveRun:
+    first: int  # zero-based, inclusive
+    end: int    # exclusive
+    family: str
+    section: str
+    bpm: float
+
+def _feature(bar, rows):
+    if (bar.numerator,bar.denominator)!=(4,4) or bar.bpm<155:
+        return None
+    hits=[(f,h["drum_class"]) for f,h in rows if h.get("source")=="tab"]
+    if any(c=="tom" for _,c in hits):
+        return None  # potential real fill
+    core=[(f,c) for f,c in hits if c in CORE]
+    if {c for _,c in core}!=CORE:
+        return None
+    sig={(round(f*32),c) for f,c in core}
+    cells=sorted({j for j,_ in sig})
+    if not 3<=len(cells) or not 3.8<=len(cells)/(bar.end-bar.start)<=12:
+        return None
+    if sum(abs(f*32-round(f*32))<=.25 for f,_ in core)/len(core)<.85:
+        return None
+    if any(j>=32 for j in cells):
+        return None
+    gaps=[b-a for a,b in zip(cells,cells[1:])]+[32+cells[0]-cells[-1]]
+    triplet_cells=sum(a==b and 1.6*a<=c<=3.1*a
+                      for a,b,c in zip(gaps,gaps[1:]+gaps[:1],gaps[2:]+gaps[:2]))
+    # Gallops are a rhythmic relationship, not a genre label. A stable
+    # alternating short/long kick pattern can still be a driving groove.
+    family="gallop" if triplet_cells else "fast_driving"
+    physical=[g*(bar.end-bar.start)/32 for g in gaps]
+    if median(physical)<.065:
+        return None
+    return family,sig
+
+def detect(data):
+    bars=_bars(data)
+    if not bars:
+        return []
+    markers,_=_gp_markers(data,bars)
+    if not markers:
+        return []
+    rows=_groups(bars,data.get("drum_hits") or [])
+    features=[_feature(b,r) for b,r in zip(bars,rows)]
+    runs=[]
+    for first,end in _windows(bars,markers,max(8,len(bars))):
+        section=next((x["label"] for x in reversed(markers) if x["bar"]<=first+1),None)
+        if section is None: continue
+        start=first
+        while start<end:
+            f=features[start]
+            if f is None:
+                start+=1; continue
+            stop=start+1
+            while stop<end and features[stop]:
+                g=features[stop]
+                if g[0]!=f[0] or len(g[1]&f[1])/len(g[1]|f[1])<.75:
+                    break
+                stop+=1
+            if stop-start>=MIN_REPEAT:
+                runs.append(GrooveRun(start,stop,f[0],section,median(b.bpm for b in bars[start:stop])))
+            start=stop
+    return runs
+
+def _roll_bars(measures):
+    active=False
+    blocked=set()
+    for i,m in enumerate(measures):
+        if active or any(n not in (0,1,2,3,4) for n in m.notes): blocked.add(i)
+        for n in m.notes:
+            if n in (5,6,7,9):active=True
+            elif n==8:active=False
+    return blocked
+
+def _families(p):
+    # Density = fraction of eligible measures, not a note-count multiplier.
+    yield 2,p.groove_double_density
+    yield 3,p.groove_triple_density or 0.
+    if p.difficulty in ("oni","ura"):
+        yield 4,p.groove_quad_density
+        yield (8 if p.difficulty=="ura" else 6),p.groove_stream_density
+
+def wants_groove(p):
+    return (p.groove_triple_style in STYLES and p.follow_mode=="drums" and
+            p.difficulty in ("hard","oni","ura") and any(amount>0 for _,amount in _families(p)))
+
+def _motif(notes, idx, fixed, p):
+    old=tuple(notes[j] for j in idx)
+    anchor=1 if old[0] in (1,3) else 2
+    other=3-anchor
+    patterns=[(anchor,)*len(idx)]
+    c=p.groove_triple_complexity
+    if p.difficulty!="hard" and c>=.35:
+        patterns += [(anchor,)*k+(other,)*(len(idx)-k) for k in range(1,len(idx))]
+    if p.difficulty!="hard" and c>=.65 and len(idx)>=4:
+        patterns += [tuple(anchor if k//2%2==0 else other for k in range(len(idx)))]
+    def matches(pattern):
+        return all(j not in fixed or pattern[k]==(1 if notes[j] in (1,3) else 2)
+                   for k,j in enumerate(idx))
+    candidates=[pat for pat in patterns if matches(pat)]
+    if not candidates: return None
+    # Simplify Hard. On harder courses, favor structured two-color motifs
+    # only when complexity requests them; never override fixed accents.
+    def rank(pat):
+        changes=sum(pat[k]!=(1 if n in (1,3) else 2) for k,n in enumerate(old))
+        diversity=len(set(pat))-1
+        return (diversity if c>=.55 and p.difficulty!="hard" else -diversity,-changes)
+    pat=max(candidates,key=rank)
+    return [old[k] if j in fixed else pat[k] for k,j in enumerate(idx)]
+
+def _candidate(m,p,i,candidates,source_rows,length,phase,hat_full):
+    notes=m.notes
+    size=len(notes)
+    dur=m.end_sec-m.start_sec
+    dt=dur/size
+    cells=defaultdict(set)
+    for frac,h in source_rows:
+        if h.get("source")!="tab": continue
+        j=round(frac*size)
+        if j<size and abs(frac*size-j)<=.30: cells[j].add(h["drum_class"])
+    active=[j for j,n in enumerate(notes) if n in HITS]
+    fixed=set()
+    eligible=[]
+    for j in active:
+        c=candidates.get((i,j))
+        cls=c.source if c else ""
+        # Strong downbeats, snare backbeats, crashes, large hits, non-drum
+        # sources and unknown identities are never deleted or recolored.
+        if (j==0 or notes[j] in (3,4) or not c
+            or cls not in ("drum:kick","drum:snare","drum:hihat","drum:ride")
+            or "crash" in cells[j] or "tom" in cells[j]
+            or ("snare" in cells[j] and j%(size//4)==0)
+            or (hat_full and cls=="drum:hihat")
+            or (p.ride_cymbal_mode=="full_kat" and cls=="drum:ride")):
+            fixed.add(j)
+        if c and cls in ("drum:kick","drum:snare") and cls.split(":",1)[1] in cells[j]:
+            eligible.append(j)
+    options=[]
+    for k in range(len(eligible)-length+1):
+        idx=eligible[k:k+length]
+        gaps=[(b-a)*dt for a,b in zip(idx,idx[1:])]
+        step=median(gaps)
+        if min(gaps)<max(.055,p.min_gap_ms/1000)-1e-7 or max(gaps)>.19 or max(gaps)>1.2*min(gaps):
+            continue
+        if 15/step>p.groove_triple_max_bpm+1e-6:
+            continue  # physical sixteenth-equivalent BPM; no logical half-time assumption
+        if length>p.groove_triple_max_hits and length<=4:
+            continue
+        # Give the burst a natural entrance and exit. Remove only movable
+        # neighboring hits, including a cymbal interleaved between core strikes.
+        neighbors=[j for j in active if j not in idx and
+                   idx[0]*dt-1.3*step<=j*dt<=idx[-1]*dt+1.3*step]
+        if any(j in fixed for j in neighbors) or len(neighbors)> (3 if p.difficulty=="hard" else 2):
+            continue
+        # Avoid creating a burst that crosses a barline in this first version.
+        if idx[0]*dt<1.3*step or dur-idx[-1]*dt<1.3*step:
+            continue
+        colors=_motif(notes,idx,fixed,p)
+        if colors is None: continue
+        trial=list(notes)
+        for j in neighbors: trial[j]=0
+        for j,n in zip(idx,colors): trial[j]=n
+        if trial==notes: continue
+        # Reuse phase within recurring phrases; move the response later in the bar.
+        target=.30 if phase%4 in (0,1) else .68
+        rank=(len(neighbors)>0, -abs((idx[0]+idx[-1])/2/size-target), -len(neighbors), -idx[0])
+        options.append((rank,trial))
+    return max(options,key=lambda x:x[0])[1] if options else None
+
+def recognized_bars(analysis,slots,plans,*,warped=False):
+    """Restrict secondary accent suppression to matched authored groove runs."""
+    if warped or not any(wants_groove(p) for p in plans):
+        return set()
+    data=analysis.model_dump(mode="json",include={"midi_measure_spans","drum_hits","gp_hints"})
+    bars=_bars(data)
+    if len(bars)!=len(slots) or any(
+        abs(s.start_sec-b.start)>.001 or abs(s.end_sec-b.end)>.001 or
+        (s.numerator,s.denominator)!=(b.numerator,b.denominator) for s,b in zip(slots,bars)):
+        return set()
+    return {i for run in detect(data) for i in range(run.first,run.end)}
+
+def strict_source_at(t,p,ov):
+    from .rhythm_sources import explicit_rule
+    from .section_builder import _find_section_override
+    rule=explicit_rule(ov,p.difficulty,_find_section_override(t,ov),p.course_source_mode)
+    return bool(rule and rule[0]=="strict")
+
+def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_bars=(),*,warped=False,strict_at=None):
+    stats={"runs":0,"changed":0,"removed":0,"added":0,"expanded":0,"gallop":0,"fast_driving":0}
+    if warped or not any(p.groove_triple_style in STYLES for p in plans):
+        return measures,stats
+    data=analysis.model_dump(mode="json",include={"midi_measure_spans","drum_hits","gp_hints"})
+    bars=_bars(data)
+    if len(bars)!=len(measures) or len(plans)!=len(measures):
+        return measures,stats
+    if any(abs(m.start_sec-b.start)>.001 or abs(m.end_sec-b.end)>.001 or
+           (m.numerator,m.denominator)!=(b.numerator,b.denominator) for m,b in zip(measures,bars)):
+        return measures,stats
+    runs=detect(data)
+    if not runs:return measures,stats
+    if strict_at is None:
+        strict_at=strict_source_at
+    rows=_groups(bars,data.get("drum_hits") or [])
+    blocked=set(protected_bars)|_roll_bars(measures)
+    bounds={t for sec in overrides.sections for t in (sec.start_sec,sec.end_sec)} if overrides else set()
+    hat_full=bool(overrides and overrides.hihat_mode=="full")
+    out=list(measures)
+    for run in runs:
+        eligible=[]
+        stats["runs"]+=1
+        stats[run.family]+=1
+        for i in range(run.first,run.end):
+            m,p=measures[i],plans[i]
+            if (i in blocked or p.groove_triple_style not in STYLES or p.difficulty not in ("hard","oni","ura")
+                or p.follow_mode!="drums" or p.is_blast_zone or p.free_timing or m.free_timing
+                or len(m.notes)<16 or len(m.notes)%16 or p.low_energy_guitar
+                or strict_at((m.start_sec+m.end_sec)/2,p,overrides)
+                or any(m.start_sec<t<m.end_sec for t in bounds)):
+                continue
+            eligible.append(i)
+        # Partition on gaps/setting changes; don't carry cadence or density
+        # budgets across a section override.
+        chunks=[]
+        for i in eligible:
+            p=plans[i]
+            key=tuple(_families(p))+(p.groove_triple_style,p.groove_triple_complexity,p.groove_phrase_cadence,p.groove_triple_max_bpm,p.groove_triple_max_hits)
+            if not chunks or chunks[-1][0]!=key or chunks[-1][1][-1]!=i-1 or measures[i].start_sec in bounds:
+                chunks.append((key,[i]))
+            else: chunks[-1][1].append(i)
+        for _,chunk in chunks:
+            used=set()
+            # Prioritize longer motifs when independently requested; budget by
+            # eligible bars, one motif at most per bar. No random choices.
+            for length,amount in reversed(list(_families(plans[chunk[0]]))):
+                if amount<=0: continue
+                proposals=[]
+                for i in chunk:
+                    if i in used: continue
+                    p=plans[i]
+                    phase=i-chunk[0]
+                    candidate=None
+                    if p.groove_triple_style==EXPANDED_STYLE:
+                        from .groove_expansion import expanded_candidate
+                        candidate=expanded_candidate(measures[i],p,i,candidates,rows[i],length,phase,hat_full,run.family)
+                        if candidate is None and length==8:
+                            candidate=expanded_candidate(measures[i],p,i,candidates,rows[i],6,phase,hat_full,run.family)
+                    if candidate is None:
+                        candidate=_candidate(measures[i],p,i,candidates,rows[i],length,phase,hat_full)
+                    if candidate is not None:
+                        cycle=8 if p.groove_phrase_cadence=="call_resp_8bar" else 4
+                        # Favor response/turnaround when partial density requested.
+                        rank=(phase%cycle in (cycle-2,cycle-1),phase%cycle,-phase)
+                        proposals.append((rank,i,candidate))
+                count=min(len(proposals),int(len(chunk)*min(1.,amount)+.5))
+                for _,i,notes in sorted(proposals,reverse=True)[:count]:
+                    old=measures[i].notes
+                    out[i]=measures[i].model_copy(update={"notes":notes})
+                    used.add(i)
+                    stats["changed"]+=1
+                    stats["removed"]+=sum(a in HITS and b==0 for a,b in zip(old,notes))
+                    added=sum(a==0 and b in HITS for a,b in zip(old,notes))
+                    stats["added"]+=added
+                    stats["expanded"]+=bool(added)
+    return out,stats
+
+def main():
+    import argparse,json
+    from pathlib import Path
+    ap=argparse.ArgumentParser(description="Read-only source groove recognition.")
+    ap.add_argument("workspaces",nargs="+",type=Path)
+    args=ap.parse_args()
+    for w in args.workspaces:
+        data=json.loads((w/"analysis.json").read_text(encoding="utf-8-sig"))
+        runs=detect(data)
+        print(f"{w.name}: {len(runs)} confirmed repeating runs")
+        for r in runs:
+            print(f"  bars {r.first+1}-{r.end}: {r.section} | {r.family} | {r.bpm:.1f} source BPM")
+        if not runs: print("  No high-confidence fast 4/4 runs; source grid unchanged.")
+if __name__=="__main__":main()
