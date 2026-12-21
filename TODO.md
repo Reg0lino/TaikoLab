@@ -209,3 +209,8 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 
 - [ ] Validate opt-in Source-Locked Patterns, separate stream density, and optional Ura build/export.
 - [ ] Next: phrase/fill-aware onset selection, physical strain scoring, and rebuilt profiles.
+
+## Pattern intelligence — sprint 3
+
+- [ ] Validate Evidence-Guided Phrases on Mutt and an odd-meter chart.
+- [ ] Next: pattern transitions, stamina and playability scoring, then profiles.

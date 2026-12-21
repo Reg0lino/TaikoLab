@@ -7,6 +7,7 @@ from math import gcd, lcm
 
 from taikolab.arranger.groove_triples import apply_groove_triples
 from taikolab.arranger.source_patterns import STYLE as SOURCE_PATTERN_STYLE, apply_source_patterns
+from taikolab.arranger.phrase_placement import STYLE as EVIDENCE_STYLE
 from taikolab.arranger.hori_filter import build_ergonomic_measures_with_balloons
 from taikolab.arranger.mapper_drums import PlacedCandidate, map_drum_hits
 from taikolab.arranger.mapper_fusion import apply_guitar_fusion
@@ -409,9 +410,17 @@ def build_course(
                  slots[key[0]].start_sec + (key[1] / slots[key[0]].grid_size)
                  * (slots[key[0]].end_sec - slots[key[0]].start_sec),
                  plans[key[0]], overrides)}
+    evidence_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style == EVIDENCE_STYLE}
+    phrase_guard = {}
+    if evidence_bars:
+        boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)} if overrides else set()
+        phrase_guard["protected_phrase_bars"] = {
+            i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence
+        } | {i for i, slot in enumerate(slots) if any(slot.start_sec < t < slot.end_sec for t in boundaries)}
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
         fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis,
-        **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {})
+        **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {}),
+        **phrase_guard
     )
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
     protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence}
@@ -424,7 +433,7 @@ def build_course(
                                if any(slot.start_sec < t < slot.end_sec for t in boundaries))
     source_pattern_bars = {i for i, plan in enumerate(plans)
                            if plan.groove_triple_style == SOURCE_PATTERN_STYLE}
-    legacy_protected = protected_fills | source_pattern_bars
+    legacy_protected = protected_fills | source_pattern_bars | evidence_bars
     if legacy_protected:
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
                                         protected_bars=legacy_protected)

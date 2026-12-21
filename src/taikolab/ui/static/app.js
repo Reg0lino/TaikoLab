@@ -7937,6 +7937,7 @@ function renderSectionMatrixModal() {
             <option value="hybrid" ${tStyleVal === "hybrid" ? "selected" : ""}>Hybrid / Both</option>
             <option value="universal" ${tStyleVal === "universal" ? "selected" : ""}>Universal</option>
             <option value="source_patterns" ${tStyleVal === "source_patterns" ? "selected" : ""}>Source-Locked Patterns</option>
+            <option value="evidence_phrases" ${tStyleVal === "evidence_phrases" ? "selected" : ""}>Evidence-Guided Phrases</option>
           </select>
           <select class="mx-cadence" title="Multi-Bar Cadence">
             <option value="" ${cadenceVal === "" ? "selected" : ""}>Cadence: Auto</option>

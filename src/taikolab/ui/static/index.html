@@ -366,13 +366,13 @@
               <button type="button" class="btn-xs" id="btnResetCtrlQuads" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div>
-        <div title="Source-Locked Patterns only: independent preference for rapid groups of 5+ hits. Does not add hits." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlCourseStreams">Streams (source-locked)</label><span id="lblCtrlStreams" class="cb-value">0%</span></div>
+        <div title="Source-guided styles: independent preference for rapid groups of 5+ hits. Does not add hits." class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlCourseStreams">Streams (source-guided)</label><span id="lblCtrlStreams" class="cb-value">0%</span></div>
           <div class="cb-pattern-examples">
             <div class="cb-pattern" role="img" aria-label="Paired-color stream: Don Don Ka Ka Don Don Ka Ka"><span data-source-pattern="DDKKDDKK"></span></div>
             <div class="cb-pattern" role="img" aria-label="Mixed-color stream: Don Don Ka Don Don Ka"><span data-source-pattern="DDKDDK"></span></div>
           </div>
-          <div class="ctrl-row"><input type="range" id="ctrlCourseStreams" min="0" max="100" step="5" value="0" title="Source-Locked Patterns only: fraction of eligible groups to revoice. Hard/Oni/Ura only. No extra hits or timing changes." /><button type="button" class="btn-xs" id="btnResetCtrlStreams" title="Reset stream preference">Reset</button></div>
+          <div class="ctrl-row"><input type="range" id="ctrlCourseStreams" min="0" max="100" step="5" value="0" title="Source-guided styles: fraction of eligible groups to revoice or prioritize. Hard/Oni/Ura only. No extra hits or invented timings." /><button type="button" class="btn-xs" id="btnResetCtrlStreams" title="Reset stream preference">Reset</button></div>
         </div>
         <div title="Active course: increase variety of triple patterns." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlTripleComp">Phrase complexity</label><span id="lblCtrlTripleComp" class="cb-value">35%</span></div>
@@ -389,6 +389,7 @@
               <option value="hybrid" selected>Hybrid / Both (Phrases + Pockets)</option>
               <option value="universal">Universal (Any Repeating Beat)</option>
               <option value="source_patterns" title="Revoice source-backed rapid groups without moving or adding notes.">Source-Locked Patterns</option>
+              <option value="evidence_phrases" title="Hard/Oni/Ura: preserve complete source-backed groups within the existing note budget; never invent note timings.">Evidence-Guided Phrases</option>
             </select>
           </label>
         </div>
@@ -927,6 +928,7 @@
                       <option value="hybrid">Hybrid / Both</option>
                       <option value="universal">Universal (Any Beat)</option>
                       <option value="source_patterns">Source-Locked Patterns</option>
+                      <option value="evidence_phrases">Evidence-Guided Phrases</option>
                     </select>
                   </label>
                   <label style="flex:1">Cadence
@@ -1310,7 +1312,7 @@
   <script src="/static/pattern-visuals.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/app.js?v=source-patterns-1"></script>
+  <script src="/static/app.js?v=evidence-phrases-1"></script>
   <script src="/static/chart-dna-editor.js?v=1"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
 </body>

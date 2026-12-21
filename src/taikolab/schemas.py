@@ -12,7 +12,7 @@ DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
 RhythmSourcePolicy = Literal["strict", "preferred", "automatic"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
-GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns"]
+GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases"]
 PhraseCadence = Literal["classic_4bar", "turnaround", "escalate_4bar", "call_resp_8bar", "asymmetric"]
 FollowMode = Literal[
     "auto",
