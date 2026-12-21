@@ -21,7 +21,7 @@
       <img src="/static/assets/header_right.png" class="banner-mascot-slot" alt="Kat Mascot" onerror="this.style.visibility='hidden'" />
       <div class="banner-controls">
         <label>Theme
-          <select id="themeSelect">
+          <select id="themeSelect" title="Change the application&#x27;s appearance, not chart colors or timing.">
             <option value="taiko-dark" selected>Taiko Black</option>
             <option value="taiko-light">Taiko Light (Washi)</option>
             <option value="obsidian">Obsidian Slate</option>
@@ -84,16 +84,16 @@
 
             <div class="two-col-row hidden" id="mlPipelineOptions">
               <label>Alignment / GPU Mode
-                <select id="ingestModeSelect">
-                  <option value="cpu_hpss" selected>Fast CPU (HPSS)</option>
-                  <option value="gpu_anchors">Balanced GPU (Anchor Stems)</option>
-                  <option value="gpu_full">Full GPU (Demucs)</option>
+                <select id="ingestModeSelect" title="Fast CPU: standard HPSS-based analysis. Balanced GPU: separate selected anchor passages. Full GPU: separate full-song stems, with additional compute and storage. GPU modes require the ML edition.">
+                  <option value="cpu_hpss" selected title="Use standard CPU HPSS and drum analysis.">Fast CPU (HPSS)</option>
+                  <option value="gpu_anchors" title="Use GPU stem separation on selected anchor passages.">Balanced GPU (Anchor Stems)</option>
+                  <option value="gpu_full" title="Use GPU separation for the full recording; higher resource cost.">Full GPU (Demucs)</option>
                 </select>
               </label>
               <label>Stem Model
-                <select id="demucsModelSelect">
-                  <option value="htdemucs" selected>htdemucs</option>
-                  <option value="mdx_q">mdx_q (Quantized)</option>
+                <select id="demucsModelSelect" title="Stem separation model for GPU modes. htdemucs: standard hybrid model. mdx_q: quantized MDX alternative. No effect on CPU-only analysis.">
+                  <option value="htdemucs" selected title="Standard hybrid Demucs model.">htdemucs</option>
+                  <option value="mdx_q" title="Quantized MDX variant.">mdx_q (Quantized)</option>
                 </select>
               </label>
             </div>
@@ -104,13 +104,13 @@
             <div class="options-sub-card">
               <div class="tag-control-group">
                 <label class="inline-check" style="margin:0;">
-                  <input type="checkbox" id="chkAppendVersion" checked /> Append tag
+                  <input type="checkbox" id="chkAppendVersion" checked title="Append the entered tag to the displayed song title. Useful for comparing chart versions." /> Append tag
                 </label>
                 <input type="text" id="titleAppendInput" value="v1" style="width: 50px; text-align: center; padding: 2px 4px;" />
                 <button type="button" class="btn-xs" id="btnClearTag">Clear</button>
               </div>
               <label class="inline-check" style="margin:0;">
-                <input type="checkbox" id="chkAutoSection" checked /> Auto-section song
+                <input type="checkbox" id="chkAutoSection" checked title="Automatically divide the song into sections using available analysis and score hints. Sections remain editable in the Customization Console." /> Auto-section song
               </label>
             </div>
           </div>
@@ -135,12 +135,12 @@
             </div>
             <div id="metaSuggestionsWrap" class="hidden">
               <label>Select Audiometa Track
-                <select id="metaSuggestionsSelect"></select>
+                <select id="metaSuggestionsSelect" title="Choose a metadata lookup result to fill song information. Does not select or replace the audio file."></select>
               </label>
             </div>
 
             <label>Scene (YataiDON Skin)
-                <select id="scenePresetSelect" class="scene-preset-select">
+                <select id="scenePresetSelect" class="scene-preset-select" title="Choose the YataiDON scene preset written to the chart. Auto / None leaves no explicit scene preference. Does not affect note placement.">
                   <option value="MARIO" selected>MARIO</option>
                   <option value="(Auto / None)">(Auto / None)</option>
                   <option value="TOHO">TOHO</option>
@@ -223,269 +223,269 @@
             <div class="dropzone-row">
               <span class="label-sm">Profile:</span>
               <input type="text" id="sliderProfileNameInput" maxlength="60" placeholder="Profile name" style="width:130px;" />
-              <select id="sliderProfileSelect" style="width:150px;">
+              <select id="sliderProfileSelect" style="width:150px;" title="Choose a built-in or saved set of arrangement settings, then click Load to populate the controls.">
                 <option value="">-- Choose Profile --</option>
               </select>
-              <button type="button" id="btnLoadProfile" class="btn-xs btn-primary">Load</button>
-              <button type="button" id="btnSaveProfile" class="btn-xs">Save</button>
-              <button type="button" id="btnDeleteProfile" class="btn-xs btn-danger">Del</button>
-              <button type="button" id="btnResetAllStudio" class="btn-xs btn-warn">Reset All</button>
+              <button type="button" id="btnLoadProfile" class="btn-xs btn-primary" title="Load the selected profile into the controls. Does not start a build.">Load</button>
+              <button type="button" id="btnSaveProfile" class="btn-xs" title="Save the current arrangement controls as a reusable named profile.">Save</button>
+              <button type="button" id="btnDeleteProfile" class="btn-xs btn-danger" title="Delete the selected saved profile, not the song or chart.">Del</button>
+              <button type="button" id="btnResetAllStudio" class="btn-xs btn-warn" title="Restore the default chart control settings. Does not change the staged source files.">Reset All</button>
             </div>
           </div>
 
-<div class="workbench-studio"><div class="matrix-panel"><h2 class="workbench-heading orange">Rhythm &amp; course settings</h2><div class="matrix-scroll"><table class="course-matrix" aria-label="Course settings"><thead><tr><th scope="col">Parameter</th><th scope="col" class="course-easy">Easy</th><th scope="col" class="course-normal">Normal</th><th scope="col" class="course-hard">Hard</th><th scope="col" class="course-oni">Oni</th></tr></thead><tbody><tr><th scope="row" title="Which rhythmic sources the chart follows">Follow mode</th><td><select title="Rhythm follow mode" aria-label="Easy follow" id="followEasySelect">
-                    <option value="auto">Automatic</option>
-                    <option value="drums">Drums</option>
-                    <option value="hybrid">Drums + Inst</option>
-                    <option value="drums_vocals">Drums + Vocals</option>
-                    <option value="vocals_guitar">Vocals + Inst</option>
-                    <option value="all_balanced">All Balanced</option>
-                    <option value="vocals" selected>Vocals</option>
-                    <option value="guitar">Guitar</option>
-                  </select></td><td><select title="Rhythm follow mode" aria-label="Normal follow" id="followNormalSelect">
-                    <option value="auto">Automatic</option>
-                    <option value="drums">Drums</option>
-                    <option value="hybrid">Drums + Inst</option>
-                    <option value="drums_vocals">Drums + Vocals</option>
-                    <option value="vocals_guitar">Vocals + Inst</option>
-                    <option value="all_balanced">All Balanced</option>
-                    <option value="vocals" selected>Vocals</option>
-                    <option value="guitar">Guitar</option>
-                  </select></td><td><select title="Rhythm follow mode" aria-label="Hard follow" id="followHardSelect">
-                    <option value="auto">Automatic</option>
-                    <option value="drums" selected>Drums</option>
-                    <option value="hybrid">Drums + Inst</option>
-                    <option value="drums_vocals">Drums + Vocals</option>
-                    <option value="vocals_guitar">Vocals + Inst</option>
-                    <option value="all_balanced">All Balanced</option>
-                    <option value="vocals">Vocals</option>
-                    <option value="guitar">Guitar</option>
-                  </select></td><td><select title="Rhythm follow mode" aria-label="Oni follow" id="followOniSelect">
-                    <option value="auto">Automatic</option>
-                    <option value="drums">Drums</option>
-                    <option value="hybrid" selected>Drums + Inst</option>
-                    <option value="drums_vocals">Drums + Vocals</option>
-                    <option value="vocals_guitar">Vocals + Inst</option>
-                    <option value="all_balanced">All Balanced</option>
-                    <option value="vocals">Vocals</option>
-                    <option value="guitar">Guitar</option>
+<div class="workbench-studio"><div class="matrix-panel"><h2 class="workbench-heading orange">Rhythm &amp; course settings</h2><div class="matrix-scroll"><table class="course-matrix" aria-label="Course settings"><thead><tr><th scope="col">Parameter</th><th scope="col" class="course-easy">Easy</th><th scope="col" class="course-normal">Normal</th><th scope="col" class="course-hard">Hard</th><th scope="col" class="course-oni">Oni</th></tr></thead><tbody><tr><th scope="row" title="Which rhythmic sources the chart follows">Follow mode</th><td><select title="Easy: choose the rhythm sources for this course. Drums, vocals, instruments or combinations. Use Strict with a specific selection for no unselected-source fallback." aria-label="Easy follow" id="followEasySelect">
+                    <option value="auto" title="Let the arrangement choose rhythm sources automatically.">Automatic</option>
+                    <option value="drums" title="Follow drum rhythm.">Drums</option>
+                    <option value="hybrid" title="Follow drums and instruments.">Drums + Inst</option>
+                    <option value="drums_vocals" title="Follow drums and vocal rhythm.">Drums + Vocals</option>
+                    <option value="vocals_guitar" title="Follow vocal and instrument rhythm.">Vocals + Inst</option>
+                    <option value="all_balanced" title="Allow drums, vocals and instruments.">All Balanced</option>
+                    <option value="vocals" selected title="Follow vocal rhythm.">Vocals</option>
+                    <option value="guitar" title="Follow instrument rhythm.">Guitar</option>
+                  </select></td><td><select title="Normal: choose the rhythm sources for this course. Drums, vocals, instruments or combinations. Use Strict with a specific selection for no unselected-source fallback." aria-label="Normal follow" id="followNormalSelect">
+                    <option value="auto" title="Let the arrangement choose rhythm sources automatically.">Automatic</option>
+                    <option value="drums" title="Follow drum rhythm.">Drums</option>
+                    <option value="hybrid" title="Follow drums and instruments.">Drums + Inst</option>
+                    <option value="drums_vocals" title="Follow drums and vocal rhythm.">Drums + Vocals</option>
+                    <option value="vocals_guitar" title="Follow vocal and instrument rhythm.">Vocals + Inst</option>
+                    <option value="all_balanced" title="Allow drums, vocals and instruments.">All Balanced</option>
+                    <option value="vocals" selected title="Follow vocal rhythm.">Vocals</option>
+                    <option value="guitar" title="Follow instrument rhythm.">Guitar</option>
+                  </select></td><td><select title="Hard: choose the rhythm sources for this course. Drums, vocals, instruments or combinations. Use Strict with a specific selection for no unselected-source fallback." aria-label="Hard follow" id="followHardSelect">
+                    <option value="auto" title="Let the arrangement choose rhythm sources automatically.">Automatic</option>
+                    <option value="drums" selected title="Follow drum rhythm.">Drums</option>
+                    <option value="hybrid" title="Follow drums and instruments.">Drums + Inst</option>
+                    <option value="drums_vocals" title="Follow drums and vocal rhythm.">Drums + Vocals</option>
+                    <option value="vocals_guitar" title="Follow vocal and instrument rhythm.">Vocals + Inst</option>
+                    <option value="all_balanced" title="Allow drums, vocals and instruments.">All Balanced</option>
+                    <option value="vocals" title="Follow vocal rhythm.">Vocals</option>
+                    <option value="guitar" title="Follow instrument rhythm.">Guitar</option>
+                  </select></td><td><select title="Oni: choose the rhythm sources for this course. Drums, vocals, instruments or combinations. Use Strict with a specific selection for no unselected-source fallback." aria-label="Oni follow" id="followOniSelect">
+                    <option value="auto" title="Let the arrangement choose rhythm sources automatically.">Automatic</option>
+                    <option value="drums" title="Follow drum rhythm.">Drums</option>
+                    <option value="hybrid" selected title="Follow drums and instruments.">Drums + Inst</option>
+                    <option value="drums_vocals" title="Follow drums and vocal rhythm.">Drums + Vocals</option>
+                    <option value="vocals_guitar" title="Follow vocal and instrument rhythm.">Vocals + Inst</option>
+                    <option value="all_balanced" title="Allow drums, vocals and instruments.">All Balanced</option>
+                    <option value="vocals" title="Follow vocal rhythm.">Vocals</option>
+                    <option value="guitar" title="Follow instrument rhythm.">Guitar</option>
                   </select></td></tr><tr><th scope="row" title="D = Drums, V = Vocals, I = Instruments">Sources</th><td><div class="checks-row" data-rhythm-mode="followEasySelect" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" aria-label="Easy Drums" title="Drums" /> <span title="Drums">D</span></label>
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" aria-label="Easy Vocals" title="Vocals" /> <span title="Vocals">V</span></label>
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" aria-label="Easy Instruments" title="Instruments" /> <span title="Instruments">I</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" aria-label="Easy Drums" title="Include drum rhythm in this course&#x27;s source selection." /> <span title="Drums">D</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" aria-label="Easy Vocals" title="Include vocal rhythm in this course&#x27;s source selection." /> <span title="Vocals">V</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" aria-label="Easy Instruments" title="Include instrument rhythm in this course&#x27;s source selection." /> <span title="Instruments">I</span></label>
                   </div></td><td><div class="checks-row" data-rhythm-mode="followNormalSelect" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" aria-label="Normal Drums" title="Drums" /> <span title="Drums">D</span></label>
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" aria-label="Normal Vocals" title="Vocals" /> <span title="Vocals">V</span></label>
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" aria-label="Normal Instruments" title="Instruments" /> <span title="Instruments">I</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" aria-label="Normal Drums" title="Include drum rhythm in this course&#x27;s source selection." /> <span title="Drums">D</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" aria-label="Normal Vocals" title="Include vocal rhythm in this course&#x27;s source selection." /> <span title="Vocals">V</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" aria-label="Normal Instruments" title="Include instrument rhythm in this course&#x27;s source selection." /> <span title="Instruments">I</span></label>
                   </div></td><td><div class="checks-row" data-rhythm-mode="followHardSelect" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" aria-label="Hard Drums" title="Drums" /> <span title="Drums">D</span></label>
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" aria-label="Hard Vocals" title="Vocals" /> <span title="Vocals">V</span></label>
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" aria-label="Hard Instruments" title="Instruments" /> <span title="Instruments">I</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" aria-label="Hard Drums" title="Include drum rhythm in this course&#x27;s source selection." /> <span title="Drums">D</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" aria-label="Hard Vocals" title="Include vocal rhythm in this course&#x27;s source selection." /> <span title="Vocals">V</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" aria-label="Hard Instruments" title="Include instrument rhythm in this course&#x27;s source selection." /> <span title="Instruments">I</span></label>
                   </div></td><td><div class="checks-row" data-rhythm-mode="followOniSelect" title="Choose the allowed rhythm sources. Uncheck all for Automatic.">
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" aria-label="Oni Drums" title="Drums" /> <span title="Drums">D</span></label>
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" aria-label="Oni Vocals" title="Vocals" /> <span title="Vocals">V</span></label>
-                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" aria-label="Oni Instruments" title="Instruments" /> <span title="Instruments">I</span></label>
-                  </div></td></tr><tr><th scope="row" title="Strict, preferred or automatic">Source policy</th><td><select title="Strict: selected sources only. Preferred: fallback in empty bars. Automatic: section-aware." aria-label="Easy policy" id="policyEasySelect">
-                    <option value="strict">Strict</option>
-                    <option value="preferred">Preferred</option>
-                    <option value="automatic">Automatic</option>
-                  </select></td><td><select title="Strict: selected sources only. Preferred: fallback in empty bars. Automatic: section-aware." aria-label="Normal policy" id="policyNormalSelect">
-                    <option value="strict">Strict</option>
-                    <option value="preferred">Preferred</option>
-                    <option value="automatic">Automatic</option>
-                  </select></td><td><select title="Strict: selected sources only. Preferred: fallback in empty bars. Automatic: section-aware." aria-label="Hard policy" id="policyHardSelect">
-                    <option value="strict">Strict</option>
-                    <option value="preferred">Preferred</option>
-                    <option value="automatic">Automatic</option>
-                  </select></td><td><select title="Strict: selected sources only. Preferred: fallback in empty bars. Automatic: section-aware." aria-label="Oni policy" id="policyOniSelect">
-                    <option value="strict">Strict</option>
-                    <option value="preferred">Preferred</option>
-                    <option value="automatic">Automatic</option>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="drums" aria-label="Oni Drums" title="Include drum rhythm in this course&#x27;s source selection." /> <span title="Drums">D</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="vocals" aria-label="Oni Vocals" title="Include vocal rhythm in this course&#x27;s source selection." /> <span title="Vocals">V</span></label>
+                    <label class="inline-check"><input type="checkbox" data-rhythm-source="guitar" aria-label="Oni Instruments" title="Include instrument rhythm in this course&#x27;s source selection." /> <span title="Instruments">I</span></label>
+                  </div></td></tr><tr><th scope="row" title="Strict, preferred or automatic">Source policy</th><td><select title="Easy: Strict = selected sources only. Preferred = allow fallback in empty bars. Automatic = section-aware source selection." aria-label="Easy policy" id="policyEasySelect">
+                    <option value="strict" title="Use only explicitly selected sources; do not fill gaps with unselected sources.">Strict</option>
+                    <option value="preferred" title="Favor selected sources; allow fallback in empty bars.">Preferred</option>
+                    <option value="automatic" title="Select sources according to section context.">Automatic</option>
+                  </select></td><td><select title="Normal: Strict = selected sources only. Preferred = allow fallback in empty bars. Automatic = section-aware source selection." aria-label="Normal policy" id="policyNormalSelect">
+                    <option value="strict" title="Use only explicitly selected sources; do not fill gaps with unselected sources.">Strict</option>
+                    <option value="preferred" title="Favor selected sources; allow fallback in empty bars.">Preferred</option>
+                    <option value="automatic" title="Select sources according to section context.">Automatic</option>
+                  </select></td><td><select title="Hard: Strict = selected sources only. Preferred = allow fallback in empty bars. Automatic = section-aware source selection." aria-label="Hard policy" id="policyHardSelect">
+                    <option value="strict" title="Use only explicitly selected sources; do not fill gaps with unselected sources.">Strict</option>
+                    <option value="preferred" title="Favor selected sources; allow fallback in empty bars.">Preferred</option>
+                    <option value="automatic" title="Select sources according to section context.">Automatic</option>
+                  </select></td><td><select title="Oni: Strict = selected sources only. Preferred = allow fallback in empty bars. Automatic = section-aware source selection." aria-label="Oni policy" id="policyOniSelect">
+                    <option value="strict" title="Use only explicitly selected sources; do not fill gaps with unselected sources.">Strict</option>
+                    <option value="preferred" title="Favor selected sources; allow fallback in empty bars.">Preferred</option>
+                    <option value="automatic" title="Select sources according to section context.">Automatic</option>
                   </select></td></tr><tr><th scope="row" title="Relative note density">Density</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Density</span><span id="lblDensityEasy" class="slider-badge">100%</span></div>
-                  <button type="button" class="btn-xs" data-reset="densityEasy" data-default="100" title="Reset this parameter" aria-label="Reset densityEasy">↺</button>
+                  <button type="button" class="btn-xs" data-reset="densityEasy" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset densityEasy">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="densityEasyInput" aria-label="Easy Density" min="50" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Normal Density</span><span id="lblDensityNormal" class="slider-badge">100%</span></div>
-                  <button type="button" class="btn-xs" data-reset="densityNormal" data-default="100" title="Reset this parameter" aria-label="Reset densityNormal">↺</button>
+                  <button type="button" class="btn-xs" data-reset="densityNormal" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset densityNormal">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="densityNormalInput" aria-label="Normal Density" min="50" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Density</span><span id="lblDensityHard" class="slider-badge">100%</span></div>
-                  <button type="button" class="btn-xs" data-reset="densityHard" data-default="100" title="Reset this parameter" aria-label="Reset densityHard">↺</button>
+                  <button type="button" class="btn-xs" data-reset="densityHard" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset densityHard">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="densityHardInput" aria-label="Hard Density" min="50" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Density</span><span id="lblDensityOni" class="slider-badge">100%</span></div>
-                  <button type="button" class="btn-xs" data-reset="densityOni" data-default="100" title="Reset this parameter" aria-label="Reset densityOni">↺</button>
+                  <button type="button" class="btn-xs" data-reset="densityOni" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset densityOni">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="densityOniInput" aria-label="Oni Density" min="50" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." /></div>
               </div></td></tr><tr><th scope="row" title="Two-hit accent preference">Doubles</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Doubles</span><span id="lblDoublesEasy" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="doublesEasy" data-default="0" title="Reset this parameter" aria-label="Reset doublesEasy">↺</button>
+                  <button type="button" class="btn-xs" data-reset="doublesEasy" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset doublesEasy">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="doublesEasyInput" aria-label="Easy Doubles" min="0" max="100" step="5" value="0" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Normal Doubles</span><span id="lblDoublesNormal" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="doublesNormal" data-default="0" title="Reset this parameter" aria-label="Reset doublesNormal">↺</button>
+                  <button type="button" class="btn-xs" data-reset="doublesNormal" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset doublesNormal">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="doublesNormalInput" aria-label="Normal Doubles" min="0" max="100" step="5" value="0" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Doubles</span><span id="lblDoublesHard" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="doublesHard" data-default="0" title="Reset this parameter" aria-label="Reset doublesHard">↺</button>
+                  <button type="button" class="btn-xs" data-reset="doublesHard" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset doublesHard">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="doublesHardInput" aria-label="Hard Doubles" min="0" max="100" step="5" value="0" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Doubles</span><span id="lblDoublesOni" class="slider-badge">35%</span></div>
-                  <button type="button" class="btn-xs" data-reset="doublesOni" data-default="35" title="Reset this parameter" aria-label="Reset doublesOni">↺</button>
+                  <button type="button" class="btn-xs" data-reset="doublesOni" data-default="35" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset doublesOni">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="doublesOniInput" aria-label="Oni Doubles" min="0" max="100" step="5" value="35" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain." /></div>
               </div></td></tr><tr><th scope="row" title="Three-hit cluster preference">Triples</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Triples</span><span id="lblTriplesEasy" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="triplesEasy" data-default="0" title="Reset this parameter" aria-label="Reset triplesEasy">↺</button>
+                  <button type="button" class="btn-xs" data-reset="triplesEasy" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset triplesEasy">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="triplesEasyInput" aria-label="Easy Triples" min="0" max="100" step="5" value="0" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Normal Triples</span><span id="lblTriplesNormal" class="slider-badge">15%</span></div>
-                  <button type="button" class="btn-xs" data-reset="triplesNormal" data-default="15" title="Reset this parameter" aria-label="Reset triplesNormal">↺</button>
+                  <button type="button" class="btn-xs" data-reset="triplesNormal" data-default="15" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset triplesNormal">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="triplesNormalInput" aria-label="Normal Triples" min="0" max="100" step="5" value="15" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Triples</span><span id="lblTriplesHard" class="slider-badge">45%</span></div>
-                  <button type="button" class="btn-xs" data-reset="triplesHard" data-default="45" title="Reset this parameter" aria-label="Reset triplesHard">↺</button>
+                  <button type="button" class="btn-xs" data-reset="triplesHard" data-default="45" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset triplesHard">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="triplesHardInput" aria-label="Hard Triples" min="0" max="100" step="5" value="45" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Triples</span><span id="lblTriplesOni" class="slider-badge">70%</span></div>
-                  <button type="button" class="btn-xs" data-reset="triplesOni" data-default="70" title="Reset this parameter" aria-label="Reset triplesOni">↺</button>
+                  <button type="button" class="btn-xs" data-reset="triplesOni" data-default="70" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset triplesOni">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="triplesOniInput" aria-label="Oni Triples" min="0" max="100" step="5" value="70" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count." /></div>
               </div></td></tr><tr><th scope="row" title="Shared quad and stream density; eligibility depends on course, BPM and complexity">Quads / streams</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Quads/Streams</span><span id="lblQuadsEasy" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="quadsEasy" data-default="0" title="Reset this parameter" aria-label="Reset quadsEasy">↺</button>
+                  <button type="button" class="btn-xs" data-reset="quadsEasy" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset quadsEasy">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="quadsEasyInput" aria-label="Easy Quads/Streams" min="0" max="100" step="5" value="0" title="Shared preference for four-hit pickups and mini-streams. Eligibility depends on difficulty, BPM, complexity and bar conditions." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Normal Quads/Streams</span><span id="lblQuadsNormal" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="quadsNormal" data-default="0" title="Reset this parameter" aria-label="Reset quadsNormal">↺</button>
+                  <button type="button" class="btn-xs" data-reset="quadsNormal" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset quadsNormal">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="quadsNormalInput" aria-label="Normal Quads/Streams" min="0" max="100" step="5" value="0" title="Shared preference for four-hit pickups and mini-streams. Eligibility depends on difficulty, BPM, complexity and bar conditions." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Quads/Streams</span><span id="lblQuadsHard" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="quadsHard" data-default="0" title="Reset this parameter" aria-label="Reset quadsHard">↺</button>
+                  <button type="button" class="btn-xs" data-reset="quadsHard" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset quadsHard">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="quadsHardInput" aria-label="Hard Quads/Streams" min="0" max="100" step="5" value="0" title="Shared preference for four-hit pickups and mini-streams. Eligibility depends on difficulty, BPM, complexity and bar conditions." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Quads/Streams</span><span id="lblQuadsOni" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="quadsOni" data-default="0" title="Reset this parameter" aria-label="Reset quadsOni">↺</button>
+                  <button type="button" class="btn-xs" data-reset="quadsOni" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset quadsOni">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="quadsOniInput" aria-label="Oni Quads/Streams" min="0" max="100" step="5" value="0" title="Shared preference for four-hit pickups and mini-streams. Eligibility depends on difficulty, BPM, complexity and bar conditions." /></div>
               </div></td></tr><tr><th scope="row" title="Permitted color combinations and longer phrases">Complexity</th><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Normal Complexity</span><span id="lblCompNormal" class="slider-badge">15%</span></div>
-                  <button type="button" class="btn-xs" data-reset="compNormal" data-default="15" title="Reset this parameter" aria-label="Reset compNormal">↺</button>
+                  <button type="button" class="btn-xs" data-reset="compNormal" data-default="15" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset compNormal">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="compNormalInput" aria-label="Normal Complexity" min="0" max="100" step="5" value="15" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Complexity</span><span id="lblCompHard" class="slider-badge">25%</span></div>
-                  <button type="button" class="btn-xs" data-reset="compHard" data-default="25" title="Reset this parameter" aria-label="Reset compHard">↺</button>
+                  <button type="button" class="btn-xs" data-reset="compHard" data-default="25" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset compHard">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="compHardInput" aria-label="Hard Complexity" min="0" max="100" step="5" value="25" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Complexity</span><span id="lblCompOni" class="slider-badge">80%</span></div>
-                  <button type="button" class="btn-xs" data-reset="compOni" data-default="80" title="Reset this parameter" aria-label="Reset compOni">↺</button>
+                  <button type="button" class="btn-xs" data-reset="compOni" data-default="80" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset compOni">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="compOniInput" aria-label="Oni Complexity" min="0" max="100" step="5" value="80" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density." /></div>
               </div></td></tr><tr><th scope="row" title="Vary colors in repeated phrases">Color variation</th><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Color Variation</span><span id="lblVarHard" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="varHard" data-default="0" title="Reset this parameter" aria-label="Reset varHard">↺</button>
+                  <button type="button" class="btn-xs" data-reset="varHard" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset varHard">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="varHardInput" aria-label="Hard Color Variation" min="0" max="100" step="5" value="0" title="Vary Don/Ka colors in repeated phrases for the selected course." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Color Variation</span><span id="lblVarOni" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="varOni" data-default="0" title="Reset this parameter" aria-label="Reset varOni">↺</button>
+                  <button type="button" class="btn-xs" data-reset="varOni" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset varOni">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="varOniInput" aria-label="Oni Color Variation" min="0" max="100" step="5" value="0" title="Vary Don/Ka colors in repeated phrases for the selected course." /></div>
               </div></td></tr><tr><th scope="row" title="Fill-roll and balloon density">Rolls / balloons</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Rolls/Balloons</span><span id="lblRollsEasy" class="slider-badge">15%</span></div>
-                  <button type="button" class="btn-xs" data-reset="rollsEasy" data-default="15" title="Reset this parameter" aria-label="Reset rollsEasy">↺</button>
+                  <button type="button" class="btn-xs" data-reset="rollsEasy" data-default="15" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset rollsEasy">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="rollsEasyInput" aria-label="Easy Rolls/Balloons" min="0" max="100" step="5" value="15" title="Preference for fill rolls and balloons in eligible phrases." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Normal Rolls/Balloons</span><span id="lblRollsNormal" class="slider-badge">35%</span></div>
-                  <button type="button" class="btn-xs" data-reset="rollsNormal" data-default="35" title="Reset this parameter" aria-label="Reset rollsNormal">↺</button>
+                  <button type="button" class="btn-xs" data-reset="rollsNormal" data-default="35" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset rollsNormal">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="rollsNormalInput" aria-label="Normal Rolls/Balloons" min="0" max="100" step="5" value="35" title="Preference for fill rolls and balloons in eligible phrases." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Rolls/Balloons</span><span id="lblRollsHard" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="rollsHard" data-default="0" title="Reset this parameter" aria-label="Reset rollsHard">↺</button>
+                  <button type="button" class="btn-xs" data-reset="rollsHard" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset rollsHard">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="rollsHardInput" aria-label="Hard Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for fill rolls and balloons in eligible phrases." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Rolls/Balloons</span><span id="lblRollsOni" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="rollsOni" data-default="0" title="Reset this parameter" aria-label="Reset rollsOni">↺</button>
+                  <button type="button" class="btn-xs" data-reset="rollsOni" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset rollsOni">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="rollsOniInput" aria-label="Oni Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for fill rolls and balloons in eligible phrases." /></div>
               </div></td></tr></tbody></table></div><section class="global-settings"><h2 class="workbench-heading">Global phrasing &amp; presentation</h2><div class="workbench-global-grid"><div class="slider-field">
                 <label>Default Phrasing Blend
-                  <select id="blendStyleSelect">
-                    <option value="simultaneous" selected>Simultaneous (Layered)</option>
-                    <option value="alt_2bar">Alternating 2-Bar (Call &amp; Resp)</option>
-                    <option value="alt_4bar">Alternating 4-Bar (Call &amp; Resp)</option>
-                    <option value="adaptive">Adaptive (Phrase-Aware)</option>
+                  <select id="blendStyleSelect" title="Simultaneous: layer permitted sources. Alternating 2/4-bar: rotate sources every two/four bars. Adaptive: follow phrase context. Source policy still applies.">
+                    <option value="simultaneous" selected title="Layer permitted rhythm sources together.">Simultaneous (Layered)</option>
+                    <option value="alt_2bar" title="Alternate permitted lead sources in two-bar phrases.">Alternating 2-Bar (Call &amp; Resp)</option>
+                    <option value="alt_4bar" title="Alternate permitted lead sources in four-bar phrases.">Alternating 4-Bar (Call &amp; Resp)</option>
+                    <option value="adaptive" title="Choose phrasing based on section and phrase context.">Adaptive (Phrase-Aware)</option>
                   </select>
                 </label>
               </div><div class="slider-field">
                 <label>Default Lead Source
-                  <select id="leadSourceSelect">
-                    <option value="auto" selected>Auto</option>
-                    <option value="vocals">Vocals Lead</option>
-                    <option value="drums">Drums Lead</option>
-                    <option value="instruments">Instruments Lead</option>
+                  <select id="leadSourceSelect" title="Auto: choose a lead from the allowed sources. Vocals, Drums or Instruments: favor that source when alternating or using adaptive phrasing.">
+                    <option value="auto" selected title="Select a lead automatically from allowed sources.">Auto</option>
+                    <option value="vocals" title="Favor vocal rhythm as lead where permitted.">Vocals Lead</option>
+                    <option value="drums" title="Favor drum rhythm as lead where permitted.">Drums Lead</option>
+                    <option value="instruments" title="Favor instrument rhythm as lead where permitted.">Instruments Lead</option>
                   </select>
                 </label>
               </div><div class="slider-field">
                 <label>Phrase Style
-                  <select id="tripleStyleSelect">
-                    <option value="pockets" selected>Single Accents (Pockets)</option>
-                    <option value="full_phrases">Full-Measure Phrases (Rhythmic)</option>
-                    <option value="hybrid">Hybrid / Both (Phrases + Pockets)</option>
-                    <option value="universal">Universal (Any Repeating Beat)</option>
+                  <select id="tripleStyleSelect" title="Pockets: isolated accents in eligible gaps. Full-measure: recurring rhythmic motifs. Hybrid: both. Universal: extend phrasing to eligible repeating beats. Does not change meter.">
+                    <option value="pockets" selected title="Generate isolated groove accents in eligible pockets.">Single Accents (Pockets)</option>
+                    <option value="full_phrases" title="Generate full-measure rhythmic motifs.">Full-Measure Phrases (Rhythmic)</option>
+                    <option value="hybrid" title="Allow both full-measure motifs and isolated accents.">Hybrid / Both (Phrases + Pockets)</option>
+                    <option value="universal" title="Allow generation in eligible repeating beats more broadly.">Universal (Any Repeating Beat)</option>
                   </select>
                 </label>
               </div><div class="slider-field">
                 <label>Multi-Bar Cadence / Escalation
-                  <select id="phraseCadenceSelect">
-                    <option value="classic_4bar" selected>Classic 4-Bar</option>
-                    <option value="turnaround">Turnaround / Compact (Bar 4/8)</option>
-                    <option value="escalate_4bar">4-Bar Escalation (Bar 2 &rarr; Bar 4)</option>
-                    <option value="call_resp_8bar">8-Bar Call &amp; Response</option>
-                    <option value="asymmetric">Asymmetric / Staggered</option>
+                  <select id="phraseCadenceSelect" title="Classic: four-bar phrasing. Turnaround: compact bar-4/8 fills. Escalation: build from bar 2 to bar 4. Call/response: eight-bar exchange. Asymmetric: staggered phrases.">
+                    <option value="classic_4bar" selected title="Classic four-bar phrase structure.">Classic 4-Bar</option>
+                    <option value="turnaround" title="Compact turnarounds near bars 4 and 8.">Turnaround / Compact (Bar 4/8)</option>
+                    <option value="escalate_4bar" title="Build intensity toward the fourth bar.">4-Bar Escalation (Bar 2 &rarr; Bar 4)</option>
+                    <option value="call_resp_8bar" title="Eight-bar call and response.">8-Bar Call &amp; Response</option>
+                    <option value="asymmetric" title="Stagger phrase placement rather than enforcing symmetric repetition.">Asymmetric / Staggered</option>
                   </select>
                 </label>
               </div><div class="slider-field">
@@ -494,7 +494,7 @@
                   <span>Section Phrase Variety (stem rotation)</span>
                   <span id="lblSecVariety" class="slider-badge">35%</span>
                 </div>
-                <button type="button" class="btn-xs" data-reset="secVariety" data-default="35" title="Reset this parameter" aria-label="Reset secVariety">↺</button>
+                <button type="button" class="btn-xs" data-reset="secVariety" data-default="35" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset secVariety">↺</button>
               </div>
               <div class="slider-row">
                 <input type="range" id="secVarietyInput" min="0" max="100" step="5" value="35" title="Controls section-level rhythm-source variation when source policy permits rotation." />
@@ -505,7 +505,7 @@
                     <span>Highway Speed</span>
                     <span id="lblSpeed" class="slider-badge">101</span>
                   </div>
-                  <button type="button" class="btn-xs" data-reset="highwaySpeed" data-default="101.343" title="Reset this parameter" aria-label="Reset highwaySpeed">↺</button>
+                  <button type="button" class="btn-xs" data-reset="highwaySpeed" data-default="101.343" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset highwaySpeed">↺</button>
                 </div>
                 <div class="slider-row">
                   <input type="range" id="highwaySpeedInput" min="70" max="280" step="1" value="101" title="Visual highway scroll speed; does not alter audio timing or note timestamps." />
@@ -516,47 +516,47 @@
                     <span>Big-Note Sensitivity</span>
                     <span id="lblBig" class="slider-badge">0.88</span>
                   </div>
-                  <button type="button" class="btn-xs" data-reset="bigNote" data-default="0.88" title="Reset this parameter" aria-label="Reset bigNote">↺</button>
+                  <button type="button" class="btn-xs" data-reset="bigNote" data-default="0.88" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset bigNote">↺</button>
                 </div>
                 <div class="slider-row">
                   <input type="range" id="bigNoteInput" min="0.60" max="0.98" step="0.02" value="0.88" title="Accent threshold for big notes; a higher threshold requires stronger accents." />
                 </div>
               </div></div><div class="workbench-toggles"><label class="inline-check">
-                <input type="checkbox" id="chkSelectivePhrase" /> Selective parts (alternate Verses/Breaks, keep Choruses dense &amp; layered)
-              </label><label class="inline-check"><input type="checkbox" id="chkBigNotes" checked /> Enable Big Notes (3/4)</label><label class="inline-check"><input type="checkbox" id="chkFoldBlasts" /> Fold blast beats into drumrolls</label></div></section><details class="workbench-details"><summary>Expression, accents &amp; limits</summary><div class="workbench-global-grid"><div class="slider-field">
+                <input type="checkbox" id="chkSelectivePhrase" title="Alternate sources in eligible verses and breaks while keeping choruses layered. Strict source limits still apply." /> Selective parts (alternate Verses/Breaks, keep Choruses dense &amp; layered)
+              </label><label class="inline-check"><input type="checkbox" id="chkBigNotes" checked title="Allow stronger accents to become big Don or big Ka. The Big-Note Threshold controls eligibility." /> Enable Big Notes (3/4)</label><label class="inline-check"><input type="checkbox" id="chkFoldBlasts" title="Allow dense blast-beat passages to become rolls instead of individual hits." /> Fold blast beats into drumrolls</label></div></section><details class="workbench-details"><summary>Expression, accents &amp; limits</summary><div class="workbench-global-grid"><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Snare-Upbeat Triple Chance</span><span id="lblSnareUpbeat" class="slider-badge">15%</span></div>
-                  <button type="button" class="btn-xs" data-reset="snareUpbeat" data-default="15" title="Reset this parameter" aria-label="Reset snareUpbeat">↺</button>
+                  <button type="button" class="btn-xs" data-reset="snareUpbeat" data-default="15" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset snareUpbeat">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="snareUpbeatInput" min="0" max="100" step="5" value="15" title="Chance of allowing snare-upbeat triple motifs in eligible generated phrases." /></div>
               </div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Gallop / Syncopation Variety</span><span id="lblSyncopation" class="slider-badge">25%</span></div>
-                  <button type="button" class="btn-xs" data-reset="syncopation" data-default="25" title="Reset this parameter" aria-label="Reset syncopation">↺</button>
+                  <button type="button" class="btn-xs" data-reset="syncopation" data-default="25" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset syncopation">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="syncopationInput" min="0" max="100" step="5" value="25" title="Variety of gallop and syncopated groove motifs." /></div>
               </div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Don / Kat Balance (0=Don, 100=Kat)</span><span id="lblDonKatBalance" class="slider-badge">35%</span></div>
-                  <button type="button" class="btn-xs" data-reset="donKatBalance" data-default="35" title="Reset this parameter" aria-label="Reset donKatBalance">↺</button>
+                  <button type="button" class="btn-xs" data-reset="donKatBalance" data-default="35" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset donKatBalance">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="donKatBalanceInput" min="0" max="100" step="5" value="35" title="Bias generated pattern colors: lower favors Don, higher favors Ka. This is not a global Don/Ka ratio guarantee." /></div>
               </div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Triple Max BPM</span><span id="lblTripleBpm" class="slider-badge">235</span></div>
-                  <button type="button" class="btn-xs" data-reset="tripleBpm" data-default="235" title="Reset this parameter" aria-label="Reset tripleBpm">↺</button>
+                  <button type="button" class="btn-xs" data-reset="tripleBpm" data-default="235" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset tripleBpm">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="tripleBpmInput" min="120" max="300" step="5" value="235" title="Maximum BPM for eligible groove triples; some courses and phrase types impose stricter limits." /></div>
               </div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Ending Ramp</span><span id="lblTripleRamp" class="slider-badge">50%</span></div>
-                  <button type="button" class="btn-xs" data-reset="tripleRamp" data-default="50" title="Reset this parameter" aria-label="Reset tripleRamp">↺</button>
+                  <button type="button" class="btn-xs" data-reset="tripleRamp" data-default="50" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset tripleRamp">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="tripleRampInput" min="0" max="100" step="5" value="50" title="Bias groove phrase selection toward eligible endings and turnarounds." /></div>
               </div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Max Hits/Bar</span><span id="lblTripleHits" class="slider-badge">6</span></div>
-                  <button type="button" class="btn-xs" data-reset="tripleHits" data-default="6" title="Reset this parameter" aria-label="Reset tripleHits">↺</button>
+                  <button type="button" class="btn-xs" data-reset="tripleHits" data-default="6" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset tripleHits">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="tripleHitsInput" min="4" max="10" step="1" value="6" title="Maximum existing hits in a bar or half-bar for applicable triple eligibility; not the maximum playable notes in an entire measure." /></div>
               </div><div class="slider-field">
@@ -566,7 +566,7 @@
                     <span>Shaking Ball (9) Climax Share</span>
                     <span id="lblKusudama" class="slider-badge">20%</span>
                   </div>
-                  <button type="button" class="btn-xs" data-reset="kusudama" data-default="20" title="Reset this parameter" aria-label="Reset kusudama">↺</button>
+                  <button type="button" class="btn-xs" data-reset="kusudama" data-default="20" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset kusudama">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="kusudamaInput" min="0" max="100" step="5" value="20" title="Shaking Ball (9) share/density in eligible climax and roll phrases." /></div>
               </div></div></details><details class="workbench-details"><summary>Stem thresholds &amp; intro treatment</summary><div class="workbench-global-grid"><div class="slider-field">
@@ -575,15 +575,15 @@
                     <span>Quiet Guitar / Mix-Midrange Threshold</span>
                     <span id="lblQuietThresh" class="slider-badge">0.25</span>
                   </div>
-                  <button type="button" class="btn-xs" data-reset="quietThresh" data-default="0.25" title="Reset this parameter" aria-label="Reset quietThresh">↺</button>
+                  <button type="button" class="btn-xs" data-reset="quietThresh" data-default="0.25" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset quietThresh">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="quietThreshInput" min="0.10" max="0.80" step="0.05" value="0.25" title="Quiet guitar/mix-midrange RMS threshold for simplifying low-energy sections." /></div>
                 <span class="hint" style="margin:0;">Higher threshold simplifies quiet intro/outro guitar measures.</span>
               </div><div class="slider-field">
                 <label>Quiet Intro Treatment
-                  <select id="quietBehaviorSelect">
-                    <option value="downbeat" selected>One downbeat note</option>
-                    <option value="empty">Leave empty</option>
+                  <select id="quietBehaviorSelect" title="One downbeat: keep a single anchor note in an eligible quiet passage. Leave empty: avoid chart notes there. Does not trim the audio or move barlines.">
+                    <option value="downbeat" selected title="Allow a single downbeat note in eligible quiet passages.">One downbeat note</option>
+                    <option value="empty" title="Leave eligible quiet passages without notes.">Leave empty</option>
                   </select>
                 </label>
               </div><div class="slider-field">
@@ -592,7 +592,7 @@
                     <span>Vocal Onset Threshold</span>
                     <span id="lblVocalMin" class="slider-badge">0.36</span>
                   </div>
-                  <button type="button" class="btn-xs" data-reset="vocalMin" data-default="0.36" title="Reset this parameter" aria-label="Reset vocalMin">↺</button>
+                  <button type="button" class="btn-xs" data-reset="vocalMin" data-default="0.36" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset vocalMin">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="vocalMinInput" min="0.15" max="0.85" step="0.03" value="0.36" title="Minimum vocal onset strength for candidate rhythmic events; higher rejects weaker candidates." /></div>
               </div><div class="slider-field">
@@ -601,7 +601,7 @@
                     <span>Guitar Onset Threshold</span>
                     <span id="lblGuitarMin" class="slider-badge">0.58</span>
                   </div>
-                  <button type="button" class="btn-xs" data-reset="guitarMin" data-default="0.58" title="Reset this parameter" aria-label="Reset guitarMin">↺</button>
+                  <button type="button" class="btn-xs" data-reset="guitarMin" data-default="0.58" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset guitarMin">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="guitarMinInput" min="0.20" max="0.90" step="0.03" value="0.58" title="Minimum guitar onset strength for candidate rhythmic events; higher rejects weaker candidates." /></div>
               </div><div class="slider-field">
@@ -610,15 +610,15 @@
                     <span>Cymbal Sensitivity</span>
                     <span id="lblCymbalSens" class="slider-badge">100%</span>
                   </div>
-                  <button type="button" class="btn-xs" data-reset="cymbalSens" data-default="100" title="Reset this parameter" aria-label="Reset cymbalSens">↺</button>
+                  <button type="button" class="btn-xs" data-reset="cymbalSens" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset cymbalSens">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="cymbalSensInput" min="0" max="150" step="5" value="100" title="Cymbal contribution sensitivity for chart rhythm selection." /></div>
               </div><div class="slider-field">
                 <label>Ride Cymbal Mode
-                  <select id="rideModeSelect">
-                    <option value="accents_and_solo" selected>Solo &amp; Phrase Accents</option>
-                    <option value="full_kat">Full Ride as Ka</option>
-                    <option value="ignore">Ignore Ride</option>
+                  <select id="rideModeSelect" title="Solo &amp; Phrase Accents: selective ride hits as Ka. Full Ride as Ka: include eligible ride hits. Ignore Ride: omit ride contribution. Other drum sources remain available.">
+                    <option value="accents_and_solo" selected title="Select ride hits in solos and phrase accents.">Solo &amp; Phrase Accents</option>
+                    <option value="full_kat" title="Include eligible ride hits as Ka notes.">Full Ride as Ka</option>
+                    <option value="ignore" title="Do not use ride cymbal contribution.">Ignore Ride</option>
                   </select>
                 </label>
               </div></div></details></div><aside class="vocabulary-panel"><h2 class="workbench-heading blue">Pattern vocabulary</h2><section class="vocabulary-group"><h3>Doubles</h3><div class="pattern-examples"><div class="pattern-example" data-pattern-spec="aa_bb_a_" title="Paired accents: DD·KK·D·. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Paired accents: DD·KK·D·"><span class="pattern-caption">Paired accents</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note ka"></i><i class="pattern-note ka"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i></span></div><div class="pattern-example" data-pattern-spec="aa_ab_a_" title="Mixed sticking: DD·DK·D·. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Mixed sticking: DD·DK·D·"><span class="pattern-caption">Mixed sticking</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i></span></div></div></section><section class="vocabulary-group"><h3>Triples</h3><div class="pattern-examples"><div class="pattern-example" data-pattern-spec="aaa_a_a_" title="Same-color cluster: DDD·D·D·. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Same-color cluster: DDD·D·D·"><span class="pattern-caption">Same-color cluster</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i></span></div><div class="pattern-example" data-pattern-spec="aab_a_b_" title="Mixed-color cluster: DDK·D·K·. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Mixed-color cluster: DDK·D·K·"><span class="pattern-caption">Mixed-color cluster</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note ka"></i><i class="pattern-note rest"></i></span></div></div></section><section class="vocabulary-group"><h3>Quads &amp; mini-streams</h3><div class="pattern-examples"><div class="pattern-example" data-pattern-spec="a_a_aabb" title="Paired colors: D·D·DDKK. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Paired colors: D·D·DDKK"><span class="pattern-caption">Paired colors</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note ka"></i></span></div><div class="pattern-example" data-pattern-spec="a_a_abab" title="Alternating: D·D·DKDK. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Alternating: D·D·DKDK"><span class="pattern-caption">Alternating</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i></span></div><div class="pattern-example" data-pattern-spec="a_aabbaa" title="Six-note pickup: D·DDKKDD. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Six-note pickup: D·DDKKDD"><span class="pattern-caption">Six-note pickup</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note ka"></i><i class="pattern-note don"></i><i class="pattern-note don"></i></span></div><div class="pattern-example" data-pattern-spec="a_abbaab" title="Mixed six-note pickup: D·DKKDDK. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Mixed six-note pickup: D·DKKDDK"><span class="pattern-caption">Mixed six-note pickup</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note ka"></i><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i></span></div></div></section><p class="pattern-hint pattern-legend"><i class="pattern-note don"></i> Don (D) <i class="pattern-note ka"></i> Ka (K) <i class="pattern-note rest"></i> Rest · Actual half-bar turnaround examples; colors can swap. Sliders favor patterns, not guaranteed counts.</p><p class="pattern-hint">Quads and streams share a control. Hard streams require ≥55% complexity and ≤190 BPM; Oni streams require ≥35%, subject to other gates.</p></aside></div>
@@ -661,5 +661,6 @@
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
   <script src="/static/wizard.js?v=console-workbench-1"></script>
+  <script src="/static/native-matrix-state.js?v=1"></script>
 </body>
 </html>

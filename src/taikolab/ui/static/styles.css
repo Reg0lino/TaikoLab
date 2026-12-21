@@ -1485,3 +1485,98 @@ body.editor-page[data-theme="taiko-dark"], body.editor-page:not([data-theme]) {
 }
 .editor-page #btnCloseSectionMatrix:hover:not(:disabled) { background:#ff3045 !important; }
 .editor-page #btnCloseSectionMatrix:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+
+/* TaikoLab compact Chart Builder v1; TaikoLab compact Chart Builder v2 — controls only; no lane or arrangement changes. */
+#chartControlsCard { padding:10px 12px; }
+#chartControlsCard .chart-controls-header { margin:0 0 6px; }
+#chartControlsCard .cb-workbench {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.16fr) minmax(0,1fr);
+  align-items:start; gap:10px; width:100%; max-width:none; margin:0;
+}
+#chartControlsCard .cb-column { min-width:0; display:flex; flex-direction:column; gap:10px; }
+#chartControlsCard .chart-builder-group { min-width:0; border:1px solid var(--border); background:var(--card); }
+#chartControlsCard .chart-builder-group > summary {
+  padding:8px 10px; font-size:14px; line-height:1.3;
+  color:var(--text); background:var(--surface-alt); border-color:var(--border);
+}
+#chartControlsCard .chart-builder-group[open] > summary { border-bottom:1px solid var(--border); }
+#chartControlsCard .chart-controls-grid {
+  grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 12px;
+  align-items:start; padding:9px 10px;
+}
+#chartControlsCard .ctrl-item { min-width:0; margin:0; }
+#chartControlsCard .ctrl-item > label { width:100%; min-width:0; font-size:12px; gap:4px; }
+#chartControlsCard .cb-slider-label { display:flex; align-items:baseline; justify-content:space-between; gap:4px; min-width:0; }
+#chartControlsCard .cb-slider-label > label {
+  display:block; width:auto; min-width:0; font-size:12px; line-height:1.3; color:var(--text);
+}
+#chartControlsCard .cb-value { border:1px solid var(--border); color:var(--accent); background:var(--input-bg);
+  font:600 12px/1.3 Consolas,monospace; white-space:nowrap; padding:2px 5px; }
+#chartControlsCard .ctrl-row { gap:7px; min-width:0; min-height:28px; }
+#chartControlsCard .ctrl-row input[type="range"] { min-width:0; width:0; flex:1 1 0; margin:0; accent-color:var(--accent); cursor:pointer; }
+#chartControlsCard .ctrl-row button { flex:none; font-size:11px; padding:3px 7px; min-height:25px; }
+#chartControlsCard select { min-width:0; width:100%; padding:5px 7px; min-height:29px; font-size:12px; }
+#chartControlsCard .cb-source-controls, #chartControlsCard .cb-profile-controls { grid-column:1/-1; }
+#chartControlsCard .cb-source-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 9px; }
+#chartControlsCard .cb-source-controls > :nth-child(1) { grid-column:1; grid-row:1; }
+#chartControlsCard .cb-source-controls > :nth-child(3) { grid-column:2; grid-row:1; }
+#chartControlsCard .cb-source-controls > :nth-child(2),
+#chartControlsCard .cb-source-controls > :nth-child(4) { grid-column:1/-1; }
+#chartControlsCard .checks-row { gap:5px 10px; flex-wrap:wrap; }
+#chartControlsCard .inline-check { font-size:12px!important; width:auto; min-width:0; gap:4px; }
+#chartControlsCard .ctrl-item > label.inline-check { width:auto; }
+#chartControlsCard .inline-check input[type="checkbox"] { margin:0; flex:none; }
+#chartControlsCard .checks-row.ctrl-item { grid-column:1/-1; padding-block:3px; }
+#chartControlsCard .cb-blend .chart-controls-grid > :first-child { grid-column:1/-1; }
+#chartControlsCard .cb-profiles .chart-controls-grid > :first-child { grid-column:1/-1; }
+#chartControlsCard .cb-profile-controls .ctrl-row select { flex:1 1 0; width:0; }
+#chartControlsCard .cb-note-legend { display:flex; gap:7px; flex-wrap:wrap; align-items:center;
+  color:var(--muted); font-size:11px; padding:7px 10px 0; }
+#chartControlsCard .cb-note-legend > span { display:inline-flex; gap:3px; align-items:center; }
+#chartControlsCard div.cb-pattern-examples { display:flex; flex-wrap:wrap; gap:4px 6px; margin:5px 0; }
+#chartControlsCard .cb-pattern { display:inline-grid; grid-template-columns:repeat(8,10px); align-items:center;
+  justify-items:center; gap:4px; width:max-content; border:1px solid var(--border); background:var(--input-bg); padding:5px 4px; }
+#chartControlsCard .cb-hit { display:inline-block; border-radius:50%; width:10px; height:10px; box-sizing:border-box; }
+#chartControlsCard .cb-d { background:#e65b39; border:1px solid #ffad96; }
+#chartControlsCard .cb-k { background:#50a3e6; border:1px solid #a8dbff; }
+#chartControlsCard .cb-rest { background:#777; height:4px; width:4px; }
+#chartControlsCard div.cb-pattern-examples:has(.cb-pattern:nth-child(3)) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr)); }
+#chartControlsCard div.cb-pattern-examples:has(.cb-pattern:nth-child(3)) .cb-pattern { max-width:100%; }
+#chartControlsCard .cb-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px;
+  width:100%; max-width:none; margin:0 0 9px; padding:7px 0; border:0; border-bottom:1px solid var(--border); }
+#chartControlsCard .cb-toolbar .chart-builder-status { padding:6px 8px; font-size:12px; flex:1 1 160px; border-color:var(--border); }
+#chartControlsCard .cb-toolbar .chart-builder-status.pending { border-color:#cda24d; }
+#chartControlsCard .cb-toolbar .chart-builder-hint { flex:1 0 100%; font-size:11px; }
+#chartControlsCard .cb-toolbar .chart-builder-actions { flex:0 1 auto; gap:4px; justify-content:flex-start; }
+#chartControlsCard .cb-toolbar .chart-builder-actions > label { flex-direction:row; gap:5px; font-size:12px; }
+#chartControlsCard .cb-toolbar .chart-builder-actions label select { width:auto; }
+#chartControlsCard .cb-toolbar .chart-builder-actions button { font-size:12px; padding:6px 8px; white-space:nowrap; }
+#chartControlsCard .cb-toolbar #btnRebuildWholeChart { border-color:#e65b30; }
+#chartControlsCard :is(button,select,input,summary):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+@media (max-width:1120px) {
+  #chartControlsCard .cb-workbench { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #chartControlsCard .cb-column:last-child { grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+}
+@media (max-width:680px) {
+  #chartControlsCard .cb-workbench, #chartControlsCard .cb-column:last-child { grid-template-columns:minmax(0,1fr); }
+  #chartControlsCard .cb-column:last-child { display:flex; }
+}
+@media (max-width:420px) {
+  #chartControlsCard .chart-controls-grid, #chartControlsCard .cb-source-controls { grid-template-columns:minmax(0,1fr); }
+  #chartControlsCard .cb-source-controls > :nth-child(n) { grid-row:auto; grid-column:1; }
+}
+
+/* Prevent the open details group from becoming a flex row; only motif rows wrap. */
+#chartControlsCard details.cb-patterns { display:block; }
+#chartControlsCard div.cb-pattern-examples .cb-pattern { max-width:100%; box-sizing:border-box; }
+#chartControlsCard div.cb-pattern-examples .cb-pattern {
+  grid-template-columns:repeat(8,minmax(0,10px));
+  width:118px;
+}
+#chartControlsCard div.cb-pattern-examples .cb-hit {
+  max-width:100%;
+}
+/* Four motifs stay grouped as 2 pairs at normal wide editor sizes. */
+#chartControlsCard div.cb-pattern-examples:has(.cb-pattern:nth-child(3)) {
+  grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr));
+}

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "src/taikolab/ui"
 STATIC = UI / "static"
 
-def _exercise_native_close(answer):
+def _exercise_native_close(answer, matrix_open=False):
     tree = ast.parse((UI / "desktop.py").read_text(encoding="utf-8"))
     handler = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "on_closing")
     events = []
@@ -17,9 +17,11 @@ def _exercise_native_close(answer):
         assert kwargs["default"] == "no"
         assert kwargs["icon"] == "warning"
         assert "Unsaved" in args[1]
+        assert ("Section Matrix" in args[1]) == matrix_open
         events.append("prompt")
         return answer
     scope = {
+        "matrix_open": matrix_open,
         "root": root,
         "messagebox": SimpleNamespace(askyesno=ask, NO="no", WARNING="warning"),
         "server": SimpleNamespace(stop=lambda: events.append("stop server")),
@@ -54,3 +56,8 @@ def test_matrix_close_and_highway_visuals():
     assert 'blackHighway = document.body.dataset.theme === "taiko-dark"' in js
     assert 'blackHighway ? "#111111"' in js
     assert 'blackHighway ? "#090909"' in js
+
+
+def test_native_exit_mentions_matrix_only_when_open():
+    assert _exercise_native_close(False, matrix_open=True) == ["prompt"]
+    assert _exercise_native_close(False, matrix_open=False) == ["prompt"]
