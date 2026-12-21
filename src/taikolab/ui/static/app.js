@@ -304,7 +304,7 @@ function ensureAudioCtx() {
     metroLimiter.ratio.value = 20;
     metroLimiter.attack.value = 0.001;
     metroLimiter.release.value = 0.04;
-    metronomeMasterGain.connect(metroLimiter).connect(audioCtx.destination);
+    qmetronomeMasterGain.connect(metroLimiter).connect(audioCtx.destination);
   }
   if (audioCtx.state === "suspended") {
     audioCtx.resume();
