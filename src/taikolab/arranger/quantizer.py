@@ -28,6 +28,7 @@ class MeasureSlot:
     denominator: int
     grid_size: int
     midi_triplet_evidence: bool = False
+    musicxml_dense_grid: bool = False
 
 
 def choose_grid_size(numerator: int, denominator: int, bpm: float) -> int:
@@ -421,6 +422,7 @@ def _apply_section_bpm_rules(
                 numerator=slot.numerator,
                 denominator=slot.denominator,
                 grid_size=slot.grid_size,
+                musicxml_dense_grid=slot.musicxml_dense_grid,
             )
         )
         idx += 1
@@ -549,6 +551,12 @@ def build_base_and_warped_slots(
     if analysis.midi_subdivision_version == 1:
         from taikolab.arranger.midi_subdivisions import apply_midi_subdivisions
         apply_midi_subdivisions(base, analysis, straight_grids)
+    # Keep full 32nd-note resolution on protected dense 4/4 bars even if
+    # mixed subdivision detection proposed a smaller ternary lattice.
+    from math import lcm
+    for slot in base:
+        if slot.musicxml_dense_grid:
+            slot.grid_size = lcm(slot.grid_size, 32)
     warped = _apply_section_shifts_to_slots(base, overrides)
     warped = _apply_barline_times_to_slots(warped, overrides)
     return base, warped
@@ -625,8 +633,14 @@ def _build_captured_midi_slots(
             # the exact accepted measure duration in the TJA exporter.
             num, den = b.numerator, b.denominator
             bpm = 240.0 * num / (den * duration)
-        slots.append(MeasureSlot(i, b.start_sec, b.end_sec, bpm, num, den,
-                                 choose_grid_size(num, den, bpm)))
+        dense = bool(getattr(b, "musicxml_dense_grid", False)
+                     and (num, den) == (4, 4)
+                     and not (section is not None and (
+                         section.numerator is not None or section.denominator is not None
+                         or section.bpm is not None or section.bpm_multiplier != 1.0)))
+        grid = max(32, choose_grid_size(num, den, bpm)) if dense else choose_grid_size(num, den, bpm)
+        slots.append(MeasureSlot(i, b.start_sec, b.end_sec, bpm, num, den, grid,
+                                 musicxml_dense_grid=dense))
     return slots
 
 

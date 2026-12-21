@@ -118,6 +118,8 @@ class MidiMeasureSpan(BaseModel):
     end_sec: float = Field(gt=0.0, allow_inf_nan=False)
     numerator: int = Field(ge=1, le=32)
     denominator: int = Field(ge=1, le=32)
+    # True only for a verified authored 4/4 dense bar that would otherwise split.
+    musicxml_dense_grid: bool = False
 
     @model_validator(mode="after")
     def _validate_span(self) -> MidiMeasureSpan:

@@ -51,6 +51,7 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
             ingest_mode=ingest_mode,
             demucs_model=getattr(args, "demucs_model", "htdemucs"),
             gp_path=Path(args.gp) if getattr(args, "gp", None) else find_staged_gp_input(song_dir),
+            **({"musicxml_path": Path(args.musicxml)} if getattr(args, "musicxml", None) else {}),
         )
     except AudioDecodeError as exc:
         print(str(exc), file=sys.stderr)
@@ -176,6 +177,7 @@ def main() -> None:
     p_tab.add_argument("--ingest-mode", default=None, choices=("cpu_hpss", "gpu_anchors", "gpu_full"))
     p_tab.add_argument("--demucs-model", default="htdemucs", choices=("htdemucs", "mdx_q"))
     p_tab.add_argument("--gp", default=None, help="Optional Guitar Pro (.gp) file for section & accent hints")
+    p_tab.add_argument("--musicxml", default=None, help="Optional matching MusicXML score for structural protection")
     p_tab.set_defaults(func=_cmd_import_tab)
 
     p_ar = sub.add_parser("arrange", help="Generate .tja quickly from cached analysis.json")

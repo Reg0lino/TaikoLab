@@ -2814,12 +2814,15 @@ def _print_sync_audit(
 def _split_double_time_bars(
     bars: list[tuple[float, float, float, int, int]],
     drums: list[DrumHit],
+    *,
+    protected_indices: frozenset[int] = frozenset(),
+    retained_dense_starts: set[float] | None = None,
 ) -> list[tuple[float, float, float, int, int]]:
     """Split slow-notated 4/4 bars (<130 BPM) containing 32nd-note thrash streams into 2x BPM."""
     core_times = sorted(h.time_sec for h in drums if h.drum_class in ("kick", "snare", "tom", "crash"))
     out: list[tuple[float, float, float, int, int]] = []
 
-    for start, end, bpm, num, den in bars:
+    for raw_index, (start, end, bpm, num, den) in enumerate(bars):
         if num == 4 and den == 4 and bpm < 130.0:
             bar_hits = [t for t in core_times if start - 0.01 <= t < end - 0.01]
             gaps = [bar_hits[i + 1] - bar_hits[i] for i in range(len(bar_hits) - 1)]
@@ -2843,6 +2846,11 @@ def _split_double_time_bars(
                     has_sustained_fast_run = True
 
             if len(bar_hits) >= 8 and has_sustained_fast_run:
+                if raw_index in protected_indices:
+                    if retained_dense_starts is not None:
+                        retained_dense_starts.add(start)
+                    out.append((start, end, bpm, num, den))
+                    continue
                 mid = 0.5 * (start + end)
                 out.append((start, mid, min(360.0, bpm * 2.0), 4, 4))
                 out.append((mid, end, min(360.0, bpm * 2.0), 4, 4))
@@ -2937,6 +2945,7 @@ def import_midi_aligned(
     ingest_mode: IngestMode | None = None,
     demucs_model: str = "htdemucs",
     gp_path: Path | None = None,
+    musicxml_path: Path | None = None,
 ) -> SongAnalysis:
     """Parse a MIDI tab and align it to real audio via SyncToolbox Chroma+Onset DTW."""
     if not midi_path.exists():
@@ -2987,7 +2996,31 @@ def import_midi_aligned(
         f"{len(drums)} drums | {len(vocals)} vocals | {len(guitars)} guitar strokes"
     )
     raw_midi_bars = list(bars)
-    bars = _split_double_time_bars(bars, drums)
+    xml_protection = None
+    xml_diagnostics = ()
+    retained_dense_starts = set()
+    # Explicit opt-in only; never activate from files found in the workspace.
+    if musicxml_path is not None:
+        try:
+            from taikolab.ingest.alignment.musicxml_protection import load_protection
+            xml_protection = load_protection(musicxml_path, source_score, bars)
+        except (OSError, ValueError, ArithmeticError) as exc:
+            xml_diagnostics = (f"MusicXML protection declined: {exc}",)
+    if xml_protection is None:
+        bars = _split_double_time_bars(bars, drums)
+    else:
+        bars = _split_double_time_bars(
+            bars, drums, protected_indices=xml_protection.protected_indices,
+            retained_dense_starts=retained_dense_starts,
+        )
+        xml_diagnostics = (
+            f"MusicXML protected {len(xml_protection.protected_indices)} authored bars; "
+            f"retained {len(retained_dense_starts)} dense bars without double-time splitting; "
+            f"onset agreement {xml_protection.onset_coverage[0]:.1%}/"
+            f"{xml_protection.onset_coverage[1]:.1%}; XML SHA256 {xml_protection.xml_sha256}.",
+        )
+    for diagnostic in xml_diagnostics:
+        print(f"[TaikoLab Alignment] {diagnostic}")
 
     real_drums: list[DrumHit] = []
     align_flux: dict | None = None
@@ -3250,6 +3283,15 @@ def import_midi_aligned(
                 raw_gp_hints, raw_spans, bars, kept_solver_indices, warped_bars,
                 repeats=repeat_spans, navigation_warnings=nav_warnings,
             )
+            if xml_protection is not None:
+                from taikolab.ingest.alignment.musicxml_protection import gp_mapping
+                xml_gp_map = gp_mapping(xml_protection, raw_gp_hints.bar_meters)
+                if xml_gp_map is not None:
+                    gp_report = gp_report.model_copy(update={
+                        "status": "musicxml_verified_written_mapping",
+                        "midi_to_gp": xml_gp_map,
+                    })
+                    print("[TaikoLab Alignment] MusicXML verified GP written-to-performed mapping.")
             projected = project_gp_hints(
                 raw_gp_hints, gp_report, raw_spans, bars, kept_solver_indices, warped_bars,
             )
@@ -3372,7 +3414,8 @@ def import_midi_aligned(
             analysis.midi_subdivision_version = 1
             analysis.midi_measure_spans = tuple(
                 MidiMeasureSpan(solver_bar_index=si, start_sec=b[0], end_sec=b[1],
-                                numerator=b[3], denominator=b[4])
+                                numerator=b[3], denominator=b[4],
+                                musicxml_dense_grid=(bars[si][0] in retained_dense_starts))
                 for si, b in zip(kept_solver_indices, warped_bars)
             )
             analysis_bytes = analysis.model_dump_json(indent=2).encode("utf-8")
@@ -3390,7 +3433,7 @@ def import_midi_aligned(
             from taikolab.ingest.alignment.intro_guard import missing_source_summary
             summary = missing_source_summary(artifact)
             artifact = artifact.model_copy(update={
-                "diagnostics": artifact.diagnostics + intro_diagnostics + phase_diagnostics
+                "diagnostics": artifact.diagnostics + intro_diagnostics + phase_diagnostics + xml_diagnostics
                     + ((summary,) if summary else ()),
                 "phase_audit": phase_report,
             })

@@ -25,7 +25,7 @@ class GpReconciliation(BaseModel):
     output_count: int
     gp_meters: tuple[tuple[int, int], ...] = ()
     # Entries are written GP bar indices in performed MIDI order.
-    midi_to_gp: tuple[int, ...] = ()
+    midi_to_gp: tuple[int | None, ...] = ()
     # One entry per output span; None means no unambiguous ownership.
     output_to_midi: tuple[int | None, ...] = ()
     positional_meter_conflicts: tuple[int, ...] = ()
@@ -173,11 +173,16 @@ def project_gp_hints(hints: GpHints, report: GpReconciliation, source_bars,
         if raw_id is None:
             continue
         gi = report.midi_to_gp[raw_id]
+        if gi is None:
+            continue
         for key, indices in flags.items():
             if gi in indices:
                 projected[key].append(oi)
         source_start = solver_bars[kept_indices[oi]][0]
-        if abs(source_start - source_bars[raw_id].start_sec) <= 1e-7:
+        # A one-bar repeat does not create a new identical section for every play.
+        repeated_single = (report.status == "musicxml_verified_written_mapping"
+                           and raw_id > 0 and report.midi_to_gp[raw_id-1] == gi)
+        if not repeated_single and abs(source_start - source_bars[raw_id].start_sec) <= 1e-7:
             for marker in markers.get(gi, ()):
                 sections.append(marker.model_copy(update={
                     "bar_idx": oi, "time_sec": round(warped_bars[oi][0], 4),
