@@ -14,7 +14,7 @@
   window.invalidateChartDna = invalidate;
   button.addEventListener("click", async () => {
     if (!panel.hidden) { invalidate(); return; }
-    if (chartBuilderDraft) { showToast("Apply or discard Chart Builder changes first."); return; }
+    if (chartBuilderDraft) { showToast("Apply or discard Chart Rebuilder changes first."); return; }
     const course = getActiveCourse();
     if (!course) return;
     const version = ++requestVersion;

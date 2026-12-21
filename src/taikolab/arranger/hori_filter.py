@@ -6,7 +6,7 @@ import statistics
 from bisect import bisect_left
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
-from taikolab.arranger.phrase_placement import STYLE as EVIDENCE_STYLE, prioritize_phrases
+from taikolab.arranger.phrase_placement import EVIDENCE_STYLES, prioritize_phrases
 from taikolab.arranger.quantizer import MeasureSlot
 from taikolab.arranger.section_builder import MeasurePlan, source_allowed_at_time
 from taikolab.config import AppConfig
@@ -466,7 +466,7 @@ def build_ergonomic_measures_with_balloons(
     for _, m_idx, s_idx, cand in kept:
         filtered_by_measure[m_idx][s_idx] = cand
 
-    evidence_enabled = any(p.groove_triple_style == EVIDENCE_STYLE for p in plans)
+    evidence_enabled = any(p.groove_triple_style in EVIDENCE_STYLES for p in plans)
     # Snapshot the globally spacing-filtered pool, not the raw input.
     phrase_pool = [dict(bar) for bar in filtered_by_measure] if evidence_enabled else []
     for m_idx, (slot, plan) in enumerate(zip(slots, plans)):

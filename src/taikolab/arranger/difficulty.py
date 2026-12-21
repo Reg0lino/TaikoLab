@@ -7,7 +7,8 @@ from math import gcd, lcm
 
 from taikolab.arranger.groove_triples import apply_groove_triples
 from taikolab.arranger.source_patterns import STYLE as SOURCE_PATTERN_STYLE, apply_source_patterns
-from taikolab.arranger.phrase_placement import STYLE as EVIDENCE_STYLE
+from taikolab.arranger.phrase_placement import EVIDENCE_STYLES
+from taikolab.arranger.musical_hybrid import STYLE as MUSICAL_STYLE, apply_musical_hybrid
 from taikolab.arranger.hori_filter import build_ergonomic_measures_with_balloons
 from taikolab.arranger.mapper_drums import PlacedCandidate, map_drum_hits
 from taikolab.arranger.mapper_fusion import apply_guitar_fusion
@@ -410,7 +411,7 @@ def build_course(
                  slots[key[0]].start_sec + (key[1] / slots[key[0]].grid_size)
                  * (slots[key[0]].end_sec - slots[key[0]].start_sec),
                  plans[key[0]], overrides)}
-    evidence_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style == EVIDENCE_STYLE}
+    evidence_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in EVIDENCE_STYLES}
     phrase_guard = {}
     if evidence_bars:
         boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)} if overrides else set()
@@ -441,6 +442,11 @@ def build_course(
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
     if source_pattern_bars:
         measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills)
+    if any(p.groove_triple_style == MUSICAL_STYLE for p in plans):
+        measures = apply_musical_hybrid(
+            measures, plans, fused,
+            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+        )
 
     _color_flip = {
         TaikoNote.DON.value: TaikoNote.KAT.value,

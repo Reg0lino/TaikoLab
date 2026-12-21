@@ -12,7 +12,7 @@ DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
 RhythmSourcePolicy = Literal["strict", "preferred", "automatic"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
-GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases"]
+GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases", "musical_hybrid"]
 PhraseCadence = Literal["classic_4bar", "turnaround", "escalate_4bar", "call_resp_8bar", "asymmetric"]
 FollowMode = Literal[
     "auto",
@@ -273,6 +273,7 @@ class DifficultyRuleOverride(BaseModel):
 
 
 class ChartControlSettings(BaseModel):
+    hihat_mode: Literal["legacy", "full", "adaptive", "accents", "ignore"] = "legacy"
     target_highway_speed: float | None = Field(default=None, ge=70.0, le=280.0)
     big_note_threshold: float | None = Field(default=None, ge=0.6, le=0.98)
     quiet_guitar_rms_threshold: float | None = Field(default=None, ge=0.0, le=1.0)

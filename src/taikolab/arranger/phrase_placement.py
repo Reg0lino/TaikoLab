@@ -7,6 +7,7 @@ from collections import defaultdict
 from fractions import Fraction
 
 STYLE = "evidence_phrases"
+EVIDENCE_STYLES = frozenset({STYLE, "musical_hybrid"})
 HITS = frozenset({1, 2, 3, 4})
 CORE = frozenset({"drum:kick", "drum:snare", "drum:tom", "drum:crash", "drum:slam"})
 FLEXIBLE = frozenset({"drum:hihat", "drum:ride", "guitar", "vocal", "vocal:hook"})
@@ -50,7 +51,7 @@ def _family(length, p, bpm):
         if p.difficulty == "hard" and bpm > 215:
             return "quad", 0.0
         return "quad", p.groove_quad_density
-    if p.difficulty == "hard" and (length > 7 or bpm > 190 or p.groove_triple_complexity < .55):
+    if p.difficulty == "hard" and (p.groove_triple_style == "musical_hybrid" or length > 7 or bpm > 190 or p.groove_triple_complexity < .55):
         return "stream", 0.0
     if p.difficulty in ("oni", "ura") and (length > (24 if p.difficulty == "ura" else 16) or p.groove_triple_complexity < .35):
         return "stream", 0.0
@@ -106,7 +107,7 @@ def prioritize_phrases(baseline, pool, slots, plans, protected_bars=()):
     # Do not break an already complete rapid group to create another one.
     locked = {}
     for i, (current, all_hits, slot, p) in enumerate(zip(baseline, pool, slots, plans)):
-        if (p.groove_triple_style != STYLE or p.difficulty not in ("hard", "oni", "ura")
+        if (p.groove_triple_style not in EVIDENCE_STYLES or p.difficulty not in ("hard", "oni", "ura")
                 or i in protected or p.free_timing or p.is_blast_zone or p.low_energy_guitar
                 or not current or len(all_hits) <= len(current) or slot.grid_size <= 0):
             continue

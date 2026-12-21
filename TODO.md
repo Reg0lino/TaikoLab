@@ -214,3 +214,16 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 
 - [ ] Validate Evidence-Guided Phrases on Mutt and an odd-meter chart.
 - [ ] Next: pattern transitions, stamina and playability scoring, then profiles.
+
+## Pattern intelligence — sprint 4
+
+- [ ] Validate Musical Hybrid and adaptive hats on Mutt; compare Chart DNA by course.
+- [ ] Next: pattern transitions, stamina and playability scoring, then profiles.
+- [x] Editor: independent chart-synced metronome, follows each authored BPM and meter, accent downbeat, audio toggle/volume, playback/seek/loop synchronization.
+
+## Chart Rebuilder polish
+
+- [x] Grid metronome, Half-time/Every beat, separate volume.
+- [x] Chart Rebuilder labels and bounded pattern previews.
+- [ ] Verify metronome live (variable BPM, loop, seek, speed, global offset) and preview layout.
+- [ ] Next: default profile overhaul on successful Hybrid engine.
