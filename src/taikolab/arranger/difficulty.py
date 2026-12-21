@@ -6,6 +6,7 @@ from dataclasses import replace
 from math import gcd, lcm
 
 from taikolab.arranger.groove_triples import apply_groove_triples
+from taikolab.arranger.collision_subdivisions import refine_collision_slots
 from taikolab.arranger.source_patterns import STYLE as SOURCE_PATTERN_STYLE, apply_source_patterns
 from taikolab.arranger.phrase_placement import EVIDENCE_STYLES
 from taikolab.arranger.musical_hybrid import STYLE as MUSICAL_STYLE, apply_musical_hybrid
@@ -387,7 +388,10 @@ def build_course(
             for i, s in enumerate(slots)
         ]
 
+    slots, grid_refinements = refine_collision_slots(slots, plans, drum_hits, overrides, difficulty)
+    refined_bars = {change["bar"]-1 for change in grid_refinements}
     if audit is not None:
+        audit.grid_refinements = grid_refinements
         audit.begin(drum_hits, slots, plans, time_to_measure_slot, analysis.drum_hits)
     drum_cands = map_drum_hits(drum_hits, slots, plans, cfg, overrides=overrides,
                               **({"audit": audit} if audit is not None else {}))
@@ -435,7 +439,7 @@ def build_course(
         boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)} if overrides else set()
         phrase_guard["protected_phrase_bars"] = {
             i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence
-        } | {i for i, slot in enumerate(slots) if any(slot.start_sec < t < slot.end_sec for t in boundaries)} | locked_tom_bars
+        } | {i for i, slot in enumerate(slots) if any(slot.start_sec < t < slot.end_sec for t in boundaries)} | locked_tom_bars | refined_bars
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
         fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis,
         **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {}),
@@ -445,7 +449,7 @@ def build_course(
     if audit is not None:
         audit.measures("ergonomic", measures)
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
-    protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence} | locked_tom_bars
+    protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence} | locked_tom_bars | refined_bars
     active_bars = {key[0] for key in fused}
     protected_fills.update(i for i, plan in enumerate(plans)
                            if plan.rhythm_sources is not None and i not in active_bars)

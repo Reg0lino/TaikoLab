@@ -26,6 +26,7 @@ class DrumCoverageAudit:
         self.stages = {}
         self.plans = []
         self.slots = []
+        self.grid_refinements = []
 
     def begin(self, hits, slots, plans, locate, original_hits=None):
         self.slots = list(slots)
@@ -151,6 +152,15 @@ class DrumCoverageAudit:
             {r["time_sec"] for r in g if r["class"] in CORE}) > 1 and
             max(r["time_sec"] for r in g if r["class"] in CORE)-
             min(r["time_sec"] for r in g if r["class"] in CORE) > .005]
+        collision_details = []
+        for cell in core_collisions:
+            hits = sorted((r for r in groups[cell] if r["class"] in CORE), key=lambda r:r["time_sec"])
+            collision_details.append({
+                "bar": cell[0]+1, "slot": hits[0]["slot"], "grid": hits[0]["grid"],
+                "span_ms": round(1000*(hits[-1]["time_sec"]-hits[0]["time_sec"]),3),
+                "hits": [{"class":r["class"],"time_sec":r["time_sec"]} for r in hits],
+            })
+        collision_details.sort(key=lambda x:(-x["span_ms"],x["bar"],x["slot"]))
         coverage = {stage: {
             "all": len(all_cells & self.stages.get(stage, {}).keys()),
             "core": len(core_cells & self.stages.get(stage, {}).keys()),
@@ -172,6 +182,9 @@ class DrumCoverageAudit:
             "target_cells": len(all_cells), "core_target_cells": len(core_cells),
             "distinct_onset_collision_cells": len(collisions),
             "core_distinct_onset_collision_cells": len(core_collisions),
+            "core_collision_cells_ge_35ms": sum(c["span_ms"] >= 35 for c in collision_details),
+            "core_collision_details": collision_details,
+            "grid_refinements": self.grid_refinements,
             "stage_coverage": coverage, "by_class": class_summary,
             "mapper_decisions": dict(Counter(r["mapper_decision"] or "no_explicit_skip" for r in result)),
             "core_mapper_decisions": dict(Counter(r["mapper_decision"] or "no_explicit_skip" for r in result if r["class"] in CORE)),
@@ -241,6 +254,9 @@ def main():
         print(f"Target cells {report['target_cells']}; core {report['core_target_cells']}; "
               f"distinct-onset collisions {report['distinct_onset_collision_cells']} (core {report['core_distinct_onset_collision_cells']})")
         print("Core target cells occupied: "+ " -> ".join(f"{s} {v['core']}" for s,v in report["stage_coverage"].items()))
+        print("Grid refinements:", report["grid_refinements"])
+        print("Remaining core collision spans (bar, ms):", [(c["bar"],c["span_ms"]) for c in report["core_collision_details"][:20]],
+              "| >=35ms:", report["core_collision_cells_ge_35ms"])
         for c,v in report["by_class"].items():
             print(f"  {c}: {v['hits']} hits; mapper direct {v['mapper_direct_hits']}; "
                   f"final occupied targets {v['final_occupied_hit_targets']} (shared {v['shared_target_hits']})")
