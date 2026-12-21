@@ -4,6 +4,7 @@ No barline, tempo, grid-length or timestamp changes. Expansion is opt-in.
 """
 from collections import Counter,defaultdict
 from statistics import median
+from .groove_memory import match_score
 
 HITS={1,2,3,4}
 CORE={"kick","snare"}
@@ -47,7 +48,7 @@ def _steps(core,dt,p,family):
     return sorted(g for g in steps if minimum-1e-7<=g*dt<=.19)
 
 
-def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family):
+def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family,preferred=None):
     """Return a safe modified note list or None. Never move existing strikes."""
     from .groove_aware import _motif
     if p.difficulty=="hard" and length>3:return None
@@ -143,7 +144,7 @@ def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family):
             if any(working[j]!=notes[j] for j in fixed):continue
             # Prefer source-supported subdivisions, minimal removals, and
             # stable call/response placement in the repeated source phrase.
-            rank=(len(backed)/length,-len(neighbors),-abs((start+idx[-1])/2/size-target),
+            rank=(match_score(preferred,notes,working),len(backed)/length,-len(neighbors),-abs((start+idx[-1])/2/size-target),
                   -len(synthetic),-start)
             options.append((rank,working))
     return max(options,key=lambda x:x[0])[1] if options else None

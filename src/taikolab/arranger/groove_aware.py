@@ -3,6 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from statistics import median
 from .musical_tempo_audit import _bars, _groups, _gp_markers, _windows
+from .groove_memory import MotifMemory, match_score, settings_key
 
 STYLE = "groove_aware"
 EXPANDED_STYLE = "groove_expanded"
@@ -122,7 +123,7 @@ def _motif(notes, idx, fixed, p):
     pat=max(candidates,key=rank)
     return [old[k] if j in fixed else pat[k] for k,j in enumerate(idx)]
 
-def _candidate(m,p,i,candidates,source_rows,length,phase,hat_full):
+def _candidate(m,p,i,candidates,source_rows,length,phase,hat_full,preferred=None):
     notes=m.notes
     size=len(notes)
     dur=m.end_sec-m.start_sec
@@ -176,8 +177,9 @@ def _candidate(m,p,i,candidates,source_rows,length,phase,hat_full):
         for j,n in zip(idx,colors): trial[j]=n
         if trial==notes: continue
         # Reuse phase within recurring phrases; move the response later in the bar.
-        target=.30 if phase%4 in (0,1) else .68
-        rank=(len(neighbors)>0, -abs((idx[0]+idx[-1])/2/size-target), -len(neighbors), -idx[0])
+        cycle=8 if p.groove_phrase_cadence=="call_resp_8bar" else 4
+        target=.30 if phase%cycle<cycle//2 else .68
+        rank=(match_score(preferred,notes,trial),len(neighbors)>0, -abs((idx[0]+idx[-1])/2/size-target), -len(neighbors), -idx[0])
         options.append((rank,trial))
     return max(options,key=lambda x:x[0])[1] if options else None
 
@@ -200,7 +202,8 @@ def strict_source_at(t,p,ov):
     return bool(rule and rule[0]=="strict")
 
 def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_bars=(),*,warped=False,strict_at=None):
-    stats={"runs":0,"changed":0,"removed":0,"added":0,"expanded":0,"gallop":0,"fast_driving":0}
+    stats={"runs":0,"changed":0,"removed":0,"added":0,"expanded":0,"gallop":0,"fast_driving":0,
+           "motifs_reused":0,"motif_rhythms_reused":0,"rests_reused":0}
     if warped or not any(p.groove_triple_style in STYLES for p in plans):
         return measures,stats
     data=analysis.model_dump(mode="json",include={"midi_measure_spans","drum_hits","gp_hints"})
@@ -219,6 +222,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
     bounds={t for sec in overrides.sections for t in (sec.start_sec,sec.end_sec)} if overrides else set()
     hat_full=bool(overrides and overrides.hihat_mode=="full")
     out=list(measures)
+    memory=MotifMemory(data,bars)
     for run in runs:
         eligible=[]
         stats["runs"]+=1
@@ -237,44 +241,97 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
         chunks=[]
         for i in eligible:
             p=plans[i]
-            key=tuple(_families(p))+(p.groove_triple_style,p.groove_triple_complexity,p.groove_phrase_cadence,p.groove_triple_max_bpm,p.groove_triple_max_hits)
+            key=settings_key(p)
             if not chunks or chunks[-1][0]!=key or chunks[-1][1][-1]!=i-1 or measures[i].start_sec in bounds:
                 chunks.append((key,[i]))
             else: chunks[-1][1].append(i)
         for _,chunk in chunks:
-            used=set()
-            # Prioritize longer motifs when independently requested; budget by
-            # eligible bars, one motif at most per bar. No random choices.
-            for length,amount in reversed(list(_families(plans[chunk[0]]))):
-                if amount<=0: continue
-                proposals=[]
+            # GP-relative phase survives a fill or protected bar interrupting
+            # a recognized run. Repeated sections can keep the same call/response.
+            phases={i:memory.phase(i) for i in chunk}
+            keys={i:memory.key(i,measures[i],plans[i],rows[i],run.family) for i in chunk}
+            recalls={i:memory.recall(keys[i],memory.position(i)[1],measures[i].notes) for i in chunk}
+            selected={}
+            families=list(reversed(list(_families(plans[chunk[0]]))))
+            budgets={length:max(0,int(len(chunk)*min(1.,amount)+.5)) for length,amount in families if amount>0}
+            proposals={}
+
+            def propose(i,length,preferred=None):
+                cache_key=(i,length,preferred)
+                if cache_key in proposals:return proposals[cache_key]
+                p=plans[i]
+                phase=phases[i]
+                candidate=None
+                alternatives=[]
+                if p.groove_triple_style==EXPANDED_STYLE:
+                    from .groove_expansion import expanded_candidate
+                    candidate=expanded_candidate(measures[i],p,i,candidates,rows[i],length,phase,hat_full,run.family,preferred=preferred)
+                    if candidate is not None:alternatives.append(candidate)
+                    if (candidate is None or preferred is not None) and length==8:
+                        candidate6=expanded_candidate(measures[i],p,i,candidates,rows[i],6,phase,hat_full,run.family,preferred=preferred)
+                        if candidate6 is not None:alternatives.append(candidate6)
+                if not alternatives or preferred is not None:
+                    fallback=_candidate(measures[i],p,i,candidates,rows[i],length,phase,hat_full,preferred=preferred)
+                    if fallback is not None:alternatives.append(fallback)
+                # Preserve the usual expanded-first fallback order unless a
+                # current safety-validated alternative matches the memory better.
+                candidate=max(alternatives,key=lambda n:match_score(preferred,measures[i].notes,n)) if alternatives else None
+                proposals[cache_key]=candidate
+                return candidate
+
+            def cadence_rank(i):
+                phase=phases[i]
+                cycle=8 if plans[i].groove_phrase_cadence=="call_resp_8bar" else 4
+                return (memory.final_response(i,plans[i]),phase%cycle in (cycle-2,cycle-1),phase%cycle,-phase)
+
+            # Revalidate remembered selections before assigning new motifs.
+            # A recall never bypasses the source checks or a per-family budget.
+            for length,_ in families:
+                if not budgets.get(length):continue
+                choices=[]
                 for i in chunk:
-                    if i in used: continue
-                    p=plans[i]
-                    phase=i-chunk[0]
-                    candidate=None
-                    if p.groove_triple_style==EXPANDED_STYLE:
-                        from .groove_expansion import expanded_candidate
-                        candidate=expanded_candidate(measures[i],p,i,candidates,rows[i],length,phase,hat_full,run.family)
-                        if candidate is None and length==8:
-                            candidate=expanded_candidate(measures[i],p,i,candidates,rows[i],6,phase,hat_full,run.family)
-                    if candidate is None:
-                        candidate=_candidate(measures[i],p,i,candidates,rows[i],length,phase,hat_full)
+                    old=recalls[i]
+                    if i in selected or old is None or old.length!=length:continue
+                    proposed=propose(i,length,old)
+                    score=match_score(old,measures[i].notes,proposed) if proposed is not None else 0
+                    if score:
+                        choices.append((score,cadence_rank(i),i,proposed))
+                for score,_,i,notes in sorted(choices,reverse=True)[:budgets[length]]:
+                    selected[i]=(length,notes)
+                    budgets[length]-=1
+                    stats["motifs_reused"]+=1
+                    if score==1:stats["motif_rhythms_reused"]+=1
+
+            # Remember intentionally plain bars too. A short repeat may use
+            # less than its theoretical quota to maintain the established rest.
+            resting={i for i in chunk if recalls[i] is not None and recalls[i].length==0
+                     and not memory.final_response(i,plans[i])}
+            stats["rests_reused"]+=len(resting)
+            for length,_ in families:
+                if not budgets.get(length):continue
+                choices=[]
+                for i in chunk:
+                    if i in selected or i in resting:continue
+                    candidate=propose(i,length)
                     if candidate is not None:
-                        cycle=8 if p.groove_phrase_cadence=="call_resp_8bar" else 4
-                        # Favor response/turnaround when partial density requested.
-                        rank=(phase%cycle in (cycle-2,cycle-1),phase%cycle,-phase)
-                        proposals.append((rank,i,candidate))
-                count=min(len(proposals),int(len(chunk)*min(1.,amount)+.5))
-                for _,i,notes in sorted(proposals,reverse=True)[:count]:
-                    old=measures[i].notes
-                    out[i]=measures[i].model_copy(update={"notes":notes})
-                    used.add(i)
-                    stats["changed"]+=1
-                    stats["removed"]+=sum(a in HITS and b==0 for a,b in zip(old,notes))
-                    added=sum(a==0 and b in HITS for a,b in zip(old,notes))
-                    stats["added"]+=added
-                    stats["expanded"]+=bool(added)
+                        choices.append((cadence_rank(i),i,candidate))
+                for _,i,notes in sorted(choices,reverse=True)[:budgets[length]]:
+                    selected[i]=(length,notes)
+                    budgets[length]-=1
+
+            # Store the initial successful arrangement locally for this build.
+            # Never overwrite it with a later variation or a failed recall.
+            for i in chunk:
+                old=measures[i].notes
+                length,notes=selected.get(i,(0,old))
+                memory.remember(keys[i],memory.position(i)[1],length,old,notes)
+                if not length:continue
+                out[i]=measures[i].model_copy(update={"notes":notes})
+                stats["changed"]+=1
+                stats["removed"]+=sum(a in HITS and b==0 for a,b in zip(old,notes))
+                added=sum(a==0 and b in HITS for a,b in zip(old,notes))
+                stats["added"]+=added
+                stats["expanded"]+=bool(added)
     return out,stats
 
 def main():
