@@ -6,6 +6,8 @@ from bisect import bisect_left
 from dataclasses import dataclass
 
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
+from taikolab.arranger.hihat_policy import allowed_hat_indices
+from taikolab.arranger.section_builder import source_allowed_at_time
 from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time, resolve_section_context_at_time, resolve_section_thresholds_at_time
 from taikolab.config import AppConfig
 from taikolab.schemas import DrumHit, SongOverrides, TaikoNote, TaikoTarget
@@ -341,6 +343,8 @@ def map_drum_hits(
 ) -> dict[tuple[int, int], PlacedCandidate]:
     """Map DrumHits onto cells with Hands-Over-Feet fills, tom-pitch, and solo cymbal intelligence."""
     clean_hits = _merge_flam_drum_hits(drum_hits)
+    hat_mode = overrides.hihat_mode if overrides else "legacy"
+    allowed_hats = allowed_hat_indices(clean_hits, slots, time_to_measure_slot, hat_mode)
     placed: dict[tuple[int, int], PlacedCandidate] = {}
     ignored_cymbals: list[DrumHit] = []
     core_times: list[float] = []
@@ -348,6 +352,8 @@ def map_drum_hits(
     fill_breakthrough = _find_fill_breakthrough_indices(clean_hits)
 
     for hit_idx, hit in enumerate(clean_hits):
+        if hit.drum_class == "hihat" and allowed_hats is not None and hit_idx not in allowed_hats:
+            continue  # Deliberately suppressed hats must not enter the rescue pool.
         loc = time_to_measure_slot(hit.time_sec, slots)
         if loc is None:
             continue
@@ -363,6 +369,8 @@ def map_drum_hits(
         big_thresh = sec_thresh["big_note_threshold"]
         eff_big_thresh = float(big_thresh) if big_thresh is not None else cfg.preset.big_note_threshold
 
+        if not source_allowed_at_time("drums", hit.time_sec, plan, overrides):
+            continue
         is_solo_fill = (hit_idx in fill_breakthrough and plan.difficulty != "easy" and plan.blend_style == "simultaneous")
         if eff_mode in ("vocals", "guitar", "vocals_guitar") and not is_solo_fill:
             continue
@@ -377,13 +385,13 @@ def map_drum_hits(
             if ride_mode == "accents_and_solo" and cfg.preset.drum_mapping.get("ride") == "ignore":
                 ignored_cymbals.append(hit)
                 continue
-        elif hit.drum_class == "hihat" and cfg.preset.drum_mapping.get("hihat") == "ignore":
+        elif hit.drum_class == "hihat" and hat_mode == "legacy" and cfg.preset.drum_mapping.get("hihat") == "ignore":
             ignored_cymbals.append(hit)
             continue
         if eff_vel < 0.25:
             continue
 
-        target = "kat" if (hit.drum_class == "ride" and ride_mode == "full_kat") else _effective_drum_target(hit, cfg)
+        target = "kat" if ((hit.drum_class == "ride" and ride_mode == "full_kat") or (hit.drum_class == "hihat" and hat_mode != "legacy")) else _effective_drum_target(hit, cfg)
         beat_step = _strong_beat_step(slots[m_idx])
         eff_vel_big = eff_vel + (0.12 if (plan.gp_accent and (s_idx % beat_step) == 0) else 0.0)
         note = _target_to_note(target, min(1.0, eff_vel_big), cfg, enable_big, big_threshold=eff_big_thresh)

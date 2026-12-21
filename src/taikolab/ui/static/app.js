@@ -1,7 +1,46 @@
-function updateBuilderBackLink(songId) {
+// Source checkboxes and the canonical follow-mode dropdown stay in sync.
+const rhythmSourceModes = {
+  drums:["drums"], vocals:["vocals"], guitar:["guitar"],
+  hybrid:["drums","guitar"], drums_vocals:["drums","vocals"],
+  vocals_guitar:["vocals","guitar"], all_balanced:["drums","vocals","guitar"],
+};
+function syncRhythmSourceChecks(id) {
+  const select = document.getElementById(id);
+  const sources = rhythmSourceModes[select?.value] || [];
+  document.querySelectorAll(`[data-rhythm-mode="${id}"] [data-rhythm-source]`).forEach(
+    box => { box.checked = sources.includes(box.dataset.rhythmSource); });
+}
+function bindRhythmSourceChecks() {
+  document.querySelectorAll("[data-rhythm-mode]").forEach(row => {
+    const id = row.dataset.rhythmMode;
+    const select = document.getElementById(id);
+    if (!select) return;
+    select.addEventListener("change", () => syncRhythmSourceChecks(id));
+    row.addEventListener("change", () => {
+      const sources = [...row.querySelectorAll("[data-rhythm-source]:checked")].map(b => b.dataset.rhythmSource);
+      select.value = Object.keys(rhythmSourceModes).find(
+        mode => rhythmSourceModes[mode].length === sources.length &&
+                sources.every(s => rhythmSourceModes[mode].includes(s))) || "auto";
+      select.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    syncRhythmSourceChecks(id);
+  });
+}
+
+const ACTIVE_WORKSPACE_KEY = "taikolab-active-workspace-v1";
+function updateBuilderBackLink(songId, draftId = null) {
   const btn = document.getElementById("btnBackToBuilder");
-  if (btn && songId) {
-    btn.href = `/wizard?song=${encodeURIComponent(songId)}`;
+  if (btn) btn.href = songId ? `/wizard?song=${encodeURIComponent(songId)}${draftId ? "&draft=" + encodeURIComponent(draftId) : ""}` : "/wizard?new=1";
+  try {
+    if (songId) localStorage.setItem(ACTIVE_WORKSPACE_KEY, songId);
+    else localStorage.removeItem(ACTIVE_WORKSPACE_KEY);
+  } catch (_) {}
+  if (songId) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("empty");
+    url.searchParams.delete("import_id");
+    url.searchParams.set("song", draftId ? `project:${draftId}` : songId);
+    history.replaceState(null, "", url);
   }
 }
 // Forward uncaught UI/JS errors to the command window for instant debugging
@@ -211,6 +250,7 @@ let chartBuilderDraft = null;
 let audioCtx = null;
 let hitMasterGain = null;
 let referenceMasterGain = null;
+let metronomeMasterGain = null;
 
 // --- Math Helpers ---
 function gcd(a, b) {
@@ -256,6 +296,9 @@ function ensureAudioCtx() {
     referenceMasterGain = audioCtx.createGain();
     referenceMasterGain.gain.value = parseFloat(document.getElementById("referenceVol").value || "0.8");
     referenceMasterGain.connect(comp).connect(audioCtx.destination);
+    metronomeMasterGain = audioCtx.createGain();
+    metronomeMasterGain.gain.value = Number(document.getElementById("metronomeVol").value || "0.45");
+    metronomeMasterGain.connect(audioCtx.destination);
   }
   if (audioCtx.state === "suspended") {
     audioCtx.resume();
@@ -305,6 +348,52 @@ function playTapTickSound() {
   osc.connect(gain).connect(hitMasterGain);
   osc.start(now);
   osc.stop(now + 0.04);
+}
+
+function playGridMetronomeTick(tick, delaySec) {
+  ensureAudioCtx();
+  const now = audioCtx.currentTime + Math.max(0, delaySec);
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(tick.accent ? 1180 : 820, now);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(tick.accent ? 0.50 : 0.34, now + 0.002);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+  osc.connect(gain).connect(metronomeMasterGain);
+  osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+  osc.start(now);
+  osc.stop(now + 0.04);
+  return () => { try { osc.stop(audioCtx.currentTime); } catch (_) {} };
+}
+const chartMetronome = TaikoChartMetronome.createScheduler(playGridMetronomeTick);
+let metronomeGridCache = null;
+function resetChartMetronome() {
+  chartMetronome.reset();
+}
+function updateChartMetronome(course, startAt, endAt, offsetDelta) {
+  const mode = document.getElementById("metronomeMode").value;
+  if (!course || mode === "off" || !wavesurfer?.isPlaying()) {
+    resetChartMetronome();
+    return;
+  }
+  const old = metronomeGridCache;
+  if (!old || old.course !== course || old.measures !== course.measures ||
+      old.data !== state.data || old.editSeq !== state.editSeq || old.mode !== mode ||
+      old.offsetDelta !== offsetDelta || old.previewTimes !== state.gridPreviewTimes) {
+    metronomeGridCache = {
+      course, measures:course.measures, data:state.data, editSeq:state.editSeq,
+      mode, offsetDelta, previewTimes:state.gridPreviewTimes,
+      ticks: TaikoChartMetronome.buildTicks(course.measures, mode, startAt, endAt),
+    };
+  }
+  const sec = state.loopSection ? state.data?.overrides?.sections?.[state.selectedSectionIdx] : null;
+  const end = sec ? Math.min(sec.end_sec, getSectionTrimLimitSec()) : Infinity;
+  chartMetronome.update({
+    ticks:metronomeGridCache.ticks, time:getCurrentTimeSec(), playing:true,
+    speed:Number(document.getElementById("speedSelect").value) || 1,
+    end, now:performance.now(),
+  });
 }
 
 function playReferenceSound(drumClass) {
@@ -488,6 +577,7 @@ window.addEventListener("keydown", (event) => {
 }, true);
 
 function seekToSec(t) {
+  resetChartMetronome();
   const dur = getChartDuration();
   const clamped = Math.max(0, Math.min(dur || 0, t));
   state.viewTime = clamped;
@@ -503,7 +593,8 @@ function seekToSec(t) {
 
 function currentGlobalHighwaySpeed() {
   const speed = Number(
-    (getVisibleChartBuilderPreview() ? chartBuilderDraft.overrides.target_highway_speed : null)
+    state.previewHighwaySpeed
+      ?? (getVisibleChartBuilderPreview() ? chartBuilderDraft.overrides.target_highway_speed : null)
       ?? state.data?.overrides?.target_highway_speed
       ?? DEFAULT_HIGHWAY_SPEED
   );
@@ -1369,6 +1460,9 @@ function updateSelectionUI() {
   document.getElementById("btnInchLeft").disabled = disabled;
   document.getElementById("btnInchRight").disabled = disabled;
   document.getElementById("btnFlipSelection").disabled = state.selectedKeys.size === 0;
+  for (const id of ["btnSetDonSelection", "btnSetKaSelection", "btnSetBigDonSelection", "btnSetBigKaSelection"]) {
+    document.getElementById(id).disabled = state.selectedKeys.size === 0;
+  }
   document.getElementById("btnCopySelection").disabled = disabled;
   document.getElementById("btnPasteSelection").disabled = !state.clipboard;
   document.getElementById("btnDeleteSelection").disabled = disabled;
@@ -1442,7 +1536,7 @@ function populateChartControls(overrideValues = null) {
   const laneSpeedInp = document.getElementById("laneHighwaySpeed");
   const laneSpeedLbl = document.getElementById("lblLaneSpeed");
   if (laneSpeedInp && laneSpeedLbl) {
-    laneSpeedInp.disabled = false;
+    laneSpeedInp.disabled = Boolean(chartBuilderDraft || state.rebuildInFlight);
     laneSpeedInp.value = String(Math.round(Number(speed)));
     laneSpeedLbl.textContent = Number(speed).toFixed(0);
   }
@@ -1458,6 +1552,9 @@ function populateChartControls(overrideValues = null) {
 
   const diffOv = ov.difficulty_overrides?.[diff] || {};
   document.getElementById("ctrlCourseFollow").value = diffOv.follow_mode || "";
+  document.getElementById("ctrlCoursePolicy").value = diffOv.source_policy || "";
+  document.getElementById("ctrlHonorSectionSources").checked = diffOv.honor_section_sources !== false;
+  syncRhythmSourceChecks("ctrlCourseFollow");
 
   const densityPct = Math.round((diffOv.density_scale ?? 1.0) * 100);
   document.getElementById("ctrlCourseDensity").value = String(densityPct);
@@ -1507,6 +1604,12 @@ function populateChartControls(overrideValues = null) {
     quadLbl.textContent = `${quadDenPct}%`;
   }
 
+  const streamPct = Math.round(100 * (ov.groove_stream_density_by_course?.[diff] ??
+    (diff === "ura" ? ov.groove_stream_density_by_course?.oni : 0) ?? 0));
+  const streamInp = document.getElementById("ctrlCourseStreams");
+  streamInp.value = String(streamPct);
+  streamInp.disabled = diff === "easy" || diff === "normal";
+  document.getElementById("lblCtrlStreams").textContent = `${streamPct}%`;
   const cadenceSel = document.getElementById("ctrlPhraseCadence");
   if (cadenceSel) cadenceSel.value = ov.groove_phrase_cadence || "classic_4bar";
   const snareUpPct = Math.round((ov.snare_upbeat_triple_chance ?? 0.15) * 100);
@@ -1572,6 +1675,7 @@ function populateChartControls(overrideValues = null) {
   document.getElementById("ctrlCymbalSens").value = String(cymSensPct);
   document.getElementById("lblCtrlCymbalSens").textContent = `${cymSensPct}%`;
   document.getElementById("ctrlRideMode").value = ov.ride_cymbal_mode || "accents_and_solo";
+  document.getElementById("ctrlHihatMode").value = ov.hihat_mode || "legacy";
   document.getElementById("ctrlEnableBigNotes").checked = ov.enable_big_notes !== false;
   document.getElementById("ctrlFoldBlasts").checked = Boolean(ov.fold_blasts_to_rolls);
   document.getElementById("ctrlDefaultBlendStyle").value = ov.default_blend_style || "simultaneous";
@@ -1605,6 +1709,10 @@ function applyChartControlsToOverrides(ov) {
   if (!ov.groove_quad_density_by_course) ov.groove_quad_density_by_course = {};
   const quadEl = document.getElementById("ctrlCourseQuads");
   if (quadEl) ov.groove_quad_density_by_course[diff] = parseFloat(quadEl.value) / 100.0;
+  ov.groove_stream_density_by_course ||= {};
+  if (["hard", "oni", "ura"].includes(diff)) {
+    ov.groove_stream_density_by_course[diff] = Number(document.getElementById("ctrlCourseStreams").value) / 100;
+  }
   ov.groove_phrase_cadence = document.getElementById("ctrlPhraseCadence")?.value || "classic_4bar";
   const snEl = document.getElementById("ctrlSnareUpbeat");
   if (snEl) ov.snare_upbeat_triple_chance = parseFloat(snEl.value) / 100.0;
@@ -1629,6 +1737,7 @@ function applyChartControlsToOverrides(ov) {
   ov.guitar_min_strength = parseFloat(document.getElementById("ctrlGuitarMin").value);
   ov.cymbal_sensitivity = parseFloat(document.getElementById("ctrlCymbalSens").value) / 100.0;
   ov.ride_cymbal_mode = document.getElementById("ctrlRideMode").value;
+  ov.hihat_mode = document.getElementById("ctrlHihatMode").value;
   ov.enable_big_notes = document.getElementById("ctrlEnableBigNotes").checked;
   ov.fold_blasts_to_rolls = document.getElementById("ctrlFoldBlasts").checked;
   const defBlend = document.getElementById("ctrlDefaultBlendStyle").value;
@@ -1643,6 +1752,8 @@ function applyChartControlsToOverrides(ov) {
   ov.difficulty_overrides[diff] = {
     ...existing,
     follow_mode: followVal || null,
+    source_policy: document.getElementById("ctrlCoursePolicy").value || null,
+    honor_section_sources: document.getElementById("ctrlHonorSectionSources").checked,
     density_scale: parseFloat(document.getElementById("ctrlCourseDensity").value) / 100.0,
     phrase_variation: parseFloat(document.getElementById("ctrlCourseVariation").value) / 100.0,
   };
@@ -1811,7 +1922,7 @@ function undoEdit() {
 }
 
 function redoEdit() {
-  if (chartBuilderDraft) return showToast("Apply or discard the Chart Builder preview first.");
+  if (chartBuilderDraft) return showToast("Apply or discard the Chart Rebuilder preview first.");
   if (!state.data || state.editRedo.length === 0) return;
   const target = state.editRedo.pop();
   state.editUndo.push(cloneEditState(target.label));
@@ -2081,6 +2192,7 @@ function refreshEditorAudio() {
 }
 
 function initWaveSurfer(audioUrl) {
+  resetChartMetronome();
   waveformRegionsReady = false;
   state.lastRegionKey = "";
   if (wavesurfer) {
@@ -2142,8 +2254,12 @@ function initWaveSurfer(audioUrl) {
   });
 
   wavesurfer.on("interaction", (t) => {
+    resetChartMetronome();
     state.viewTime = t;
   });
+  wavesurfer.on("seeking", resetChartMetronome);
+  wavesurfer.on("pause", resetChartMetronome);
+  wavesurfer.on("finish", resetChartMetronome);
 
   regionsPlugin.on("region-clicked", (region, e) => {
     if (region.id.startsWith("sec-")) {
@@ -2256,21 +2372,37 @@ function renderRegions(force = false) {
   });
 }
 
-function formatSectionBadge(sec) {
-  const custom = sec.difficulty_rules ? Object.entries(sec.difficulty_rules) : [];
-  let base = sec.follow_mode || "auto";
-  if (custom.length > 0) {
-    base = custom.map(([d, r]) => `${d[0].toUpperCase()}:${r.follow_mode}`).join(" ");
+function effectiveSectionSource(sec, diff) {
+  const ov = state.data?.overrides || {};
+  const rule = sec.difficulty_rules?.[diff] || sec;
+  const course = ov.difficulty_overrides?.[diff] || {};
+  if (course.honor_section_sources !== false && ["strict","preferred"].includes(rule.source_policy) && rule.follow_mode !== "auto") {
+    return {...rule, source_policy:rule.source_policy};
   }
-  const bStyle = sec.blend_style && sec.blend_style !== "simultaneous"
-    ? sec.blend_style
-    : (custom.find(([, r]) => r.blend_style && r.blend_style !== "simultaneous")?.[1]?.blend_style || "");
-  const blendTag = bStyle ? ` [${bStyle.replace("alt_", "").toUpperCase()}]` : "";
-  return base + blendTag;
+  if (["strict","preferred"].includes(course.source_policy) && course.follow_mode && course.follow_mode !== "auto") {
+    return {...rule, follow_mode:course.follow_mode, source_policy:null, inherited:true};
+  }
+  return rule;
+}
+
+function formatSectionBadge(sec, diff = document.getElementById("diffSelect").value) {
+  const rule = effectiveSectionSource(sec, diff);
+  const labels = {
+    auto: "Automatic", drums: "Drums", vocals: "Vocals", guitar: "Instruments",
+    drums_vocals: "Drums + vocals", hybrid: "Drums + inst.",
+    vocals_guitar: "Vocals + inst.", all_balanced: "All sources", chaos_roll: "Chaos rolls",
+  };
+  const source = labels[rule.follow_mode || "auto"] || "Custom sources";
+  const policy = {strict:"Strict", preferred:"Preferred", automatic:"Automatic"}[rule.source_policy];
+  const scope = rule.inherited ? "Inherited" : (rule.follow_mode === "auto" ? "Default" : (sec.difficulty_rules?.[diff] ? "Custom" : "Section"));
+  const blend = {alt_2bar:"2-bar alternation", alt_4bar:"4-bar alternation", adaptive:"Adaptive blend"}[rule.blend_style];
+  return [source, scope, policy, blend].filter(Boolean).join(" · ");
 }
 
 function renderSectionList() {
   const container = document.getElementById("sectionList");
+  const previousScroll = container.scrollTop;
+  const keepFocus = container.contains(document.activeElement);
   container.innerHTML = "";
   const secs = state.data?.overrides?.sections || [];
   const sectionLimit = getSectionTrimLimitSec();
@@ -2289,17 +2421,34 @@ function renderSectionList() {
     div.className = "section-item" + (idx === state.selectedSectionIdx ? " active" : "");
     div.innerHTML = `
       <div>
-        <div><strong>${sec.label || `Part ${idx + 1}`}</strong></div>
-        <div class="sec-meta">${fmtTime(sec.start_sec)} &ndash; ${fmtTime(visibleEnd)}</div>
+        <div><strong class="section-display-name"></strong></div>
+        <div class="sec-meta">${fmtTime(sec.start_sec)} – ${fmtTime(visibleEnd)}</div>
       </div>
-      <span class="badge">${formatSectionBadge(sec)}</span>
+      <span class="section-source-summary"></span>
     `;
+    div.querySelector(".section-display-name").textContent = sec.label || `Part ${idx + 1}`;
+    const sourceSummary = div.querySelector(".section-source-summary");
+    sourceSummary.textContent = formatSectionBadge(sec);
+    sourceSummary.title = (state.data?.chart?.courses || []).map(c =>
+      `${COURSE_LABELS[c.difficulty] || c.difficulty}: ${formatSectionBadge(sec, c.difficulty)}`
+    ).join("\n");
+    div.tabIndex = 0;
+    div.setAttribute("role", "button");
+    div.setAttribute("aria-current", idx === state.selectedSectionIdx ? "true" : "false");
+    div.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        div.click();
+      }
+    });
     div.onclick = () => {
       selectSection(idx);
       seekToSec(sec.start_sec);
     };
     container.appendChild(div);
   });
+  container.scrollTop = previousScroll;
+  if (keepFocus) container.querySelector(".section-item.active")?.focus({preventScroll:true});
   refreshTailTrimControls();
 }
 
@@ -2551,8 +2700,13 @@ function populateInspector() {
   document.getElementById("secRangeBadge").textContent =
     `${fmtTime(sec.start_sec)} - ${fmtTime(visibleEnd)}${clippedNote}`;
   document.getElementById("secLabel").value = sec.label || "";
-  document.getElementById("secFollow").value = activeRule.follow_mode || "auto";
-  syncSourceCheckboxesFromFollow(activeRule.follow_mode || "auto");
+  document.getElementById("sectionInspectorScope").textContent = `${sec.label || "Section"} · ${COURSE_LABELS[diff] || diff}`;
+  const sourceRule = effectiveSectionSource(sec, diff);
+  document.getElementById("secFollow").dataset.sourceDirty = "0";
+  document.getElementById("secSourcePolicy").value = sourceRule.source_policy || "";
+  document.getElementById("secFollow").value = sourceRule.follow_mode || "auto";
+  syncSourceCheckboxesFromFollow(sourceRule.follow_mode || "auto");
+  if (scopeLbl && sourceRule.inherited) scopeLbl.textContent = `${diff.toUpperCase()} INHERITED`;
   document.getElementById("secShiftMs").value = sec.offset_shift_ms || 0;
   document.getElementById("secBpm").value = sec.bpm || "";
   document.getElementById("secBpmMult").value = String(sec.bpm_multiplier || 1);
@@ -2647,6 +2801,49 @@ function populateInspector() {
   if (barEl) barEl.checked = Boolean(activeRule.barline_off);
 }
 
+document.getElementById("btnStageSectionProfile").addEventListener("click", () => {
+  const sec = state.data?.overrides?.sections?.[state.selectedSectionIdx];
+  if (!sec || state.importId || chartBuilderDraft || state.rebuildInFlight) return;
+  const key = document.getElementById("secProfileSelect").value;
+  const profile = selectedProfile(key);
+  if (!key || !profile) return showToast("Select a section profile first.");
+  const diff = document.getElementById("diffSelect").value;
+  const patch = TaikoProfiles.sectionPatch(profile, diff);
+  // Update source controls as a unit so the change handler cannot reset policy.
+  if (patch.follow_mode || patch.source_policy) {
+    const follow = document.getElementById("secFollow");
+    if (patch.follow_mode) follow.value = patch.follow_mode;
+    syncSourceCheckboxesFromFollow(follow.value);
+    follow.dataset.sourceDirty = "1";
+    document.getElementById("secSourcePolicy").value = patch.source_policy || "";
+  }
+  const inputs = {
+    density_scale:["secDensityScale",100], groove_triple_density:["secTripleDensity",100],
+    groove_double_density:["secDoubleDensity",100], groove_quad_density:["secQuadDensity",100],
+    groove_triple_complexity:["secTripleComp",100], fill_roll_density:["secFillRollDensity",100],
+    kusudama_density:["secKusudamaDensity",100], groove_don_kat_balance:["secDonKatBalance",100],
+    snare_upbeat_triple_chance:["secSnareUpbeat",100], groove_syncopation_variety:["secSyncopation",100],
+    groove_triple_max_hits:["secTripleMaxHits"], groove_triple_max_bpm:["secTripleMaxBpm"],
+    groove_triple_style:["secTripleStyle"], groove_phrase_cadence:["secPhraseCadence"],
+    blend_style:["secBlendStyle"], phrasing_lead:["secPhrasingLead"],
+    big_note_threshold:["secBigNoteThresh"], vocal_min_strength:["secVocalMin"],
+    guitar_min_strength:["secGuitarMin"], cymbal_sensitivity:["secCymbalSens",100],
+    quiet_guitar_rms_threshold:["secQuietThresh"], quiet_guitar_behavior:["secQuietBehavior"],
+    ride_cymbal_mode:["secRideMode"], enable_big_notes:["secBigNotes"], fold_blasts_to_rolls:["secFoldRolls"]
+  };
+  for (const [field,[id,mult]] of Object.entries(inputs)) {
+    if (!Object.hasOwn(patch,field)) continue;
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (el.type === "checkbox") el.checked = patch[field];
+    else el.value = String(mult ? Math.round(patch[field]*mult) : patch[field]);
+    el.dispatchEvent(new Event(el.type === "range" ? "input" : "change", {bubbles:true}));
+  }
+  const honor = state.data.overrides.difficulty_overrides?.[diff]?.honor_section_sources !== false;
+  showToast("Section settings loaded — Rebuild Section to apply visible values. " +
+    (honor ? "Density is relative to the course." : "Course currently ignores section source overrides."));
+});
+
 function buildSectionRuleFromInspector() {
   const activeSection = state.data?.overrides?.sections?.[state.selectedSectionIdx];
   const activeDifficulty = document.getElementById("diffSelect").value;
@@ -2673,7 +2870,10 @@ function buildSectionRuleFromInspector() {
   const bpmRaw = parseFloat(document.getElementById("secTripleMaxBpm")?.value ?? "115");
 
   return {
-    follow_mode: document.getElementById("secFollow").value,
+    follow_mode: document.getElementById("secFollow").dataset.sourceDirty === "1"
+      ? document.getElementById("secFollow").value : (activeRule.follow_mode || "auto"),
+    source_policy: document.getElementById("secFollow").dataset.sourceDirty === "1"
+      ? (document.getElementById("secSourcePolicy").value || null) : (activeRule.source_policy || null),
     drum_sensitivity: parseFloat(document.getElementById("secDrumSens").value || "1"),
     vocal_sensitivity: vocalSensitivityInput
       ? parseFloat(vocalSensitivityInput.value || "1")
@@ -2739,13 +2939,16 @@ function readInspectorIntoSelected(targetDifficulties = null) {
       if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
         delete sec.difficulty_rules[d];
       } else {
-        sec.difficulty_rules[d] = { ...rule };
+        const priorSource = sec.difficulty_rules[d] || sec;
+        sec.difficulty_rules[d] = document.getElementById("secFollow").dataset.sourceDirty === "1"
+          ? {...rule} : {...rule, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
       }
     }
     return;
   }
 
   sec.follow_mode = rule.follow_mode;
+  sec.source_policy = rule.source_policy;
   sec.drum_sensitivity = rule.drum_sensitivity;
   sec.vocal_sensitivity = rule.vocal_sensitivity;
   sec.max_nps = rule.max_nps;
@@ -2861,6 +3064,7 @@ function syncCourseDropdown() {
 }
 
 function renderDiagnostics() {
+  window.invalidateChartDna?.();
   renderBackgroundInfo();
   syncCourseDropdown();
   const diff = document.getElementById("diffSelect").value;
@@ -2893,8 +3097,20 @@ function checkpoint() {
   refreshSongInfo();
   updateSongModeBadge();
 }
+function hasPendingMatrixEdits() {
+  const modal = document.getElementById("sectionMatrixModal");
+  return Boolean(modal && !modal.classList.contains("hidden") &&
+    modal.querySelector('#sectionMatrixBody tr[data-dirty="1"]'));
+}
+function markMatrixRowsApplied() {
+  document.querySelectorAll('#sectionMatrixBody tr[data-dirty="1"]').forEach(row => {
+    row.dataset.dirty = "0";
+    row.dataset.sourceDirty = "0";
+    row.classList.remove("matrix-row-dirty");
+  });
+}
 function hasEdits() {
-  if (chartBuilderDraft) return true;
+  if (chartBuilderDraft || hasPendingMatrixEdits()) return true;
   if (!state.data) return false;
   if (!state.importId && !editorField("songInfo").hidden) {
     const n=readName("matrixName"), old=currentName();
@@ -2908,17 +3124,16 @@ window.addEventListener("beforeunload", e => {
 editorField("btnBackToBuilder").addEventListener("click", event => {
   if (!hasEdits()) return;
   event.preventDefault();
-  const href = event.currentTarget.href;
   switchEditor(() => {
     checkpoint();
-    window.location.assign(href);
+    window.location.assign(editorField("btnBackToBuilder").href);
   });
 });
 async function switchEditor(action) {
   const select = editorField("songSelect");
   select.value = editorSelection;
   if (editorBusy || state.rebuildInFlight) return showToast("Wait for the current operation to finish.");
-  if (chartBuilderDraft) return showToast("Apply or discard Chart Builder changes before switching songs.");
+  if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before switching songs.");
   if (state.tapArmed) return showToast("Finish recording downbeats before switching songs.");
   if (hasEdits()) {
     const answer = await labDialog("Unsaved chart changes","Save your work before switching?",
@@ -3164,7 +3379,7 @@ async function removeEditorItem(projectId = null, unlinkedId = null, scope = "bo
 
 async function rebuildChart(exportToSim = false, locked = null) {
   if (!state.data) return;
-  if (chartBuilderDraft) return showToast("Apply or discard Chart Builder changes first.");
+  if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes first.");
   if (state.rebuildInFlight) {
     state.pendingRebuild = {
       exportToSim: Boolean(state.pendingRebuild?.exportToSim || exportToSim),
@@ -3429,6 +3644,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   scheduleEditorSliderSessionSave(true);
   state.importId = importId;
   state.songId = importId;
+  updateBuilderBackLink(null);
   state.sourceTjaPath = sourcePath;
   state.lastRegionKey = "";
   state.viewTime = 0;
@@ -3590,12 +3806,12 @@ async function applyEditorWebviewZoom(factor, persist = true) {
   }
   editorWebviewZoom = zoom;
   try {
-    localStorage.setItem("taikolab-webview-zoom", String(zoom));
+    localStorage.setItem("taikolab-editor-webview-zoom", String(zoom));
   } catch (error) {
     console.error("Could not save WebView zoom to local storage:", error);
   }
   renderWebviewZoomControls();
-  if (persist) persistDisplayPreference({ ui_webview_zoom: zoom });
+  if (persist) persistDisplayPreference({ ui_editor_webview_zoom: zoom });
 }
 
 document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
@@ -3639,7 +3855,7 @@ async function loadUiPreferences() {
     if (cached !== null && cached !== "") val = Math.round(Number(cached) || 0);
   } catch (_e) {}
   try {
-    const cachedZoom = Number(localStorage.getItem("taikolab-webview-zoom"));
+    const cachedZoom = Number(localStorage.getItem("taikolab-editor-webview-zoom") ?? localStorage.getItem("taikolab-webview-zoom"));
     if (Number.isFinite(cachedZoom) && cachedZoom > 0) webviewZoom = cachedZoom;
   } catch (_e) {}
   try {
@@ -3653,7 +3869,7 @@ async function loadUiPreferences() {
         histLimit = Math.max(5, Math.min(100, Math.round(data.undo_history_limit)));
       }
       if (typeof data.ui_theme === "string") uiTheme = data.ui_theme;
-      if (typeof data.ui_webview_zoom === "number") webviewZoom = data.ui_webview_zoom;
+      if (typeof (data.ui_editor_webview_zoom ?? data.ui_webview_zoom) === "number") webviewZoom = data.ui_editor_webview_zoom ?? data.ui_webview_zoom;
     }
   } catch (_e) {}
   val = Math.max(-250, Math.min(250, val));
@@ -3782,13 +3998,17 @@ async function init() {
 
   const songs = await refreshSongAndProjectDropdown();
   if (new URLSearchParams(window.location.search).has("empty")) {
+    updateBuilderBackLink(null);
     editorField("songSelect").selectedIndex = -1;
     editorField("songModeBadge").textContent = "Choose a song";
     editorField("btnDeleteSong").disabled = true;
     requestAnimationFrame(drawLoop);
     return;
   }
-  const requested = new URLSearchParams(window.location.search).get("song");
+  let requested = new URLSearchParams(window.location.search).get("song");
+  if (!requested) {
+    try { requested = localStorage.getItem(ACTIVE_WORKSPACE_KEY); } catch (_) {}
+  }
   if (requested) {
     const songSelect = document.getElementById("songSelect");
     if ([...songSelect.options].some((option) => option.value === requested)) {
@@ -3796,7 +4016,11 @@ async function init() {
     }
     if (requested.startsWith("project:")) await loadSavedProject(requested.slice(8));
     else if (songs.some(s => s.song_id === requested)) await loadSong(requested);
-    else editorField("songSelect").selectedIndex = -1;
+    else {
+      editorField("songSelect").selectedIndex = -1;
+      updateBuilderBackLink(null);
+      showToast(`Workspace unavailable: ${requested}. Choose a song.`);
+    }
   } else if (songs.length > 0) {
     const preferred = songs.find((s) => s.song_id === "dumpweed")?.song_id || songs[0].song_id;
     document.getElementById("songSelect").value = preferred;
@@ -4099,25 +4323,27 @@ function drawLoop(rafTimestamp) {
   const ghostY = Math.round(H * 0.76);
   const laneZoom = parseFloat(document.getElementById("laneZoom").value || String(DEFAULT_LANE_ZOOM));
 
+  const blackHighway = document.body.dataset.theme === "taiko-dark";
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = "#161a22";
+  ctx.fillStyle = blackHighway ? "#111111" : "#161a22";
   ctx.fillRect(0, 32, W, H - 48);
-  ctx.fillStyle = "#121720";
+  ctx.fillStyle = blackHighway ? "#090909" : "#121720";
   ctx.fillRect(0, ghostY - 28, W, H - ghostY + 4);
-  ctx.strokeStyle = "#2a303d";
+  ctx.strokeStyle = blackHighway ? "#303030" : "#2a303d";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, ghostY - 40);
   ctx.lineTo(W, ghostY - 40);
   ctx.stroke();
 
-  ctx.strokeStyle = state.tapArmed ? "#e12d39" : "#5a657d";
+  ctx.strokeStyle = state.tapArmed ? "#e12d39" : (blackHighway ? "#676767" : "#5a657d");
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(hitX, chartY, 26, 0, Math.PI * 2);
   ctx.stroke();
 
   const course = getVisibleChartBuilderPreview()?.chart?.courses.find(c => c.difficulty === document.getElementById("diffSelect").value) || getActiveCourse();
+  if (!course) resetChartMetronome();
   const curT = getCurrentTimeSec();
   const highwayT = getHighwayDisplayTime(curT, rafTimestamp);
   const dur = getChartDuration();
@@ -4221,6 +4447,7 @@ function drawLoop(rafTimestamp) {
       return state.importId ? m.end_sec : m.end_sec + offsetDelta;
     };
 
+    updateChartMetronome(course, mStartAt, mEndAt, offsetDelta);
     state.laneTimeMap = createLaneTimeMap(
       course,
       mStartAt,
@@ -4274,7 +4501,7 @@ function drawLoop(rafTimestamp) {
           for (let s = 1; s < subdivisions; s++) {
             const sx = xBar + s * stepPx;
             const isBeat = (s % beatEvery) === 0;
-            ctx.strokeStyle = isBeat ? "#2b3342" : "#1c222e";
+            ctx.strokeStyle = blackHighway ? (isBeat ? "#343434" : "#202020") : (isBeat ? "#2b3342" : "#1c222e");
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(sx, 42);
@@ -4285,7 +4512,7 @@ function drawLoop(rafTimestamp) {
           const beatStepPx = (xEnd - xBar) / Math.max(1, m.numerator);
           for (let b = 1; b < m.numerator; b++) {
             const bx = xBar + b * beatStepPx;
-            ctx.strokeStyle = "#2b3342";
+            ctx.strokeStyle = blackHighway ? "#343434" : "#2b3342";
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(bx, 42);
@@ -4309,7 +4536,7 @@ function drawLoop(rafTimestamp) {
             ? "rgba(90, 100, 120, 0.35)"
             : (state.data.overrides.custom_downbeats?.length >= 2 || state.data.overrides.barline_times?.length)
               ? "#8a6d29"
-              : "#3a4254";
+              : (blackHighway ? "#4c4c4c" : "#3a4254");
       ctx.lineWidth = isPinned ? 3 : 2;
       if (m.barline_off && !isPinned && !isGridTool) ctx.setLineDash([4, 6]);
       ctx.beginPath();
@@ -4413,7 +4640,7 @@ function drawLoop(rafTimestamp) {
         ctx.fillRect(x1 - 2, barY - 2, 4, barH + 4);
         ctx.fillRect(x2 - 2, barY - 2, 4, barH + 4);
       }
-      ctx.fillStyle = "#101319";
+      ctx.fillStyle = blackHighway ? "#101010" : "#101319";
       ctx.font = "bold 11px sans-serif";
       ctx.fillText(
         r.kusudama ? "BALL (9)" : r.balloon ? "BALLOON" : r.big ? "BIG ROLL" : "ROLL",
@@ -5195,6 +5422,33 @@ function straightenGridRange() {
   showToast(`Straightened bars #${startBar}–#${endBar - 1} to ${bpm} BPM`);
 }
 
+function setSelectionColor(color, big = false) {
+  if (!state.data || !state.selectedKeys.size || !["don", "ka"].includes(color)) return;
+  if (chartBuilderDraft || state.rebuildInFlight || editorBusy || state.drag || state.tapArmed) {
+    showToast("Finish the current chart operation before editing notes.");
+    return;
+  }
+  const course = getActiveCourse();
+  if (!course) return;
+  const { notes } = computeFlattenedEvents(course);
+  const selected = notes.filter(n => state.selectedKeys.has(n.key));
+  if (selected.some(n => n.identityAmbiguous || !n.key)) {
+    showToast("Cannot recolor ambiguous note positions.");
+    return;
+  }
+  const patch = {};
+  for (const n of selected) {
+    if (![1, 2, 3, 4].includes(n.code)) continue;
+    const code = (color === "don" ? 1 : 2) + (big ? 2 : 0);
+    if (code !== n.code) patch[n.key] = code;
+  }
+  if (!Object.keys(patch).length) return;
+  saveUndoPoint("Set " + (big ? "Big " : "") + (color === "don" ? "Don" : "Ka"));
+  Object.assign(state.data.overrides.note_edits ||= {}, patch);
+  applyOptimisticNotePatch(patch);
+  finishLocalNoteEdit();
+}
+
 function flipSelectionColors() {
   if (!state.data || state.selectedKeys.size === 0) return;
   const course = getActiveCourse();
@@ -5849,7 +6103,11 @@ document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () =
   const res = await fetch(`/api/songs/${encodeURIComponent(state.songId)}/grid/sync-between-pins`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ barline_times: barlines, start_bar: startBar, end_bar: endBar }),
+    body: JSON.stringify({
+      barline_times: barlines, start_bar: startBar, end_bar: endBar,
+      overrides: state.data.overrides,
+      meters: course.measures.map(m => [m.numerator, m.denominator]),
+    }),
   });
   if (!res.ok) {
     const err = await res.json();
@@ -5858,8 +6116,13 @@ document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () =
   }
   const json = await res.json();
   if (!timingRequestCurrent(timingToken)) return;
+  if (json.changed === false) {
+    showToast(json.reason || "No timing change suggested.");
+    return;
+  }
   if (applyTimingBarlines(json.barline_times, "Auto-Sync Between Pins")) {
-    showToast(`Auto-synced bars #${startBar}–#${endBar - 1} to audio transients (notes locked)!`);
+    const method = json.alignment_mode === "source" ? "Source-aware" : "Legacy";
+    showToast(`${method} pin repair: bars #${startBar}–#${endBar - 1} (notes locked)!`);
   }
 });
 document.getElementById("btnInchLeft").addEventListener("click", () => nudgeSelection(-1));
@@ -5869,16 +6132,55 @@ document.getElementById("btnSelectAll").addEventListener("click", () => {
   selectAllChartItems();
 });
 document.getElementById("btnFlipSelection").addEventListener("click", flipSelectionColors);
+document.getElementById("btnSetDonSelection").addEventListener("click", () => setSelectionColor("don"));
+document.getElementById("btnSetKaSelection").addEventListener("click", () => setSelectionColor("ka"));
+document.getElementById("btnSetBigDonSelection").addEventListener("click", () => setSelectionColor("don", true));
+document.getElementById("btnSetBigKaSelection").addEventListener("click", () => setSelectionColor("ka", true));
 document.getElementById("btnCopySelection").addEventListener("click", copySelection);
 document.getElementById("btnPasteSelection").addEventListener("click", pasteSelection);
 document.getElementById("btnDeleteSelection").addEventListener("click", deleteSelection);
 document.getElementById("btnClearSelection").addEventListener("click", clearSelection);
 
-document.getElementById("btnToggleChartControls").addEventListener("click", (e) => {
+// Lane-speed adjustments are independent of staged arrangement changes.
+function setChartBuilderVisible(visible) {
+  document.getElementById("chartControlsCard").classList.toggle("hidden", !visible);
+  const toggle = document.getElementById("btnToggleChartControls");
+  toggle.classList.toggle("btn-accent", visible);
+  toggle.setAttribute("aria-expanded", String(visible));
+}
+
+let chartBuilderClosePrompt = false;
+async function toggleChartBuilder() {
   const card = document.getElementById("chartControlsCard");
-  card.classList.toggle("hidden");
-  e.currentTarget.classList.toggle("btn-accent", !card.classList.contains("hidden"));
-  e.currentTarget.blur();
+  if (card.classList.contains("hidden")) {
+    setChartBuilderVisible(true);
+    return;
+  }
+  if (!chartBuilderDraft) {
+    setChartBuilderVisible(false);
+    return;
+  }
+  if (chartBuilderDraft.applying) {
+    showToast("Wait for the chart rebuild to finish.");
+    return;
+  }
+  if (chartBuilderClosePrompt) return;
+  const draft = chartBuilderDraft;
+  chartBuilderClosePrompt = true;
+  try {
+    const result = await labDialog("Unapplied Chart Rebuilder changes",
+      "Close and discard the staged settings? Your accepted chart and manual edits will remain unchanged.",
+      [["cancel","Keep editing"],["discard","Discard and close","btn-danger"]]);
+    if (result === "discard" && chartBuilderDraft === draft && !draft.applying) {
+      discardChartBuilderDraft();
+      setChartBuilderVisible(false);
+    }
+  } finally {
+    chartBuilderClosePrompt = false;
+  }
+}
+document.getElementById("btnToggleChartControls").addEventListener("click", () => {
+  void toggleChartBuilder();
 });
 
 document.getElementById("btnExpandChartGroups").addEventListener("click", () => {
@@ -5918,7 +6220,7 @@ function beginChartBuilderDraft() {
       stamp: editStamp(),
       diff: document.getElementById("diffSelect").value,
       overrides: JSON.parse(JSON.stringify(state.data.overrides)),
-      snapshot: cloneEditState("Apply Chart Builder"),
+      snapshot: cloneEditState("Apply Chart Rebuilder"),
       arrangementChanged: false,
       version: 0,
       preview: null,
@@ -5927,8 +6229,10 @@ function beginChartBuilderDraft() {
       applying: false,
       timer: null,
     };
-    document.getElementById("chartControlsCard").classList.remove("hidden");
+    state.previewHighwaySpeed = null;
   }
+  // A pending draft must always expose the controls required to resolve it.
+  setChartBuilderVisible(true);
   return chartBuilderDraft;
 }
 
@@ -5944,6 +6248,11 @@ function chartBuilderCurrent(draft, version) {
 
 function updateChartBuilderStatus(message = "") {
   const draft = chartBuilderDraft;
+  if (draft) setChartBuilderVisible(true);
+  const laneSpeed = document.getElementById("laneHighwaySpeed");
+  if (laneSpeed && state.data && !state.importId) {
+    laneSpeed.disabled = Boolean(draft || state.rebuildInFlight);
+  }
   const status = document.getElementById("chartBuilderPendingStatus");
   status.textContent = message || (draft ? "Unapplied changes — displaying accepted chart." : "No pending changes.");
   const laneState = document.getElementById("chartBuilderLaneState");
@@ -5976,30 +6285,39 @@ function stageChartControl(id) {
       ctrlBigNote:"big_note_threshold", ctrlQuietThreshold:"quiet_guitar_rms_threshold",
       ctrlQuietBehavior:"quiet_guitar_behavior", ctrlCourseRolls:"fill_roll_density_by_course",
       ctrlCourseTriples:"groove_triple_density_by_course", ctrlCourseDoubles:"groove_double_density_by_course",
-      ctrlCourseQuads:"groove_quad_density_by_course", ctrlPhraseCadence:"groove_phrase_cadence",
+      ctrlCourseQuads:"groove_quad_density_by_course", ctrlCourseStreams:"groove_stream_density_by_course", ctrlPhraseCadence:"groove_phrase_cadence",
       ctrlSnareUpbeat:"snare_upbeat_triple_chance", ctrlSyncopation:"groove_syncopation_variety",
       ctrlDonKatBalance:"groove_don_kat_balance", ctrlKusudamaDensity:"kusudama_density",
       ctrlTripleComp:"groove_triple_complexity_by_course", ctrlTripleMaxBpm:"groove_triple_max_bpm",
       ctrlTripleRamp:"groove_triple_ramp", ctrlTripleMaxHits:"groove_triple_max_hits",
       ctrlTripleStyle:"groove_triple_style", ctrlSectionVariety:"section_phrase_variety",
       ctrlVocalMin:"vocal_min_strength", ctrlGuitarMin:"guitar_min_strength",
-      ctrlCymbalSens:"cymbal_sensitivity", ctrlRideMode:"ride_cymbal_mode",
+      ctrlCymbalSens:"cymbal_sensitivity", ctrlRideMode:"ride_cymbal_mode", ctrlHihatMode:"hihat_mode",
       ctrlEnableBigNotes:"enable_big_notes", ctrlFoldBlasts:"fold_blasts_to_rolls",
       ctrlDefaultBlendStyle:"default_blend_style", ctrlDefaultPhrasingLead:"default_phrasing_lead",
       ctrlSelectivePhraseParts:"selective_phrase_parts",
     };
-    const courseFields = {ctrlCourseFollow:"follow_mode",ctrlCourseDensity:"density_scale",ctrlCourseVariation:"phrase_variation"};
+    const courseFields = {ctrlCourseFollow:"follow_mode",ctrlCoursePolicy:"source_policy",ctrlHonorSectionSources:"honor_section_sources",ctrlCourseDensity:"density_scale",ctrlCourseVariation:"phrase_variation"};
     if (courseFields[id]) {
       const key = courseFields[id];
       draft.overrides.difficulty_overrides ||= {};
       draft.overrides.difficulty_overrides[draft.diff] = {
         ...draft.overrides.difficulty_overrides[draft.diff], [key]:values.difficulty_overrides[draft.diff][key]
       };
+      if (id === "ctrlCourseFollow") {
+        const rule = draft.overrides.difficulty_overrides[draft.diff];
+        if (rule.follow_mode === "auto") {
+          rule.source_policy = "automatic";
+        } else if (rule.follow_mode && (!rule.source_policy || rule.source_policy === "automatic")) {
+          rule.source_policy = "strict";
+        }
+        document.getElementById("ctrlCoursePolicy").value = rule.source_policy || "";
+      }
     } else if (fields[id]) {
       draft.overrides[fields[id]] = values[fields[id]];
       if (id === "ctrlCourseRolls") draft.overrides.fill_rolls_by_course = values.fill_rolls_by_course;
     } else {
-      showToast("Unknown Chart Builder control. No changes applied.");
+      showToast("Unknown Chart Rebuilder control. No changes applied.");
       return;
     }
     draft.arrangementChanged = true;
@@ -6096,7 +6414,11 @@ async function applyChartBuilder() {
     if (!draft) return;
     draft.arrangementChanged = true; // explicit rebuild without slider changes
   }
-  if (draft.applying || !chartBuilderCurrent(draft, draft.version)) return;
+  if (draft.applying) return;
+  if (!chartBuilderCurrent(draft, draft.version)) {
+    updateChartBuilderStatus("The accepted chart changed. Discard the stale settings and try again.");
+    return;
+  }
   if (!draft.arrangementChanged) {
     pushUndoSnapshot(draft.snapshot);
     state.data.overrides.target_highway_speed = draft.overrides.target_highway_speed;
@@ -6187,11 +6509,13 @@ document.getElementById("chkChartBuilderLive").addEventListener("change", event 
 // Do not allow editing, switching, saving, or exporting from a candidate preview.
 // Transport and zoom remain usable; the canvas is read-only until Apply/Discard.
 function chartBuilderActionAllowed(target) {
+  if (target?.closest?.("#metronomeMode,#metronomeVol")) return true;
   if (!target?.closest) return false;
   if (target.closest(".lab-overlay")) return true;
+  if (target.closest('#btnToggleChartControls,#menuToggleSliders,[data-menu="menuView"]')) return true;
   if (target.closest("#chartControlsCard")) return !chartBuilderDraft?.applying;
-  if (target.closest("#laneHighwaySpeed") && chartBuilderDraft?.applying) return false;
-  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect,#laneHighwaySpeed"));
+  if (target.closest("#laneHighwaySpeed")) return false;
+  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect"));
 }
 for (const type of ["pointerdown","click","change","contextmenu"]) {
   document.addEventListener(type, event => {
@@ -6201,7 +6525,8 @@ for (const type of ["pointerdown","click","change","contextmenu"]) {
     event.stopImmediatePropagation();
     if (event.target.id === "diffSelect") event.target.value = chartBuilderDraft.diff;
     if (event.target.id === "songSelect") event.target.value = editorSelection;
-    showToast("Apply or discard Chart Builder changes first.");
+    setChartBuilderVisible(true);
+    showToast("Apply or discard Chart Rebuilder changes first.");
   }, true);
 }
 window.addEventListener("keydown", event => {
@@ -6219,7 +6544,7 @@ window.addEventListener("keydown", event => {
       (!event.ctrlKey && !event.altKey && ["ArrowLeft","ArrowRight","Home","End"].includes(event.code))) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  showToast("Apply or discard Chart Builder changes first.");
+  showToast("Apply or discard Chart Rebuilder changes first.");
 }, true);
 
 const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
@@ -6251,23 +6576,68 @@ const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
 
 bindSliderPair("ctrlHighwaySpeed", "lblCtrlSpeed", (v) => v.toFixed(0), 101.343, "btnResetCtrlSpeed");
 
+function laneSpeedEditable() {
+  return Boolean(state.data && !state.importId && !chartBuilderDraft &&
+    !state.rebuildInFlight && !editorBusy && !state.tapArmed && !state.drag);
+}
+
+function syncLaneSpeedControls(speed) {
+  const value = String(Math.round(speed));
+  for (const id of ["laneHighwaySpeed", "ctrlHighwaySpeed"]) {
+    const field = document.getElementById(id);
+    if (field) field.value = value;
+  }
+  for (const id of ["lblLaneSpeed", "lblCtrlSpeed"]) {
+    const field = document.getElementById(id);
+    if (field) field.textContent = value;
+  }
+}
+
+function cancelLaneSpeedAdjustment() {
+  state.previewHighwaySpeed = null;
+  if (!state.data || state.importId) return;
+  const speed = Number((chartBuilderDraft?.overrides || state.data.overrides).target_highway_speed ?? DEFAULT_HIGHWAY_SPEED);
+  syncLaneSpeedControls(speed);
+}
+
+function readLaneSpeed(input) {
+  if (input.value === "") return null;
+  const speed = Number(input.value);
+  const lo = Number(input.min || 70), hi = Number(input.max || 280);
+  return Number.isFinite(speed) && speed >= lo && speed <= hi ? speed : null;
+}
+
+function previewLaneSpeed(input) {
+  const speed = readLaneSpeed(input);
+  if (!laneSpeedEditable() || speed === null) return cancelLaneSpeedAdjustment();
+  // Visual-only until release. Do not copy the chart or open a builder draft on input.
+  state.previewHighwaySpeed = speed;
+  syncLaneSpeedControls(speed);
+}
+
+function commitLaneSpeed(input) {
+  const speed = readLaneSpeed(input);
+  state.previewHighwaySpeed = null;
+  if (!laneSpeedEditable() || speed === null) return cancelLaneSpeedAdjustment();
+  const prior = Number(state.data.overrides.target_highway_speed ?? DEFAULT_HIGHWAY_SPEED);
+  if (speed !== Math.round(prior)) {
+    saveUndoPoint("Highway speed");
+    // #SCROLL target only. No arrangement endpoint, measure or note mutation.
+    state.data.overrides.target_highway_speed = speed;
+    state.editSeq += 1;
+    state.pendingRebuild = null;
+  }
+  syncLaneSpeedControls(speed);
+}
+
 const laneSpeedInpEl = document.getElementById("laneHighwaySpeed");
 const laneSpeedLblEl = document.getElementById("lblLaneSpeed");
 if (laneSpeedInpEl && laneSpeedLblEl) {
-  laneSpeedInpEl.addEventListener("input", e => {
-    const value = Number(e.target.value);
-    laneSpeedLblEl.textContent = String(Math.round(value));
-    document.getElementById("ctrlHighwaySpeed").value = String(value);
-    document.getElementById("lblCtrlSpeed").textContent = String(Math.round(value));
-    stageChartControl("ctrlHighwaySpeed");
-  });
-  laneSpeedInpEl.addEventListener("change", () => {
-    if (!state.data || state.importId) return;
-    stageChartControl("ctrlHighwaySpeed");
-  });
-  laneSpeedInpEl.addEventListener("pointercancel", () => {
-    populateChartControls(chartBuilderDraft?.overrides);
-    state.previewHighwaySpeed = null;
+  laneSpeedInpEl.addEventListener("input", e => previewLaneSpeed(e.target));
+  laneSpeedInpEl.addEventListener("change", e => commitLaneSpeed(e.target));
+  laneSpeedInpEl.addEventListener("pointercancel", cancelLaneSpeedAdjustment);
+  laneSpeedInpEl.addEventListener("blur", () => {
+    if (state.previewHighwaySpeed !== null) cancelLaneSpeedAdjustment();
   });
 }
 bindSliderPair("ctrlBigNote", "lblCtrlBig", (v) => v.toFixed(2), 0.88, "btnResetCtrlBig");
@@ -6302,6 +6672,7 @@ bindSliderPair(
   () => DEFAULT_GROOVE_QUAD_DENSITY[document.getElementById("diffSelect").value] ?? 0,
   "btnResetCtrlQuads"
 );
+bindSliderPair("ctrlCourseStreams", "lblCtrlStreams", (v) => `${Math.round(v)}%`, 0, "btnResetCtrlStreams");
 bindSliderPair("ctrlSnareUpbeat", "lblCtrlSnareUpbeat", (v) => `${Math.round(v)}%`, 15, "btnResetCtrlSnareUpbeat");
 bindSliderPair("ctrlSyncopation", "lblCtrlSyncopation", (v) => `${Math.round(v)}%`, 25, "btnResetCtrlSyncopation");
 bindSliderPair("ctrlDonKatBalance", "lblCtrlDonKatBalance", (v) => `${Math.round(v)}%`, 35, "btnResetCtrlDonKatBalance");
@@ -6326,62 +6697,54 @@ bindSliderPair("ctrlSectionVariety", "lblCtrlSecVariety", (v) => `${Math.round(v
 bindSliderPair("ctrlVocalMin", "lblCtrlVocalMin", (v) => v.toFixed(2), 0.36, "btnResetCtrlVocalMin");
 bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => v.toFixed(2), 0.58, "btnResetCtrlGuitarMin");
 bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlCymbalSens");
-["ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRideMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
+["ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRideMode", "ctrlHihatMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
     stageChartControl(id);
   });
 });
 
 let cachedSliderProfiles = {};
+let cachedBuiltinProfiles = {};
+let cachedProfileInfo = {};
+function selectedProfile(key) {
+  return TaikoProfiles.resolve(key, cachedBuiltinProfiles, cachedSliderProfiles);
+}
+function renderProfileDetails(selectId, hostId) {
+  const key = document.getElementById(selectId).value;
+  const diff = document.getElementById("diffSelect").value;
+  TaikoProfiles.detail(document.getElementById(hostId), key, cachedProfileInfo, selectedProfile(key), diff);
+}
 async function refreshSliderProfiles() {
   const res = await fetch("/api/slider-profiles");
   if (!res.ok) return;
   const data = await res.json();
-  const userProfiles = data.profiles || {};
-  const builtins = data.builtin_profiles || {};
-  cachedSliderProfiles = { ...builtins, ...userProfiles };
-  const sel = document.getElementById("sliderProfileSelect");
-  const prev = sel.value;
-  sel.innerHTML = '<option value="">-- Select Profile --</option>';
-
-  const bKeys = Object.keys(builtins);
-  if (bKeys.length > 0) {
-    const grpB = document.createElement("optgroup");
-    grpB.label = "Built-In Presets (Descriptive)";
-    bKeys.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      grpB.appendChild(opt);
-    });
-    sel.appendChild(grpB);
+  cachedSliderProfiles = data.profiles || {};
+  cachedBuiltinProfiles = data.builtin_profiles || {};
+  cachedProfileInfo = data.builtin_profile_info || {};
+  for (const [id, host] of [["sliderProfileSelect","rebuilderProfileDetails"],["secProfileSelect","secProfileDetails"]]) {
+    TaikoProfiles.populate(document.getElementById(id), cachedBuiltinProfiles, cachedSliderProfiles,
+      cachedProfileInfo);
+    renderProfileDetails(id, host);
   }
-
-  const uKeys = Object.keys(userProfiles).sort();
-  if (uKeys.length > 0) {
-    const grpU = document.createElement("optgroup");
-    grpU.label = "My Saved Profiles";
-    uKeys.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      grpU.appendChild(opt);
-    });
-    sel.appendChild(grpU);
-  }
-
-  if (cachedSliderProfiles[prev]) sel.value = prev;
 }
-
+document.getElementById("secProfileSelect").addEventListener("change", () =>
+  renderProfileDetails("secProfileSelect","secProfileDetails"));
+document.getElementById("diffSelect").addEventListener("change", () => {
+  renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
+  renderProfileDetails("secProfileSelect","secProfileDetails");
+});
 document.getElementById("sliderProfileSelect").addEventListener("change", (e) => {
-  const name = e.target.value;
-  if (!name || !cachedSliderProfiles[name] || !state.data) return;
+  const key = e.target.value;
+  renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
+  const name = TaikoProfiles.title(key);
+  const profile = selectedProfile(key);
+  if (!key || !profile || !state.data) return;
   const draft = beginChartBuilderDraft();
   if (!draft || draft.applying) return;
   // Choosing a profile is a staging operation, even if Live preview was on.
   // Cancel queued/in-flight previews and restore the accepted lane immediately.
   setChartBuilderLiveEnabled(false);
-  const profile = cachedSliderProfiles[name];
+  const starter = TaikoProfiles.isBuiltin(key) && Boolean(cachedProfileInfo[name]);
   const profileFields = [
     "target_highway_speed", "big_note_threshold", "quiet_guitar_rms_threshold",
     "quiet_guitar_behavior", "fill_rolls_by_course", "fill_roll_density_by_course",
@@ -6389,15 +6752,26 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     "groove_triples_by_course", "groove_triple_complexity_by_course", "groove_triple_complexity",
     "groove_triple_ramp", "groove_triple_max_bpm", "groove_triple_max_hits",
     "section_phrase_variety", "enable_big_notes", "fold_blasts_to_rolls",
-    "ride_cymbal_mode", "cymbal_sensitivity", "vocal_min_strength",
+    "ride_cymbal_mode", "hihat_mode", "cymbal_sensitivity", "vocal_min_strength",
     "guitar_min_strength", "default_blend_style", "default_phrasing_lead",
     "selective_phrase_parts", "groove_triple_style", "groove_phrase_cadence",
-    "groove_quad_density_by_course", "snare_upbeat_triple_chance", "groove_syncopation_variety",
+    "groove_quad_density_by_course", "groove_stream_density_by_course", "snare_upbeat_triple_chance", "groove_syncopation_variety",
     "groove_don_kat_balance", "kusudama_density", "difficulty_overrides",
   ];
+  draft.overrides.hihat_mode = "legacy";
+  draft.overrides.groove_stream_density_by_course = {}; // Older profiles explicitly reset the new preference.
+  if (starter) {
+    // Clear obsolete competing count caps; the named profiles use percentages.
+    draft.overrides.fill_rolls_by_course = {};
+    draft.overrides.fill_rolls_per_course = null;
+    draft.overrides.groove_triples_by_course = {};
+    draft.overrides.groove_triple_complexity = null;
+  }
   for (const key of profileFields) {
     if (Object.prototype.hasOwnProperty.call(profile, key)) {
-      draft.overrides[key] = JSON.parse(JSON.stringify(profile[key]));
+      draft.overrides[key] = key === "difficulty_overrides"
+        ? TaikoProfiles.mergeCourseRules(draft.overrides[key], profile[key], starter)
+        : JSON.parse(JSON.stringify(profile[key]));
     }
   }
   draft.arrangementChanged = true;
@@ -6425,7 +6799,8 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
   });
   if (res.ok) {
     await refreshSliderProfiles();
-    document.getElementById("sliderProfileSelect").value = name.trim();
+    document.getElementById("sliderProfileSelect").value = name.trim().slice(0,60);
+    renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
     showToast(`Saved profile '${name.trim()}'`);
   }
 });
@@ -6433,6 +6808,7 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
 document.getElementById("btnDeleteSliderProfile").addEventListener("click", async () => {
   const name = document.getElementById("sliderProfileSelect").value;
   if (!name) return;
+  if (TaikoProfiles.isBuiltin(name)) return showToast("Built-in profiles cannot be deleted. Save a named copy instead.");
   if (!await labConfirm("Delete slider profile?",name,"Delete profile")) return;
   const response = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
   if (!response.ok) return labNotice("Could not delete the profile.");
@@ -6440,7 +6816,7 @@ document.getElementById("btnDeleteSliderProfile").addEventListener("click", asyn
   showToast(`Deleted profile '${name}'`);
 });
 
-["ctrlQuietBehavior", "ctrlCourseFollow"].forEach((id) => {
+["ctrlQuietBehavior", "ctrlCourseFollow", "ctrlCoursePolicy", "ctrlHonorSectionSources"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
     stageChartControl(id);
   });
@@ -6506,6 +6882,7 @@ document.getElementById("presetSelect").addEventListener("change", () => {
 });
 document.getElementById("diffSelect").addEventListener("change", () => {
   clearSelection();
+  renderSectionList();
   renderDiagnostics();
   populateChartControls();
   populateInspector();
@@ -6523,6 +6900,7 @@ document.addEventListener("change", (event) => {
 });
 window.addEventListener("pagehide", () => scheduleEditorSliderSessionSave(true));
 document.getElementById("speedSelect").addEventListener("change", (e) => {
+  resetChartMetronome();
   if (wavesurfer) wavesurfer.setPlaybackRate(parseFloat(e.target.value));
 });
 
@@ -6531,7 +6909,7 @@ function rememberMixerLevel(id, value) {
   try { localStorage.setItem(`taikolab-mixer-${id}`, String(value)); } catch (_) {}
 }
 function restoreMixerLevels() {
-  for (const [id, label] of [["musicVol", "lblMusicVol"], ["hitVol", "lblHitVol"], ["referenceVol", "lblReferenceVol"]]) {
+  for (const [id, label] of [["musicVol", "lblMusicVol"], ["hitVol", "lblHitVol"], ["referenceVol", "lblReferenceVol"], ["metronomeVol", "lblMetronomeVol"]]) {
     try {
       const el = document.getElementById(id);
       const stored = localStorage.getItem(`taikolab-mixer-${id}`);
@@ -6567,12 +6945,24 @@ document.getElementById("referenceVol").addEventListener("input", (e) => {
   }
 });
 
+document.getElementById("metronomeMode").addEventListener("change", e => {
+  resetChartMetronome();
+  if (e.target.value !== "off") ensureAudioCtx();
+});
+document.getElementById("metronomeVol").addEventListener("input", e => {
+  const v = Number(e.target.value);
+  rememberMixerLevel("metronomeVol", v);
+  document.getElementById("lblMetronomeVol").textContent = `${Math.round(v * 100)}%`;
+  if (metronomeMasterGain && audioCtx) metronomeMasterGain.gain.setValueAtTime(v, audioCtx.currentTime);
+});
+window.addEventListener("pagehide", resetChartMetronome);
 document.getElementById("btnPlay").addEventListener("click", (e) => {
   ensureAudioCtx();
   if (wavesurfer) wavesurfer.playPause();
   e.currentTarget.blur();
 });
 document.getElementById("btnLoopSec").addEventListener("click", (e) => {
+  resetChartMetronome();
   state.loopSection = !state.loopSection;
   e.target.classList.toggle("btn-accent", state.loopSection);
 });
@@ -6580,6 +6970,16 @@ document.getElementById("btnLoopSec").addEventListener("click", (e) => {
 // Capture Space strictly for Play/Pause on both keydown and keyup
 window.addEventListener("keydown", (e) => {
   if (e.target?.closest?.(".lab-overlay")) return;
+  if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) {
+    // The modal owns keyboard focus. Never route keys to note editing or playback.
+    if (e.code === "Escape" && document.getElementById("saveAsModal").classList.contains("hidden") &&
+        !document.querySelector(".lab-overlay")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void closeSectionMatrix();
+    }
+    return;
+  }
   if (e.code === "Space" && !isTextInputElement(e.target)) {
     e.preventDefault();
     e.stopPropagation();
@@ -6698,6 +7098,7 @@ window.addEventListener("keydown", (e) => {
 }, { capture: true });
 
 window.addEventListener("keyup", (e) => {
+  if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) return;
   if (e.code === "Space" && !isTextInputElement(e.target)) {
     e.preventDefault();
     e.stopPropagation();
@@ -6809,14 +7210,26 @@ document.getElementById("btnAutoSplitSections").addEventListener("click", async 
 
 ["secSrcDrums", "secSrcVocals", "secSrcGuitar"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
+    document.getElementById("secFollow").dataset.sourceDirty = "1";
     document.getElementById("secFollow").value = followModeFromSourceCheckboxes();
+    document.getElementById("secSourcePolicy").value = document.getElementById("secFollow").value === "auto" ? "" : "strict";
   });
 });
 
 document.getElementById("secFollow").addEventListener("change", (e) => {
+  e.target.dataset.sourceDirty = "1";
   syncSourceCheckboxesFromFollow(e.target.value);
+  document.getElementById("secSourcePolicy").value = e.target.value === "auto" ? "" : "strict";
 });
 
+document.getElementById("secSourcePolicy")?.addEventListener("change", (e) => {
+  const follow = document.getElementById("secFollow");
+  follow.dataset.sourceDirty = "1";
+  if (!e.target.value) {
+    follow.value = "auto";
+    syncSourceCheckboxesFromFollow("auto");
+  }
+});
 document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
   const leadEl = document.getElementById("secPhrasingLead");
   if (leadEl) leadEl.disabled = e.target.value === "simultaneous";
@@ -6991,7 +7404,7 @@ document.getElementById("btnApplySection").addEventListener("click", () => {
   const activeDiff = document.getElementById("diffSelect").value;
   const mode = document.getElementById("secFollow").value;
   document.getElementById("lblSectionApplySummary").textContent =
-    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) to the selected difficulties? TaikoLab recalculates the chart from the saved scan. Other notes may change. This does not export to YataiDON.`;
+    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) to the selected difficulties? The visible course settings are copied to each checked difficulty. TaikoLab recalculates the chart from the saved scan. Other notes may change. This does not export to YataiDON.`;
   document.querySelectorAll(".sec-diff-chk").forEach((chk) => {
     chk.disabled = !state.data.chart.courses.some(c => c.difficulty === chk.value);
     chk.checked = !chk.disabled && chk.value === activeDiff;
@@ -7160,7 +7573,7 @@ function renderCourseModal() {
   const diags = state.data.diagnostics || [];
   const allDiffs = state.importId
     ? ["easy", "normal", "hard", "oni", ...(courses.some((c) => c.difficulty === "ura") ? ["ura"] : [])]
-    : ["easy", "normal", "hard", "oni"];
+    : ["easy", "normal", "hard", "oni", "ura"];
 
   const summary = document.getElementById("courseSummaryList");
   summary.innerHTML = "";
@@ -7249,6 +7662,7 @@ async function applyCourseTransfer(removeSource) {
   ov.balloon_counts_by_course[dst] = [...srcBalloons];
 
   ov.course_sources[dst] = ov.course_sources[src] || src;
+  if (dst === "ura" && !state.importId) ov.include_ura = true;
   ov.disabled_courses = ov.disabled_courses.filter((d) => d !== dst);
 
   const srcDiffOv = ov.difficulty_overrides[src] || {};
@@ -7327,7 +7741,7 @@ document.getElementById("btnSaveProject").addEventListener("click", () => {
 
 document.getElementById("btnConfirmSaveProject").addEventListener("click", async () => {
   if (!state.data) return;
-  if (chartBuilderDraft) return showToast("Apply or discard Chart Builder changes before saving.");
+  if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before saving.");
   if (state.rebuildInFlight) return showToast("Wait for the preview to finish.");
   if (!state.importId && !commitName("matrixName")) return;
   const projectName = document.getElementById("projectNameInput").value.trim();
@@ -7367,7 +7781,10 @@ document.getElementById("btnConfirmSaveProject").addEventListener("click", async
   const saved = await res.json();
   state.activeProjectName = saved.project_name;
   state.activeProjectId = saved.project_id;
-  if (!state.importId) await refreshSongAndProjectDropdown(`project:${saved.project_id}`);
+  if (!state.importId) {
+    updateBuilderBackLink(state.songId, saved.project_id);
+    await refreshSongAndProjectDropdown(`project:${saved.project_id}`);
+  }
   updateSongModeBadge();
   document.getElementById("projectModal").classList.add("hidden");
   showToast(`Saved draft → ★ ${saved.project_name}`);
@@ -7443,6 +7860,7 @@ async function loadSavedProject(projectId) {
 
   state.activeProjectName = project.project_name;
   state.activeProjectId = projectId;
+  if (project.mode === "song") updateBuilderBackLink(project.song_id, projectId);
   state.data.overrides = project.overrides;
   state.data.overrides.song_id = state.songId;
   if (project.chart_snapshot) state.data.chart = project.chart_snapshot;
@@ -7488,15 +7906,15 @@ refreshSliderProfiles();
 
 // --- Section Customizer Matrix Modal & Save-As-New (-s) ---
 const MATRIX_MODE_LABELS = {
-  auto: "Course Default (Untouched)",
-  drums: "Drums Only",
-  vocals: "Vocals Only",
-  guitar: "Instruments Only",
+  auto: "Inherit course",
+  drums: "Drums only",
+  vocals: "Vocals only",
+  guitar: "Instruments only",
   drums_vocals: "Drums + Vocals",
   hybrid: "Drums + Instruments",
   vocals_guitar: "Vocals + Instruments",
-  all_balanced: "All Balanced (Drums Lead)",
-  chaos_roll: "Chaos Drumroll",
+  all_balanced: "All sources (drums lead)",
+  chaos_roll: "Chaos drumroll",
 };
 
 function matrixChecksFromMode(mode) {
@@ -7544,6 +7962,9 @@ function renderSectionMatrixModal() {
 
   const tbody = document.getElementById("sectionMatrixBody");
   tbody.innerHTML = "";
+  const baseline = courses.some(c => c.difficulty === "hard") ? "hard" : document.getElementById("diffSelect").value;
+  document.getElementById("matrixBaselineLabel").textContent =
+    `Starting values: ${COURSE_LABELS[baseline] || baseline}. Edited rows update selected courses.`;
   const secs = state.data.overrides.sections || [];
   const baseTriplePct = "";
   const baseMaxHits = "";
@@ -7597,15 +8018,15 @@ function renderSectionMatrixModal() {
     tr.dataset.dirty = "0";
     tr.innerHTML = `
       <td>
-        <div><strong>${sec.label || `Part ${idx + 1}`}</strong></div>
-        <div class="sec-meta mono">${fmtTime(sec.start_sec)} &ndash; ${fmtTime(sec.end_sec)}</div>
+        <div><strong class="matrix-section-name"></strong></div>
+        <div class="sec-meta mono">${fmtTime(sec.start_sec)} – ${fmtTime(sec.end_sec)}</div>
       </td>
       <td>
         <div class="matrix-focus-cell">
           <div class="matrix-src-checks">
-            <label class="inline-check"><input type="checkbox" class="mx-src-d" ${bd ? "checked" : ""} /> Drums</label>
-            <label class="inline-check"><input type="checkbox" class="mx-src-v" ${bv ? "checked" : ""} /> Vocals</label>
-            <label class="inline-check"><input type="checkbox" class="mx-src-g" ${bg ? "checked" : ""} /> Instruments</label>
+            <label class="inline-check"><input type="checkbox" title="Drums" aria-label="Drums" class="mx-src-d" ${bd ? "checked" : ""} /> D</label>
+            <label class="inline-check"><input type="checkbox" title="Vocals" aria-label="Vocals" class="mx-src-v" ${bv ? "checked" : ""} /> V</label>
+            <label class="inline-check"><input type="checkbox" title="Instruments" aria-label="Instruments" class="mx-src-g" ${bg ? "checked" : ""} /> I</label>
           </div>
           <select class="mx-follow">
             ${Object.entries(MATRIX_MODE_LABELS).map(([k, txt]) => `<option value="${k}" ${k === mode ? "selected" : ""}>${txt}</option>`).join("")}
@@ -7636,6 +8057,9 @@ function renderSectionMatrixModal() {
             <option value="full_phrases" ${tStyleVal === "full_phrases" ? "selected" : ""}>Full Phrases</option>
             <option value="hybrid" ${tStyleVal === "hybrid" ? "selected" : ""}>Hybrid / Both</option>
             <option value="universal" ${tStyleVal === "universal" ? "selected" : ""}>Universal</option>
+            <option value="source_patterns" ${tStyleVal === "source_patterns" ? "selected" : ""}>Source-Locked Patterns</option>
+            <option value="evidence_phrases" ${tStyleVal === "evidence_phrases" ? "selected" : ""}>Evidence-Guided Phrases</option>
+            <option value="musical_hybrid" ${tStyleVal === "musical_hybrid" ? "selected" : ""}>Musical Hybrid (anchored)</option>
           </select>
           <select class="mx-cadence" title="Multi-Bar Cadence">
             <option value="" ${cadenceVal === "" ? "selected" : ""}>Cadence: Auto</option>
@@ -7647,25 +8071,25 @@ function renderSectionMatrixModal() {
           </select>
         </div>
       </td>
-      <td><input type="number" class="matrix-num mx-speed" min="0.10" max="5.00" step="0.05" value="${speedVal}" title="Relative highway speed multiplier (0.10x crawl to 5.00x hyper)" /> x</td>
-      <td><input type="number" class="matrix-num mx-density" min="30" max="250" step="5" value="${densPct}" title="Section note density %" /> %</td>
-      <td><input type="number" class="matrix-num mx-triples" min="0" max="100" step="5" value="${triVal}" placeholder="Auto" title="Blank = inherit global/course triple %" /> %</td>
-      <td><input type="number" class="matrix-num mx-doubles" min="0" max="100" step="5" value="${dblVal}" placeholder="Auto" title="Blank = inherit global/course double %" /> %</td>
-      <td><input type="number" class="matrix-num mx-quads" min="0" max="100" step="5" value="${quadVal}" placeholder="Auto" title="Blank = inherit global/course quad &amp; stream %" /> %</td>
+      <td><input type="number" class="matrix-num mx-speed" min="0.10" max="5.00" step="0.05" value="${speedVal}" title="Relative highway speed multiplier (0.10x crawl to 5.00x hyper)" /></td>
+      <td><input type="number" class="matrix-num mx-density" min="30" max="250" step="5" value="${densPct}" title="Section note density %" /></td>
+      <td><input type="number" class="matrix-num mx-triples" min="0" max="100" step="5" value="${triVal}" placeholder="Auto" title="Blank = inherit global/course triple %" /></td>
+      <td><input type="number" class="matrix-num mx-doubles" min="0" max="100" step="5" value="${dblVal}" placeholder="Auto" title="Blank = inherit global/course double %" /></td>
+      <td><input type="number" class="matrix-num mx-quads" min="0" max="100" step="5" value="${quadVal}" placeholder="Auto" title="Blank = inherit global/course quad &amp; stream %" /></td>
       <td>
         <div class="matrix-blend-cell" style="min-width:110px;">
-          <label class="inline-check">Cpx <input type="number" class="matrix-num mx-comp" min="0" max="100" step="5" value="${compVal}" placeholder="Auto" /> %</label>
-          <label class="inline-check">Syn <input type="number" class="matrix-num mx-syncopation" min="0" max="100" step="5" value="${syncVal}" placeholder="Auto" /> %</label>
+          <label class="inline-check">Cpx <input type="number" class="matrix-num mx-comp" min="0" max="100" step="5" value="${compVal}" placeholder="Auto" /></label>
+          <label class="inline-check">Syn <input type="number" class="matrix-num mx-syncopation" min="0" max="100" step="5" value="${syncVal}" placeholder="Auto" /></label>
         </div>
       </td>
       <td>
         <div class="matrix-blend-cell" style="min-width:110px;">
-          <label class="inline-check">Snr <input type="number" class="matrix-num mx-snare-up" min="0" max="100" step="5" value="${snUpVal}" placeholder="Auto" /> %</label>
-          <label class="inline-check">D/K <input type="number" class="matrix-num mx-donkat" min="0" max="100" step="5" value="${dkVal}" placeholder="Auto" /> %</label>
+          <label class="inline-check">Snr <input type="number" class="matrix-num mx-snare-up" min="0" max="100" step="5" value="${snUpVal}" placeholder="Auto" /></label>
+          <label class="inline-check">D/K <input type="number" class="matrix-num mx-donkat" min="0" max="100" step="5" value="${dkVal}" placeholder="Auto" /></label>
         </div>
       </td>
-      <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /> %</td>
-      <td><input type="number" class="matrix-num mx-kusu" min="0" max="100" step="5" value="${kusuVal}" placeholder="Auto" title="Blank = inherit global Shaking Ball %" /> %</td>
+      <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /></td>
+      <td><input type="number" class="matrix-num mx-kusu" min="0" max="100" step="5" value="${kusuVal}" placeholder="Auto" title="Blank = inherit global Shaking Ball %" /></td>
       <td><input type="number" class="matrix-num mx-maxhits" min="4" max="10" step="1" value="${hitsVal}" placeholder="Auto" title="Max hits per bar eligible for triples (4-10)" /></td>
       <td>
         <div class="matrix-blend-cell">
@@ -7677,6 +8101,35 @@ function renderSectionMatrixModal() {
       <td><button type="button" class="btn-xs mx-jump">Go</button></td>
     `;
 
+    tr.querySelector(".matrix-section-name").textContent = sec.label || `Part ${idx + 1}`;
+    const profileSelect = document.createElement("select");
+    profileSelect.className = "matrix-row-profile";
+    profileSelect.setAttribute("aria-label", "Profile for " + (sec.label || `Part ${idx + 1}`));
+    TaikoProfiles.populate(profileSelect, cachedBuiltinProfiles, cachedSliderProfiles, cachedProfileInfo, "Row profile…");
+    tr.firstElementChild.append(profileSelect);
+    const controls = [...tr.querySelectorAll("input,select")].filter(el => el !== profileSelect);
+    let priorDirty = "0";
+    let priorDisabled = [];
+    profileSelect.addEventListener("change", () => {
+      const profile = selectedProfile(profileSelect.value);
+      if (profile && !tr._stagedProfile) {
+        priorDirty = tr.dataset.dirty;
+        priorDisabled = controls.map(el => el.disabled);
+      }
+      tr._stagedProfile = profile ? structuredClone(profile) : null;
+      if (profile) {
+        controls.forEach(el => el.disabled = true);
+        markDirty();
+        profileSelect.title = (cachedProfileInfo[TaikoProfiles.title(profileSelect.value)]?.description || "Saved profile") +
+          " · Applies course-specific settings on Preview/Export. Other row fields are not changed.";
+      } else {
+        controls.forEach((el,i) => el.disabled = priorDisabled[i] || false);
+        tr.dataset.dirty = priorDirty;
+        tr.classList.toggle("matrix-row-dirty", priorDirty === "1");
+        profileSelect.title = "Select a profile or edit settings manually.";
+      }
+      tr.classList.toggle("matrix-profile-staged", Boolean(profile));
+    });
     const markDirty = () => {
       tr.dataset.dirty = "1";
       tr.classList.add("matrix-row-dirty");
@@ -7688,6 +8141,7 @@ function renderSectionMatrixModal() {
 
     [chkD, chkV, chkG].forEach((c) => c.addEventListener("change", () => {
       selF.value = matrixModeFromChecks(chkD.checked, chkV.checked, chkG.checked);
+      tr.dataset.sourceDirty = "1";
       markDirty();
     }));
     selF.addEventListener("change", () => {
@@ -7695,6 +8149,7 @@ function renderSectionMatrixModal() {
       chkD.checked = nd;
       chkV.checked = nv;
       chkG.checked = ng;
+      tr.dataset.sourceDirty = "1";
       markDirty();
     });
     const selBlend = tr.querySelector(".mx-blend");
@@ -7705,6 +8160,7 @@ function renderSectionMatrixModal() {
     });
     tr.querySelectorAll(".mx-lead, .mx-tstyle, .mx-cadence, .mx-speed, .mx-density, .mx-triples, .mx-doubles, .mx-quads, .mx-comp, .mx-syncopation, .mx-snare-up, .mx-donkat, .mx-rolls, .mx-kusu, .mx-maxhits, .mx-invert, .mx-gogo, .mx-baroff").forEach((el) => {
       el.addEventListener("change", markDirty);
+      if (el instanceof HTMLInputElement && el.type === "number") el.addEventListener("input", markDirty);
     });
     tr.querySelector(".mx-jump").addEventListener("click", () => {
       selectSection(idx);
@@ -7735,6 +8191,19 @@ function applySectionMatrixToOverrides() {
     const sec = secs[idx];
     if (!sec) return;
     dirtyCount += 1;
+    if (tr._stagedProfile) {
+      sec.difficulty_rules ||= {};
+      for (const d of targetDiffs) {
+        const prior = sec.difficulty_rules[d] || sec;
+        const patch = TaikoProfiles.sectionPatch(tr._stagedProfile, d);
+        // Only arrangement fields, preserve per-course effects, speed and timing.
+        sec.difficulty_rules[d] = {...prior, ...patch};
+        for (const k of ["difficulty_rules","start_sec","end_sec","label","bpm","bpm_multiplier","offset_shift_ms","numerator","denominator"]) {
+          delete sec.difficulty_rules[d][k];
+        }
+      }
+      return;
+    }
 
     const mode = tr.querySelector(".mx-follow").value;
     const scrollMult = Math.max(0.10, Math.min(5.0, parseFloat(tr.querySelector(".mx-speed").value || "1") || 1.0));
@@ -7782,6 +8251,7 @@ function applySectionMatrixToOverrides() {
     const newRule = {
       ...baseRule,
       follow_mode: mode,
+      source_policy: tr.dataset.sourceDirty === "1" ? (mode === "auto" ? null : "strict") : baseRule.source_policy || null,
       scroll_multiplier: scrollMult,
       density_scale: densScale,
       groove_triple_style: tStyleVal,
@@ -7805,7 +8275,10 @@ function applySectionMatrixToOverrides() {
 
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     if (applyToAll) {
-      sec.follow_mode = mode;
+      if (tr.dataset.sourceDirty === "1") {
+        sec.follow_mode = mode;
+        sec.source_policy = newRule.source_policy;
+      }
       sec.scroll_multiplier = scrollMult;
       sec.density_scale = densScale;
       sec.groove_triple_style = tStyleVal;
@@ -7827,16 +8300,33 @@ function applySectionMatrixToOverrides() {
       sec.phrasing_lead = phrasingLead;
     }
     for (const d of targetDiffs) {
-      sec.difficulty_rules[d] = { ...newRule };
+      const prior = sec.difficulty_rules[d] || sec;
+      sec.difficulty_rules[d] = tr.dataset.sourceDirty === "1" ? {...newRule}
+        : {...newRule, follow_mode:prior.follow_mode || "auto", source_policy:prior.source_policy || null};
     }
   });
   return dirtyCount;
 }
 
+const matrixModal = document.getElementById("sectionMatrixModal");
+const matrixWindow = matrixModal.querySelector(".modal-card");
+const matrixMaxButton = document.getElementById("btnMatrixMaximize");
+matrixMaxButton.addEventListener("click", () => {
+  const maximized = matrixModal.classList.toggle("matrix-maximized");
+  matrixWindow.style.removeProperty("width");
+  matrixWindow.style.removeProperty("height");
+  matrixMaxButton.textContent = maximized ? "Restore" : "Maximize";
+  matrixMaxButton.setAttribute("aria-pressed", String(maximized));
+});
+document.getElementById("matrixColumnView").addEventListener("change", event => {
+  matrixModal.querySelector(".matrix-table-wrap").dataset.view = event.target.value;
+});
+
 document.getElementById("btnOpenSectionMatrix").addEventListener("click", () => {
   if (!state.data || state.importId) return;
   renderSectionMatrixModal();
   document.getElementById("sectionMatrixModal").classList.remove("hidden");
+  document.getElementById("btnCloseSectionMatrix").focus({preventScroll:true});
 });
 editorField("resetSongName").onclick = refreshSongInfo;
 editorField("applySongName").onclick = () => {
@@ -7846,9 +8336,29 @@ editorField("applySongName").onclick = () => {
   showName("matrixName");
   editorField("matrixNamePreview").textContent += " • Applied to editor. Save a draft or export to keep.";
 };
-document.getElementById("btnCloseSectionMatrix").addEventListener("click", () => {
-  document.getElementById("sectionMatrixModal").classList.add("hidden");
-});
+let matrixClosePending = false;
+async function closeSectionMatrix() {
+  if (matrixClosePending || matrixModal.classList.contains("hidden")) return;
+  if (state.rebuildInFlight) {
+    showToast("Wait for the chart rebuild to finish before closing the matrix.");
+    return;
+  }
+  matrixClosePending = true;
+  try {
+    if (hasPendingMatrixEdits()) {
+      const answer = await labDialog("Unapplied Section Matrix edits",
+        "These changes have not been applied to the chart. Close the matrix and discard them?",
+        [["cancel","Keep editing"],["discard","Discard and close","btn-danger"]]);
+      if (answer !== "discard") return;
+      markMatrixRowsApplied();
+    }
+    matrixModal.classList.add("hidden");
+    document.getElementById("btnOpenSectionMatrix")?.focus({preventScroll:true});
+  } finally {
+    matrixClosePending = false;
+  }
+}
+document.getElementById("btnCloseSectionMatrix").addEventListener("click", closeSectionMatrix);
 document.getElementById("btnMatrixAllDiffs").addEventListener("click", () => {
   document.querySelectorAll(".matrix-diff-chk").forEach((c) => { c.checked = true; });
 });
@@ -7898,8 +8408,17 @@ document.getElementById("btnPreviewSectionMatrix").addEventListener("click", asy
   if (!commitName("matrixName")) return;
   const changed = applySectionMatrixToOverrides();
   if (changed < 0) return;
+  const profileRows = [...document.querySelectorAll("#sectionMatrixBody tr")].some(row => row._stagedProfile);
+  const targets = [...document.querySelectorAll(".matrix-diff-chk:checked")].map(c => c.value);
+  // The edited rows now live in state.data.overrides, not only in matrix controls.
+  // They remain unsaved at the editor checkpoint even if the rebuild needs retrying.
+  markMatrixRowsApplied();
   state.editSeq += 1;
   await rebuildChart(false);
+  if (profileRows) {
+    renderSectionMatrixModal();
+    document.querySelectorAll(".matrix-diff-chk").forEach(c => c.checked = targets.includes(c.value));
+  }
   populateInspector();
   renderSectionList();
   showToast(changed > 0 ? `Applied ${changed} modified section(s) to preview` : "Preview refreshed");
@@ -7917,7 +8436,7 @@ document.getElementById("btnCloseSaveAsModal").addEventListener("click", () => {
 });
 
 document.getElementById("btnMatrixOverwrite").addEventListener("click", async () => {
-  if (chartBuilderDraft) return showToast("Apply or discard Chart Builder changes before exporting.");
+  if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before exporting.");
   saveUndoPoint();
   if (!commitName("saveAs")) return;
   const changed = applySectionMatrixToOverrides();
@@ -7929,7 +8448,7 @@ document.getElementById("btnMatrixOverwrite").addEventListener("click", async ()
 });
 
 document.getElementById("btnMatrixSaveAsNew").addEventListener("click", async () => {
-  if (chartBuilderDraft) return showToast("Apply or discard Chart Builder changes before exporting.");
+  if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before exporting.");
   if (!commitName("saveAs")) return;
   const changed = applySectionMatrixToOverrides();
   if (changed < 0) return;
@@ -8071,13 +8590,13 @@ document.getElementById("btnCloseExportDraftModal").addEventListener("click", ()
   document.getElementById("exportDraftModal").classList.add("hidden");
 });
 document.getElementById("btnExportDraftOverwrite").addEventListener("click", async () => {
-  if (chartBuilderDraft) return showToast("Apply or discard Chart Builder changes before exporting.");
+  if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before exporting.");
   if (!commitName("exportDraft")) return;
   document.getElementById("exportDraftModal").classList.add("hidden");
   await rebuildChart(true);
 });
 document.getElementById("btnExportDraftAsNew").addEventListener("click", async () => {
-  if (chartBuilderDraft) return showToast("Apply or discard Chart Builder changes before exporting.");
+  if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before exporting.");
   if (!state.data || !state.songId) return;
   if (!commitName("exportDraft")) return;
   const newTitle = state.data.overrides.title;
@@ -8176,3 +8695,4 @@ document.getElementById("topThemeSelect")?.addEventListener("change", (e) => {
   const tSel = document.getElementById("topThemeSelect");
   if (tSel && [...tSel.options].some((o) => o.value === savedT)) tSel.value = savedT;
 })();
+bindRhythmSourceChecks();

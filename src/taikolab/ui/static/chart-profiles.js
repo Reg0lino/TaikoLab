@@ -1,0 +1,114 @@
+/* Shared profile UI and section projection. No generation or persistence here. */
+(function(root) {
+  "use strict";
+  const prefix = "__builtin__:";
+  const isBuiltin = name => name.startsWith(prefix);
+  const title = name => isBuiltin(name) ? name.slice(prefix.length) : name;
+  const resolve = (key, builtins, saved) => isBuiltin(key) ? builtins[title(key)] : saved[key];
+  function populate(select, builtins, saved, info, placeholder = "-- Choose Profile --") {
+    const prev = select.value;
+    select.replaceChildren(new Option(placeholder, ""));
+    for (const [label, names, builtin] of [
+      ["Starter profiles", Object.keys(builtins).filter(n => info[n]), true],
+      ["My saved profiles", Object.keys(saved).sort(), false],
+      ["Legacy presets", Object.keys(builtins).filter(n => !info[n]), true],
+    ]) {
+      if (!names.length) continue;
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const name of names) {
+        const option = new Option(name, builtin ? prefix + name : name);
+        option.title = info[name]?.description || "";
+        group.append(option);
+      }
+      select.append(group);
+    }
+    if ([...select.options].some(o => o.value === prev)) select.value = prev;
+  }
+  function detail(host, key, info, profile, diff = "oni") {
+    host.replaceChildren();
+    if (!profile) return;
+    const meta = isBuiltin(key) ? info[title(key)] : null;
+    const desc = document.createElement("div");
+    desc.textContent = meta?.description || "Saved slider settings. Load or stage to inspect the values.";
+    host.append(desc);
+    const by = k => courseValue(profile[k], diff);
+    const pct = v => v == null ? "inherit" : Math.round(v * 100) + "%";
+    const rule = by("difficulty_overrides") || {};
+    const stats = document.createElement("div");
+    stats.className = "profile-stats";
+    stats.textContent = diff.toUpperCase() + " · " + (rule.follow_mode || "course").replaceAll("_", " ") +
+      " · " + (rule.source_policy || "legacy") + " · Density " + pct(rule.density_scale) +
+      " · Dbl " + pct(by("groove_double_density_by_course")) + " / Trp " + pct(by("groove_triple_density_by_course")) +
+      " / Quad " + pct(by("groove_quad_density_by_course")) +
+      " · " + (profile.groove_phrase_cadence || "inherit").replaceAll("_", " ");
+    host.append(stats);
+    if (meta?.motifs?.length) {
+      const strip = document.createElement("div");
+      strip.className = "profile-motif-row";
+      strip.title = "Illustrative pattern targets; eligibility depends on source, BPM and difficulty.";
+      const caption = document.createElement("span");
+      caption.textContent = "Pattern examples";
+      strip.append(caption);
+      for (const motif of meta.motifs) {
+        const sample = document.createElement("span");
+        sample.className = "profile-motif";
+        sample.setAttribute("aria-label", motif);
+        sample.title = motif;
+        for (const char of motif) {
+          const dot = document.createElement("i");
+          dot.className = char === "D" ? "profile-don" : char === "K" ? "profile-ka" : "profile-rest";
+          sample.append(dot);
+        }
+        strip.append(sample);
+      }
+      host.append(strip);
+    }
+  }
+  const courseValue = (map, diff) => map?.[diff] ?? (diff === "ura" ? map?.oni : undefined);
+  // Section rules do not have a hi-hat/stream/ramp/variation field. Never pretend
+  // to set them or modify global values, time geometry, scroll or effect flags.
+  function sectionPatch(profile, diff) {
+    const result = {};
+    const copy = (key, value) => { if (value != null) result[key] = value; };
+    const course = courseValue(profile.difficulty_overrides, diff) || {};
+    for (const k of ["follow_mode", "source_policy", "density_scale"]) copy(k, course[k]);
+    if (course.source_policy === "automatic" || course.follow_mode === "auto") {
+      result.follow_mode = "auto";
+      result.source_policy = null; // Section policy supports inherit/strict/preferred only.
+    } else if (course.follow_mode && !course.source_policy) {
+      result.source_policy = "strict";
+    }
+    for (const [local, global] of Object.entries({
+      groove_triple_density:"groove_triple_density_by_course",
+      groove_double_density:"groove_double_density_by_course",
+      groove_quad_density:"groove_quad_density_by_course",
+      groove_triple_complexity:"groove_triple_complexity_by_course",
+      fill_roll_density:"fill_roll_density_by_course",
+    })) copy(local, courseValue(profile[global], diff));
+    for (const k of ["groove_triple_style","groove_phrase_cadence","groove_triple_max_bpm",
+      "groove_triple_max_hits","groove_syncopation_variety","snare_upbeat_triple_chance",
+      "groove_don_kat_balance","kusudama_density","enable_big_notes","fold_blasts_to_rolls",
+      "big_note_threshold","cymbal_sensitivity","ride_cymbal_mode","vocal_min_strength",
+      "guitar_min_strength","quiet_guitar_behavior","quiet_guitar_rms_threshold"]) copy(k, profile[k]);
+    copy("blend_style", course.blend_style ?? profile.default_blend_style);
+    copy("phrasing_lead", course.phrasing_lead ?? profile.default_phrasing_lead);
+    return result;
+  }
+  function mergeCourseRules(existing, incoming, starter) {
+    const result = structuredClone(existing || {});
+    for (const [diff, rule] of Object.entries(incoming || {})) {
+      const prior = result[diff] || {};
+      result[diff] = {...prior};
+      // Only arrangement keys; never transplant star ratings from another song.
+      for (const key of ["follow_mode","source_policy","density_scale","phrase_variation","blend_style","phrasing_lead"]) {
+        if (Object.hasOwn(rule, key)) result[diff][key] = rule[key];
+        else if (starter && ["blend_style","phrasing_lead"].includes(key)) delete result[diff][key];
+      }
+    }
+    return result;
+  }
+  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules};
+  if (typeof module !== "undefined") module.exports = api;
+  root.TaikoProfiles = api;
+})(typeof window !== "undefined" ? window : globalThis);

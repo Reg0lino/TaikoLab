@@ -1,0 +1,71 @@
+.dna-pattern-strip { display:inline-flex; align-items:center; gap:.24em; flex-wrap:nowrap; vertical-align:middle; }
+.dna-pattern-dot { display:inline-block; flex:none; width:.8em; height:.8em; border:1px solid #eee; border-radius:50%; box-sizing:border-box; }
+.dna-pattern-dot.dna-don { background:#e34d38; }
+.dna-pattern-dot.dna-ka { background:#489cdb; }
+.dna-pattern-dot.dna-rest { width:.35em; height:.35em; margin:0 .225em; background:var(--muted,#888); border:0; }
+.dna-report { margin-top:6px; border:1px solid var(--border,#333); padding:8px; background:var(--surface-alt,#101010); }
+.dna-report[hidden] { display:none !important; }
+.dna-report p { margin:5px 0; color:var(--muted,#aaa); }
+.dna-report-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); gap:6px; }
+.dna-report-grid > div { border:1px solid var(--border,#333); padding:6px; min-width:0; }
+.dna-report-grid small { display:block; color:var(--muted,#aaa); margin:3px 0; }
+.dna-report-pattern { display:flex; align-items:center; gap:6px; margin-top:4px; overflow:auto; }
+.dna-report-pattern .dna-pattern-strip { flex-shrink:0; }
+.dna-fill-don { border-color:#e34d38 !important; }
+.dna-fill-ka { border-color:#489cdb !important; }
+
+/* Selection toolbar: compact but still wraps safely on narrower windows. */
+.selection-bar { gap:3px !important; }
+.selection-bar > button { padding:3px 6px !important; min-width:0 !important; white-space:nowrap; }
+.dna-report-button { border:1px solid #489cdb !important; color:var(--text,#eee); font-weight:700; }
+.dna-report-button:not(:disabled):hover, .dna-report-button[aria-expanded="true"] { background:#21435e !important; color:#fff !important; }
+.dna-meter-card { border-color:#489cdb !important; }
+.dna-meter-row { display:flex; align-items:baseline; justify-content:space-between; gap:6px; padding:3px 0; border-bottom:1px solid var(--border,#333); font-variant-numeric:tabular-nums; }
+.dna-meter-row:last-child { border-bottom:0; }
+.dna-meter-row > span:last-child { color:var(--text,#eee); font-weight:600; white-space:nowrap; }
+
+/* Rebuilder examples are single visual strips, not eight independent grid
+   children. Override the legacy per-hit grid container only in this panel. */
+.cb-pattern-examples {
+  display:grid !important;
+  grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+  gap:4px !important;
+  min-width:0;
+}
+.cb-pattern-examples > .cb-pattern {
+  display:flex !important;
+  align-items:center;
+  justify-content:center;
+  min-width:0 !important;
+  width:100%;
+  box-sizing:border-box;
+  overflow:hidden;
+  padding:3px 5px !important;
+  height:auto !important;
+  min-height:24px;
+}
+.cb-pattern [data-source-pattern] {
+  display:flex;
+  justify-content:center;
+  width:100%;
+  min-width:0;
+}
+.cb-pattern .dna-pattern-strip {
+  display:grid !important;
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(0,1fr);
+  align-items:center;
+  justify-items:center;
+  gap:2px;
+  width:min(100%,144px);
+  min-width:0;
+  margin:0 auto;
+}
+.cb-pattern .dna-pattern-dot {
+  width:min(12px,100%);
+  height:auto;
+  aspect-ratio:1;
+  margin:0;
+  flex:none;
+}
+.cb-pattern .dna-pattern-dot.dna-rest { width:min(5px,100%); margin:0; }

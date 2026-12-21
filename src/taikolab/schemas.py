@@ -9,9 +9,10 @@ from pydantic import BaseModel, Field, model_validator
 
 DrumClass = Literal["kick", "snare", "hihat", "tom", "crash", "ride", "unknown"]
 DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
+RhythmSourcePolicy = Literal["strict", "preferred", "automatic"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
-GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal"]
+GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases", "musical_hybrid"]
 PhraseCadence = Literal["classic_4bar", "turnaround", "escalate_4bar", "call_resp_8bar", "asymmetric"]
 FollowMode = Literal[
     "auto",
@@ -105,6 +106,25 @@ class GpHints(BaseModel):
     track_roles: list[str] = Field(default_factory=list)
 
 
+class MidiMeasureSpan(BaseModel):
+    """One retained MIDI solver span, in decoded audio coordinates.
+
+    This is the accepted output geometry, not an assertion that the source
+    recording or original MIDI arrangement is correct.
+    """
+    solver_bar_index: int = Field(ge=0)
+    start_sec: float = Field(ge=0.0, allow_inf_nan=False)
+    end_sec: float = Field(gt=0.0, allow_inf_nan=False)
+    numerator: int = Field(ge=1, le=32)
+    denominator: int = Field(ge=1, le=32)
+
+    @model_validator(mode="after")
+    def _validate_span(self) -> MidiMeasureSpan:
+        if self.end_sec <= self.start_sec:
+            raise ValueError("MIDI measure must have positive duration")
+        return self
+
+
 class SongAnalysis(BaseModel):
     schema_version: str = "1.0"
     song_id: str
@@ -120,6 +140,13 @@ class SongAnalysis(BaseModel):
     guitar_events: list[OnsetEvent] = Field(default_factory=list)
     energy_curve: list[EnergyPoint] = Field(default_factory=list)
     gp_hints: GpHints | None = None
+    # Optional binding to an independently versioned, local alignment sidecar.
+    alignment_id: str | None = None
+    # Exact retained MIDI output spans, published with the analysis itself.
+    # Old projects intentionally retain their pre-existing quantizer path.
+    midi_measure_spans: tuple[MidiMeasureSpan, ...] | None = None
+    # Opt in on fresh imports; preserve saved chart slot identities.
+    midi_subdivision_version: Literal[1] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +163,7 @@ class TempoAnchor(BaseModel):
 
 
 class SectionDifficultyRule(BaseModel):
+    source_policy: RhythmSourcePolicy | None = None
     follow_mode: FollowMode = "auto"
     drum_sensitivity: float = Field(default=1.0, ge=0.1, le=3.0)
     vocal_sensitivity: float = Field(default=1.0, ge=0.1, le=3.0)
@@ -173,6 +201,7 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    source_policy: RhythmSourcePolicy | None = None
     start_sec: float = Field(ge=0.0)
     end_sec: float = Field(gt=0.0)
     label: str = ""
@@ -233,6 +262,8 @@ class DownbeatMarker(BaseModel):
 
 class DifficultyRuleOverride(BaseModel):
     follow_mode: FollowMode | None = None
+    source_policy: RhythmSourcePolicy | None = None
+    honor_section_sources: bool = True
     max_nps: float | None = Field(default=None, gt=0.5, le=30.0)
     star_rating: int | None = Field(default=None, ge=1, le=12)
     density_scale: float | None = Field(default=None, ge=0.5, le=2.5)
@@ -242,6 +273,7 @@ class DifficultyRuleOverride(BaseModel):
 
 
 class ChartControlSettings(BaseModel):
+    hihat_mode: Literal["legacy", "full", "adaptive", "accents", "ignore"] = "legacy"
     target_highway_speed: float | None = Field(default=None, ge=70.0, le=280.0)
     big_note_threshold: float | None = Field(default=None, ge=0.6, le=0.98)
     quiet_guitar_rms_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -271,6 +303,8 @@ class ChartControlSettings(BaseModel):
     groove_triple_style: GrooveTripleStyle | None = None
     groove_phrase_cadence: PhraseCadence | None = None
     groove_quad_density_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
+    groove_stream_density_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
+    include_ura: bool = False
     snare_upbeat_triple_chance: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_syncopation_variety: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_don_kat_balance: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -312,6 +346,9 @@ class ChartControlSettings(BaseModel):
                 raise ValueError(
                     f"Groove-quad density for {difficulty} must be between 0.0 and 1.0"
                 )
+        for difficulty, density in self.groove_stream_density_by_course.items():
+            if not 0.0 <= density <= 1.0:
+                raise ValueError(f"Groove-stream density for {difficulty} must be between 0.0 and 1.0")
         for difficulty, comp in self.groove_triple_complexity_by_course.items():
             if not 0.0 <= comp <= 1.0:
                 raise ValueError(
@@ -343,6 +380,12 @@ class SongOverrides(ChartControlSettings):
 
     @model_validator(mode="after")
     def _validate_balloon_counts(self) -> SongOverrides:
+        if self.include_ura and "ura" not in self.course_sources:
+            if "ura" not in self.difficulty_overrides and "oni" in self.difficulty_overrides:
+                self.difficulty_overrides["ura"] = self.difficulty_overrides["oni"].model_copy(update={"star_rating": None})
+            for section in self.sections:
+                if "ura" not in section.difficulty_rules and "oni" in section.difficulty_rules:
+                    section.difficulty_rules["ura"] = section.difficulty_rules["oni"].model_copy(deep=True)
         if self.audio_fade_duration_sec is not None and self.trim_end_sec is None:
             raise ValueError("An audio fade requires a chart tail trim.")
         for difficulty, counts in self.balloon_counts_by_course.items():

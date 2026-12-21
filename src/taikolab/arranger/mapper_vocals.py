@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
+from taikolab.arranger.section_builder import source_allowed_at_time
 from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time, resolve_section_context_at_time, resolve_section_thresholds_at_time
 from taikolab.config import AppConfig
 from taikolab.schemas import DrumHit, OnsetEvent, SongOverrides, TaikoNote
@@ -35,6 +36,8 @@ def map_vocal_cadence(
         eff_mode, _, vocal_sens, enable_big = resolve_section_context_at_time(
             ev.time_sec, plan, overrides, measure_mid_sec=mid_t
         )
+        if not source_allowed_at_time("vocals", ev.time_sec, plan, overrides):
+            continue
         if eff_mode not in ("vocals", "vocals_guitar"):
             continue
         if plan.low_energy_guitar:
@@ -82,6 +85,8 @@ def map_vocal_cadence(
         if loc is None:
             continue
         m_idx, s_idx = loc
+        if not source_allowed_at_time("drums", hit.time_sec, plans[m_idx], overrides):
+            continue
         if resolve_follow_mode_at_time(hit.time_sec, plans[m_idx], overrides) != "vocals":
             continue
         if plans[m_idx].blend_style != "simultaneous" and vocal_count_by_bar.get(m_idx, 0) > 0:
@@ -123,6 +128,8 @@ def weave_hybrid_vocal_hooks(
         m_idx, s_idx = loc
         plan = plans[m_idx]
         eff_mode = resolve_follow_mode_at_time(ev.time_sec, plan, overrides)
+        if not source_allowed_at_time("vocals", ev.time_sec, plan, overrides):
+            continue
         if eff_mode not in ("hybrid", "drums_vocals", "all_balanced") or plan.low_energy_guitar:
             continue
 

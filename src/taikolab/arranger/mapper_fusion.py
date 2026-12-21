@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
+from taikolab.arranger.section_builder import source_allowed_at_time
 from taikolab.arranger.section_builder import MeasurePlan, resolve_section_context_at_time, resolve_section_thresholds_at_time
 from taikolab.config import AppConfig
 from taikolab.schemas import OnsetEvent, SongOverrides, TaikoNote
@@ -29,6 +30,8 @@ def apply_guitar_fusion(
         plan = plans[m_idx]
         mid_t = 0.5 * (slots[m_idx].start_sec + slots[m_idx].end_sec)
         eff_mode, _, _, enable_big = resolve_section_context_at_time(ev.time_sec, plan, overrides, measure_mid_sec=mid_t)
+        if not source_allowed_at_time("guitar", ev.time_sec, plan, overrides):
+            continue
         if eff_mode not in ("hybrid", "guitar", "vocals_guitar", "all_balanced"):
             continue
         if plan.low_energy_guitar:
@@ -84,6 +87,8 @@ def apply_guitar_fusion(
             )
 
     for slot, plan in zip(slots, plans):
+        if not source_allowed_at_time("guitar", slot.start_sec, plan, overrides):
+            continue
         if not plan.low_energy_guitar or plan.quiet_guitar_behavior != "downbeat":
             continue
         measure_idx = slot.measure_idx

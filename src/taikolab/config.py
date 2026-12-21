@@ -142,6 +142,8 @@ def save_wizard_preferences(
     undo_history_limit: int | None = None,
     ui_scale: str | None = None,
     ui_webview_zoom: float | None = None,
+    ui_builder_webview_zoom: float | None = None,
+    ui_editor_webview_zoom: float | None = None,
     ui_theme: str | None = None,
     title_append_text: str | None = None,
 ) -> Path:
@@ -178,6 +180,10 @@ def save_wizard_preferences(
         preferences["ui_scale"] = ui_scale
     if ui_webview_zoom is not None:
         preferences["ui_webview_zoom"] = float(ui_webview_zoom)
+    if ui_builder_webview_zoom is not None:
+        preferences["ui_builder_webview_zoom"] = float(ui_builder_webview_zoom)
+    if ui_editor_webview_zoom is not None:
+        preferences["ui_editor_webview_zoom"] = float(ui_editor_webview_zoom)
     if ui_theme is not None:
         normalized_theme = "taiko-dark" if ui_theme == "midnight" else ui_theme
         if normalized_theme in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"):

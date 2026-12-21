@@ -27,6 +27,7 @@ class MeasureSlot:
     numerator: int
     denominator: int
     grid_size: int
+    midi_triplet_evidence: bool = False
 
 
 def choose_grid_size(numerator: int, denominator: int, bpm: float) -> int:
@@ -255,6 +256,7 @@ def _apply_section_shifts_to_slots(
                 numerator=slot.numerator,
                 denominator=slot.denominator,
                 grid_size=slot.grid_size,
+                midi_triplet_evidence=slot.midi_triplet_evidence,
             )
         )
     return out
@@ -292,6 +294,7 @@ def _apply_barline_times_to_slots(
                 numerator=slot.numerator,
                 denominator=slot.denominator,
                 grid_size=slot.grid_size,
+                midi_triplet_evidence=slot.midi_triplet_evidence,
             )
         )
     return out
@@ -541,7 +544,11 @@ def build_base_and_warped_slots(
         else:
             _flush_ht_run()
     _flush_ht_run()
+    straight_grids = [slot.grid_size for slot in base]
     _detect_triplet_grids(base, analysis)
+    if analysis.midi_subdivision_version == 1:
+        from taikolab.arranger.midi_subdivisions import apply_midi_subdivisions
+        apply_midi_subdivisions(base, analysis, straight_grids)
     warped = _apply_section_shifts_to_slots(base, overrides)
     warped = _apply_barline_times_to_slots(warped, overrides)
     return base, warped
@@ -556,6 +563,73 @@ def build_measure_slots(
     return warped
 
 
+def midi_grid_problem(analysis: SongAnalysis) -> str | None:
+    """Validate the inline grid against current analysis timing and meters.
+
+    An old analysis or an edited analysis with conflicting downbeats/regions
+    must not silently reuse stale geometry. Gaps require structural review;
+    never fill one with a fictitious measure.
+    """
+    spans = analysis.midi_measure_spans
+    if not spans or not analysis.alignment_id:
+        return "no captured MIDI measure grid"
+    if any(b.solver_bar_index <= a.solver_bar_index
+           for a, b in zip(spans, spans[1:])):
+        return "unordered solver measure identities"
+    if any(abs(b.start_sec - a.end_sec) > 1e-6
+           for a, b in zip(spans, spans[1:])):
+        return "gap or overlap between retained MIDI measures"
+    if spans[-1].end_sec > analysis.duration_sec + 0.00051:
+        return "MIDI measure extends beyond decoded audio"
+    downbeats = sorted(b.time_sec for b in analysis.beats if b.is_downbeat)
+    if len(downbeats) != len(spans) or any(
+            abs(t - b.start_sec) > 0.000051 for t, b in zip(downbeats, spans)):
+        return "MIDI grid differs from analysis downbeats"
+    regions = sorted(analysis.tempo_regions, key=lambda r: r.start_sec)
+    ri = 0
+    for b in spans:
+        while ri + 1 < len(regions) and regions[ri+1].start_sec <= b.start_sec + 0.000051:
+            ri += 1
+        if not regions:
+            return "MIDI grid has no tempo regions"
+        r = regions[ri]
+        if (r.start_sec > b.start_sec + 0.000051
+                or r.end_sec < b.end_sec - 0.000051
+                or (r.numerator, r.denominator) != (b.numerator, b.denominator)):
+            return "MIDI grid differs from analysis meter regions"
+        bpm = 240.0 * b.numerator / (b.denominator * (b.end_sec-b.start_sec))
+        if not 20.0 < bpm < 500.0:
+            return "MIDI measure duration not representable at its meter"
+    return None
+
+
+def _build_captured_midi_slots(
+    analysis: SongAnalysis, overrides: SongOverrides | None,
+) -> list[MeasureSlot]:
+    if midi_grid_problem(analysis) is not None:
+        return []
+    # Explicit user tempo anchors and custom taps retain the existing priority.
+    if overrides and (overrides.tempo_anchors or len(overrides.custom_downbeats) >= 2):
+        return []
+    slots = []
+    for i, b in enumerate(analysis.midi_measure_spans or ()):
+        duration = b.end_sec-b.start_sec
+        section = _active_section_at(b.start_sec + min(0.02, duration/2), overrides)
+        if section is not None and (section.numerator is not None or section.denominator is not None
+                                    or section.bpm is not None or section.bpm_multiplier != 1.0):
+            bpm, num, den = _resolve_meter_and_bpm(
+                b.start_sec + min(0.02, duration/2), duration, b.numerator, b.denominator, overrides,
+            )
+        else:
+            # Do not round or clamp BPM; encoded meter/BPM must reproduce
+            # the exact accepted measure duration in the TJA exporter.
+            num, den = b.numerator, b.denominator
+            bpm = 240.0 * num / (den * duration)
+        slots.append(MeasureSlot(i, b.start_sec, b.end_sec, bpm, num, den,
+                                 choose_grid_size(num, den, bpm)))
+    return slots
+
+
 def _build_unwarped_measure_slots(
     analysis: SongAnalysis,
     overrides: SongOverrides | None = None,
@@ -568,6 +642,10 @@ def _build_unwarped_measure_slots(
         )
         if tapped_slots:
             return tapped_slots
+
+    captured_slots = _build_captured_midi_slots(analysis, overrides)
+    if captured_slots:
+        return captured_slots
 
     beats = sorted(analysis.beats, key=lambda b: b.time_sec)
     has_explicit_anchors = bool(overrides and overrides.tempo_anchors)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import tkinter as tk
+from tkinter import messagebox
 from collections.abc import Callable
 from pathlib import Path
 
@@ -70,9 +71,30 @@ def main() -> None:
         webview.dispatch(apply_zoom)
 
     webview.bindjs("taikolabSetZoomFactor", set_zoom_from_page, is_async_return=True)
+    matrix_open = False
+
+    def set_matrix_open_from_page(resolve: Callable[..., None], is_open: bool) -> None:
+        nonlocal matrix_open
+        matrix_open = is_open is True
+        resolve({"ok": True})
+
+    webview.bindjs("taikolabSetMatrixOpen", set_matrix_open_from_page, is_async_return=True)
     webview.navigate(base_url)
 
     def on_closing() -> None:
+        # Destroying WebView directly bypasses its JavaScript beforeunload handler.
+        # Do not depend on a browser dirty-state notification arriving in time.
+        message = "Close the entire program? Unsaved edits or in-progress builds may be lost."
+        if matrix_open:
+            message += "\n\nTo close only the Section Matrix, choose No and use the red Close Matrix button."
+        if not messagebox.askyesno(
+            "Exit TaikoLab?",
+            message,
+            parent=root,
+            default=messagebox.NO,
+            icon=messagebox.WARNING,
+        ):
+            return
         try:
             webview.destroy_webview()
             server.stop()

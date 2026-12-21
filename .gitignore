@@ -63,3 +63,5 @@ src/taikolab/ui/static/assets/mario.png
 
 # Local alignment benchmark results
 /alignment_benchmarks/
+/Apply_TaikoLab_*
+/Fix_TaikoLab_*

@@ -6,13 +6,17 @@ from dataclasses import replace
 from math import gcd, lcm
 
 from taikolab.arranger.groove_triples import apply_groove_triples
+from taikolab.arranger.source_patterns import STYLE as SOURCE_PATTERN_STYLE, apply_source_patterns
+from taikolab.arranger.phrase_placement import EVIDENCE_STYLES
+from taikolab.arranger.musical_hybrid import STYLE as MUSICAL_STYLE, apply_musical_hybrid
 from taikolab.arranger.hori_filter import build_ergonomic_measures_with_balloons
 from taikolab.arranger.mapper_drums import PlacedCandidate, map_drum_hits
 from taikolab.arranger.mapper_fusion import apply_guitar_fusion
 from taikolab.arranger.mapper_vocals import map_vocal_cadence, weave_hybrid_vocal_hooks
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
 from taikolab.arranger.roll_integrity import balloon_positions, prune_invalid_rolls
-from taikolab.arranger.section_builder import _find_section_override, build_measure_plans
+from taikolab.arranger.section_builder import _find_section_override, build_measure_plans, source_allowed_at_time
+from taikolab.arranger.rhythm_sources import candidate_source
 from taikolab.config import AppConfig
 from taikolab.schemas import (
     ChartDifficulty,
@@ -305,6 +309,18 @@ def build_course(
     repair_manual_rolls: bool = False,
 ) -> ChartDifficulty:
     effective_rule_diff = rule_difficulty or difficulty
+    if overrides is not None and overrides.include_ura and effective_rule_diff == "ura":
+        # Inherit source selection (strict/preferred and course follow mode)
+        # for a newly generated Ura course; explicit Ura rules always win.
+        if "ura" not in overrides.difficulty_overrides and "oni" in overrides.difficulty_overrides:
+            overrides = overrides.model_copy(deep=True)
+            oni_rule = overrides.difficulty_overrides["oni"]
+            overrides.difficulty_overrides["ura"] = oni_rule.model_copy(update={"star_rating": None})
+        if any("oni" in sec.difficulty_rules and "ura" not in sec.difficulty_rules for sec in overrides.sections):
+            overrides = overrides.model_copy(deep=True)
+            for sec in overrides.sections:
+                if "oni" in sec.difficulty_rules and "ura" not in sec.difficulty_rules:
+                    sec.difficulty_rules["ura"] = sec.difficulty_rules["oni"].model_copy(deep=True)
     source_slots = base_slots if base_slots is not None else slots
     warped = _slots_differ(source_slots, slots)
 
@@ -387,11 +403,50 @@ def build_course(
     )
     if not (overrides and overrides.ride_cymbal_mode == "ignore"):
         fused = _add_repeated_phrase_ride_accents(fused, drum_cands, drum_hits, slots, effective_rule_diff)
+    # Final source audit, including secondary anchors and synthetic cymbal accents.
+    fused = {key: cand for key, cand in fused.items()
+             if source_allowed_at_time(candidate_source(cand.source), cand.time_sec,
+                                       plans[key[0]], overrides)
+             and source_allowed_at_time(candidate_source(cand.source),
+                 slots[key[0]].start_sec + (key[1] / slots[key[0]].grid_size)
+                 * (slots[key[0]].end_sec - slots[key[0]].start_sec),
+                 plans[key[0]], overrides)}
+    evidence_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in EVIDENCE_STYLES}
+    phrase_guard = {}
+    if evidence_bars:
+        boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)} if overrides else set()
+        phrase_guard["protected_phrase_bars"] = {
+            i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence
+        } | {i for i, slot in enumerate(slots) if any(slot.start_sec < t < slot.end_sec for t in boundaries)}
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
-        fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis
+        fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis,
+        **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {}),
+        **phrase_guard
     )
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
-    measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
+    protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence}
+    active_bars = {key[0] for key in fused}
+    protected_fills.update(i for i, plan in enumerate(plans)
+                           if plan.rhythm_sources is not None and i not in active_bars)
+    if overrides and any(p.rhythm_sources is not None for p in plans):
+        boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)}
+        protected_fills.update(i for i, slot in enumerate(slots)
+                               if any(slot.start_sec < t < slot.end_sec for t in boundaries))
+    source_pattern_bars = {i for i, plan in enumerate(plans)
+                           if plan.groove_triple_style == SOURCE_PATTERN_STYLE}
+    legacy_protected = protected_fills | source_pattern_bars | evidence_bars
+    if legacy_protected:
+        measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
+                                        protected_bars=legacy_protected)
+    else:
+        measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
+    if source_pattern_bars:
+        measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills)
+    if any(p.groove_triple_style == MUSICAL_STYLE for p in plans):
+        measures = apply_musical_hybrid(
+            measures, plans, fused,
+            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+        )
 
     _color_flip = {
         TaikoNote.DON.value: TaikoNote.KAT.value,

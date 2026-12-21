@@ -7,14 +7,21 @@ try:
 except Exception:
     pass
 
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 import mido
 import numpy as np
 import soundfile as sf
 
 from taikolab.edition import get_install_edition
+from taikolab.ingest.alignment.artifact import (
+    atomic_write_bytes, capture_artifact, fingerprint_file,
+)
+from taikolab.ingest.alignment.score_map import build_score_map
 from taikolab.ingest.stem_loader import (
     configure_runtime_threads,
     discover_song_files,
@@ -212,6 +219,17 @@ def _build_tick_to_sec(mid: mido.MidiFile) -> tuple[callable, list[tuple[int, in
     return tick_to_sec, ts_events, max_tick
 
 
+class _MidiParseResult(tuple):
+    """Five legacy return values plus raw metadata from the very same MIDI bytes."""
+
+    def __new__(cls, values, source_score, track_names, auxiliary_onsets=()):
+        result = super().__new__(cls, values)
+        result.source_score = source_score
+        result.track_names = track_names
+        result.auxiliary_onsets = tuple(auxiliary_onsets)
+        return result
+
+
 def _parse_midi_unified(
     midi_path: Path,
 ) -> tuple[
@@ -222,7 +240,16 @@ def _parse_midi_unified(
     list[tuple[float, float, int, bool]],
 ]:
     """Parse bars, drums, vocals, guitars, and sustained synth guide notes on ONE mido timeline."""
-    mid = mido.MidiFile(str(midi_path))
+    midi_bytes = midi_path.read_bytes()
+    mid = mido.MidiFile(file=BytesIO(midi_bytes))
+    source_score = None
+    try:
+        source_score = build_score_map(mid, source_sha256=sha256(midi_bytes).hexdigest())
+    except ValueError as exc:
+        # Strict source geometry may reject a legacy-compatible MIDI.
+        # Keep the existing import behavior, without inventing provenance.
+        print(f"[TaikoLab Alignment] Raw score capture unavailable: {exc}")
+    track_names = tuple(tr.name or "" for tr in mid.tracks)
     ppq = mid.ticks_per_beat
     tick_to_sec, ts_events, max_tick = _build_tick_to_sec(mid)
 
@@ -253,14 +280,15 @@ def _parse_midi_unified(
 
     for tr in mid.tracks:
         t_name = (tr.name or "").lower()
-        if any(k in t_name for k in _AUX_PERCUSSION_KEYWORDS):
-            continue
+        # Auxiliary instruments are excluded from chart notes, not score timing.
+        auxiliary_track = any(k in t_name for k in _AUX_PERCUSSION_KEYWORDS)
         tk = 0
         open_notes: dict[tuple[int, int], tuple[float, int]] = {}
         for msg in tr:
             tk += msg.time
             if msg.type == "program_change":
-                channel_programs[msg.channel] = int(msg.program)
+                if not auxiliary_track:
+                    channel_programs[msg.channel] = int(msg.program)
             elif msg.type == "note_on" and msg.velocity > 0:
                 t_sec = tick_to_sec(tk)
                 key = (msg.channel, int(msg.note))
@@ -284,12 +312,19 @@ def _parse_midi_unified(
     vocals: list[OnsetEvent] = []
     raw_guitars: list[OnsetEvent] = []
     synth_guide: list[tuple[float, float, int, bool]] = []
+    auxiliary_onsets: list[float] = []
 
     seen_drum_cls: dict[DrumClass, float] = {}
     last_vocal_t = -1.0
 
     for s_sec, e_sec, ch, pitch, raw_vel, t_name in all_notes:
         vel = max(0.2, min(1.0, float(raw_vel) / 127.0))
+        if any(k in t_name for k in _AUX_PERCUSSION_KEYWORDS):
+            auxiliary_onsets.append(s_sec)
+            # Neutral onset click for full-mix guide; never fake a pitched
+            # scratch/sample or pass it into the drum/chart classifier.
+            synth_guide.append((s_sec, min(e_sec, s_sec + 1.8), 38, True))
+            continue
         is_drum = (ch == 9)
         synth_guide.append((s_sec, min(e_sec, s_sec + 1.8), pitch, is_drum))
 
@@ -328,7 +363,10 @@ def _parse_midi_unified(
         else:
             guitars.append(g)
 
-    return bars, drums, vocals, guitars, synth_guide
+    return _MidiParseResult(
+        (bars, drums, vocals, guitars, synth_guide), source_score, track_names,
+        auxiliary_onsets=auxiliary_onsets,
+    )
 
 
 def _synthesize_midi_guide(
@@ -1195,6 +1233,22 @@ def sync_barlines_between_pins(
     return out
 
 
+def sync_source_barlines_between_pins(
+    barline_times: list[float], start_bar: int, end_bar: int,
+    templates, audio_path: Path, *, audio_offset_sec: float = 0.0,
+) -> list[float]:
+    """Source-aware repair uses the fingerprinted full mix, not unverified stems."""
+    from taikolab.ingest.alignment.pin_repair import solve_source_pins
+
+    if not 0 <= start_bar < end_bar < len(barline_times) or end_bar-start_bar < 2:
+        raise ValueError("Need at least 2 bars between pinned start and end barlines.")
+    if len(templates) > 128:
+        raise ValueError("Select at most 128 measures for source-aware repair.")
+    flux = _extract_two_band_percussive_flux(audio_path, is_isolated_drums=False)
+    return solve_source_pins(barline_times, start_bar, end_bar, templates, flux,
+                             offset_sec=audio_offset_sec)
+
+
 def _extract_two_band_percussive_flux(
     audio_path: Path,
     is_isolated_drums: bool = False,
@@ -1745,8 +1799,11 @@ def _rescue_broken_dp_islands(
     flux: dict | None = None,
     bt_beats: np.ndarray | None = None,
     dtw_bar_prior: np.ndarray | None = None,
+    opening=None,
 ) -> tuple[np.ndarray, int]:
-    """Identify <60% broken bar spans between healthy >=70% anchors and re-solve with 0.62x-1.48x wide DP."""
+    """Re-solve weak spans without moving a protected opening anchor."""
+    from taikolab.ingest.alignment.intro_guard import first_core_bar
+    prefix_core_idx = first_core_bar(raw_bars, midi_drums)
     n_bars = len(raw_bars)
     if n_bars < 6 or len(real_drums) < 8:
         return bar_times, 0
@@ -1833,6 +1890,10 @@ def _rescue_broken_dp_islands(
         step_t = 0.015
 
         for b_l, b_r in islands:
+            if opening is not None:
+                # The initial solver already chose the authored opening.
+                # Preserve its boundaries and the first core-drum downbeat.
+                b_l = max(b_l, opening.prefix_index)
             span_n = b_r - b_l + 1
             if span_n < 2 or span_n > 64:
                 continue
@@ -1902,7 +1963,12 @@ def _rescue_broken_dp_islands(
                     break
                 t0_k = t0_g[alive]
 
-                for r in wide_rates:
+                # Source MIDI already encodes tempo changes. A pre-drum
+                # bar is not evidence for an extra half/double-tempo warp.
+                search_rates = wide_rates
+                if prefix_core_idx is not None and b < prefix_core_idx:
+                    search_rates = wide_rates[(wide_rates >= 0.88) & (wide_rates <= 1.14)]
+                for r in search_rates:
                     d_cand = midi_d * float(r)
                     t1_c = t0_k + d_cand
                     s1_i = np.round((t1_c - t1_b) / step_t).astype(int) + half_w
@@ -2028,7 +2094,8 @@ def _print_honest_sync_audit(
         more = f" (+{len(flagged) - 6} more)" if len(flagged) > 6 else ""
         print(f"[TaikoLab SyncAudit] Trouble spots: {shown}{more}")
     else:
-        print("[TaikoLab SyncAudit] All 4-bar phrases verified within +/-28ms!")
+        print("[TaikoLab SyncAudit] Legacy nearest-hit audit found no flagged 4-bar windows; "
+              "not an independent alignment verification.")
 
 
 def _solve_bars_rolling_dp(
@@ -2042,8 +2109,10 @@ def _solve_bars_rolling_dp(
     bt_beats: np.ndarray | None = None,
     dtw_bar_prior: np.ndarray | None = None,
     energy_drops: list[float] | None = None,
+    opening=None,
 ) -> tuple[np.ndarray, np.ndarray, float] | None:
     """Solve continuous barlines via rolling Viterbi DP + 4-bar hinge polish against drums + 5ms flux."""
+    from taikolab.ingest.alignment.intro_guard import opening_valid
     if len(raw_bars) < 3 or len(midi_drums) < 10 or len(real_drums) < 8:
         return None
 
@@ -2081,14 +2150,16 @@ def _solve_bars_rolling_dp(
             first_r_onset = r_core[i]
             break
 
-    onset_bar0 = first_r_onset - first_m_drum
+    onset_bar0 = first_r_onset - pre_rate * (first_m_drum - raw_bars[0][0])
     pre_bar0 = pre_rate * raw_bars[0][0] + pre_lag
 
     # Build candidate intro initializations: onset-anchored vs global pre-lock
     init_candidates: list[tuple[float, float, float]] = []
     riff_b = b_first_drum
     has_drum_count_in = False
-    if len(raw_bars) > b_first_drum + 3:
+    # A real auxiliary/guitar/synth opening already tells us where
+    # the drum entry belongs. Do not relabel its dense sample beat as count-in.
+    if opening is None and len(raw_bars) > b_first_drum + 3:
         b0_cnt = sum(1 for h in midi_drums if raw_bars[b_first_drum][0] <= h.time_sec < raw_bars[b_first_drum + 2][1] and h.drum_class in ("kick", "snare"))
         b2_has_crash = any(abs(h.time_sec - raw_bars[b_first_drum + 2][0]) <= 0.05 and h.drum_class == "crash" for h in midi_drums)
         if b0_cnt >= 26 or (b0_cnt >= 14 and b2_has_crash):
@@ -2165,9 +2236,20 @@ def _solve_bars_rolling_dp(
         # Snap onset candidate to nearest Beat This! beat if close
         nearest_bt = float(bt_beats[int(np.argmin(np.abs(bt_beats - first_r_onset)))])
         if abs(nearest_bt - first_r_onset) <= 0.25:
-            bt_b0 = max(0.0, nearest_bt - first_m_drum)
+            bt_b0 = max(0.0, nearest_bt - pre_rate * (first_m_drum - raw_bars[0][0]))
             if all(abs(bt_b0 - c[0]) >= 0.08 for c in init_candidates):
                 init_candidates.append(_refine_intro_anchor(bt_b0, pre_rate))
+
+    if opening is not None:
+        # The first classified audio "drum" may actually be the scratch.
+        # Keep only feasible initializations and add a source-origin seed
+        # established independently from the full mix.
+        init_candidates = [c for c in init_candidates if opening.allows(c[0])]
+        seed = opening.seed_sec
+        rate = float(np.clip(pre_rate, 0.88, 1.14))
+        for start_seed in (seed, 0.0):
+            if opening.allows(start_seed) and all(abs(start_seed-c[0]) >= 0.035 for c in init_candidates):
+                init_candidates.append((start_seed, start_seed+(raw_bars[riff_b][0]-raw_bars[0][0])*rate, rate))
 
     # Precompute bar hit templates
     bar_templates = []
@@ -2198,9 +2280,14 @@ def _solve_bars_rolling_dp(
         dp_p = np.full((n_bars + 1, n_st), -1, dtype=np.int32)
         dp_r = np.full((n_bars + 1, n_st), ref_rate, dtype=np.float64)
         dp_c[0] = (offs / 0.04) ** 2
+        if opening is not None:
+            legal = np.array([opening.allows(float(t)) for t in bar_center[0]+offs])
+            dp_c[0, ~legal] = 1e12
 
         intro_rate = (br_start - b0_start) / max(0.2, raw_bars[riff_b][0] - raw_bars[0][0]) if riff_b > 0 else ref_rate
         for b in range(n_bars):
+            if np.min(dp_c[b]) >= 1e9:
+                break
             midi_d = max(0.1, raw_bars[b][1] - raw_bars[b][0])
             t0_g = bar_center[b] + offs
             best_cur_s = int(np.argmin(dp_c[b]))
@@ -2307,6 +2394,8 @@ def _solve_bars_rolling_dp(
             anchors.append(last_b)
         for _pass in range(2):
             for ai, b_idx in enumerate(anchors):
+                if opening is not None and b_idx == 0:
+                    continue
                 prev_b = anchors[ai - 1] if ai > 0 else b_idx
                 next_b = anchors[ai + 1] if ai + 1 < len(anchors) else b_idx
                 lo_b, hi_b = prev_b, next_b
@@ -2354,16 +2443,21 @@ def _solve_bars_rolling_dp(
         pct_35 = float(np.mean(np.minimum(d1, d0) <= 0.035))
         return bt, pct_35
 
-    best_bt = None
-    best_pct = -1.0
+    candidates = []
     for cand_b0, cand_br, cand_rt in init_candidates:
         bt, pct = _run_dp(cand_b0, cand_br, cand_rt)
-        if pct > best_pct:
-            best_pct = pct
-            best_bt = bt
+        if opening is not None and (pct <= 0 or not opening_valid(m_edges_full, bt, raw_bars, opening)):
+            continue
+        candidates.append((bt, pct))
 
-    if best_bt is None:
+    if not candidates:
         return None
+    from taikolab.ingest.alignment.intro_guard import choose_intro_candidate
+    best_bt, best_pct, entry_changed = choose_intro_candidate(
+        m_edges_full, candidates, raw_bars, midi_drums, real_drums,
+    )
+    if entry_changed:
+        print("[TaikoLab Alignment] Selected earlier intro candidate with class-aware evidence.")
     return m_edges_full, best_bt, best_pct
 
 
@@ -2870,7 +2964,24 @@ def import_midi_aligned(
             if "cuda" in str(exc).lower():
                 effective_device = "cpu"
 
-    bars, drums, vocals, guitars, synth_guide = _parse_midi_unified(midi_path)
+    parsed = _parse_midi_unified(midi_path)
+    bars, drums, vocals, guitars, synth_guide = parsed
+    source_score = getattr(parsed, "source_score", None)
+    source_track_names = getattr(parsed, "track_names", ())
+    audio_identity = input_audio_identity = gp_identity = None
+    if source_score is not None:
+        try:
+            audio_identity = fingerprint_file(main_audio)
+            input_audio_identity = (
+                audio_identity if main_audio.resolve() == raw_main_audio.resolve()
+                else fingerprint_file(raw_main_audio)
+            )
+            if gp_path is not None and gp_path.is_file():
+                gp_identity = fingerprint_file(gp_path)
+        except (OSError, ValueError) as exc:
+            print(f"[TaikoLab Alignment] Source fingerprints unavailable: {exc}")
+            source_score = None
+
     print(
         f"[TaikoLab TabSync] Parsed MIDI (pure mido): {len(bars)} bars | "
         f"{len(drums)} drums | {len(vocals)} vocals | {len(guitars)} guitar strokes"
@@ -2880,7 +2991,25 @@ def import_midi_aligned(
 
     real_drums: list[DrumHit] = []
     align_flux: dict | None = None
+    opening = None
+    prefix_feature = None
+    if manual_offset_sec is None:
+        from taikolab.ingest.alignment.intro_guard import (
+            first_core_bar, make_opening_constraint, read_prefix_flux, opening_valid,
+        )
+        first_core = first_core_bar(bars, drums)
+        if first_core is not None and first_core > 0 and any(
+                n[0] < bars[first_core][0]-1e-5 for n in synth_guide):
+            prefix_feature = read_prefix_flux(main_audio, bars[first_core][0] + 8.0)
+            opening = make_opening_constraint(bars, drums, synth_guide, prefix_feature)
+            if opening is not None:
+                ceiling = (f"{opening.max_start_sec:.3f}s" if opening.max_start_sec is not None
+                           else "unverified upper bound")
+                print(f"[TaikoLab Alignment] Protected authored opening: "
+                      f"{opening.prefix_index} measures; start seed {opening.seed_sec:.3f}s, "
+                      f"maximum {ceiling}, onset evidence {opening.evidence_score:.2f}")
     if manual_offset_sec is not None:
+        selected_solver = "manual-offset"
         knots_m = np.array([0.0, duration], dtype=np.float64)
         knots_a = knots_m + manual_offset_sec
         print(f"[TaikoLab TabSync] Manual offset override: {manual_offset_sec:+.3f}s")
@@ -2916,6 +3045,7 @@ def import_midi_aligned(
         dp_res = _solve_bars_rolling_dp(
             bars, drums, real_drums, duration, flux=align_flux,
             pre_rate=pre_rate, pre_lag=pre_lag, energy_drops=energy_drops,
+            **({"opening": opening} if opening is not None else {}),
         )
         dp_pct = dp_res[2] if dp_res is not None else 0.0
 
@@ -2930,12 +3060,17 @@ def import_midi_aligned(
                 bars, drums, real_drums, duration, flux=align_flux,
                 pre_rate=pre_rate, pre_lag=pre_lag,
                 bt_beats=bt_beats_arr, dtw_bar_prior=harm_prior, energy_drops=energy_drops,
+                **({"opening": opening} if opening is not None else {}),
             )
             cand_m, cand_a, cand_pct = dp_guided if (dp_guided is not None and dp_guided[2] > dp_pct) else dp_res
             rescued_a, rescued_n = _rescue_broken_dp_islands(
                 bars, cand_a, drums, real_drums, duration,
                 flux=align_flux, bt_beats=bt_beats_arr, dtw_bar_prior=harm_prior,
+                **({"opening": opening} if opening is not None else {}),
             )
+            if opening is not None and not opening_valid(cand_m, rescued_a, bars, opening):
+                print("[TaikoLab Alignment] Rejected rescue that invalidated authored opening.")
+                rescued_a, rescued_n = cand_a, 0
             m_ks_r = np.array(sorted(h.time_sec for h in drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
             r_ks_r = np.array(sorted(h.time_sec for h in real_drums if h.drum_class in ("kick", "snare")), dtype=np.float64)
             if len(m_ks_r) > 0 and len(r_ks_r) > 0:
@@ -2962,6 +3097,7 @@ def import_midi_aligned(
                 dp_flux_pct = float(np.mean(pk_dp >= 0.28))
 
         if dp_res is not None and (dp_pct >= 0.56 or (dp_flux_pct >= 0.72 and dp_pct >= 0.45)):
+            selected_solver = "rolling-dp"
             knots_m, knots_a, _ = dp_res
             print(
                 f"[TaikoLab TabSync] Rolling Viterbi DP locked {dp_pct * 100:.1f}% of Kick/Snare hits "
@@ -2993,10 +3129,61 @@ def import_midi_aligned(
             dtw_matches, dtw_tot = _score_drum_warp(drums, real_drums, dtw_m, dtw_a)
             dtw_pct = (dtw_matches / float(max(1, dtw_tot)))
             if dp_res is not None and dp_pct >= dtw_pct:
+                selected_solver = "rolling-dp"
                 knots_m, knots_a, _ = dp_res
                 print(f"[TaikoLab TabSync] Selected Rolling DP ({dp_pct * 100:.1f}% vs DTW {dtw_pct * 100:.1f}%).")
             else:
+                selected_solver = "synctoolbox-dtw"
                 knots_m, knots_a = dtw_m, dtw_a
+
+    # Apply only to automated alignment; manual offsets remain exact.
+    intro_diagnostics = ()
+    if manual_offset_sec is None:
+        from taikolab.ingest.alignment.intro_guard import guard_intro
+        auxiliary_onsets = getattr(parsed, "auxiliary_onsets", ())
+        if opening is not None and not opening_valid(knots_m, knots_a, bars, opening):
+            # An invalid DTW start is not a valid winning candidate even if
+            # its pooled drum-hit score is higher.
+            if dp_res is not None and opening_valid(dp_res[0], dp_res[1], bars, opening):
+                selected_solver = "rolling-dp"
+                knots_m, knots_a, _ = dp_res
+                print("[TaikoLab Alignment] Rejected invalid opening warp; retained constrained DP.")
+            else:
+                raise ValueError("No feasible alignment preserves the authored MIDI opening; "
+                                 "review recording version or manual offset instead of deleting measures.")
+        previous_m, previous_a = knots_m, knots_a
+        knots_m, knots_a, intro_diagnostics = guard_intro(
+            knots_m, knots_a, bars, drums, real_drums,
+            auxiliary_onsets=auxiliary_onsets, prefix_flux=prefix_feature, opening=opening,
+        )
+        if opening is not None and not opening_valid(knots_m, knots_a, bars, opening):
+            knots_m, knots_a = previous_m, previous_a
+            intro_diagnostics = ("Rejected final phase adjustment that invalidated authored opening.",)
+        if opening is not None:
+            intro_diagnostics += ("Protected opening retained; drum-entry anchor follows authored prefix.",)
+        for diagnostic in intro_diagnostics:
+            print(f"[TaikoLab Alignment] {diagnostic}")
+
+        # Small residual correction after structural/intro selection, before
+        # mapping events or publishing measure geometry. Manual offsets bypass.
+        from taikolab.ingest.alignment.local_refinement import polish_local_drift
+        protected_through = max(2, opening.prefix_index + 1 if opening is not None else 2)
+        polish = polish_local_drift(
+            knots_m, knots_a, bars, drums, real_drums, align_flux,
+            protected_through=protected_through,
+        )
+        if polish.changed and (opening is None or opening_valid(
+                polish.score_knots, polish.audio_knots, bars, opening)):
+            knots_m, knots_a = polish.score_knots, polish.audio_knots
+            summary = (f"Local drift polish: {len(polish.changed)} boundaries refined "
+                       f"(max {max(abs(d) for _,d in polish.changed)*1000:.0f}ms); "
+                       f"class-aware ±20ms matches {polish.before.hits20}->{polish.after.hits20}, "
+                       f"±35ms {polish.before.hits35}->{polish.after.hits35}.")
+        else:
+            reason = polish.reason if not polish.changed else "opening constraint rejected candidate"
+            summary = f"Local drift polish: unchanged ({reason})."
+        intro_diagnostics += (summary,)
+        print(f"[TaikoLab Alignment] {summary}")
 
     def warp(t: float) -> float:
         if len(knots_m) > 1 and t < knots_m[0]:
@@ -3024,7 +3211,8 @@ def import_midi_aligned(
     ]
 
     warped_bars: list[tuple[float, float, float, int, int, float, float]] = []
-    for s, e, _, num, den in bars:
+    kept_solver_indices: list[int] = []
+    for solver_idx, (s, e, _, num, den) in enumerate(bars):
         warped_start = warp(s)
         warped_end = warp(e)
         if warped_end <= 0.05 or warped_start >= duration - 0.1:
@@ -3038,34 +3226,91 @@ def import_midi_aligned(
         if we - ws >= 0.30 and warped_duration > 0.0:
             wbpm = max(30.0, min(360.0, 240.0 * num / (den * warped_duration)))
             warped_bars.append((ws, we, wbpm, num, den, warped_start, warped_duration))
+            kept_solver_indices.append(solver_idx)
+
+    if opening is not None and not set(range(opening.prefix_index + 1)).issubset(kept_solver_indices):
+        raise ValueError("Alignment would discard an authored opening measure; "
+                         "refusing to export a shifted chart.")
 
     gp_hints = None
+    raw_gp_hints = None
+    gp_report = None
     if gp_path is not None and gp_path.is_file():
         from taikolab.ingest.gp_parser import parse_gp_hints
+        from taikolab.ingest.alignment.gp_reconciliation import (
+            read_navigation, reconcile_gp, project_gp_hints, score_spans, summarize,
+        )
 
-        gp_hints = parse_gp_hints(gp_path)
-        for sec in gp_hints.sections:
-            if 0 <= sec.bar_idx < len(raw_midi_bars):
-                sec.time_sec = round(max(0.0, warp(raw_midi_bars[sec.bar_idx][0])), 4)
-        if gp_hints.bar_meters:
-            updated_bars = []
-            for b_idx, (b_ws, b_we, b_bpm, b_n, b_d, b_orig_s, b_orig_dur) in enumerate(warped_bars):
-                if b_idx in gp_hints.bar_meters:
-                    gp_n, gp_d = gp_hints.bar_meters[b_idx]
-                    if (gp_n, gp_d) != (b_n, b_d):
-                        new_bpm = max(30.0, min(360.0, 240.0 * gp_n / (gp_d * max(0.15, b_orig_dur))))
-                        updated_bars.append((b_ws, b_we, new_bpm, gp_n, gp_d, b_orig_s, b_orig_dur))
-                        continue
-                updated_bars.append((b_ws, b_we, b_bpm, b_n, b_d, b_orig_s, b_orig_dur))
-            warped_bars = updated_bars
+        raw_gp_hints = parse_gp_hints(gp_path)
+        gp_hints = raw_gp_hints.model_copy(deep=True)
+        if source_score is not None:
+            raw_spans = score_spans(source_score)
+            repeat_spans, nav_warnings = read_navigation(gp_path)
+            gp_report = reconcile_gp(
+                raw_gp_hints, raw_spans, bars, kept_solver_indices, warped_bars,
+                repeats=repeat_spans, navigation_warnings=nav_warnings,
+            )
+            projected = project_gp_hints(
+                raw_gp_hints, gp_report, raw_spans, bars, kept_solver_indices, warped_bars,
+            )
+            print(f"[TaikoLab Alignment] {summarize(gp_report)}")
+            if projected is not None:
+                gp_hints = projected
+            else:
+                # Preserve existing sectioning as a compatibility fallback;
+                # its positional mapping is NOT accepted as source provenance.
+                print("[TaikoLab Alignment] GP sections/articulations remain legacy hints; "
+                      "GP meter override disabled pending structural review.")
+                for sec in gp_hints.sections:
+                    if 0 <= sec.bar_idx < len(raw_midi_bars):
+                        sec.time_sec = round(max(0.0, warp(raw_midi_bars[sec.bar_idx][0])), 4)
+                gp_hints.bar_meters = {
+                    i: (b[3], b[4]) for i, b in enumerate(warped_bars)
+                }
+            # In the source-aware path only MIDI/solver meter defines output.
+            # GP written indices must never relabel a split or clipped bar.
+        else:
+            # Source capture unavailable: retain the legacy import semantics.
+            for sec in gp_hints.sections:
+                if 0 <= sec.bar_idx < len(raw_midi_bars):
+                    sec.time_sec = round(max(0.0, warp(raw_midi_bars[sec.bar_idx][0])), 4)
+            if gp_hints.bar_meters:
+                updated_bars = []
+                for b_idx, (b_ws, b_we, b_bpm, b_n, b_d, b_orig_s, b_orig_dur) in enumerate(warped_bars):
+                    if b_idx in gp_hints.bar_meters:
+                        gp_n, gp_d = gp_hints.bar_meters[b_idx]
+                        if (gp_n, gp_d) != (b_n, b_d):
+                            new_bpm = max(30.0, min(360.0, 240.0 * gp_n / (gp_d * max(0.15, b_orig_dur))))
+                            updated_bars.append((b_ws, b_we, new_bpm, gp_n, gp_d, b_orig_s, b_orig_dur))
+                            continue
+                    updated_bars.append((b_ws, b_we, b_bpm, b_n, b_d, b_orig_s, b_orig_dur))
+                warped_bars = updated_bars
         print(
             f"[TaikoLab TabSync] Parsed GP sidecar ({gp_path.name}): "
             f"{len(gp_hints.sections)} sections, {len(gp_hints.accent_bars)} accent bars, "
             f"{len(gp_hints.palm_mute_bars)} palm-mute bars"
         )
 
+    phase_report = None
+    phase_diagnostics = ()
     if manual_offset_sec is None and len(warped_bars) >= 4:
         _print_honest_sync_audit(warped_bars, warped_drums, real_drums, flux=align_flux)
+        from taikolab.ingest.alignment.local_refinement import class_audit
+        for audit_line in class_audit(warped_drums, real_drums, warped_bars):
+            print(f"[TaikoLab SyncAudit] {audit_line}")
+
+        # Read-only: compare whole-bar alternatives against already detected
+        # real drums. Never alter knots, events, meter, or the accepted chart.
+        try:
+            from taikolab.ingest.alignment.phase_audit import audit_phases, summarize
+            phase_report = audit_phases(warped_bars, kept_solver_indices, warped_drums, real_drums)
+            phase_diagnostics = summarize(phase_report)
+        except Exception as exc:
+            # Diagnostic failure must not block a working import.
+            phase_report = None
+            phase_diagnostics = (f"Phase audit unavailable ({type(exc).__name__}).",)
+        for diagnostic in phase_diagnostics:
+            print(f"[TaikoLab Alignment] {diagnostic}")
 
     beats: list[BeatEvent] = []
     regions: list[TempoRegion] = []
@@ -3113,6 +3358,68 @@ def import_midi_aligned(
 
 
     out_json = song_dir / "analysis.json"
-    out_json.write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
+    artifact = None
+    if source_score is not None and audio_identity is not None and input_audio_identity is not None:
+        try:
+            if (not audio_identity.still_matches_stat(main_audio)
+                    or not input_audio_identity.still_matches_stat(raw_main_audio)
+                    or (gp_identity is not None and not gp_identity.still_matches_stat(gp_path))
+                    or (gp_hints is not None and gp_identity is None)):
+                raise ValueError("Recording or GP source changed during alignment")
+            from taikolab.schemas import MidiMeasureSpan
+
+            analysis.alignment_id = uuid4().hex
+            analysis.midi_subdivision_version = 1
+            analysis.midi_measure_spans = tuple(
+                MidiMeasureSpan(solver_bar_index=si, start_sec=b[0], end_sec=b[1],
+                                numerator=b[3], denominator=b[4])
+                for si, b in zip(kept_solver_indices, warped_bars)
+            )
+            analysis_bytes = analysis.model_dump_json(indent=2).encode("utf-8")
+            artifact = capture_artifact(
+                score=source_score, track_names=source_track_names, solver_bars=bars,
+                warped_bars=warped_bars, kept_indices=kept_solver_indices,
+                score_knots=knots_m, audio_knots=knots_a, reference_duration=duration,
+                solver=selected_solver, ingest_mode=effective_mode,
+                alignment_id=analysis.alignment_id, analysis_bytes=analysis_bytes,
+                audio_sha256=audio_identity.digest, input_audio_sha256=input_audio_identity.digest,
+                gp_sha256=gp_identity.digest if gp_identity is not None else None,
+                gp_bar_meters=raw_gp_hints.bar_meters if raw_gp_hints is not None else None,
+                gp_reconciliation=gp_report,
+            )
+            from taikolab.ingest.alignment.intro_guard import missing_source_summary
+            summary = missing_source_summary(artifact)
+            artifact = artifact.model_copy(update={
+                "diagnostics": artifact.diagnostics + intro_diagnostics + phase_diagnostics
+                    + ((summary,) if summary else ()),
+                "phase_audit": phase_report,
+            })
+        except (OSError, ValueError) as exc:
+            analysis.alignment_id = None
+            analysis.midi_measure_spans = None
+            analysis.midi_subdivision_version = None
+            print(f"[TaikoLab Alignment] Capture rejected; legacy analysis retained: {exc}")
+    # Publish analysis first. A missing/stale sidecar cannot match the new ID
+    # and byte digest, so interrupted writes remain safe for legacy loading.
+    analysis_bytes = analysis.model_dump_json(indent=2).encode("utf-8")
+    atomic_write_bytes(out_json, analysis_bytes)
+    if artifact is not None:
+        try:
+            atomic_write_bytes(song_dir / "alignment.json",
+                               artifact.model_dump_json().encode("utf-8"))
+        except OSError as exc:
+            print(f"[TaikoLab Alignment] Sidecar unavailable; legacy analysis retained: {exc}")
+        else:
+            print(f"[TaikoLab Alignment] Captured {len(artifact.source_bars)} raw bars, "
+                  f"{len(artifact.output_bars)} output spans ({artifact.solver}).")
+            for diagnostic in artifact.diagnostics:
+                print(f"[TaikoLab Alignment] Review: {diagnostic}")
+            from taikolab.arranger.quantizer import midi_grid_problem
+            grid_problem = midi_grid_problem(analysis)
+            if grid_problem:
+                print(f"[TaikoLab Alignment] MIDI grid requires review; legacy quantizer: {grid_problem}")
+            else:
+                print(f"[TaikoLab Alignment] Exact MIDI measure grid available: "
+                      f"{len(analysis.midi_measure_spans)} measures.")
     print(f"[TaikoLab TabSync] Saved DTW-aligned analysis -> {out_json} ({len(warped_bars)} measures, {len(regions)} regions)")
     return analysis

@@ -19,6 +19,25 @@ This is the canonical active task list. See [HANDOVER.md](HANDOVER.md) for conte
 | 5 | T5 difficult structural failures | Research only until justified | Handle missing/repeated material safely |
 | 6 | Q/R/L recovery, UX, lyrics, release | Planned | Polish user workflow and robustness |
 
+## Alignment refinement addendum — T2/T3 experiment order
+
+Both MIDI and Guitar Pro accompany the recording in the primary workflow. Audio-only remains compatible, but is not the target of this sprint.
+
+- [x] T2.1: pure immutable source-note/bar map and sparse class-aware one-to-one matcher; local Windows focused tests 16 passed, full suite 320 passed / 1 skipped. Production solver unchanged.
+- [x] T2.2a: captured raw MIDI identity, selected legacy warp, file fingerprints and kept/split/clipped output lineage in local alignment.json; user reported tests passed (exact count not supplied).
+- [ ] T2.2b1: source-aware two-pin repair on verified existing MIDI grids, exact pinned boundaries, immutable raw membership, preserve notes; ambiguous/clipped/padded selected bars reject, old/stale caches use labeled legacy path. Score-time fractions preserve source tempo inside bars. Full-mix evidence only; local confidence/class-aware transient acceptance is T2.3. Playtest on new import.
+- [ ] T2.2b2: GP structure reconciliation and canonical quantizer geometry; prevent legacy output-index GP meter reassignment, keep deliberate overrides explicit and protect topology.
+- [ ] T2.2: persist versioned score-to-audio map, exact source identities and source-to-output lineage. Reconcile MIDI/GP repeats, alternate endings, meter, role mappings and lead-ins before alignment. Preserve old caches and manual work. Unmarked pickups or mismatched structure must not be guessed.
+- [ ] T2.2/T2.3: exact pins and authoritative MIDI geometry downstream; report local match coverage, residuals, alternate phase and uncertainty. Calibrate feature time coordinates (decode, FFT windows, filters, stems) with known signals. Finish T1 trusted anchors/holdout in parallel.
+- [ ] T3.1: compare direct symbolic-to-audio alignment (Peter/Hu/Widmer 2026, https://arxiv.org/abs/2605.20014; Parangonar) with existing SyncToolbox/rolling DP in an isolated experiment; piano results are not rock validation. Use independent annotations and baseline/candidate diagnostics.
+- [ ] T3.2: independent drum, bass and guitar evidence (optional vocal evidence if scored); estimate tuning/transposition, distinctive phrase/GP section landmarks, confidence-weight local sources, and use raw existing detector activations where useful.
+- [ ] T3.3: bounded bidirectional time/rate search, exact constraints, robust monotone fitting; distinguish systematic instrument/attack timing from overall tempo drift. Candidate repair must win on withheld evidence and preserve accepted topology.
+- [ ] T3.4: test recording-specific percussion templates seeded by strong matches; only consider constrained NMF or switching state-space/particle methods if cheaper alternatives fail. Never accept self-reinforcing unverified matches.
+- [ ] T4: cached confidence review, selective repair, undo and independent TJA timing round-trip, as already planned.
+- [ ] Resource budget: no new mandatory model or GPU install, no dataset downloads by the app, and no new dependencies for T2. Optional research packages belong in a separate environment until measured. Decode/cache only as needed; bounded sparse search, chunked features, selective fallback and measured wall time/peak memory/cache size on Standard CPU. Reject any major package-size increase without review. Use small opt-in subsets of public datasets plus synthetic fixtures and actual local rock recordings; no uploads or redistribution of the user's music.
+
+This is a refinement of the existing roadmap, not a completed implementation or a measured accuracy claim.
+
 ## A/B — already implemented; retain as regression contracts
 
 - [x] Shared tail cutoff across difficulties; chart-only trim with full original mix when fade unchecked, optional empty outro measures (0/2/4/8) for game playback, optional shortened/faded derivative.
@@ -164,3 +183,54 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 - [ ] Work on `feat/midi-alignment-refinement`, not master.
 - [ ] Start T2.1: inspect authoritative source and write focused pure synthetic reproductions for immutable score membership and one-to-one matching. Do not start with a wholesale solver/UI rewrite.
 - [ ] Keep documentation current, stop on failing tests, get user playtest where behavior matters, then commit/push the chosen incremental patch.
+
+- [ ] T2.2b2: GP written-to-performed meter reconciliation, explicit simple-repeat candidates, safe source-to-output projection, no positional GP meter override when source map available. Uncertain GP section/articulation hints remain legacy-compatible and are flagged; no guessed structural correction. Read-only existing-song audit via taikolab.ingest.alignment.gp_reconciliation. Validate local full suite and odd-meter import before marking complete. Next: authoritative quantizer and structural/audio confidence.
+
+- [ ] T2.2b3: persist accepted MIDI output spans in analysis, validate against downbeats/meter regions, bypass heuristic splitting/filtering/end extrapolation when valid. Explicit user overrides and legacy projects retain precedence. Structural audit now explains stale binding. No raw subdivision or solver changes yet. Validate odd-meter real-song regression and full suite before marking complete.
+
+- [ ] T2.3a1: retain auxiliary onsets for alignment only; constrain unsupported pre-drum rescue rates, protect compressed prefix without moving its anchor, compare bounded earlier phase alternatives using class-aware independent whole-song/third scores at 35/15ms, log missing raw measures/note-ons. Validate Eyeless and Question! regression. This is not a full structural mismatch solver.
+
+- [ ] T2.3a2: authored pre-drum opening constraints enforced at initialization, rolling DP, rescue and final export; full-mix onset seed, reject pre-zero/collapsed openings, retain first core bar, reject incompatible candidate instead of dropping source measures. Real-song regression Eyeless required; not a general structural edit solver.
+
+- [ ] T2.3b1: bounded local hinge polish after warp selection (max 30ms, no topology changes, protected intro/outro, exact class-aware matching and independent flux improvement, reject global regression). One-to-one 20/35ms recall/precision, class counts and low coverage; audio detection is not ground truth. Next: structural phase/version mismatch alternatives and independent benchmark.
+
+- [ ] T2.3b2: MIDI-supported mixed subdivisions; beat-relative evidence in fresh MIDI imports, require distinct ternary positions, retain compatible straight/ternary grids without meter or barline changes. Real-song validation: Anthem Part Two, straight and triplet fills.
+
+- [ ] T2.5: read-only structural phase review; class-aware ±1..8 output-bar alternatives on four-bar windows, compatible retained meter/geometry, two-half corroboration and competing-phase margin; repeated/weak evidence is ambiguous or unknown, adjacent same-shift windows indicate review only. Optional structured phase_audit in alignment.json. No warp changes. Validate Song For The Dead / correct songs and benchmark before proposing correction.
+
+## Pattern intelligence — sprint 1
+
+- [ ] Validate Set Don/Ka, undo/redo, and read-only Chart DNA report in Windows.
+- [ ] Confirm group metrics are stable under equivalent grid subdivisions; current grouping threshold is an eighth-note gap or closer, not a difficulty rating.
+- [ ] Next: generator pattern families, phrase/fill-aware scoring, ergonomic density limits, then redesigned profiles and profile inspector.
+- Keep MIDI/audio alignment, source policy, and existing generation settings unchanged in sprint 1.
+
+## Pattern intelligence — sprint 2
+
+- [ ] Validate opt-in Source-Locked Patterns, separate stream density, and optional Ura build/export.
+- [ ] Next: phrase/fill-aware onset selection, physical strain scoring, and rebuilt profiles.
+
+## Pattern intelligence — sprint 3
+
+- [ ] Validate Evidence-Guided Phrases on Mutt and an odd-meter chart.
+- [ ] Next: pattern transitions, stamina and playability scoring, then profiles.
+
+## Pattern intelligence — sprint 4
+
+- [ ] Validate Musical Hybrid and adaptive hats on Mutt; compare Chart DNA by course.
+- [ ] Next: pattern transitions, stamina and playability scoring, then profiles.
+- [x] Editor: independent chart-synced metronome, follows each authored BPM and meter, accent downbeat, audio toggle/volume, playback/seek/loop synchronization.
+
+## Chart Rebuilder polish
+
+- [x] Grid metronome, Half-time/Every beat, separate volume.
+- [x] Chart Rebuilder labels and bounded pattern previews.
+- [ ] Verify metronome live (variable BPM, loop, seek, speed, global offset) and preview layout.
+- [ ] Next: default profile overhaul on successful Hybrid engine.
+
+## Chart profile catalog
+
+- [x] Eleven starter profiles, including eight-bar call and response; legacy and saved profiles retained.
+- [x] Shared profile selectors in Auto Builder, Chart Rebuilder, Section Builder and Section Matrix.
+- [ ] Play-test starter profiles and tune against user-authored profiles and Chart DNA.
+- [ ] Future: promote selected user profiles, refine descriptions, and consider additional local-only controls.

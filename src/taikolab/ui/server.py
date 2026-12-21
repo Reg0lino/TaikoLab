@@ -32,6 +32,8 @@ from taikolab.config import (
     save_wizard_preferences,
 )
 from taikolab.exporters.diagnostics import analyze_course
+from taikolab.exporters.chart_dna import analyze_chart_dna
+from taikolab.schemas import ChartDifficulty
 from taikolab.exporters.tja_writer import (
     export_to_opentaiko,
     resolve_opentaiko_box_dir,
@@ -60,7 +62,9 @@ from taikolab.ui.tja_editor import (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
+from taikolab.ui.chart_profiles import BUILTIN_PROFILES, PROFILE_INFO
+
+LEGACY_SLIDER_PROFILES: dict[str, dict[str, object]] = {
     "Pure Drums - Zero Triples - Fast Scroll": {
         "target_highway_speed": 180.0,
         "big_note_threshold": 0.94,
@@ -433,6 +437,8 @@ BUILTIN_SLIDER_PROFILES: dict[str, dict[str, object]] = {
 }
 
 
+BUILTIN_SLIDER_PROFILES = {**BUILTIN_PROFILES, **LEGACY_SLIDER_PROFILES}
+
 def _render_trimmed_audio(
     source_path: Path,
     trim_end_sec: float | None,
@@ -508,6 +514,8 @@ class SyncPinsRequest(BaseModel):
     barline_times: list[float]
     start_bar: int
     end_bar: int
+    overrides: SongOverrides | None = None
+    meters: list[tuple[int, int]] | None = None
 
 
 class SaveAsSongRequest(BaseModel):
@@ -947,6 +955,16 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             if cand_src.is_file():
                 source_audio_path = str(cand_src)
 
+    def available_source(original: str, candidates: list[Path]) -> str:
+        if original and Path(original).is_file():
+            return original
+        return next((str(p.resolve()) for p in candidates if p.is_file()), "")
+
+    audio_candidates = [song_dir / f"audio{ext}" for ext in (".flac", ".mp3", ".wav", ".ogg")]
+    source_audio_path = available_source(source_audio_path, audio_candidates + [song_dir / "audio_clean.wav"])
+    source_midi_path = available_source(manifest.get("midi_source_path") or "", [song_dir / "input.mid", song_dir / "input.midi"])
+    source_gp_path = available_source(manifest.get("gp_source_path") or "", [song_dir / f"input{ext}" for ext in (".gp", ".gpx", ".gp5", ".gp4", ".gp3")])
+
     return ArrangeResponse(
         song_id=song_id,
         analysis_summary={
@@ -955,8 +973,8 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "duration_sec": analysis.duration_sec,
             "audio_path": analysis.audio_path,
             "source_audio_path": source_audio_path,
-            "source_midi_path": manifest.get("midi_source_path") or "",
-            "source_gp_path": manifest.get("gp_source_path") or "",
+            "source_midi_path": source_midi_path,
+            "source_gp_path": source_gp_path,
             "background": background,
             "stems_available": stems_avail,
             "drum_hits": len(analysis.drum_hits),
@@ -1006,6 +1024,14 @@ def create_app() -> FastAPI:
     def wizard_page():
         return FileResponse(str(STATIC_DIR / "wizard.html"))
 
+    @app.post("/api/chart-dna")
+    def chart_dna_report(course: ChartDifficulty):
+        # Analyze the accepted snapshot without writing anything.
+        try:
+            return analyze_chart_dna(course)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.get("/api/wizard/state")
     def get_wizard_state():
         cfg = load_config()
@@ -1030,6 +1056,7 @@ def create_app() -> FastAPI:
             "title_append_text": prefs.get("title_append_text", ""),
             "slider_profiles": prefs.get("slider_profiles", {}),
             "builtin_profiles": BUILTIN_SLIDER_PROFILES,
+            "builtin_profile_info": PROFILE_INFO,
         }
 
     @app.post("/api/wizard/settings")
@@ -1279,7 +1306,22 @@ def create_app() -> FastAPI:
                 if song_dir.exists():
                     workspace_backup = song_dir.parent / "_backups" / f"{song_id}_{backup_stamp}"
                     workspace_backup.parent.mkdir(parents=True, exist_ok=True)
+                    # The wizard may be using staged inputs from this very workspace.
+                    # Resolve their archive locations before moving the directory.
+                    def archived_source(path: Path | None) -> Path | None:
+                        if path is None:
+                            return None
+                        try:
+                            relative = path.resolve().relative_to(song_dir.resolve())
+                        except ValueError:
+                            return path
+                        return workspace_backup / relative
+
+                    moved_audio = archived_source(audio_src)
+                    moved_midi = archived_source(midi_src)
+                    moved_gp = archived_source(gp_src)
                     shutil.move(str(song_dir), str(workspace_backup))
+                    audio_src, midi_src, gp_src = moved_audio, moved_midi, moved_gp
                 simulator_backup_root = songs_dir.parent / "_TaikoLabBackups" / song_id / backup_stamp
                 for index, root in enumerate(simulator_roots):
                     simulator_dir = root / song_id
@@ -2323,7 +2365,13 @@ def create_app() -> FastAPI:
 
     @app.post("/api/songs/{song_id}/grid/sync-between-pins")
     def sync_between_pins_api(song_id: str, req: SyncPinsRequest):
-        from taikolab.ingest.tab_sync import sync_barlines_between_pins
+        from taikolab.arranger.quantizer import build_base_and_warped_slots
+        from taikolab.ingest.alignment.artifact import load_alignment_artifact
+        from taikolab.ingest.alignment.pin_repair import build_pin_templates, verify_pin_grid
+        from taikolab.ingest.tab_sync import (
+            _GM_DRUM_MAP, _AUX_PERCUSSION_KEYWORDS, sync_barlines_between_pins,
+            sync_source_barlines_between_pins,
+        )
 
         cfg = load_config()
         song_dir = cfg.song_dir(song_id)
@@ -2334,13 +2382,44 @@ def create_app() -> FastAPI:
         audio_file = song_dir / analysis.audio_path
         if not audio_file.is_file():
             raise HTTPException(status_code=404, detail=f"Audio missing: {audio_file}")
+        mode = "legacy"
+        reason = "No valid captured source map; legacy pin repair used."
         try:
-            updated = sync_barlines_between_pins(
-                req.barline_times, req.start_bar, req.end_bar, analysis, audio_file
-            )
+            artifact = load_alignment_artifact(song_dir) if analysis.alignment_id else None
+            if artifact is not None and req.overrides is not None and req.meters is not None:
+                if analysis.song_id != song_id or req.overrides.song_id != song_id:
+                    raise ValueError("Pin request does not match the active song.")
+                if not 0 <= req.start_bar < req.end_bar < len(req.barline_times) or req.end_bar-req.start_bar < 2:
+                    raise ValueError("Need at least 2 bars between pinned start and end barlines.")
+                base, _ = build_base_and_warped_slots(analysis, req.overrides)
+                count = len(req.barline_times)-1
+                if count != len(base) and req.overrides.trim_end_sec is None:
+                    raise ValueError("Chart measure count differs from its source grid.")
+                verify_pin_grid(artifact, base, req.meters, count, req.start_bar, req.end_bar)
+                templates = build_pin_templates(
+                    artifact, req.start_bar, req.end_bar, _GM_DRUM_MAP, _AUX_PERCUSSION_KEYWORDS,
+                )
+                if len(templates) > 128:
+                    raise ValueError("Select at most 128 measures for source-aware repair.")
+                mode = "source"
+                updated = sync_source_barlines_between_pins(
+                    req.barline_times, req.start_bar, req.end_bar, templates, audio_file,
+                    audio_offset_sec=(
+                        req.overrides.global_offset_ms or 0.0) / 1000.0,
+                )
+                reason = ("Source-aware pin repair; two-band evidence improved."
+                          if updated != req.barline_times else
+                          "No supported improvement from the source-aware pin repair.")
+            else:
+                if artifact is not None:
+                    reason = "Editor did not provide source grid metadata; legacy pin repair used."
+                updated = sync_barlines_between_pins(
+                    req.barline_times, req.start_bar, req.end_bar, analysis, audio_file
+                )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"barline_times": updated}
+        return {"barline_times": updated, "alignment_mode": mode, "reason": reason,
+                "changed": updated != req.barline_times}
 
     @app.get("/api/songs/{song_id}/audio")
     def stream_audio(
@@ -2384,7 +2463,7 @@ def create_app() -> FastAPI:
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
         profiles = prefs.get("slider_profiles") or {}
-        return {"profiles": profiles if isinstance(profiles, dict) else {}, "builtin_profiles": BUILTIN_SLIDER_PROFILES}
+        return {"profiles": profiles if isinstance(profiles, dict) else {}, "builtin_profiles": BUILTIN_SLIDER_PROFILES, "builtin_profile_info": PROFILE_INFO}
 
     @app.post("/api/slider-profiles/{name}")
     def save_slider_profile(name: str, controls: dict):
@@ -2434,6 +2513,13 @@ def create_app() -> FastAPI:
             webview_zoom = 1.0
         if not 0.25 <= webview_zoom <= 5.0:
             webview_zoom = 1.0
+        def _specific_zoom(key: str) -> float:
+            try:
+                value = float(prefs.get(key, webview_zoom))
+            except (TypeError, ValueError):
+                return webview_zoom
+            return value if 0.25 <= value <= 5.0 else webview_zoom
+
         ui_theme = prefs.get("ui_theme", "taiko-dark")
         if ui_theme == "midnight":
             ui_theme = "taiko-dark"
@@ -2444,6 +2530,8 @@ def create_app() -> FastAPI:
             "undo_history_limit": max(5, min(100, history_limit)),
             "ui_scale": ui_scale,
             "ui_webview_zoom": webview_zoom,
+            "ui_builder_webview_zoom": _specific_zoom("ui_builder_webview_zoom"),
+            "ui_editor_webview_zoom": _specific_zoom("ui_editor_webview_zoom"),
             "ui_theme": ui_theme,
         }
 
@@ -2454,6 +2542,17 @@ def create_app() -> FastAPI:
         history_limit = None
         ui_scale = None
         webview_zoom = None
+        scoped_zooms = {}
+        for key in ("ui_builder_webview_zoom", "ui_editor_webview_zoom"):
+            if key not in payload:
+                continue
+            try:
+                value = float(payload[key])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail=f"{key} must be a number")
+            if not 0.25 <= value <= 5.0:
+                raise HTTPException(status_code=422, detail=f"{key} must be between 0.25 and 5.0")
+            scoped_zooms[key] = value
         ui_theme = None
         if "hit_click_offset_ms" in payload:
             try:
@@ -2494,6 +2593,7 @@ def create_app() -> FastAPI:
             ui_scale=ui_scale,
             ui_webview_zoom=webview_zoom,
             ui_theme=ui_theme,
+            **scoped_zooms,
         )
         return get_ui_preferences()
 

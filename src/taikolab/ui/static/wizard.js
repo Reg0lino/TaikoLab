@@ -1,28 +1,119 @@
+// Source checkboxes and the canonical follow-mode dropdown stay in sync.
+const rhythmSourceModes = {
+  drums:["drums"], vocals:["vocals"], guitar:["guitar"],
+  hybrid:["drums","guitar"], drums_vocals:["drums","vocals"],
+  vocals_guitar:["vocals","guitar"], all_balanced:["drums","vocals","guitar"],
+};
+function syncRhythmSourceChecks(id) {
+  const select = document.getElementById(id);
+  const sources = rhythmSourceModes[select?.value] || [];
+  document.querySelectorAll(`[data-rhythm-mode="${id}"] [data-rhythm-source]`).forEach(
+    box => { box.checked = sources.includes(box.dataset.rhythmSource); });
+}
+function bindRhythmSourceChecks() {
+  document.querySelectorAll("[data-rhythm-mode]").forEach(row => {
+    const id = row.dataset.rhythmMode;
+    const select = document.getElementById(id);
+    if (!select) return;
+    select.addEventListener("change", () => syncRhythmSourceChecks(id));
+    row.addEventListener("change", () => {
+      const sources = [...row.querySelectorAll("[data-rhythm-source]:checked")].map(b => b.dataset.rhythmSource);
+      select.value = Object.keys(rhythmSourceModes).find(
+        mode => rhythmSourceModes[mode].length === sources.length &&
+                sources.every(s => rhythmSourceModes[mode].includes(s))) || "auto";
+      select.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    syncRhythmSourceChecks(id);
+  });
+}
+
+// Workspace identity is shared with the console; an explicit URL always wins.
+const ACTIVE_WORKSPACE_KEY = "taikolab-active-workspace-v1";
+let activeWorkspace = "";
+let activeDraft = "";
+let projectMetadataKey = "";
+let wizardReady = false;
+
+function rememberWorkspace(songId) {
+  activeWorkspace = songId || "";
+  try {
+    if (activeWorkspace) localStorage.setItem(ACTIVE_WORKSPACE_KEY, activeWorkspace);
+    else localStorage.removeItem(ACTIVE_WORKSPACE_KEY);
+  } catch (_) {}
+  const url = new URL(window.location.href);
+  if (activeWorkspace) {
+    url.searchParams.set("song", activeWorkspace);
+    url.searchParams.delete("new");
+  }
+  else url.searchParams.delete("song");
+  if (activeDraft) url.searchParams.set("draft", activeDraft);
+  else url.searchParams.delete("draft");
+  history.replaceState(null, "", url);
+  document.getElementById("activeWorkspaceLabel").textContent = activeWorkspace || "New song";
+}
+
+function readWizardSession() {
+  try { return JSON.parse(localStorage.getItem(WIZARD_SESSION_KEY) || "null"); }
+  catch (_) { return null; }
+}
+
+function clearWorkspaceFields() {
+  for (const id of ["audioPathInput", "midiPathInput", "gpPathInput", "titleInput", "artistInput", "titleAppendInput"]) {
+    document.getElementById(id).value = "";
+  }
+  document.getElementById("chkAppendVersion").checked = false;
+}
+
 async function checkUrlSongParam() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const songParam = urlParams.get("song");
-  if (!songParam) return;
+  const params = new URLSearchParams(window.location.search);
+  let songParam = params.get("song");
+  if (!songParam && !params.has("new")) {
+    try { songParam = localStorage.getItem(ACTIVE_WORKSPACE_KEY); } catch (_) {}
+  }
+  if (!songParam) {
+    if (readWizardSession()?.workspaceId) clearWorkspaceFields();
+    rememberWorkspace("");
+    return;
+  }
+  activeDraft = params.get("draft") || "";
+  rememberWorkspace(songParam);
+  const saved = readWizardSession();
   try {
     const res = await fetch(`/api/songs/${encodeURIComponent(songParam)}`);
-    if (!res.ok) return;
+    if (!res.ok) throw new Error("Workspace unavailable");
     const songData = await res.json();
-    if (songData.analysis_summary) {
-      const summary = songData.analysis_summary;
-      if (summary.title) document.getElementById("titleInput").value = summary.title;
-      if (summary.artist) document.getElementById("artistInput").value = summary.artist;
-      if (summary.source_audio_path) {
-        document.getElementById("audioPathInput").value = summary.source_audio_path;
-      }
-      if (summary.source_midi_path) {
-        document.getElementById("midiPathInput").value = summary.source_midi_path;
-      }
-      if (summary.source_gp_path) {
-        document.getElementById("gpPathInput").value = summary.source_gp_path;
-      }
-      saveWizardSession();
-      updatePreview();
+    const summary = songData.analysis_summary;
+    let overrides = songData.overrides || {};
+    if (activeDraft) {
+      const draftRes = await fetch(`/api/projects/${encodeURIComponent(activeDraft)}/open`, {method:"POST"});
+      if (!draftRes.ok) throw new Error("Saved draft unavailable");
+      const {project} = await draftRes.json();
+      if (project.mode !== "song" || project.song_id !== songParam) throw new Error("Draft workspace mismatch");
+      overrides = project.overrides || overrides;
     }
-  } catch (_e) {}
+    const fullTitle = overrides.title || songData.chart?.title || summary.title || "";
+    const artist = overrides.artist || summary.artist || "";
+    const tag = overrides.editor_append_tag || "";
+    const tagged = !!tag && fullTitle.endsWith(" " + tag);
+    projectMetadataKey = JSON.stringify([fullTitle, artist, tag]);
+    if (saved?.workspaceId === songParam && (saved?.draftId || "") === activeDraft && saved?.metadataKey === projectMetadataKey) {
+      // Same workspace and unchanged saved metadata: preserve the in-progress builder draft.
+      return;
+    }
+    clearWorkspaceFields();
+    document.getElementById("titleInput").value = tagged ? fullTitle.slice(0, -tag.length - 1) : fullTitle;
+    document.getElementById("artistInput").value = artist;
+    document.getElementById("chkAppendVersion").checked = tagged;
+    document.getElementById("titleAppendInput").value = tagged ? tag : "";
+    document.getElementById("audioPathInput").value = summary.source_audio_path || "";
+    document.getElementById("midiPathInput").value = summary.source_midi_path || "";
+    document.getElementById("gpPathInput").value = summary.source_gp_path || "";
+    if (saved?.workspaceId !== songParam || (saved?.draftId || "") !== activeDraft) applyChartControls(overrides);
+  } catch (err) {
+    // Never let another song's staged files masquerade as this workspace.
+    if (saved?.workspaceId !== songParam) clearWorkspaceFields();
+    setProfileStatus(`Could not reopen ${songParam}. Choose New song or check that the workspace still exists.`);
+  }
 }
 // TaikoLab Web Wizard Frontend Controller
 
@@ -44,19 +135,21 @@ async function initWizard() {
   await loadWizardSettings();
   restoreBuildLog();
   await checkUrlSongParam();
+  wizardReady = true;
+  saveWizardSession();
   updatePreview();
 }
 
 async function loadDisplayPrefs() {
   let theme = normalizeTheme(localStorage.getItem("taikolab-theme"));
-  let webviewZoom = normalizeWebviewZoom(localStorage.getItem("taikolab-webview-zoom"));
+  let webviewZoom = normalizeWebviewZoom(localStorage.getItem("taikolab-builder-webview-zoom") ?? localStorage.getItem("taikolab-webview-zoom"));
   try {
     const response = await fetch("/api/ui-preferences");
     if (response.ok) {
       const prefs = await response.json();
       theme = normalizeTheme(prefs.ui_theme);
-      if (typeof prefs.ui_webview_zoom === "number") {
-        webviewZoom = normalizeWebviewZoom(prefs.ui_webview_zoom);
+      if (typeof (prefs.ui_builder_webview_zoom ?? prefs.ui_webview_zoom) === "number") {
+        webviewZoom = normalizeWebviewZoom(prefs.ui_builder_webview_zoom ?? prefs.ui_webview_zoom);
       }
     }
   } catch (error) {
@@ -118,12 +211,12 @@ async function applyWizardWebviewZoom(value, persist = true) {
   }
   wizardWebviewZoom = zoom;
   try {
-    localStorage.setItem("taikolab-webview-zoom", String(zoom));
+    localStorage.setItem("taikolab-builder-webview-zoom", String(zoom));
   } catch (error) {
     console.error("Could not save WebView zoom to local storage:", error);
   }
   renderWizardWebviewZoom();
-  if (persist) persistDisplayPreference({ ui_webview_zoom: zoom });
+  if (persist) persistDisplayPreference({ ui_builder_webview_zoom: zoom });
 }
 
 function persistDisplayPreference(patch) {
@@ -213,6 +306,7 @@ async function loadWizardSettings() {
     applyChartControls(data.chart_controls || {});
     wizardState.profiles = data.slider_profiles || {};
     wizardState.builtinProfiles = data.builtin_profiles || {};
+    wizardState.builtinProfileInfo = data.builtin_profile_info || {};
     populateProfiles();
   } catch (err) {
     console.error("Failed to load wizard settings:", err);
@@ -234,36 +328,18 @@ function configurePipelineEdition() {
   }
 }
 
+function updateWizardProfileDetails() {
+  const key = document.getElementById("sliderProfileSelect").value;
+  TaikoProfiles.detail(document.getElementById("wizardProfileDetails"), key,
+    wizardState.builtinProfileInfo || {},
+    TaikoProfiles.resolve(key, wizardState.builtinProfiles || {}, wizardState.profiles || {}));
+}
 function populateProfiles() {
   const sel = document.getElementById("sliderProfileSelect");
   if (!sel) return;
-  sel.innerHTML = '<option value="">-- Choose Profile --</option>';
-
-  const builtins = Object.keys(wizardState.builtinProfiles || {});
-  if (builtins.length > 0) {
-    const grpBuilt = document.createElement("optgroup");
-    grpBuilt.label = "Built-In Presets (Descriptive)";
-    builtins.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = `__builtin__:${name}`;
-      opt.textContent = name;
-      grpBuilt.appendChild(opt);
-    });
-    sel.appendChild(grpBuilt);
-  }
-
-  const saved = Object.keys(wizardState.profiles || {}).sort();
-  if (saved.length > 0) {
-    const grpSaved = document.createElement("optgroup");
-    grpSaved.label = "My Saved Profiles";
-    saved.forEach((name) => {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      grpSaved.appendChild(opt);
-    });
-    sel.appendChild(grpSaved);
-  }
+  TaikoProfiles.populate(sel, wizardState.builtinProfiles || {}, wizardState.profiles || {},
+    wizardState.builtinProfileInfo || {});
+  updateWizardProfileDetails();
 }
 
 function setControlValue(id, value, multiplier = 1) {
@@ -295,7 +371,9 @@ function resetStudioControlsToDefaults() {
   setControlValue("phraseCadenceSelect", "classic_4bar");
   setControlValue("quietBehaviorSelect", "downbeat");
   setControlValue("rideModeSelect", "accents_and_solo");
+  setControlValue("hihatModeSelect", "legacy");
   setCheckbox("chkAutoSection", true);
+  setCheckbox("chkIncludeUra", false);
   setCheckbox("chkBigNotes", true);
   setCheckbox("chkFoldBlasts", false);
   setControlValue("followEasySelect", "vocals");
@@ -336,11 +414,13 @@ function applyChartControls(controls) {
     ["guitarMinInput", controls.guitar_min_strength],
     ["cymbalSensInput", controls.cymbal_sensitivity, 100],
     ["rideModeSelect", controls.ride_cymbal_mode],
+    ["hihatModeSelect", controls.hihat_mode || "legacy"],
     ["scenePresetSelect", controls.scene_preset],
   ];
   scalarControls.forEach(([id, value, multiplier = 1]) => setControlValue(id, value, multiplier));
 
   setCheckbox("chkAutoSection", controls.auto_section_on_build);
+  setCheckbox("chkIncludeUra", controls.include_ura ?? false);
   setCheckbox("chkBigNotes", controls.enable_big_notes);
   setCheckbox("chkFoldBlasts", controls.fold_blasts_to_rolls);
   setCheckbox("chkSelectivePhrase", controls.selective_phrase_parts);
@@ -362,6 +442,8 @@ function applyChartControls(controls) {
     ["normal", "quadsNormalInput", controls.groove_quad_density_by_course],
     ["hard", "quadsHardInput", controls.groove_quad_density_by_course],
     ["oni", "quadsOniInput", controls.groove_quad_density_by_course],
+    ["hard", "streamsHardInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0}],
+    ["oni", "streamsOniInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0}],
     ["normal", "compNormalInput", controls.groove_triple_complexity_by_course],
     ["hard", "compHardInput", controls.groove_triple_complexity_by_course],
     ["oni", "compOniInput", controls.groove_triple_complexity_by_course],
@@ -371,6 +453,7 @@ function applyChartControls(controls) {
     if (id.startsWith("rolls") && value == null && controls.fill_rolls_by_course) {
       value = Math.min(100, Number(controls.fill_rolls_by_course[difficulty] || 0) * 15) / 100;
     }
+    if (id.startsWith("streams") && value == null) value = 0;
     setControlValue(id, value, 100);
   });
 
@@ -382,6 +465,8 @@ function applyChartControls(controls) {
     setControlValue(`density${cap}Input`, rule.density_scale, 100);
     if (variationInputs[difficulty]) setControlValue(variationInputs[difficulty], rule.phrase_variation, 100);
     setControlValue(`follow${cap}Select`, rule.follow_mode);
+    setControlValue(`policy${cap}Select`, rule.source_policy || "strict");
+    syncRhythmSourceChecks(`follow${cap}Select`);
   });
 }
 
@@ -397,6 +482,7 @@ function collectChartControls() {
     const cap = difficulty[0].toUpperCase() + difficulty.slice(1);
     difficultyOverrides[difficulty] = {
       follow_mode: selectValue(`follow${cap}Select`, { easy: "vocals", normal: "vocals", hard: "drums", oni: "hybrid" }[difficulty]),
+      source_policy: selectValue(`policy${cap}Select`, "strict"),
       density_scale: number(`density${cap}Input`, 100),
       phrase_variation: ["hard", "oni"].includes(difficulty)
         ? number(difficulty === "hard" ? "varHardInput" : "varOniInput", 100)
@@ -418,6 +504,8 @@ function collectChartControls() {
     groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni"]),
     groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni"]),
     groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni"]),
+    groove_stream_density_by_course: byCourse("streams", ["hard", "oni"]),
+    include_ura: document.getElementById("chkIncludeUra").checked,
     groove_triple_complexity_by_course: byCourse("comp", ["normal", "hard", "oni"]),
     groove_phrase_cadence: selectValue("phraseCadenceSelect", "classic_4bar"),
     snare_upbeat_triple_chance: number("snareUpbeatInput", 100),
@@ -434,6 +522,7 @@ function collectChartControls() {
     enable_big_notes: document.getElementById("chkBigNotes").checked,
     fold_blasts_to_rolls: document.getElementById("chkFoldBlasts").checked,
     ride_cymbal_mode: selectValue("rideModeSelect", "accents_and_solo"),
+    hihat_mode: selectValue("hihatModeSelect", "legacy"),
     vocal_min_strength: number("vocalMinInput"),
     guitar_min_strength: number("guitarMinInput"),
     cymbal_sensitivity: number("cymbalSensInput", 100),
@@ -489,6 +578,8 @@ function setupEventListeners() {
   bindSlider("quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`);
   bindSlider("quadsHardInput", "lblQuadsHard", (v) => `${v}%`);
   bindSlider("quadsOniInput", "lblQuadsOni", (v) => `${v}%`);
+  bindSlider("streamsHardInput", "lblStreamsHard", (v) => `${v}%`);
+  bindSlider("streamsOniInput", "lblStreamsOni", (v) => `${v}%`);
   bindSlider("snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`);
   bindSlider("syncopationInput", "lblSyncopation", (v) => `${v}%`);
   bindSlider("donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`);
@@ -535,6 +626,8 @@ function setupEventListeners() {
         quadsNormal: ["quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`],
         quadsHard: ["quadsHardInput", "lblQuadsHard", (v) => `${v}%`],
         quadsOni: ["quadsOniInput", "lblQuadsOni", (v) => `${v}%`],
+        streamsHard: ["streamsHardInput", "lblStreamsHard", (v) => `${v}%`],
+        streamsOni: ["streamsOniInput", "lblStreamsOni", (v) => `${v}%`],
         snareUpbeat: ["snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`],
         syncopation: ["syncopationInput", "lblSyncopation", (v) => `${v}%`],
         donKatBalance: ["donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`],
@@ -570,6 +663,7 @@ function setupEventListeners() {
   });
 
   document.getElementById("sliderProfileSelect")?.addEventListener("change", (event) => {
+    updateWizardProfileDetails();
     const nameInput = document.getElementById("sliderProfileNameInput");
     const val = event.target.value || "";
     if (!nameInput || !val) return;
@@ -599,6 +693,7 @@ function setupEventListeners() {
       wizardState.profiles = data.profiles || {};
       populateProfiles();
       if (sel) sel.value = data.name;
+      updateWizardProfileDetails();
       if (nameInput) nameInput.value = data.name;
       setProfileStatus(`Saved profile "${data.name}".`);
     } catch (err) {
@@ -620,8 +715,16 @@ function setupEventListeners() {
       setProfileStatus("Select a preset or saved profile to load.");
       return;
     }
-    resetStudioControlsToDefaults();
-    applyChartControls(profile);
+    const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
+    if (starter) {
+      // New starter profiles are complete arrangement settings only.
+      // Preserve project options, including optional Ura and visual highway speed.
+      applyChartControls({...profile, include_ura: document.getElementById("chkIncludeUra").checked});
+    } else {
+      resetStudioControlsToDefaults();
+      applyChartControls(profile);
+    }
+    updateWizardProfileDetails();
     saveWizardSession();
     const nameInput = document.getElementById("sliderProfileNameInput");
     if (nameInput) nameInput.value = displayName;
@@ -653,8 +756,23 @@ function setupEventListeners() {
 
   // Navigation Button
   document.getElementById("btnOpenConsole").addEventListener("click", () => {
-    window.location.href = "/console";
+    saveWizardSession();
+    const target = activeDraft ? `project:${activeDraft}` : activeWorkspace;
+    window.location.href = target ? `/console?song=${encodeURIComponent(target)}` : "/console?empty=1";
   });
+  document.getElementById("btnNewWorkspace").addEventListener("click", () => {
+    if (wizardState.building) return;
+    clearWorkspaceFields();
+    projectMetadataKey = "";
+    activeDraft = "";
+    rememberWorkspace("");
+    const url = new URL(window.location.href);
+    url.searchParams.set("new", "1");
+    history.replaceState(null, "", url);
+    saveWizardSession();
+    updatePreview();
+  });
+  window.addEventListener("pagehide", saveWizardSession);
 
   // Version Tag Buttons
   document.getElementById("btnClearTag").addEventListener("click", () => {
@@ -747,9 +865,6 @@ function setupEventListeners() {
           if (inputId === "songsDirInput") {
             await persistSongsDirectory();
           }
-          if (["audioPathInput", "midiPathInput", "gpPathInput"].includes(inputId)) {
-            saveWizardSession();
-          }
           if (endpoint === "audio" || endpoint === "midi" || endpoint === "gp") {
             wizardState.directories[endpoint] = json.path.replace(/[\\/][^\\/]+$/, "");
           }
@@ -757,6 +872,7 @@ function setupEventListeners() {
             document.getElementById("titleInput").value = json.title;
             if (json.artist) document.getElementById("artistInput").value = json.artist;
           }
+          saveWizardSession();
           updatePreview();
         }
       }
@@ -812,6 +928,7 @@ function handleWizardSessionInput(event) {
 }
 
 function saveWizardSession() {
+  if (!wizardReady) return;
   const sliders = Object.fromEntries(
     [...document.querySelectorAll('input[type="range"][id]')].map((control) => [
       control.id,
@@ -830,6 +947,9 @@ function saveWizardSession() {
     ]),
   );
   const session = {
+    workspaceId: activeWorkspace,
+    draftId: activeDraft,
+    metadataKey: projectMetadataKey,
     sliders,
     selects,
     checkboxes,
@@ -887,6 +1007,7 @@ function restoreWizardSession() {
       if (el) el.value = value;
     }
   }
+  for (const course of ["Easy", "Normal", "Hard", "Oni"]) syncRhythmSourceChecks(`follow${course}Select`);
   if (typeof session.title_append === "string") {
     const tagEl = document.getElementById("titleAppendInput");
     if (tagEl) tagEl.value = session.title_append;
@@ -954,8 +1075,15 @@ async function startBuild() {
 
   if (!audio) { labNotice("Please select an audio file first."); return; }
   if (!title || !artist) { labNotice("Please enter both title and artist."); return; }
-  if (!songsDir) { labNotice("Please choose your OpenTaiko / YataiDON Songs folder."); return; }
+  if (!songsDir) {
+    const exportSettings = document.getElementById("exportSettingsDrawer");
+    if (exportSettings) exportSettings.open = true;
+    labNotice("Please choose your OpenTaiko / YataiDON Songs folder.");
+    return;
+  }
 
+  const drawer = document.getElementById("monitorDrawer");
+  if (drawer) drawer.open = true;
   wizardState.building = true;
   const buildBtn = document.getElementById("btnBuildAndLaunch");
   buildBtn.disabled = true;
@@ -1053,6 +1181,15 @@ async function startBuild() {
     } else {
       data = await res.json();
     }
+    activeDraft = "";
+    rememberWorkspace(data.song_id);
+    projectMetadataKey = JSON.stringify([
+      payload.append_version && payload.version_tag ? `${payload.title} ${payload.version_tag}`.trim() : payload.title,
+      payload.artist, payload.append_version ? payload.version_tag : "",
+    ]);
+    // A replacement can move staged sources to an archive. Reload source paths on return.
+    if (payload.existing_action === "replace") projectMetadataKey = "";
+    saveWizardSession();
     appendBuildLog(`[BUILD SUCCESS] Chart ${data.song_id} created!`);
     appendBuildLog("Opening Customization Console...");
     spinner.textContent = "Complete!";
@@ -1128,3 +1265,4 @@ async function monitorBackgroundBuild(jobId, spinner) {
 }
 
 initWizard();
+bindRhythmSourceChecks();
