@@ -11,6 +11,7 @@
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
   <link rel="stylesheet" href="/static/chart-profiles.css?v=1" />
+  <link rel="stylesheet" href="/static/tom-controls.css?v=1" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=3" />
 </head>
 <body class="editor-page">
@@ -493,6 +494,7 @@
             </div>
         </div>
         <div title="Adaptive: reduce busy-groove hats to selected metric accents; keep eligible hats in hat-only bars. Accents: open/strong beat hats only. Full: map eligible hats as Ka. Ignore: suppress all hats. Legacy preserves prior behavior." class="ctrl-item">
+          <div id="ctrlTomControls"></div>
           <label>Hi-hat treatment
             <select id="ctrlHihatMode" title="Adaptive: reduce busy-groove hats to selected metric accents; keep eligible hats in hat-only bars. Accents: open/strong beat hats only. Full: map eligible hats as Ka. Ignore: suppress all hats. Legacy preserves prior behavior.">
               <option value="legacy">Legacy (existing profiles)</option>
@@ -1098,6 +1100,7 @@
                   </div>
                   <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" title="Cymbal contribution sensitivity for chart rhythm selection. Set to the leftmost Auto position to inherit the course/global value." />
                 </div>
+                <div id="secTomControls"></div>
                 <label>Ride Mode
                   <select id="secRideMode">
                     <option value="">Auto (Global)</option>
@@ -1267,7 +1270,7 @@
               <th scope="col" title="Double preference">Doubles %</th>
               <th scope="col" title="Shared quad / mini-stream preference">Quads %</th>
               <th scope="col" title="Allowed pattern complexity and syncopation variety">Complexity / sync %</th>
-              <th scope="col" title="Snare-upbeat chance and generated color balance">Upbeat / D-K %</th>
+              <th scope="col" title="Snare-upbeat chance, generated color balance and optional section tom voicing">Upbeat / D-K / Toms</th>
               <th scope="col" title="Fill-roll density">Rolls %</th>
               <th scope="col" title="Shaking Ball density">Ball (9) %</th>
               <th scope="col" title="Maximum existing hit count for applicable triple eligibility">Max hits</th>
@@ -1341,11 +1344,12 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/pattern-visuals.js?v=3"></script>
-  <script src="/static/chart-profiles.js?v=1"></script>
+  <script src="/static/chart-profiles.js?v=2"></script>
+  <script src="/static/tom-controls.js?v=1"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
   <script src="/static/chart-metronome.js?v=1"></script>
-  <script src="/static/app.js?v=profiles-1"></script>
+  <script src="/static/app.js?v=tom-1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
 </body>

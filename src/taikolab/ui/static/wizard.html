@@ -8,6 +8,7 @@
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
   <link rel="stylesheet" href="/static/styles.css?v=console-workbench-1" />
   <link rel="stylesheet" href="/static/chart-profiles.css?v=1" />
+  <link rel="stylesheet" href="/static/tom-controls.css?v=1" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=2" />
 </head>
 <body class="wizard-page" data-theme="taiko-dark" data-scale="100">
@@ -641,6 +642,7 @@
                   </select>
                 </label>
               </div><div class="slider-field">
+                <div id="wizardTomControls"></div>
                 <label>Hi-hat treatment
                   <select id="hihatModeSelect" title="Adaptive: reduce busy-groove hats to selected metric accents; keep eligible hats in hat-only bars. Accents: open/strong beat hats only. Full: map eligible hats as Ka. Ignore: suppress all hats. Legacy preserves prior behavior.">
                     <option value="legacy">Legacy (existing profiles)</option>
@@ -688,10 +690,11 @@
   </div>
 
   <script src="/static/pattern-visuals.js?v=2"></script>
-  <script src="/static/chart-profiles.js?v=1"></script>
+  <script src="/static/chart-profiles.js?v=2"></script>
+  <script src="/static/tom-controls.js?v=1"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/wizard.js?v=profiles-1"></script>
+  <script src="/static/wizard.js?v=tom-1"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
 </body>
 </html>

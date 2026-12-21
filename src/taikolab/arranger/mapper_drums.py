@@ -9,6 +9,8 @@ from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
 from taikolab.arranger.hihat_policy import allowed_hat_indices
 from taikolab.arranger.section_builder import source_allowed_at_time
 from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time, resolve_section_context_at_time, resolve_section_thresholds_at_time
+from taikolab.arranger.section_builder import _find_section_override
+from taikolab.arranger.tom_voicing import tom_settings, pitched_tom_target, alternate_tom_runs
 from taikolab.config import AppConfig
 from taikolab.schemas import DrumHit, SongOverrides, TaikoNote, TaikoTarget
 
@@ -27,6 +29,8 @@ class PlacedCandidate:
     priority: float
     source: str
     pitch: int | None = None
+    tom_color_locked: bool = False
+    tom_alternate: bool = False
 
 
 def _target_to_note(
@@ -54,9 +58,11 @@ def _target_to_note(
     return TaikoNote.REST
 
 
-def _effective_drum_target(hit: DrumHit, cfg: AppConfig) -> TaikoTarget:
+def _effective_drum_target(hit: DrumHit, cfg: AppConfig, tom_mode="legacy", tom_bias=0.5) -> TaikoTarget:
     target = cfg.preset.drum_mapping.get(hit.drum_class, "don")
     if hit.drum_class == "tom" and target != "ignore":
+        if tom_mode != "legacy":
+            return pitched_tom_target(hit.pitch, tom_bias, target)
         if hit.pitch in _HIGH_TOM_PITCHES:
             return "kat"
         if hit.pitch in _LOW_TOM_PITCHES:
@@ -209,7 +215,7 @@ def _shape_drum_fills(
                 is_kat = cand.note_type in (TaikoNote.KAT, TaikoNote.BIG_KAT)
                 if is_don:
                     don_streak += 1
-                    if s_idx > 0 and (
+                    if not cand.tom_color_locked and s_idx > 0 and (
                         (cand.source == "drum:tom" and cand.pitch is None and idx_in_cluster % 2 == 0)
                         or don_streak >= 3
                     ):
@@ -234,7 +240,7 @@ def _balance_don_heavy_tom_grooves(
         dons = sum(1 for _, c in items if c.note_type in (TaikoNote.DON, TaikoNote.BIG_DON))
         if dons / len(items) < 0.85:
             continue
-        toms = [(s_idx, c) for s_idx, c in items if s_idx > 0 and c.source == "drum:tom"]
+        toms = [(s_idx, c) for s_idx, c in items if s_idx > 0 and c.source == "drum:tom" and not c.tom_color_locked]
         for idx, (_, cand) in enumerate(toms):
             if idx % 2 == 1:
                 cand.note_type = TaikoNote.KAT
@@ -391,7 +397,13 @@ def map_drum_hits(
         if eff_vel < 0.25:
             continue
 
-        target = "kat" if ((hit.drum_class == "ride" and ride_mode == "full_kat") or (hit.drum_class == "hihat" and hat_mode != "legacy")) else _effective_drum_target(hit, cfg)
+        tom_mode, tom_bias, alternate = ("legacy", .5, False)
+        if hit.drum_class == "tom":
+            tom_mode, tom_bias, alternate = tom_settings(
+                overrides, _find_section_override(hit.time_sec, overrides), plan.difficulty)
+        tom_alt = hit.drum_class == "tom" and tom_mode != "legacy" and alternate
+        tom_lock = hit.drum_class == "tom" and (tom_mode == "faithful" or tom_alt)
+        target = "kat" if ((hit.drum_class == "ride" and ride_mode == "full_kat") or (hit.drum_class == "hihat" and hat_mode != "legacy")) else _effective_drum_target(hit, cfg, tom_mode, tom_bias)
         beat_step = _strong_beat_step(slots[m_idx])
         eff_vel_big = eff_vel + (0.12 if (plan.gp_accent and (s_idx % beat_step) == 0) else 0.0)
         note = _target_to_note(target, min(1.0, eff_vel_big), cfg, enable_big, big_threshold=eff_big_thresh)
@@ -411,7 +423,7 @@ def map_drum_hits(
                 note_type=note,
                 priority=prio,
                 source=f"drum:{hit.drum_class}",
-                pitch=hit.pitch,
+                pitch=hit.pitch, tom_color_locked=tom_lock, tom_alternate=tom_alt,
             )
         else:
             pair = {existing.source, f"drum:{hit.drum_class}"}
@@ -433,9 +445,21 @@ def map_drum_hits(
                     continue
 
             if s_idx > 0 and "drum:kick" in pair and "drum:tom" in pair:
-                tom_hit = hit if hit.drum_class == "tom" else None
-                tom_target = _effective_drum_target(tom_hit, cfg) if tom_hit else "kat"
-                existing.note_type = TaikoNote.KAT if tom_target == "kat" else TaikoNote.DON
+                if hit.drum_class == "tom":
+                    existing.note_type = TaikoNote.KAT if target in ("kat", "big_kat") else TaikoNote.DON
+                    existing.pitch = hit.pitch
+                    existing.time_sec = hit.time_sec
+                    existing.tom_color_locked = tom_lock
+                    existing.tom_alternate = tom_alt
+                # If the tom was first, retain its already mapped color and pitch.
+                # Legacy retains its former color behavior for compatibility.
+                elif not (existing.tom_color_locked or existing.tom_alternate):
+                    old_mode, old_bias, _ = tom_settings(
+                        overrides, _find_section_override(existing.time_sec, overrides), plan.difficulty)
+                    if old_mode == "legacy":
+                        existing.note_type = TaikoNote.KAT
+                    else:
+                        existing.note_type = TaikoNote.KAT if existing.note_type in (TaikoNote.KAT, TaikoNote.BIG_KAT) else TaikoNote.DON
                 existing.priority = max(existing.priority, prio)
                 existing.source = "drum:tom"
                 continue
@@ -444,6 +468,9 @@ def map_drum_hits(
                 if existing.source != "drum:kick":
                     existing.note_type = TaikoNote.BIG_DON if (enable_big and note in (TaikoNote.BIG_DON, TaikoNote.BIG_KAT)) else TaikoNote.DON
                     existing.source = "drum:kick"
+                    existing.pitch = hit.pitch
+                    existing.tom_color_locked = False
+                    existing.tom_alternate = False
                     existing.priority = max(existing.priority, prio)
                 continue
 
@@ -455,11 +482,12 @@ def map_drum_hits(
                     note_type=note,
                     priority=prio,
                     source=f"drum:{hit.drum_class}",
-                    pitch=hit.pitch,
+                    pitch=hit.pitch, tom_color_locked=tom_lock, tom_alternate=tom_alt,
                 )
 
     core_times.sort()
     _rescue_solo_and_quiet_cymbals(placed, ignored_cymbals, core_times, slots, plans, cfg)
+    alternate_tom_runs(placed, slots)
     _shape_drum_fills(placed, slots)
     _balance_don_heavy_tom_grooves(placed)
     _demote_stream_big_notes(placed)

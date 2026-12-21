@@ -234,3 +234,10 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 - [x] Shared profile selectors in Auto Builder, Chart Rebuilder, Section Builder and Section Matrix.
 - [ ] Play-test starter profiles and tune against user-authored profiles and Chart DNA.
 - [ ] Future: promote selected user profiles, refine descriptions, and consider additional local-only controls.
+
+## Tom voicing
+
+- [x] Pitch-aware Don/Ka threshold, faithful/creative/legacy modes and alternating toms.
+- [x] Global, profile and per-section editor controls.
+- [ ] Validate on Toxicity, Chop Suey, Converge and Slipknot; compare retained MIDI tom pitches.
+- [ ] Next: MX1 optional MusicXML parser and diagnostic.

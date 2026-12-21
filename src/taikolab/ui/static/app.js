@@ -1523,6 +1523,17 @@ function commitScenePreset(value) {
   showToast(`Scene preset: ${scene || "Auto"}`);
 }
 
+TaikoTomUI.mount("ctrlTomControls","ctrlTom",false,(values)=>{
+  const draft=beginChartBuilderDraft();
+  if(!draft || draft.applying) { if(!draft) populateChartControls(); return; }
+  Object.assign(draft.overrides,values);
+  draft.arrangementChanged=true;
+  invalidateChartBuilderPreview();
+});
+TaikoTomUI.mount("secTomControls","secTom",true,()=>{
+  document.getElementById("secTomControls").dataset.dirty="1";
+});
+
 function populateChartControls(overrideValues = null) {
   if (!state.data || state.importId) return;
   state.previewHighwaySpeed = null;
@@ -1676,6 +1687,7 @@ function populateChartControls(overrideValues = null) {
   document.getElementById("lblCtrlCymbalSens").textContent = `${cymSensPct}%`;
   document.getElementById("ctrlRideMode").value = ov.ride_cymbal_mode || "accents_and_solo";
   document.getElementById("ctrlHihatMode").value = ov.hihat_mode || "legacy";
+  TaikoTomUI.write("ctrlTomControls",ov);
   document.getElementById("ctrlEnableBigNotes").checked = ov.enable_big_notes !== false;
   document.getElementById("ctrlFoldBlasts").checked = Boolean(ov.fold_blasts_to_rolls);
   document.getElementById("ctrlDefaultBlendStyle").value = ov.default_blend_style || "simultaneous";
@@ -1738,6 +1750,7 @@ function applyChartControlsToOverrides(ov) {
   ov.cymbal_sensitivity = parseFloat(document.getElementById("ctrlCymbalSens").value) / 100.0;
   ov.ride_cymbal_mode = document.getElementById("ctrlRideMode").value;
   ov.hihat_mode = document.getElementById("ctrlHihatMode").value;
+  Object.assign(ov,TaikoTomUI.read("ctrlTomControls"));
   ov.enable_big_notes = document.getElementById("ctrlEnableBigNotes").checked;
   ov.fold_blasts_to_rolls = document.getElementById("ctrlFoldBlasts").checked;
   const defBlend = document.getElementById("ctrlDefaultBlendStyle").value;
@@ -2694,6 +2707,8 @@ function populateInspector() {
     scopeLbl.textContent = diffRule ? `${diff.toUpperCase()} CUSTOM` : "ALL / DEFAULT";
   }
   const activeRule = diffRule || sec;
+  TaikoTomUI.write("secTomControls",activeRule);
+  document.getElementById("secTomControls").dataset.dirty="0";
 
   const visibleEnd = Math.min(sec.end_sec, getSectionTrimLimitSec());
   const clippedNote = visibleEnd < sec.end_sec ? ` (trimmed from ${fmtTime(sec.end_sec)})` : "";
@@ -2809,6 +2824,10 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   if (!key || !profile) return showToast("Select a section profile first.");
   const diff = document.getElementById("diffSelect").value;
   const patch = TaikoProfiles.sectionPatch(profile, diff);
+  if (TaikoTomUI.fields.some(k=>Object.hasOwn(patch,k))) {
+    TaikoTomUI.write("secTomControls",{...TaikoTomUI.read("secTomControls"),...patch});
+    document.getElementById("secTomControls").dataset.dirty="1";
+  }
   // Update source controls as a unit so the change handler cannot reset policy.
   if (patch.follow_mode || patch.source_policy) {
     const follow = document.getElementById("secFollow");
@@ -2888,6 +2907,7 @@ function buildSectionRuleFromInspector() {
     guitar_min_strength: gtrRaw >= 0.20 ? gtrRaw : null,
     cymbal_sensitivity: cymRaw >= 0 ? cymRaw / 100.0 : null,
     ride_cymbal_mode: document.getElementById("secRideMode")?.value || null,
+    ...TaikoTomUI.read("secTomControls"),
     quiet_guitar_rms_threshold: quietRaw >= 0.10 ? quietRaw : null,
     quiet_guitar_behavior: document.getElementById("secQuietBehavior")?.value || null,
     blend_style: document.getElementById("secBlendStyle")?.value || "simultaneous",
@@ -2936,12 +2956,13 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   if (Array.isArray(targetDifficulties) && targetDifficulties.length > 0) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
-      if (rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
+      const tomRule = document.getElementById("secTomControls").dataset.dirty === "1" ? TaikoTomUI.pick(rule) : TaikoTomUI.pick(sec.difficulty_rules[d] || {});
+      if (Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
         delete sec.difficulty_rules[d];
       } else {
         const priorSource = sec.difficulty_rules[d] || sec;
         sec.difficulty_rules[d] = document.getElementById("secFollow").dataset.sourceDirty === "1"
-          ? {...rule} : {...rule, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
+          ? {...rule,...tomRule} : {...rule,...tomRule, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
       }
     }
     return;
@@ -2963,6 +2984,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.guitar_min_strength = rule.guitar_min_strength;
   sec.cymbal_sensitivity = rule.cymbal_sensitivity;
   sec.ride_cymbal_mode = rule.ride_cymbal_mode;
+  if(document.getElementById("secTomControls").dataset.dirty==="1") Object.assign(sec,TaikoTomUI.pick(rule));
   sec.quiet_guitar_rms_threshold = rule.quiet_guitar_rms_threshold;
   sec.quiet_guitar_behavior = rule.quiet_guitar_behavior;
   sec.groove_triple_style = rule.groove_triple_style || null;
@@ -3106,6 +3128,9 @@ function markMatrixRowsApplied() {
   document.querySelectorAll('#sectionMatrixBody tr[data-dirty="1"]').forEach(row => {
     row.dataset.dirty = "0";
     row.dataset.sourceDirty = "0";
+    row.dataset.tomDirty = "0";
+    const tomSummary=row.querySelector(".matrix-tom-details summary");
+    if(tomSummary) tomSummary.textContent="Tom voicing";
     row.classList.remove("matrix-row-dirty");
   });
 }
@@ -6752,12 +6777,13 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     "groove_triples_by_course", "groove_triple_complexity_by_course", "groove_triple_complexity",
     "groove_triple_ramp", "groove_triple_max_bpm", "groove_triple_max_hits",
     "section_phrase_variety", "enable_big_notes", "fold_blasts_to_rolls",
-    "ride_cymbal_mode", "hihat_mode", "cymbal_sensitivity", "vocal_min_strength",
+    "ride_cymbal_mode", "hihat_mode", "tom_mode", "tom_ka_bias", "tom_alternate", "cymbal_sensitivity", "vocal_min_strength",
     "guitar_min_strength", "default_blend_style", "default_phrasing_lead",
     "selective_phrase_parts", "groove_triple_style", "groove_phrase_cadence",
     "groove_quad_density_by_course", "groove_stream_density_by_course", "snare_upbeat_triple_chance", "groove_syncopation_variety",
     "groove_don_kat_balance", "kusudama_density", "difficulty_overrides",
   ];
+  Object.assign(draft.overrides,TaikoTomUI.defaults);
   draft.overrides.hihat_mode = "legacy";
   draft.overrides.groove_stream_density_by_course = {}; // Older profiles explicitly reset the new preference.
   if (starter) {
@@ -8086,6 +8112,7 @@ function renderSectionMatrixModal() {
         <div class="matrix-blend-cell" style="min-width:110px;">
           <label class="inline-check">Snr <input type="number" class="matrix-num mx-snare-up" min="0" max="100" step="5" value="${snUpVal}" placeholder="Auto" /></label>
           <label class="inline-check">D/K <input type="number" class="matrix-num mx-donkat" min="0" max="100" step="5" value="${dkVal}" placeholder="Auto" /></label>
+          <details class="matrix-tom-details"><summary>Tom voicing</summary><div class="mx-tom-controls"></div></details>
         </div>
       </td>
       <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /></td>
@@ -8107,7 +8134,13 @@ function renderSectionMatrixModal() {
     profileSelect.setAttribute("aria-label", "Profile for " + (sec.label || `Part ${idx + 1}`));
     TaikoProfiles.populate(profileSelect, cachedBuiltinProfiles, cachedSliderProfiles, cachedProfileInfo, "Row profile…");
     tr.firstElementChild.append(profileSelect);
-    const controls = [...tr.querySelectorAll("input,select")].filter(el => el !== profileSelect);
+    const tomHost=tr.querySelector(".mx-tom-controls");
+    TaikoTomUI.mount(tomHost,"mxTom"+idx,true,()=>{
+      tr.dataset.tomDirty="1"; markDirty();
+      tr.querySelector(".matrix-tom-details summary").textContent="Tom voicing • edited";
+    });
+    TaikoTomUI.write(tomHost,rule);
+    const controls = [...tr.querySelectorAll("input,select, [data-tom=reset]")].filter(el => el !== profileSelect);
     let priorDirty = "0";
     let priorDisabled = [];
     profileSelect.addEventListener("change", () => {
@@ -8275,6 +8308,7 @@ function applySectionMatrixToOverrides() {
 
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     if (applyToAll) {
+      if(tr.dataset.tomDirty==="1") Object.assign(sec,TaikoTomUI.read(tr.querySelector(".mx-tom-controls")));
       if (tr.dataset.sourceDirty === "1") {
         sec.follow_mode = mode;
         sec.source_policy = newRule.source_policy;
@@ -8301,8 +8335,9 @@ function applySectionMatrixToOverrides() {
     }
     for (const d of targetDiffs) {
       const prior = sec.difficulty_rules[d] || sec;
-      sec.difficulty_rules[d] = tr.dataset.sourceDirty === "1" ? {...newRule}
-        : {...newRule, follow_mode:prior.follow_mode || "auto", source_policy:prior.source_policy || null};
+      const tomRule=tr.dataset.tomDirty==="1"?TaikoTomUI.read(tr.querySelector(".mx-tom-controls")):TaikoTomUI.pick(sec.difficulty_rules[d] || {});
+      sec.difficulty_rules[d] = tr.dataset.sourceDirty === "1" ? {...newRule,...tomRule}
+        : {...newRule,...tomRule, follow_mode:prior.follow_mode || "auto", source_policy:prior.source_policy || null};
     }
   });
   return dirtyCount;
@@ -8394,6 +8429,7 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
     sec.blend_style = "simultaneous";
     sec.phrasing_lead = "auto";
     sec.follow_mode = "auto";
+    Object.assign(sec,TaikoTomUI.pick());
     sec.difficulty_rules = {};
   });
   renderSectionMatrixModal();

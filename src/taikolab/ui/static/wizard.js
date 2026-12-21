@@ -131,6 +131,7 @@ let wizardSessionSaveTimer = null;
 
 async function initWizard() {
   await loadDisplayPrefs();
+  TaikoTomUI.mount("wizardTomControls","wizardTom");
   setupEventListeners();
   await loadWizardSettings();
   restoreBuildLog();
@@ -372,6 +373,7 @@ function resetStudioControlsToDefaults() {
   setControlValue("quietBehaviorSelect", "downbeat");
   setControlValue("rideModeSelect", "accents_and_solo");
   setControlValue("hihatModeSelect", "legacy");
+  TaikoTomUI.write("wizardTomControls");
   setCheckbox("chkAutoSection", true);
   setCheckbox("chkIncludeUra", false);
   setCheckbox("chkBigNotes", true);
@@ -393,6 +395,7 @@ function setProfileStatus(msg) {
 
 function applyChartControls(controls) {
   if (!controls || typeof controls !== "object") return;
+  TaikoTomUI.write("wizardTomControls", controls);
   const scalarControls = [
     ["highwaySpeedInput", controls.target_highway_speed],
     ["bigNoteInput", controls.big_note_threshold],
@@ -523,6 +526,7 @@ function collectChartControls() {
     fold_blasts_to_rolls: document.getElementById("chkFoldBlasts").checked,
     ride_cymbal_mode: selectValue("rideModeSelect", "accents_and_solo"),
     hihat_mode: selectValue("hihatModeSelect", "legacy"),
+    ...TaikoTomUI.read("wizardTomControls"),
     vocal_min_strength: number("vocalMinInput"),
     guitar_min_strength: number("guitarMinInput"),
     cymbal_sensitivity: number("cymbalSensInput", 100),
@@ -1007,6 +1011,7 @@ function restoreWizardSession() {
       if (el) el.value = value;
     }
   }
+  TaikoTomUI.refresh("wizardTomControls");
   for (const course of ["Easy", "Normal", "Hard", "Oni"]) syncRhythmSourceChecks(`follow${course}Select`);
   if (typeof session.title_append === "string") {
     const tagEl = document.getElementById("titleAppendInput");

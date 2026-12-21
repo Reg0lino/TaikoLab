@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 DrumClass = Literal["kick", "snare", "hihat", "tom", "crash", "ride", "unknown"]
 DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
 RhythmSourcePolicy = Literal["strict", "preferred", "automatic"]
+TomMode = Literal["legacy", "faithful", "creative"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
 GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases", "musical_hybrid"]
@@ -163,6 +164,9 @@ class TempoAnchor(BaseModel):
 
 
 class SectionDifficultyRule(BaseModel):
+    tom_mode: TomMode | None = None
+    tom_ka_bias: float | None = Field(default=None, ge=0.0, le=1.0)
+    tom_alternate: bool | None = None
     source_policy: RhythmSourcePolicy | None = None
     follow_mode: FollowMode = "auto"
     drum_sensitivity: float = Field(default=1.0, ge=0.1, le=3.0)
@@ -201,6 +205,9 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    tom_mode: TomMode | None = None
+    tom_ka_bias: float | None = Field(default=None, ge=0.0, le=1.0)
+    tom_alternate: bool | None = None
     source_policy: RhythmSourcePolicy | None = None
     start_sec: float = Field(ge=0.0)
     end_sec: float = Field(gt=0.0)
@@ -273,6 +280,9 @@ class DifficultyRuleOverride(BaseModel):
 
 
 class ChartControlSettings(BaseModel):
+    tom_mode: TomMode = "legacy"
+    tom_ka_bias: float = Field(default=0.5, ge=0.0, le=1.0)
+    tom_alternate: bool = False
     hihat_mode: Literal["legacy", "full", "adaptive", "accents", "ignore"] = "legacy"
     target_highway_speed: float | None = Field(default=None, ge=70.0, le=280.0)
     big_note_threshold: float | None = Field(default=None, ge=0.6, le=0.98)

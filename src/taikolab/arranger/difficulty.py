@@ -180,6 +180,7 @@ def _apply_repeated_phrase_color_variation(
             if (
                 key[0] != measure_idx
                 or key[1] == 0
+                or original.tom_color_locked
                 or not original.source.startswith("drum:")
             ):
                 continue
@@ -331,6 +332,7 @@ def build_course(
                 drum_class=h.drum_class,
                 velocity=h.velocity,
                 source=h.source,
+                pitch=h.pitch,
             )
             for h in analysis.drum_hits
         ]
@@ -385,6 +387,8 @@ def build_course(
         ]
 
     drum_cands = map_drum_hits(drum_hits, slots, plans, cfg, overrides=overrides)
+    locked_tom_colors = {key: cand.note_type for key, cand in drum_cands.items() if cand.tom_color_locked}
+    locked_tom_bars = {key[0] for key in locked_tom_colors}
     vocal_cands = map_vocal_cadence(vocal_events, drum_hits, slots, plans, cfg, overrides=overrides)
 
     combined = dict(drum_cands)
@@ -411,20 +415,26 @@ def build_course(
                  slots[key[0]].start_sec + (key[1] / slots[key[0]].grid_size)
                  * (slots[key[0]].end_sec - slots[key[0]].start_sec),
                  plans[key[0]], overrides)}
+    for key, color in locked_tom_colors.items():
+        cand = fused.get(key)
+        if cand is not None and cand.source == "drum:tom":
+            big = cand.note_type in (TaikoNote.BIG_DON, TaikoNote.BIG_KAT)
+            ka = color in (TaikoNote.KAT, TaikoNote.BIG_KAT)
+            cand.note_type = (TaikoNote.BIG_KAT if big else TaikoNote.KAT) if ka else (TaikoNote.BIG_DON if big else TaikoNote.DON)
     evidence_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in EVIDENCE_STYLES}
     phrase_guard = {}
     if evidence_bars:
         boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)} if overrides else set()
         phrase_guard["protected_phrase_bars"] = {
             i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence
-        } | {i for i, slot in enumerate(slots) if any(slot.start_sec < t < slot.end_sec for t in boundaries)}
+        } | {i for i, slot in enumerate(slots) if any(slot.start_sec < t < slot.end_sec for t in boundaries)} | locked_tom_bars
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
         fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis,
         **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {}),
         **phrase_guard
     )
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
-    protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence}
+    protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence} | locked_tom_bars
     active_bars = {key[0] for key in fused}
     protected_fills.update(i for i, plan in enumerate(plans)
                            if plan.rhythm_sources is not None and i not in active_bars)

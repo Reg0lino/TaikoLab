@@ -1,0 +1,16 @@
+.tom-controls { display:grid; gap:4px; border:1px solid var(--border,#343434); background:var(--panel,#111); padding:6px; min-width:0; }
+.tom-controls .tom-line { display:flex; align-items:center; justify-content:space-between; gap:5px; flex-wrap:wrap; font-size:11px; }
+.tom-controls select { flex:1; width:auto; min-width:75px; max-width:100%; }
+.tom-controls .tom-slider { display:flex; align-items:center; gap:5px; font-weight:bold; font-size:11px; }
+.tom-controls input[type=range] { flex:1; min-width:0; width:100%; }
+.tom-controls .tom-red { color:#e74c32; }
+.tom-controls .tom-blue { color:#5ba6e5; }
+.tom-controls .tom-sample { display:inline-flex; gap:3px; align-items:center; }
+.tom-controls .tom-sample i { width:10px; height:10px; border:1px solid #ddd; border-radius:50%; display:inline-block; }
+.tom-controls .tom-don { background:#e74c32; }
+.tom-controls .tom-ka { background:#5ba6e5; }
+.tom-controls .tom-alt { display:inline-flex; align-items:center; gap:4px; font-size:11px; }
+.tom-controls [data-tom=reset] { justify-self:end; }
+.matrix-tom-details { margin-top:4px; min-width:125px; }
+.matrix-tom-details summary { cursor:pointer; font-size:11px; color:var(--accent,#75baff); }
+.matrix-tom-details[open] { min-width:170px; }

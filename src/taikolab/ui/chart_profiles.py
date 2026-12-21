@@ -55,6 +55,8 @@ def _add(name, description, *, modes=("hybrid", "hybrid", "drums", "drums"),
             raw[key]["ura"] = raw[key]["oni"]
     raw["difficulty_overrides"]["ura"] = dict(raw["difficulty_overrides"]["oni"])
     # Validate at source. Avoid injecting unrelated schema defaults into a profile.
+    raw.update(tom_mode="faithful" if name in ("Drum Fidelity", "Odd-Meter Fidelity") else "legacy",
+               tom_ka_bias=.5, tom_alternate=False)
     ChartControlSettings.model_validate(raw)
     BUILTIN_PROFILES[name] = raw
     PROFILE_INFO[name] = {"description": description, "motifs": list(motifs)}

@@ -90,7 +90,8 @@
       "groove_triple_max_hits","groove_syncopation_variety","snare_upbeat_triple_chance",
       "groove_don_kat_balance","kusudama_density","enable_big_notes","fold_blasts_to_rolls",
       "big_note_threshold","cymbal_sensitivity","ride_cymbal_mode","vocal_min_strength",
-      "guitar_min_strength","quiet_guitar_behavior","quiet_guitar_rms_threshold"]) copy(k, profile[k]);
+      "guitar_min_strength","quiet_guitar_behavior","quiet_guitar_rms_threshold",
+      "tom_mode","tom_ka_bias","tom_alternate"]) copy(k, profile[k]);
     copy("blend_style", course.blend_style ?? profile.default_blend_style);
     copy("phrasing_lead", course.phrasing_lead ?? profile.default_phrasing_lead);
     return result;
