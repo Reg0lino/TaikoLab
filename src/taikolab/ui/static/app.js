@@ -298,7 +298,13 @@ function ensureAudioCtx() {
     referenceMasterGain.connect(comp).connect(audioCtx.destination);
     metronomeMasterGain = audioCtx.createGain();
     metronomeMasterGain.gain.value = Number(document.getElementById("metronomeVol").value || "0.45");
-    metronomeMasterGain.connect(audioCtx.destination);
+    const metroLimiter = audioCtx.createDynamicsCompressor();
+    metroLimiter.threshold.value = -6;
+    metroLimiter.knee.value = 0;
+    metroLimiter.ratio.value = 20;
+    metroLimiter.attack.value = 0.001;
+    metroLimiter.release.value = 0.04;
+    metronomeMasterGain.connect(metroLimiter).connect(audioCtx.destination);
   }
   if (audioCtx.state === "suspended") {
     audioCtx.resume();

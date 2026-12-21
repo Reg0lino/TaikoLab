@@ -2946,6 +2946,7 @@ def import_midi_aligned(
     demucs_model: str = "htdemucs",
     gp_path: Path | None = None,
     musicxml_path: Path | None = None,
+    edge_refine: bool = False,
 ) -> SongAnalysis:
     """Parse a MIDI tab and align it to real audio via SyncToolbox Chroma+Onset DTW."""
     if not midi_path.exists():
@@ -3217,6 +3218,17 @@ def import_midi_aligned(
             summary = f"Local drift polish: unchanged ({reason})."
         intro_diagnostics += (summary,)
         print(f"[TaikoLab Alignment] {summary}")
+
+        # Experimental, explicit opt-in. It works with or without MusicXML.
+        if edge_refine:
+            from taikolab.ingest.alignment.edge_refinement import refine_edges
+            knots_m, knots_a, edge_diagnostics = refine_edges(
+                main_audio, knots_m, knots_a, bars, synth_guide, drums,
+                real_drums, duration, opening=opening,
+            )
+            intro_diagnostics += edge_diagnostics
+            for diagnostic in edge_diagnostics:
+                print(f"[TaikoLab Alignment] {diagnostic}")
 
     def warp(t: float) -> float:
         if len(knots_m) > 1 and t < knots_m[0]:

@@ -52,6 +52,7 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
             demucs_model=getattr(args, "demucs_model", "htdemucs"),
             gp_path=Path(args.gp) if getattr(args, "gp", None) else find_staged_gp_input(song_dir),
             **({"musicxml_path": Path(args.musicxml)} if getattr(args, "musicxml", None) else {}),
+            **({"edge_refine": True} if getattr(args, "edge_refine", False) else {}),
         )
     except AudioDecodeError as exc:
         print(str(exc), file=sys.stderr)
@@ -178,6 +179,8 @@ def main() -> None:
     p_tab.add_argument("--demucs-model", default="htdemucs", choices=("htdemucs", "mdx_q"))
     p_tab.add_argument("--gp", default=None, help="Optional Guitar Pro (.gp) file for section & accent hints")
     p_tab.add_argument("--musicxml", default=None, help="Optional matching MusicXML score for structural protection")
+    p_tab.add_argument("--edge-refine", action="store_true",
+                       help="Experimental pitched-onset refinement of the intro and outro")
     p_tab.set_defaults(func=_cmd_import_tab)
 
     p_ar = sub.add_parser("arrange", help="Generate .tja quickly from cached analysis.json")
