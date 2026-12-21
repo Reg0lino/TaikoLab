@@ -2559,7 +2559,7 @@ def create_app() -> FastAPI:
         ui_theme = prefs.get("ui_theme", "taiko-dark")
         if ui_theme == "midnight":
             ui_theme = "taiko-dark"
-        if ui_theme not in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"):
+        if ui_theme not in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald", "green-dark", "red-dark", "blue-dark"):
             ui_theme = "taiko-dark"
         return {
             "hit_click_offset_ms": max(-250.0, min(250.0, offset_ms)),
@@ -2619,7 +2619,7 @@ def create_app() -> FastAPI:
             cand_theme = str(payload["ui_theme"])
             if cand_theme == "midnight":
                 cand_theme = "taiko-dark"
-            if cand_theme not in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"):
+            if cand_theme not in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald", "green-dark", "red-dark", "blue-dark"):
                 raise HTTPException(status_code=422, detail="Invalid ui_theme")
             ui_theme = cand_theme
         save_wizard_preferences(

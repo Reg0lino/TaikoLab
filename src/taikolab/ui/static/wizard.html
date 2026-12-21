@@ -6,9 +6,10 @@
 
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
-  <link rel="stylesheet" href="/static/styles.css?v=console-workbench-1" />
+  <link rel="stylesheet" href="/static/styles.css?v=mapping-1" />
   <link rel="stylesheet" href="/static/chart-profiles.css?v=1" />
-  <link rel="stylesheet" href="/static/tom-controls.css?v=1" />
+  <link rel="stylesheet" href="/static/tom-controls.css?v=2" />
+  <link rel="stylesheet" href="/static/control-mapping.css?v=2" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=2" />
 </head>
 <body class="wizard-page" data-theme="taiko-dark" data-scale="100">
@@ -30,6 +31,9 @@
             <option value="obsidian">Obsidian Slate</option>
             <option value="crimson">Crimson Arcade</option>
             <option value="emerald">Emerald Studio</option>
+            <option value="green-dark">Green Dark</option>
+            <option value="red-dark">Red Dark</option>
+            <option value="blue-dark">Blue Dark</option>
           </select>
         </label>
         <div class="top-zoom-control" aria-label="WebView zoom controls">
@@ -479,7 +483,7 @@
                   <button type="button" class="btn-xs" data-reset="rollsOni" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset rollsOni">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="rollsOniInput" aria-label="Oni Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for fill rolls and balloons in eligible phrases." /></div>
-              </div></td></tr></tbody></table></div><section class="global-settings"><h2 class="workbench-heading">Global phrasing &amp; presentation</h2><div class="workbench-global-grid"><div class="slider-field">
+              </div></td></tr></tbody></table></div><section class="global-settings"><h2 class="workbench-heading">Phrasing &amp; arrangement</h2><div class="workbench-global-grid mapping-grid"><div class="slider-field">
                 <label>Default Phrasing Blend
                   <select id="blendStyleSelect" title="Simultaneous: layer permitted sources. Alternating 2/4-bar: rotate sources every two/four bars. Adaptive: follow phrase context. Source policy still applies.">
                     <option value="simultaneous" selected title="Layer permitted rhythm sources together.">Simultaneous (Layered)</option>
@@ -522,7 +526,7 @@
               </div><div class="slider-field">
               <div class="slider-header-row">
                 <div class="slider-header-left">
-                  <span>Section Phrase Variety (stem rotation)</span>
+                  <span>Source variety</span>
                   <span id="lblSecVariety" class="slider-badge">35%</span>
                 </div>
                 <button type="button" class="btn-xs" data-reset="secVariety" data-default="35" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset secVariety">↺</button>
@@ -531,6 +535,14 @@
                 <input type="range" id="secVarietyInput" min="0" max="100" step="5" value="35" title="Controls section-level rhythm-source variation when source policy permits rotation." />
               </div>
             </div><div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Ending Ramp</span><span id="lblTripleRamp" class="slider-badge">50%</span></div>
+                  <button type="button" class="btn-xs" data-reset="tripleRamp" data-default="50" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset tripleRamp">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="tripleRampInput" min="0" max="100" step="5" value="50" title="Bias groove phrase selection toward eligible endings and turnarounds." /></div>
+              </div><div class="slider-field mapping-checkbox"><label class="inline-check">
+                <input type="checkbox" id="chkSelectivePhrase" title="Restrict source alternation to eligible verses and breaks; keep choruses layered. Strict source policy still applies." /> Selective section blending
+              </label><div class="mapping-hint">Alternate eligible verses/breaks; keep choruses layered.</div></div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
                     <span>Highway Speed</span>
@@ -541,20 +553,88 @@
                 <div class="slider-row">
                   <input type="range" id="highwaySpeedInput" min="70" max="280" step="1" value="101" title="Visual highway scroll speed; does not alter audio timing or note timestamps." />
                 </div>
+              </div></div></section><details class="workbench-details mapping-group" open><summary>Drum mapping</summary><div class="workbench-global-grid mapping-grid"><div class="slider-field mapping-tom"><div id="wizardTomControls"></div></div><div class="slider-field"><label>Hi-hat treatment
+                  <select id="hihatModeSelect" title="Adaptive: retain eligible hats in sparse bars; in busy grooves select open/offbeat hats, at most one per metric beat. Accents: open or strong downbeat hats. Full: eligible hats as Ka. Ignore: no hi-hat mapping. Original mapping follows the preset.">
+                    <option value="legacy">Original mapping</option>
+                    <option value="adaptive">Adaptive groove</option>
+                    <option value="accents">Accents only</option>
+                    <option value="full">Full eligible hats as Ka</option>
+                    <option value="ignore">Ignore hi-hat</option>
+                  </select>
+                </label><div class="mapping-hint">Adaptive retains eligible hat-led passages.</div></div><div class="slider-field">
+                <label>Ride treatment
+                  <select id="rideModeSelect" title="Solo and phrase accents: selective mapping and isolated ride rescue. Full: eligible ride hits as Ka. Ignore: omit ride hits, including repeat accents. Does not suppress hi-hat.">
+                    <option value="accents_and_solo" selected title="Select ride hits in solos and phrase accents.">Solo &amp; Phrase Accents</option>
+                    <option value="full_kat" title="Include eligible ride hits as Ka notes.">Full Ride as Ka</option>
+                    <option value="ignore" title="Do not use ride cymbal contribution.">Ignore Ride</option>
+                  </select>
+                </label>
               </div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
-                    <span>Big-Note Sensitivity</span>
-                    <span id="lblBig" class="slider-badge">0.88</span>
+                    <span>Cymbal inclusion</span>
+                    <span id="lblCymbalSens" class="slider-badge">100%</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="cymbalSens" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset cymbalSens">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="cymbalSensInput" min="0" max="150" step="5" value="100" title="Higher increases cymbal velocity eligibility (hi-hat, ride, crash) only. 100% is neutral; 0% suppresses cymbal mapping. Does not scale kick, snare or tom hits." /></div>
+              </div></div></details><details class="workbench-details mapping-group"><summary>Instrument &amp; vocal detection</summary><div class="workbench-global-grid mapping-grid"><div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Vocal inclusion</span>
+                    <span id="lblVocalMin" class="slider-badge">70%</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="vocalMin" data-default="0.36" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset vocalMin">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="vocalMinInput" min="0.15" max="0.85" step="0.03" value="0.63" title="Higher admits weaker vocal rhythm candidates by lowering the minimum onset strength. Source selection and density still apply." /></div>
+              </div><div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Instrument inclusion</span>
+                    <span id="lblGuitarMin" class="slider-badge">45%</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="guitarMin" data-default="0.58" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset guitarMin">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="guitarMinInput" min="0.20" max="0.90" step="0.03" value="0.51" title="Higher admits weaker guitar/instrument rhythm candidates by lowering the minimum onset strength. Source selection and density still apply." /></div>
+              </div><div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Quiet passage simplification</span>
+                    <span id="lblQuietThresh" class="slider-badge">0.25</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="quietThresh" data-default="0.25" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset quietThresh">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="quietThreshInput" min="0.10" max="0.80" step="0.05" value="0.25" title="Higher classifies more low-energy guitar/mix passages as quiet and simplifies the chart there. Does not alter the recording or alignment." /></div>
+                <div class="mapping-hint">Higher simplifies more low-energy passages.</div>
+              </div><div class="slider-field">
+                <label>Quiet passage treatment
+                  <select id="quietBehaviorSelect" title="One downbeat: keep a single anchor note in an eligible quiet passage. Leave empty: avoid chart notes there. Does not trim the audio or move barlines.">
+                    <option value="downbeat" selected title="Allow a single downbeat note in eligible quiet passages.">One downbeat note</option>
+                    <option value="empty" title="Leave eligible quiet passages without notes.">Leave empty</option>
+                  </select>
+                </label>
+              </div></div></details><details class="workbench-details mapping-group"><summary>Expression &amp; playability</summary><div class="workbench-global-grid mapping-grid"><div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <span>Big-note eligibility</span>
+                    <span id="lblBig" class="slider-badge">26%</span>
                   </div>
                   <button type="button" class="btn-xs" data-reset="bigNote" data-default="0.88" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset bigNote">↺</button>
                 </div>
                 <div class="slider-row">
-                  <input type="range" id="bigNoteInput" min="0.60" max="0.98" step="0.02" value="0.88" title="Accent threshold for big notes; a higher threshold requires stronger accents." />
+                  <input type="range" id="bigNoteInput" min="0.60" max="0.98" step="0.02" value="0.70" title="Higher permits weaker accents to become big Don or Ka when enabled. Relative eligibility, not a predicted percentage of big notes." />
                 </div>
-              </div></div><div class="workbench-toggles"><label class="inline-check">
-                <input type="checkbox" id="chkSelectivePhrase" title="Alternate sources in eligible verses and breaks while keeping choruses layered. Strict source limits still apply." /> Selective parts (alternate Verses/Breaks, keep Choruses dense &amp; layered)
-              </label><label class="inline-check"><input type="checkbox" id="chkBigNotes" checked title="Allow stronger accents to become big Don or big Ka. The Big-Note Threshold controls eligibility." /> Enable Big Notes (3/4)</label><label class="inline-check"><input type="checkbox" id="chkFoldBlasts" title="Allow dense blast-beat passages to become rolls instead of individual hits." /> Fold blast beats into drumrolls</label></div></section><details class="workbench-details"><summary>Expression, accents &amp; limits</summary><div class="workbench-global-grid"><div class="slider-field">
+              <label class="inline-check"><input type="checkbox" id="chkBigNotes" checked title="Allow stronger accents to become big Don or Ka. Disable to keep all generated hits small." /> Enable big notes</label></div><div class="slider-field">
+                <div class="slider-header-row">
+                  <div class="slider-header-left">
+                    <img src="/static/assets/ball.png" style="width:16px; height:16px; object-fit:contain;" alt="" />
+                    <span>Shaking Ball (9) Climax Share</span>
+                    <span id="lblKusudama" class="slider-badge">20%</span>
+                  </div>
+                  <button type="button" class="btn-xs" data-reset="kusudama" data-default="20" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset kusudama">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="kusudamaInput" min="0" max="100" step="5" value="20" title="Shaking Ball (9) share/density in eligible climax and roll phrases." /></div>
+              <label class="inline-check"><input type="checkbox" id="chkFoldBlasts" title="Allow very dense blast-beat passages to become rolls instead of discrete hits." /> Fold blasts into rolls</label></div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Snare-Upbeat Triple Chance</span><span id="lblSnareUpbeat" class="slider-badge">15%</span></div>
                   <button type="button" class="btn-xs" data-reset="snareUpbeat" data-default="15" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset snareUpbeat">↺</button>
@@ -580,89 +660,10 @@
                 <div class="slider-row"><input type="range" id="tripleBpmInput" min="120" max="300" step="5" value="235" title="Maximum BPM for eligible groove triples; some courses and phrase types impose stricter limits." /></div>
               </div><div class="slider-field">
                 <div class="slider-header-row">
-                  <div class="slider-header-left"><span>Ending Ramp</span><span id="lblTripleRamp" class="slider-badge">50%</span></div>
-                  <button type="button" class="btn-xs" data-reset="tripleRamp" data-default="50" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset tripleRamp">↺</button>
-                </div>
-                <div class="slider-row"><input type="range" id="tripleRampInput" min="0" max="100" step="5" value="50" title="Bias groove phrase selection toward eligible endings and turnarounds." /></div>
-              </div><div class="slider-field">
-                <div class="slider-header-row">
-                  <div class="slider-header-left"><span>Max Hits/Bar</span><span id="lblTripleHits" class="slider-badge">6</span></div>
+                  <div class="slider-header-left"><span>Triple eligibility: max hits</span><span id="lblTripleHits" class="slider-badge">6</span></div>
                   <button type="button" class="btn-xs" data-reset="tripleHits" data-default="6" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset tripleHits">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="tripleHitsInput" min="4" max="10" step="1" value="6" title="Maximum existing hits in a bar or half-bar for applicable triple eligibility; not the maximum playable notes in an entire measure." /></div>
-              </div><div class="slider-field">
-                <div class="slider-header-row">
-                  <div class="slider-header-left">
-                    <img src="/static/assets/ball.png" style="width:16px; height:16px; object-fit:contain;" alt="" />
-                    <span>Shaking Ball (9) Climax Share</span>
-                    <span id="lblKusudama" class="slider-badge">20%</span>
-                  </div>
-                  <button type="button" class="btn-xs" data-reset="kusudama" data-default="20" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset kusudama">↺</button>
-                </div>
-                <div class="slider-row"><input type="range" id="kusudamaInput" min="0" max="100" step="5" value="20" title="Shaking Ball (9) share/density in eligible climax and roll phrases." /></div>
-              </div></div></details><details class="workbench-details"><summary>Stem thresholds &amp; intro treatment</summary><div class="workbench-global-grid"><div class="slider-field">
-                <div class="slider-header-row">
-                  <div class="slider-header-left">
-                    <span>Quiet Guitar / Mix-Midrange Threshold</span>
-                    <span id="lblQuietThresh" class="slider-badge">0.25</span>
-                  </div>
-                  <button type="button" class="btn-xs" data-reset="quietThresh" data-default="0.25" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset quietThresh">↺</button>
-                </div>
-                <div class="slider-row"><input type="range" id="quietThreshInput" min="0.10" max="0.80" step="0.05" value="0.25" title="Quiet guitar/mix-midrange RMS threshold for simplifying low-energy sections." /></div>
-                <span class="hint" style="margin:0;">Higher threshold simplifies quiet intro/outro guitar measures.</span>
-              </div><div class="slider-field">
-                <label>Quiet Intro Treatment
-                  <select id="quietBehaviorSelect" title="One downbeat: keep a single anchor note in an eligible quiet passage. Leave empty: avoid chart notes there. Does not trim the audio or move barlines.">
-                    <option value="downbeat" selected title="Allow a single downbeat note in eligible quiet passages.">One downbeat note</option>
-                    <option value="empty" title="Leave eligible quiet passages without notes.">Leave empty</option>
-                  </select>
-                </label>
-              </div><div class="slider-field">
-                <div class="slider-header-row">
-                  <div class="slider-header-left">
-                    <span>Vocal Onset Threshold</span>
-                    <span id="lblVocalMin" class="slider-badge">0.36</span>
-                  </div>
-                  <button type="button" class="btn-xs" data-reset="vocalMin" data-default="0.36" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset vocalMin">↺</button>
-                </div>
-                <div class="slider-row"><input type="range" id="vocalMinInput" min="0.15" max="0.85" step="0.03" value="0.36" title="Minimum vocal onset strength for candidate rhythmic events; higher rejects weaker candidates." /></div>
-              </div><div class="slider-field">
-                <div class="slider-header-row">
-                  <div class="slider-header-left">
-                    <span>Guitar Onset Threshold</span>
-                    <span id="lblGuitarMin" class="slider-badge">0.58</span>
-                  </div>
-                  <button type="button" class="btn-xs" data-reset="guitarMin" data-default="0.58" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset guitarMin">↺</button>
-                </div>
-                <div class="slider-row"><input type="range" id="guitarMinInput" min="0.20" max="0.90" step="0.03" value="0.58" title="Minimum guitar onset strength for candidate rhythmic events; higher rejects weaker candidates." /></div>
-              </div><div class="slider-field">
-                <div class="slider-header-row">
-                  <div class="slider-header-left">
-                    <span>Cymbal Sensitivity</span>
-                    <span id="lblCymbalSens" class="slider-badge">100%</span>
-                  </div>
-                  <button type="button" class="btn-xs" data-reset="cymbalSens" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset cymbalSens">↺</button>
-                </div>
-                <div class="slider-row"><input type="range" id="cymbalSensInput" min="0" max="150" step="5" value="100" title="Cymbal contribution sensitivity for chart rhythm selection." /></div>
-              </div><div class="slider-field">
-                <label>Ride Cymbal Mode
-                  <select id="rideModeSelect" title="Solo &amp; Phrase Accents: selective ride hits as Ka. Full Ride as Ka: include eligible ride hits. Ignore Ride: omit ride contribution. Other drum sources remain available.">
-                    <option value="accents_and_solo" selected title="Select ride hits in solos and phrase accents.">Solo &amp; Phrase Accents</option>
-                    <option value="full_kat" title="Include eligible ride hits as Ka notes.">Full Ride as Ka</option>
-                    <option value="ignore" title="Do not use ride cymbal contribution.">Ignore Ride</option>
-                  </select>
-                </label>
-              </div><div class="slider-field">
-                <div id="wizardTomControls"></div>
-                <label>Hi-hat treatment
-                  <select id="hihatModeSelect" title="Adaptive: reduce busy-groove hats to selected metric accents; keep eligible hats in hat-only bars. Accents: open/strong beat hats only. Full: map eligible hats as Ka. Ignore: suppress all hats. Legacy preserves prior behavior.">
-                    <option value="legacy">Legacy (existing profiles)</option>
-                    <option value="adaptive">Adaptive groove</option>
-                    <option value="accents">Accents only</option>
-                    <option value="full">Full eligible hats as Ka</option>
-                    <option value="ignore">Ignore hi-hat</option>
-                  </select>
-                </label>
               </div></div></details></div><aside class="vocabulary-panel"><h2 class="workbench-heading blue">Pattern vocabulary</h2><section class="vocabulary-group"><h3>Doubles</h3><div class="pattern-examples"><div class="pattern-example" data-pattern-spec="aa_bb_a_" title="Paired accents: DD·KK·D·. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Paired accents: DD·KK·D·"><span class="pattern-caption">Paired accents</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note ka"></i><i class="pattern-note ka"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i></span></div><div class="pattern-example" data-pattern-spec="aa_ab_a_" title="Mixed sticking: DD·DK·D·. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Mixed sticking: DD·DK·D·"><span class="pattern-caption">Mixed sticking</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i></span></div></div></section><section class="vocabulary-group"><h3>Triples</h3><div class="pattern-examples"><div class="pattern-example" data-pattern-spec="aaa_a_a_" title="Same-color cluster: DDD·D·D·. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Same-color cluster: DDD·D·D·"><span class="pattern-caption">Same-color cluster</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i></span></div><div class="pattern-example" data-pattern-spec="aab_a_b_" title="Mixed-color cluster: DDK·D·K·. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Mixed-color cluster: DDK·D·K·"><span class="pattern-caption">Mixed-color cluster</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note ka"></i><i class="pattern-note rest"></i></span></div></div></section><section class="vocabulary-group"><h3>Quads &amp; mini-streams</h3><div class="pattern-examples"><div class="pattern-example" data-pattern-spec="a_a_aabb" title="Paired colors: D·D·DDKK. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Paired colors: D·D·DDKK"><span class="pattern-caption">Paired colors</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note ka"></i></span></div><div class="pattern-example" data-pattern-spec="a_a_abab" title="Alternating: D·D·DKDK. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Alternating: D·D·DKDK"><span class="pattern-caption">Alternating</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i></span></div><div class="pattern-example" data-pattern-spec="a_aabbaa" title="Six-note pickup: D·DDKKDD. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Six-note pickup: D·DDKKDD"><span class="pattern-caption">Six-note pickup</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note ka"></i><i class="pattern-note don"></i><i class="pattern-note don"></i></span></div><div class="pattern-example" data-pattern-spec="a_abbaab" title="Mixed six-note pickup: D·DKKDDK. Eight subdivisions; dots are empty slots. Colors may swap." aria-label="Mixed six-note pickup: D·DKKDDK"><span class="pattern-caption">Mixed six-note pickup</span><span class="pattern-notes" aria-hidden="true"><i class="pattern-note don"></i><i class="pattern-note rest"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i><i class="pattern-note ka"></i><i class="pattern-note don"></i><i class="pattern-note don"></i><i class="pattern-note ka"></i></span></div></div></section><p class="pattern-hint pattern-legend"><i class="pattern-note don"></i> Don (D) <i class="pattern-note ka"></i> Ka (K) <i class="pattern-note rest"></i> Rest · Actual half-bar turnaround examples; colors can swap. Sliders favor patterns, not guaranteed counts.</p><p class="pattern-hint">Legacy styles share the quads/streams control. Source-guided styles use quads for four-hit groups and the independent Streams slider for 5+ hits. Hard streams require ≥55% complexity and ≤190 BPM; Oni/Ura require ≥35%.</p></aside></div>
         </section>
       </div>
@@ -702,10 +703,11 @@
 
   <script src="/static/pattern-visuals.js?v=2"></script>
   <script src="/static/chart-profiles.js?v=2"></script>
-  <script src="/static/tom-controls.js?v=1"></script>
+  <script src="/static/control-mapping.js?v=1"></script>
+  <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/wizard.js?v=tom-1"></script>
+  <script src="/static/wizard.js?v=mapping-1"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
 </body>
 </html>

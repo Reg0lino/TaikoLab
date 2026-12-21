@@ -6,12 +6,13 @@
 
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
-  <link rel="stylesheet" href="/static/styles.css?v=chart-builder-compact-2" />
+  <link rel="stylesheet" href="/static/styles.css?v=mapping-1" />
   <script src="/static/vendor/wavesurfer.min.js"></script>
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
   <link rel="stylesheet" href="/static/chart-profiles.css?v=1" />
-  <link rel="stylesheet" href="/static/tom-controls.css?v=1" />
+  <link rel="stylesheet" href="/static/tom-controls.css?v=2" />
+  <link rel="stylesheet" href="/static/control-mapping.css?v=2" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=3" />
 </head>
 <body class="editor-page">
@@ -78,6 +79,9 @@
             <option value="obsidian">Obsidian Slate</option>
             <option value="crimson">Crimson Arcade</option>
             <option value="emerald">Emerald Studio</option>
+            <option value="green-dark">Green Dark</option>
+            <option value="red-dark">Red Dark</option>
+            <option value="blue-dark">Blue Dark</option>
           </select>
         </div>
       </div>
@@ -100,6 +104,9 @@
           <option value="obsidian">Obsidian</option>
           <option value="crimson">Crimson</option>
           <option value="emerald">Emerald</option>
+            <option value="green-dark">Green Dark</option>
+            <option value="red-dark">Red Dark</option>
+            <option value="blue-dark">Blue Dark</option>
         </select>
       </label>
       <div class="top-zoom-control" aria-label="WebView zoom controls">
@@ -286,7 +293,7 @@
           <summary title="Default musical phrasing when section rules permit.">Section phrasing &amp; blend</summary>
           <div class="chart-controls-grid">
         <div title="Shared: vary rhythmic arrangements across repeated sections." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlSectionVariety">Section phrase variety</label><span id="lblCtrlSecVariety" class="cb-value">35%</span></div>
+          <div class="cb-slider-label"><label for="ctrlSectionVariety">Source variety</label><span id="lblCtrlSecVariety" class="cb-value">35%</span></div>
 <div class="ctrl-row">
               <input type="range" id="ctrlSectionVariety" min="0" max="100" step="5" value="35" title="Shared setting: Controls section-level rhythm-source variation when source policy permits rotation." />
               <button type="button" class="btn-xs" id="btnResetCtrlSecVariety" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
@@ -313,7 +320,7 @@
           </label>
         </div>
         <div title="Shared: restrict alternation to selected section types." class="ctrl-item checks-row">
-          <label class="inline-check" title="Apply alternation only to Verses/Breaks, keeping Choruses dense and layered."><input type="checkbox" id="ctrlSelectivePhraseParts" title="Shared setting: Limit source alternation to verses and breaks, keeping choruses layered when the source policy allows it." /> Selective Parts (Chorus Dense)</label>
+          <label class="inline-check" title="Apply alternation only to Verses/Breaks, keeping Choruses dense and layered."><input type="checkbox" id="ctrlSelectivePhraseParts" title="Shared setting: Limit source alternation to verses and breaks, keeping choruses layered when the source policy allows it." /> Selective section blending</label>
         </div>
           </div>
         </details>
@@ -454,85 +461,72 @@
         </details>
 </div>
 <div class="cb-column">
-<details class="chart-builder-group cb-instrument" open>
-          <summary title="Choose which musical events produce notes.">Instrument sensitivity</summary>
-          <div class="chart-controls-grid">
-        <div title="Shared: threshold for treating guitar or mix midrange as quiet." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlQuietThreshold">Quiet mix threshold</label><span id="lblCtrlQuiet" class="cb-value">0.25</span></div>
-<div class="ctrl-row">
-              <input type="range" id="ctrlQuietThreshold" min="0.10" max="0.80" step="0.05" value="0.25" title="Shared setting: Quiet guitar/mix-midrange RMS threshold for simplifying low-energy sections." />
-              <button type="button" class="btn-xs" id="btnResetCtrlQuiet" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
-            </div>
-        </div>
-        <div title="Shared: place a downbeat or leave quiet passages empty." class="ctrl-item">
-          <label>Quiet Intro Treatment
-            <select id="ctrlQuietBehavior" title="Shared setting: For quiet guitar/mix passages, choose a single downbeat or leave empty. This is chart phrasing, not audio alignment.">
-              <option value="downbeat">One downbeat</option>
-              <option value="empty">Leave empty</option>
-            </select>
-          </label>
-        </div>
-        <div title="Shared: minimum vocal onset strength for mapping." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlVocalMin">Vocal onset min</label><span id="lblCtrlVocalMin" class="cb-value">0.36</span></div>
-<div class="ctrl-row">
-              <input type="range" id="ctrlVocalMin" min="0.15" max="0.85" step="0.03" value="0.36" title="Shared setting: Minimum vocal onset strength for candidate rhythmic events; higher rejects weaker candidates." />
-              <button type="button" class="btn-xs" id="btnResetCtrlVocalMin" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
-            </div>
-        </div>
-        <div title="Shared: minimum guitar onset strength for mapping." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlGuitarMin">Guitar onset min</label><span id="lblCtrlGuitarMin" class="cb-value">0.58</span></div>
-<div class="ctrl-row">
-              <input type="range" id="ctrlGuitarMin" min="0.20" max="0.90" step="0.03" value="0.58" title="Shared setting: Minimum guitar onset strength for candidate rhythmic events; higher rejects weaker candidates." />
-              <button type="button" class="btn-xs" id="btnResetCtrlGuitarMin" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
-            </div>
-        </div>
-        <div title="Shared: adjust cymbal inclusion." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlCymbalSens">Cymbal inclusion</label><span id="lblCtrlCymbalSens" class="cb-value">100%</span></div>
-<div class="ctrl-row">
-              <input type="range" id="ctrlCymbalSens" min="0" max="150" step="5" value="100" title="Shared setting: Cymbal contribution sensitivity for chart rhythm selection." />
-              <button type="button" class="btn-xs" id="btnResetCtrlCymbalSens" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
-            </div>
-        </div>
-        <div title="Adaptive: reduce busy-groove hats to selected metric accents; keep eligible hats in hat-only bars. Accents: open/strong beat hats only. Full: map eligible hats as Ka. Ignore: suppress all hats. Legacy preserves prior behavior." class="ctrl-item">
-          <div id="ctrlTomControls"></div>
-          <label>Hi-hat treatment
-            <select id="ctrlHihatMode" title="Adaptive: reduce busy-groove hats to selected metric accents; keep eligible hats in hat-only bars. Accents: open/strong beat hats only. Full: map eligible hats as Ka. Ignore: suppress all hats. Legacy preserves prior behavior.">
-              <option value="legacy">Legacy (existing profiles)</option>
+<details class="chart-builder-group cb-drums mapping-group" open><summary>Drum mapping</summary><div class="chart-controls-grid"><div class="ctrl-item mapping-tom"><div id="ctrlTomControls"></div></div><div class="ctrl-item"><label>Hi-hat treatment
+            <select id="ctrlHihatMode" title="Adaptive: retain eligible hats in sparse bars; in busy grooves select open/offbeat hats, at most one per metric beat. Accents: open or strong downbeat hats. Full: eligible hats as Ka. Ignore: no hi-hat mapping. Original mapping follows the preset.">
+              <option value="legacy">Original mapping</option>
                     <option value="adaptive">Adaptive groove</option>
                     <option value="accents">Accents only</option>
                     <option value="full">Full eligible hats as Ka</option>
                     <option value="ignore">Ignore hi-hat</option>
             </select>
-          </label>
-        </div>
-        <div title="Shared: choose when ride cymbals become Ka notes." class="ctrl-item">
-          <label>Ride Cymbal Mode
-            <select id="ctrlRideMode" title="Shared setting: Choose whether ride cymbals map to Ka at solos and phrase accents, at all eligible hits, or not at all.">
+          </label><div class="mapping-hint">Adaptive retains eligible hat-led passages.</div></div><div class="ctrl-item">
+          <label>Ride treatment
+            <select id="ctrlRideMode" title="Solo and phrase accents: selective mapping and isolated ride rescue. Full: eligible ride hits as Ka. Ignore: omit ride hits, including repeat accents. Does not suppress hi-hat.">
               <option value="accents_and_solo">Solo &amp; Phrase Accents</option>
               <option value="full_kat">Full Ride as Ka</option>
               <option value="ignore">Ignore Ride</option>
             </select>
           </label>
-        </div>
-          </div>
-        </details>
+        </div><div class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlCymbalSens">Cymbal inclusion</label><span id="lblCtrlCymbalSens" class="cb-value">100%</span></div>
+<div class="ctrl-row">
+              <input type="range" id="ctrlCymbalSens" min="0" max="150" step="5" value="100" title="Higher increases cymbal velocity eligibility (hi-hat, ride, crash) only. 100% is neutral; 0% suppresses cymbal mapping. Does not scale kick, snare or tom hits." />
+              <button type="button" class="btn-xs" id="btnResetCtrlCymbalSens" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
+            </div>
+        </div></div></details>
+<details class="chart-builder-group cb-instrument mapping-group" open><summary>Instrument &amp; vocal detection</summary><div class="chart-controls-grid"><div class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlVocalMin">Vocal inclusion</label><span id="lblCtrlVocalMin" class="cb-value">70%</span></div>
+<div class="ctrl-row">
+              <input type="range" id="ctrlVocalMin" min="0.15" max="0.85" step="0.03" value="0.63" title="Higher admits weaker vocal rhythm candidates by lowering the minimum onset strength. Source selection and density still apply." />
+              <button type="button" class="btn-xs" id="btnResetCtrlVocalMin" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
+            </div>
+        </div><div class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlGuitarMin">Instrument inclusion</label><span id="lblCtrlGuitarMin" class="cb-value">45%</span></div>
+<div class="ctrl-row">
+              <input type="range" id="ctrlGuitarMin" min="0.20" max="0.90" step="0.03" value="0.51" title="Higher admits weaker guitar/instrument rhythm candidates by lowering the minimum onset strength. Source selection and density still apply." />
+              <button type="button" class="btn-xs" id="btnResetCtrlGuitarMin" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
+            </div>
+        </div><div class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlQuietThreshold">Quiet passage simplification</label><span id="lblCtrlQuiet" class="cb-value">0.25</span></div>
+<div class="ctrl-row">
+              <input type="range" id="ctrlQuietThreshold" min="0.10" max="0.80" step="0.05" value="0.25" title="Higher classifies more low-energy guitar/mix passages as quiet and simplifies the chart there. Does not alter the recording or alignment." />
+              <button type="button" class="btn-xs" id="btnResetCtrlQuiet" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
+            </div>
+        </div><div title="Shared: place a downbeat or leave quiet passages empty." class="ctrl-item">
+          <label>Quiet passage treatment
+            <select id="ctrlQuietBehavior" title="Shared setting: For quiet guitar/mix passages, choose a single downbeat or leave empty. This is chart phrasing, not audio alignment.">
+              <option value="downbeat">One downbeat</option>
+              <option value="empty">Leave empty</option>
+            </select>
+          </label>
+        </div></div></details>
 <details class="chart-builder-group cb-expression" open>
           <summary title="Control special notes and dense passages.">Rolls, balloons &amp; accents</summary>
           <div class="chart-controls-grid">
-        <div title="Shared: minimum strength for larger notes." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlBigNote">Big-note threshold</label><span id="lblCtrlBig" class="cb-value">0.88</span></div>
+        <div class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlBigNote">Big-note eligibility</label><span id="lblCtrlBig" class="cb-value">26%</span></div>
 <div class="ctrl-row">
-              <input type="range" id="ctrlBigNote" min="0.60" max="0.98" step="0.02" value="0.88" title="Shared setting: Accent threshold for big notes; a higher threshold requires stronger accents." />
+              <input type="range" id="ctrlBigNote" min="0.60" max="0.98" step="0.02" value="0.70" title="Higher permits weaker accents to become big Don or Ka when enabled. Relative eligibility, not a predicted percentage of big notes." />
               <button type="button" class="btn-xs" id="btnResetCtrlBig" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
-        </div>
+        <label class="inline-check"><input type="checkbox" id="ctrlEnableBigNotes" checked title="Allow big Don or Ka from strong accents. Disable to generate small hits only." /> Big Notes</label></div>
         <div title="Active course: frequency of fill rolls and balloons." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlCourseRolls">Roll / balloon density</label><span id="lblCtrlRolls" class="cb-value">0%</span></div>
 <div class="ctrl-row">
               <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" title="Active course: Preference for fill rolls and balloons in eligible phrases." />
               <button type="button" class="btn-xs" id="btnResetCtrlRolls" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
-        </div>
+        <label class="inline-check"><input type="checkbox" id="ctrlFoldBlasts" title="Allow dense blast-beat passages to become rolls rather than separate notes." /> Fold Blasts</label></div>
         <div title="Shared: share of eligible balloons converted to shaking balls." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlKusudamaDensity">Shaking ball (9)</label><span id="lblCtrlKusudama" class="cb-value">0%</span></div>
 <div class="ctrl-row">
@@ -540,10 +534,7 @@
               <button type="button" class="btn-xs" id="btnResetCtrlKusudama" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div>
-        <div title="Shared: allow big notes and optionally convert blast beats to rolls." class="ctrl-item checks-row">
-          <label class="inline-check"><input type="checkbox" id="ctrlEnableBigNotes" checked title="Shared setting: Allow stronger accents to become big Don or big Ka notes. Big-note threshold controls which accents are eligible." /> Big Notes</label>
-          <label class="inline-check"><input type="checkbox" id="ctrlFoldBlasts" title="Shared setting: Allow dense blast-beat passages to be represented as rolls instead of individual hits." /> Fold Blasts</label>
-        </div>
+        
           </div>
         </details>
 </div>
@@ -1009,7 +1000,7 @@
                     <span id="lblSecRollDen" class="slider-badge">Auto</span>
                   </div>
                   <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" title="Preference for fill rolls and balloons in eligible phrases. Set to the leftmost Auto position to inherit the course/global value." />
-                </div>
+                <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked title="Allow blast-beat passages in this section to become rolls instead of discrete hits." /> Fold Blasts</label></div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Shaking Ball (9) %</span>
@@ -1019,11 +1010,11 @@
                 </div>
                 <div class="slider-field">
                   <div class="slider-header-row">
-                    <span>Big-Note Threshold</span>
+                    <span>Big-note eligibility</span>
                     <span id="lblSecBigThresh" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secBigNoteThresh" min="0.58" max="0.98" step="0.02" value="0.58" title="Accent threshold for big notes; a higher threshold requires stronger accents. Set to the leftmost Auto position to inherit the course/global value." />
-                </div>
+                  <input type="range" id="secBigNoteThresh" min="0.58" max="0.98" step="0.02" value="0.58" title="Higher permits weaker accents to become big Don or Ka when enabled. Relative eligibility, not a predicted percentage of big notes. Leftmost Auto inherits." />
+                <label class="inline-check"><input type="checkbox" id="secBigNotes" checked title="Enable or disable generated big notes in this section. Does not resize manually edited notes." /> Big Notes</label></div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Phrase Complexity</span>
@@ -1064,75 +1055,56 @@
 
           <!-- COLUMN 3: Thresholds, Actions & Output -->
           <div class="inspector-column">
-            <div class="inspector-group">
-              <strong><img src="/static/assets/char_tamb.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Source Sensitivity &amp; Thresholds</strong>
-              <div class="inspector-group-grid">
-                <div class="row-inline">
-                  <div class="inspector-slider-field" style="flex:1">
+            <div class="inspector-group mapping-inspector"><strong>Drum mapping</strong><div class="mapping-inspector-grid"><div class="inspector-slider-field" style="flex:1">
                     <div class="slider-header-row">
                       <label for="secDrumSens">Drums</label>
                       <span id="lblDrumSens" class="slider-badge">1.00x</span>
                     </div>
                     <input type="range" id="secDrumSens" min="0.3" max="2.0" step="0.05" value="1.0" title="Scale drum-source sensitivity in this section; 1.0 is unchanged." />
-                  </div>
-                  <label style="flex:1" title="Maximum notes per second. Leave blank to use the automatic limit.">Max Notes/Second <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" title="Maximum notes per second; blank inherits the automatic limit." /></label>
-                </div>
-                <div class="row-inline">
-                  <div class="inspector-slider-field" style="flex:1">
-                    <div class="slider-header-row">
-                      <label for="secVocalMin">Vocal Min</label>
-                      <span id="lblSecVocalMin" class="slider-badge">Auto</span>
-                    </div>
-                    <input type="range" id="secVocalMin" min="0.12" max="0.85" step="0.03" value="0.12" title="Minimum vocal onset strength for candidate rhythmic events; higher rejects weaker candidates. Set to the leftmost Auto position to inherit the course/global value." />
-                  </div>
-                  <div class="inspector-slider-field" style="flex:1">
-                    <div class="slider-header-row">
-                      <label for="secGuitarMin">Guitar Min</label>
-                      <span id="lblSecGuitarMin" class="slider-badge">Auto</span>
-                    </div>
-                    <input type="range" id="secGuitarMin" min="0.17" max="0.90" step="0.03" value="0.17" title="Minimum guitar onset strength for candidate rhythmic events; higher rejects weaker candidates. Set to the leftmost Auto position to inherit the course/global value." />
-                  </div>
-                </div>
-                <div class="inspector-slider-field">
+                  </div><div class="inspector-slider-field">
                   <div class="slider-header-row">
-                    <label for="secCymbalSens">Cymbal Sensitivity</label>
+                    <label for="secCymbalSens">Cymbal inclusion</label>
                     <span id="lblSecCymSens" class="slider-badge">Auto</span>
                   </div>
-                  <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" title="Cymbal contribution sensitivity for chart rhythm selection. Set to the leftmost Auto position to inherit the course/global value." />
-                </div>
-                <div id="secTomControls"></div>
-                <label>Ride Mode
-                  <select id="secRideMode">
+                  <input type="range" id="secCymbalSens" min="-5" max="150" step="5" value="-5" title="Higher increases cymbal velocity eligibility (hi-hat, ride, crash) only. 100% is neutral; 0% suppresses cymbal mapping. Does not scale kick, snare or tom hits. Leftmost Auto inherits." />
+                </div><div id="secTomControls" class="mapping-tom"></div><div><label>Ride treatment
+                  <select id="secRideMode" title="Solo and phrase accents: selective mapping and isolated ride rescue. Full: eligible ride hits as Ka. Ignore: omit ride hits, including repeat accents. Does not suppress hi-hat.">
                     <option value="">Auto (Global)</option>
                     <option value="accents_and_solo">Solo &amp; Phrase Accents</option>
                     <option value="full_kat">Full Ride as Ka</option>
                     <option value="ignore">Ignore Ride</option>
                   </select>
-                </label>
-                <div class="row-inline">
-                  <div class="inspector-slider-field" style="flex:1">
+                </label></div><div class="mapping-hint">Hi-hat treatment inherits the chart-wide setting.</div></div><strong>Instrument &amp; vocal detection</strong><div class="mapping-inspector-grid"><div class="inspector-slider-field" style="flex:1">
                     <div class="slider-header-row">
-                      <label for="secQuietThresh">Quiet Guitar / Mix Midrange</label>
+                      <label for="secVocalMin">Vocal inclusion</label>
+                      <span id="lblSecVocalMin" class="slider-badge">Auto</span>
+                    </div>
+                    <input type="range" id="secVocalMin" min="0.12" max="0.85" step="0.03" value="0.12" title="Higher admits weaker vocal rhythm candidates by lowering the minimum onset strength. Source selection and density still apply. Leftmost Auto inherits." />
+                  </div><div class="inspector-slider-field" style="flex:1">
+                    <div class="slider-header-row">
+                      <label for="secGuitarMin">Instrument inclusion</label>
+                      <span id="lblSecGuitarMin" class="slider-badge">Auto</span>
+                    </div>
+                    <input type="range" id="secGuitarMin" min="0.17" max="0.90" step="0.03" value="0.17" title="Higher admits weaker guitar/instrument rhythm candidates by lowering the minimum onset strength. Source selection and density still apply. Leftmost Auto inherits." />
+                  </div><div class="inspector-slider-field" style="flex:1">
+                    <div class="slider-header-row">
+                      <label for="secQuietThresh">Quiet passage simplification</label>
                       <span id="lblSecQuietThresh" class="slider-badge">Auto</span>
                     </div>
-                    <input type="range" id="secQuietThresh" min="0.05" max="0.80" step="0.05" value="0.05" title="Quiet guitar/mix-midrange RMS threshold for simplifying low-energy sections. Set to the leftmost Auto position to inherit the course/global value." />
-                  </div>
-                  <label style="flex:1">Quiet Behavior
+                    <input type="range" id="secQuietThresh" min="0.05" max="0.80" step="0.05" value="0.05" title="Higher classifies more low-energy guitar/mix passages as quiet and simplifies the chart there. Does not alter the recording or alignment. Leftmost Auto inherits." />
+                  </div><div><label style="flex:1">Quiet passage treatment
                     <select id="secQuietBehavior">
                       <option value="">Auto</option>
                       <option value="downbeat">Downbeat</option>
                       <option value="empty">Empty</option>
                     </select>
-                  </label>
-                </div>
-              </div>
-            </div>
+                  </label></div></div><strong>Playability limit</strong><label style="flex:1" title="Maximum notes per second. Leave blank to use the automatic limit.">Max Notes/Second <input type="number" id="secMaxNps" min="1" max="20" step="0.5" placeholder="Auto" title="Maximum notes per second for section generation; blank inherits course limits. Strict authored drum protection may retain dense evidence." /></label></div>
 
             <div class="inspector-group">
               <strong><img src="/static/assets/char2.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Output &amp; Actions</strong>
               <div class="checks-row inspector-checks">
-                <label class="inline-check"><input type="checkbox" id="secBigNotes" checked /> Big Notes</label>
-                <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked /> Fold Blasts</label>
+                
+                
                 <label class="inline-check"><input type="checkbox" id="secInvertColors" /> Invert Don&harr;Ka</label>
                 <label class="inline-check" title="Emit #GOGOSTART / #GOGOEND around this section"><input type="checkbox" id="secGogoTime" /> Go-Go Time</label>
                 <label class="inline-check" title="Emit #BARLINEOFF / #BARLINEON around this section"><input type="checkbox" id="secBarlineOff" /> Hide Barlines</label>
@@ -1345,11 +1317,12 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/static/pattern-visuals.js?v=3"></script>
   <script src="/static/chart-profiles.js?v=2"></script>
-  <script src="/static/tom-controls.js?v=1"></script>
+  <script src="/static/control-mapping.js?v=1"></script>
+  <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
   <script src="/static/chart-metronome.js?v=1"></script>
-  <script src="/static/app.js?v=tom-1"></script>
+  <script src="/static/app.js?v=mapping-1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
 </body>

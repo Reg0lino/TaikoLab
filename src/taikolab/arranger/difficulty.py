@@ -16,7 +16,8 @@ from taikolab.arranger.mapper_fusion import apply_guitar_fusion
 from taikolab.arranger.mapper_vocals import map_vocal_cadence, weave_hybrid_vocal_hooks
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
 from taikolab.arranger.roll_integrity import balloon_positions, prune_invalid_rolls
-from taikolab.arranger.section_builder import _find_section_override, build_measure_plans, source_allowed_at_time
+from taikolab.arranger.section_builder import _find_section_override, build_measure_plans, source_allowed_at_time, resolve_section_thresholds_at_time, resolve_section_context_at_time
+from taikolab.arranger.hihat_policy import allowed_hat_indices
 from taikolab.arranger.rhythm_sources import candidate_source
 from taikolab.config import AppConfig
 from taikolab.schemas import (
@@ -415,8 +416,34 @@ def build_course(
         len(slots),
         variation_intensity,
     )
-    if not (overrides and overrides.ride_cymbal_mode == "ignore"):
-        fused = _add_repeated_phrase_ride_accents(fused, drum_cands, drum_hits, slots, effective_rule_diff)
+    # Secondary phrase accents must honor the same cymbal controls as mapping.
+    hats = allowed_hat_indices(drum_hits, slots, time_to_measure_slot,
+                               overrides.hihat_mode if overrides else "legacy")
+    eligible_cymbals = []
+    for i, hit in enumerate(drum_hits):
+        if hit.drum_class not in ("ride", "hihat"):
+            continue
+        if hit.drum_class == "hihat" and hats is not None and i not in hats:
+            continue
+        loc = time_to_measure_slot(hit.time_sec, slots)
+        if loc is None:
+            continue
+        threshold = resolve_section_thresholds_at_time(hit.time_sec, plans[loc[0]], overrides)
+        scale = float(threshold["cymbal_sensitivity"])
+        if scale <= 0.01 or (hit.drum_class == "ride" and threshold["ride_cymbal_mode"] == "ignore"):
+            continue
+        plan = plans[loc[0]]
+        if not source_allowed_at_time("drums", hit.time_sec, plan, overrides):
+            continue
+        mid = (slots[loc[0]].start_sec + slots[loc[0]].end_sec) / 2
+        mode, drum_sens, _, _ = resolve_section_context_at_time(hit.time_sec, plan, overrides, measure_mid_sec=mid)
+        if mode in ("vocals", "guitar", "vocals_guitar"):
+            continue
+        strength = min(1.0, hit.velocity * scale * drum_sens)
+        if strength < 0.25:
+            continue
+        eligible_cymbals.append(hit.model_copy(update={"velocity": strength}))
+    fused = _add_repeated_phrase_ride_accents(fused, drum_cands, eligible_cymbals, slots, effective_rule_diff)
     # Final source audit, including secondary anchors and synthetic cymbal accents.
     fused = {key: cand for key, cand in fused.items()
              if source_allowed_at_time(candidate_source(cand.source), cand.time_sec,

@@ -189,7 +189,7 @@ def save_wizard_preferences(
         preferences["ui_editor_webview_zoom"] = float(ui_editor_webview_zoom)
     if ui_theme is not None:
         normalized_theme = "taiko-dark" if ui_theme == "midnight" else ui_theme
-        if normalized_theme in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"):
+        if normalized_theme in ("taiko-dark", "taiko-light", "obsidian", "crimson", "emerald", "green-dark", "red-dark", "blue-dark"):
             preferences["ui_theme"] = normalized_theme
     if title_append_text is not None:
         preferences["title_append_text"] = title_append_text

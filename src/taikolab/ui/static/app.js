@@ -1559,8 +1559,8 @@ function populateChartControls(overrideValues = null) {
   }
 
   const big = ov.big_note_threshold ?? 0.88;
-  document.getElementById("ctrlBigNote").value = String(big);
-  document.getElementById("lblCtrlBig").textContent = Number(big).toFixed(2);
+  document.getElementById("ctrlBigNote").value = String(TaikoControlUI.display("ctrlBigNote", big));
+  document.getElementById("lblCtrlBig").textContent = TaikoControlUI.format("ctrlBigNote", document.getElementById("ctrlBigNote").value);
 
   const quiet = ov.quiet_guitar_rms_threshold ?? 0.25;
   document.getElementById("ctrlQuietThreshold").value = String(quiet);
@@ -1681,12 +1681,12 @@ function populateChartControls(overrideValues = null) {
   document.getElementById("lblCtrlSecVariety").textContent = `${secVarPct}%`;
 
   const vocMin = ov.vocal_min_strength ?? 0.36;
-  document.getElementById("ctrlVocalMin").value = String(vocMin);
-  document.getElementById("lblCtrlVocalMin").textContent = Number(vocMin).toFixed(2);
+  document.getElementById("ctrlVocalMin").value = String(TaikoControlUI.display("ctrlVocalMin", vocMin));
+  document.getElementById("lblCtrlVocalMin").textContent = TaikoControlUI.format("ctrlVocalMin", document.getElementById("ctrlVocalMin").value);
 
   const gtrMin = ov.guitar_min_strength ?? 0.58;
-  document.getElementById("ctrlGuitarMin").value = String(gtrMin);
-  document.getElementById("lblCtrlGuitarMin").textContent = Number(gtrMin).toFixed(2);
+  document.getElementById("ctrlGuitarMin").value = String(TaikoControlUI.display("ctrlGuitarMin", gtrMin));
+  document.getElementById("lblCtrlGuitarMin").textContent = TaikoControlUI.format("ctrlGuitarMin", document.getElementById("ctrlGuitarMin").value);
 
   const cymSensPct = Math.round((ov.cymbal_sensitivity ?? 1.0) * 100);
   document.getElementById("ctrlCymbalSens").value = String(cymSensPct);
@@ -1695,6 +1695,7 @@ function populateChartControls(overrideValues = null) {
   document.getElementById("ctrlHihatMode").value = ov.hihat_mode || "legacy";
   TaikoTomUI.write("ctrlTomControls",ov);
   document.getElementById("ctrlEnableBigNotes").checked = ov.enable_big_notes !== false;
+  TaikoControlUI.syncBig("ctrlEnableBigNotes","ctrlBigNote","btnResetCtrlBig");
   document.getElementById("ctrlFoldBlasts").checked = Boolean(ov.fold_blasts_to_rolls);
   document.getElementById("ctrlDefaultBlendStyle").value = ov.default_blend_style || "simultaneous";
   document.getElementById("ctrlDefaultPhrasingLead").value = ov.default_phrasing_lead || "auto";
@@ -1708,7 +1709,7 @@ function applyChartControlsToOverrides(ov) {
   if (ov.target_highway_speed === null || ov.target_highway_speed === undefined) {
     ov.target_highway_speed = DEFAULT_HIGHWAY_SPEED;
   }
-  ov.big_note_threshold = parseFloat(document.getElementById("ctrlBigNote").value);
+  ov.big_note_threshold = TaikoControlUI.raw("ctrlBigNote", document.getElementById("ctrlBigNote").value);
   ov.quiet_guitar_rms_threshold = parseFloat(document.getElementById("ctrlQuietThreshold").value);
   ov.quiet_guitar_behavior = document.getElementById("ctrlQuietBehavior").value;
 
@@ -1751,8 +1752,8 @@ function applyChartControlsToOverrides(ov) {
   ov.groove_triple_max_hits = parseInt(document.getElementById("ctrlTripleMaxHits").value, 10);
   ov.groove_triple_style = document.getElementById("ctrlTripleStyle")?.value || "pockets";
   ov.section_phrase_variety = parseFloat(document.getElementById("ctrlSectionVariety").value) / 100.0;
-  ov.vocal_min_strength = parseFloat(document.getElementById("ctrlVocalMin").value);
-  ov.guitar_min_strength = parseFloat(document.getElementById("ctrlGuitarMin").value);
+  ov.vocal_min_strength = TaikoControlUI.raw("ctrlVocalMin", document.getElementById("ctrlVocalMin").value);
+  ov.guitar_min_strength = TaikoControlUI.raw("ctrlGuitarMin", document.getElementById("ctrlGuitarMin").value);
   ov.cymbal_sensitivity = parseFloat(document.getElementById("ctrlCymbalSens").value) / 100.0;
   ov.ride_cymbal_mode = document.getElementById("ctrlRideMode").value;
   ov.hihat_mode = document.getElementById("ctrlHihatMode").value;
@@ -2740,6 +2741,7 @@ function populateInspector() {
   if (vocalSensitivityLabel) vocalSensitivityLabel.textContent = Number(activeRule.vocal_sensitivity || 1.0).toFixed(2);
   document.getElementById("secMaxNps").value = activeRule.max_nps || "";
   document.getElementById("secBigNotes").checked = activeRule.enable_big_notes !== false;
+  TaikoControlUI.syncBig("secBigNotes","secBigNoteThresh");
   document.getElementById("secFoldRolls").checked = activeRule.fold_blasts_to_rolls !== false;
   const blendEl = document.getElementById("secBlendStyle");
   const leadEl = document.getElementById("secPhrasingLead");
@@ -2791,15 +2793,15 @@ function populateInspector() {
       inp.value = String(unsetVal);
       lbl.textContent = "Auto";
     } else {
-      inp.value = String(val);
-      lbl.textContent = fmtFn(val);
+      inp.value = String(TaikoControlUI.display(inpId, val));
+      lbl.textContent = fmtFn(TaikoControlUI.isReversed(inpId) ? inp.value : val);
     }
   };
   setAutoRange("secFillRollDensity", "lblSecRollDen", activeRule.fill_roll_density !== null && activeRule.fill_roll_density !== undefined ? Math.round(activeRule.fill_roll_density * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secKusudamaDensity", "lblSecKusuDen", activeRule.kusudama_density !== null && activeRule.kusudama_density !== undefined ? Math.round(activeRule.kusudama_density * 100) : null, -5, (v) => `${v}%`);
-  setAutoRange("secBigNoteThresh", "lblSecBigThresh", activeRule.big_note_threshold, 0.58, (v) => Number(v).toFixed(2));
-  setAutoRange("secVocalMin", "lblSecVocalMin", activeRule.vocal_min_strength, 0.12, (v) => Number(v).toFixed(2));
-  setAutoRange("secGuitarMin", "lblSecGuitarMin", activeRule.guitar_min_strength, 0.17, (v) => Number(v).toFixed(2));
+  setAutoRange("secBigNoteThresh", "lblSecBigThresh", activeRule.big_note_threshold, 0.58, (v) => TaikoControlUI.format("secBigNoteThresh", v));
+  setAutoRange("secVocalMin", "lblSecVocalMin", activeRule.vocal_min_strength, 0.12, (v) => TaikoControlUI.format("secVocalMin", v));
+  setAutoRange("secGuitarMin", "lblSecGuitarMin", activeRule.guitar_min_strength, 0.17, (v) => TaikoControlUI.format("secGuitarMin", v));
   setAutoRange("secCymbalSens", "lblSecCymSens", activeRule.cymbal_sensitivity !== null && activeRule.cymbal_sensitivity !== undefined ? Math.round(activeRule.cymbal_sensitivity * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secQuietThresh", "lblSecQuietThresh", activeRule.quiet_guitar_rms_threshold, 0.05, (v) => Number(v).toFixed(2));
   setAutoRange("secQuadDensity", "lblSecQuads", activeRule.groove_quad_density !== null && activeRule.groove_quad_density !== undefined ? Math.round(activeRule.groove_quad_density * 100) : null, -5, (v) => `${v}%`);
@@ -2861,6 +2863,7 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
     const el = document.getElementById(id);
     if (!el) continue;
     if (el.type === "checkbox") el.checked = patch[field];
+    else if (TaikoControlUI.isReversed(id)) el.value = String(TaikoControlUI.display(id, patch[field]));
     else el.value = String(mult ? Math.round(patch[field]*mult) : patch[field]);
     el.dispatchEvent(new Event(el.type === "range" ? "input" : "change", {bubbles:true}));
   }
@@ -2885,9 +2888,9 @@ function buildSectionRuleFromInspector() {
   const dkBalRaw = parseFloat(document.getElementById("secDonKatBalance")?.value ?? "-5");
   const rollRaw = parseFloat(document.getElementById("secFillRollDensity")?.value ?? "-5");
   const kusuRaw = parseFloat(document.getElementById("secKusudamaDensity")?.value ?? "-5");
-  const bigRaw = parseFloat(document.getElementById("secBigNoteThresh")?.value ?? "0.58");
-  const vocRaw = parseFloat(document.getElementById("secVocalMin")?.value ?? "0.12");
-  const gtrRaw = parseFloat(document.getElementById("secGuitarMin")?.value ?? "0.17");
+  const bigRaw = TaikoControlUI.raw("secBigNoteThresh", document.getElementById("secBigNoteThresh")?.value ?? "0.58");
+  const vocRaw = TaikoControlUI.raw("secVocalMin", document.getElementById("secVocalMin")?.value ?? "0.12");
+  const gtrRaw = TaikoControlUI.raw("secGuitarMin", document.getElementById("secGuitarMin")?.value ?? "0.17");
   const cymRaw = parseFloat(document.getElementById("secCymbalSens")?.value ?? "-5");
   const quietRaw = parseFloat(document.getElementById("secQuietThresh")?.value ?? "0.05");
   const compRaw = parseFloat(document.getElementById("secTripleComp")?.value ?? "-5");
@@ -3788,7 +3791,7 @@ function persistUndoHistoryLimit(limitVal) {
 }
 
 function applyUiTheme(themeKey) {
-  const validThemes = ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"];
+  const validThemes = ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald", "green-dark", "red-dark", "blue-dark"];
   const normalizedTheme = themeKey === "midnight" ? "taiko-dark" : themeKey;
   const t = validThemes.includes(normalizedTheme) ? normalizedTheme : "taiko-dark";
   document.body.dataset.theme = t;
@@ -4354,7 +4357,7 @@ function drawLoop(rafTimestamp) {
   const ghostY = Math.round(H * 0.76);
   const laneZoom = parseFloat(document.getElementById("laneZoom").value || String(DEFAULT_LANE_ZOOM));
 
-  const blackHighway = document.body.dataset.theme === "taiko-dark";
+  const blackHighway = ["taiko-dark","green-dark","red-dark","blue-dark"].includes(document.body.dataset.theme);
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = blackHighway ? "#111111" : "#161a22";
   ctx.fillRect(0, 32, W, H - 48);
@@ -6599,7 +6602,7 @@ const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
   if (resetBtnId) {
     document.getElementById(resetBtnId).addEventListener("click", () => {
       const val = typeof defaultVal === "function" ? defaultVal() : defaultVal;
-      inp.value = String(val);
+      inp.value = String(TaikoControlUI.display(inputId, val));
       inp.dispatchEvent(new Event("input", {bubbles:true}));
     });
   }
@@ -6671,7 +6674,9 @@ if (laneSpeedInpEl && laneSpeedLblEl) {
     if (state.previewHighwaySpeed !== null) cancelLaneSpeedAdjustment();
   });
 }
-bindSliderPair("ctrlBigNote", "lblCtrlBig", (v) => v.toFixed(2), 0.88, "btnResetCtrlBig");
+TaikoControlUI.bindBig("ctrlEnableBigNotes","ctrlBigNote","btnResetCtrlBig");
+TaikoControlUI.bindBig("secBigNotes","secBigNoteThresh");
+bindSliderPair("ctrlBigNote", "lblCtrlBig", (v) => TaikoControlUI.format("ctrlBigNote", v), 0.88, "btnResetCtrlBig");
 bindSliderPair("ctrlQuietThreshold", "lblCtrlQuiet", (v) => v.toFixed(2), 0.25, "btnResetCtrlQuiet");
 bindSliderPair("ctrlCourseDensity", "lblCtrlDensity", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlDensity");
 bindSliderPair("ctrlCourseVariation", "lblCtrlVariation", (v) => `${Math.round(v)}%`, 0, "btnResetCtrlVariation");
@@ -6725,8 +6730,8 @@ bindSliderPair("ctrlTripleMaxBpm", "lblCtrlTripleBpm", (v) => String(Math.round(
 bindSliderPair("ctrlTripleRamp", "lblCtrlTripleRamp", (v) => `${Math.round(v)}%`, 50, "btnResetCtrlTripleRamp");
 bindSliderPair("ctrlTripleMaxHits", "lblCtrlTripleMaxHits", (v) => String(Math.round(v)), 6, "btnResetCtrlTripleMaxHits");
 bindSliderPair("ctrlSectionVariety", "lblCtrlSecVariety", (v) => `${Math.round(v)}%`, 35, "btnResetCtrlSecVariety");
-bindSliderPair("ctrlVocalMin", "lblCtrlVocalMin", (v) => v.toFixed(2), 0.36, "btnResetCtrlVocalMin");
-bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => v.toFixed(2), 0.58, "btnResetCtrlGuitarMin");
+bindSliderPair("ctrlVocalMin", "lblCtrlVocalMin", (v) => TaikoControlUI.format("ctrlVocalMin", v), 0.36, "btnResetCtrlVocalMin");
+bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => TaikoControlUI.format("ctrlGuitarMin", v), 0.58, "btnResetCtrlGuitarMin");
 bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlCymbalSens");
 ["ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRideMode", "ctrlHihatMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
@@ -7397,16 +7402,13 @@ document.getElementById("secKusudamaDensity")?.addEventListener("input", (e) => 
   document.getElementById("lblSecKusuDen").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
 });
 document.getElementById("secBigNoteThresh")?.addEventListener("input", (e) => {
-  const v = Number(e.target.value);
-  document.getElementById("lblSecBigThresh").textContent = v >= 0.60 ? v.toFixed(2) : "Auto";
+  document.getElementById("lblSecBigThresh").textContent = TaikoControlUI.format("secBigNoteThresh", e.target.value);
 });
 document.getElementById("secVocalMin")?.addEventListener("input", (e) => {
-  const v = Number(e.target.value);
-  document.getElementById("lblSecVocalMin").textContent = v >= 0.15 ? v.toFixed(2) : "Auto";
+  document.getElementById("lblSecVocalMin").textContent = TaikoControlUI.format("secVocalMin", e.target.value);
 });
 document.getElementById("secGuitarMin")?.addEventListener("input", (e) => {
-  const v = Number(e.target.value);
-  document.getElementById("lblSecGuitarMin").textContent = v >= 0.20 ? v.toFixed(2) : "Auto";
+  document.getElementById("lblSecGuitarMin").textContent = TaikoControlUI.format("secGuitarMin", e.target.value);
 });
 document.getElementById("secCymbalSens")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
@@ -8118,7 +8120,7 @@ function renderSectionMatrixModal() {
         <div class="matrix-blend-cell" style="min-width:110px;">
           <label class="inline-check">Snr <input type="number" class="matrix-num mx-snare-up" min="0" max="100" step="5" value="${snUpVal}" placeholder="Auto" /></label>
           <label class="inline-check">D/K <input type="number" class="matrix-num mx-donkat" min="0" max="100" step="5" value="${dkVal}" placeholder="Auto" /></label>
-          <details class="matrix-tom-details"><summary>Tom voicing</summary><div class="mx-tom-controls"></div></details>
+          <details class="matrix-tom-details"><summary title="Section tom color mapping; inherit leaves the shared setting unchanged.">Tom mapping</summary><div class="mx-tom-controls"></div></details>
         </div>
       </td>
       <td><input type="number" class="matrix-num mx-rolls" min="0" max="100" step="5" value="${rollVal}" placeholder="Auto" title="Blank = inherit global/course roll %" /></td>

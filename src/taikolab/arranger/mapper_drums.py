@@ -263,8 +263,9 @@ def _rescue_solo_and_quiet_cymbals(
     slots: list[MeasureSlot],
     plans: list[MeasurePlan],
     cfg: AppConfig,
+    overrides: SongOverrides | None = None,
 ) -> None:
-    """Place quiet time-keeping hi-hats/rides and solo cymbal hits clear of kick/snare/tom."""
+    """Place eligible quiet time-keeping hi-hats/rides clear of kick/snare/tom."""
     if not ignored_cymbals:
         return
 
@@ -280,12 +281,16 @@ def _rescue_solo_and_quiet_cymbals(
         plan = plans[m_idx]
         if plan.follow_mode in ("vocals", "guitar", "vocals_guitar") or plan.difficulty == "easy" or plan.low_energy_guitar:
             continue
-        if hit.drum_class == "ride" and plan.ride_cymbal_mode == "ignore":
+        thresholds = resolve_section_thresholds_at_time(hit.time_sec, plan, overrides)
+        if hit.drum_class == "ride" and thresholds["ride_cymbal_mode"] == "ignore":
             continue
 
-        if plan.cymbal_sensitivity <= 0.01:
+        cymbal_scale = float(thresholds["cymbal_sensitivity"])
+        if cymbal_scale <= 0.01:
             continue
-        eff_vel = min(1.0, hit.velocity * plan.drum_sensitivity * plan.cymbal_sensitivity)
+        mid_t = (slots[m_idx].start_sec + slots[m_idx].end_sec) / 2
+        _, drum_sens, _, _ = resolve_section_context_at_time(hit.time_sec, plan, overrides, measure_mid_sec=mid_t)
+        eff_vel = min(1.0, hit.velocity * drum_sens * cymbal_scale)
         key = (m_idx, s_idx)
         if key in placed:
             continue
@@ -403,16 +408,16 @@ def map_drum_hits(
                 audit.decision(hit, "follow_mode_excluded")
             continue
 
-        if cym_sens <= 0.01:
+        cymbal_scale = cym_sens if hit.drum_class in ("hihat", "ride", "crash") else 1.0
+        if cymbal_scale <= 0.01:
             if audit is not None:
                 audit.decision(hit, "cymbal_sensitivity_gate")
             continue
-        eff_vel = min(1.0, hit.velocity * drum_sens * cym_sens)
+        eff_vel = min(1.0, hit.velocity * drum_sens * cymbal_scale)
         if hit.drum_class == "ride":
             if ride_mode == "ignore":
-                ignored_cymbals.append(hit)
                 if audit is not None:
-                    audit.decision(hit, "ride_policy_rescue_pool")
+                    audit.decision(hit, "ride_policy_excluded")
                 continue
             if ride_mode == "accents_and_solo" and cfg.preset.drum_mapping.get("ride") == "ignore":
                 ignored_cymbals.append(hit)
@@ -522,7 +527,7 @@ def map_drum_hits(
                 )
 
     core_times.sort()
-    _rescue_solo_and_quiet_cymbals(placed, ignored_cymbals, core_times, slots, plans, cfg)
+    _rescue_solo_and_quiet_cymbals(placed, ignored_cymbals, core_times, slots, plans, cfg, overrides)
     alternate_tom_runs(placed, slots)
     _shape_drum_fills(placed, slots)
     _balance_don_heavy_tom_grooves(placed)

@@ -138,6 +138,7 @@ async function initWizard() {
   await loadDisplayPrefs();
   TaikoTomUI.mount("wizardTomControls","wizardTom");
   setupEventListeners();
+  TaikoControlUI.bindBig("chkBigNotes","bigNoteInput");
   await loadWizardSettings();
   restoreBuildLog();
   await checkUrlSongParam();
@@ -174,7 +175,7 @@ async function loadDisplayPrefs() {
 
 function normalizeTheme(theme) {
   if (theme === "midnight") return "taiko-dark";
-  return ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald"].includes(theme)
+  return ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald", "green-dark", "red-dark", "blue-dark"].includes(theme)
     ? theme
     : "taiko-dark";
 }
@@ -359,7 +360,7 @@ function setControlValue(id, value, multiplier = 1) {
   } else {
     const numericValue = Number(value) * multiplier;
     if (!Number.isFinite(numericValue)) return;
-    control.value = String(numericValue);
+    control.value = String(TaikoControlUI.display(id, numericValue));
   }
   control.dispatchEvent(new Event(control.type === "range" ? "input" : "change", { bubbles: true }));
 }
@@ -367,6 +368,7 @@ function setControlValue(id, value, multiplier = 1) {
 function setCheckbox(id, value) {
   const control = document.getElementById(id);
   if (control && value != null) control.checked = Boolean(value);
+  if (id === "chkBigNotes") TaikoControlUI.syncBig("chkBigNotes","bigNoteInput");
 }
 
 function resetStudioControlsToDefaults() {
@@ -480,7 +482,7 @@ function applyChartControls(controls) {
 }
 
 function collectChartControls() {
-  const number = (id, divisor = 1) => Number(document.getElementById(id).value) / divisor;
+  const number = (id, divisor = 1) => TaikoControlUI.raw(id, document.getElementById(id).value) / divisor;
   const selectValue = (id, fallback) => {
     const control = document.getElementById(id);
     const value = control.value;
@@ -564,7 +566,7 @@ function setupEventListeners() {
   };
   bindSlider("secVarietyInput", "lblSecVariety", (v) => `${v}%`);
   bindSlider("highwaySpeedInput", "lblSpeed", (v) => Number(v).toFixed(0));
-  bindSlider("bigNoteInput", "lblBig", (v) => Number(v).toFixed(2));
+  bindSlider("bigNoteInput", "lblBig", (v) => TaikoControlUI.format("bigNoteInput", v));
   bindSlider("densityEasyInput", "lblDensityEasy", (v) => `${v}%`);
   bindSlider("densityNormalInput", "lblDensityNormal", (v) => `${v}%`);
   bindSlider("densityHardInput", "lblDensityHard", (v) => `${v}%`);
@@ -600,8 +602,8 @@ function setupEventListeners() {
   bindSlider("tripleRampInput", "lblTripleRamp", (v) => `${v}%`);
   bindSlider("tripleHitsInput", "lblTripleHits", (v) => v);
   bindSlider("quietThreshInput", "lblQuietThresh", (v) => Number(v).toFixed(2));
-  bindSlider("vocalMinInput", "lblVocalMin", (v) => Number(v).toFixed(2));
-  bindSlider("guitarMinInput", "lblGuitarMin", (v) => Number(v).toFixed(2));
+  bindSlider("vocalMinInput", "lblVocalMin", (v) => TaikoControlUI.format("vocalMinInput", v));
+  bindSlider("guitarMinInput", "lblGuitarMin", (v) => TaikoControlUI.format("guitarMinInput", v));
   bindSlider("cymbalSensInput", "lblCymbalSens", (v) => `${v}%`);
 
   // Individual Slider Reset Buttons
@@ -612,7 +614,7 @@ function setupEventListeners() {
       const inputMap = {
         secVariety: ["secVarietyInput", "lblSecVariety", (v) => `${v}%`],
         highwaySpeed: ["highwaySpeedInput", "lblSpeed", (v) => Number(v).toFixed(0)],
-        bigNote: ["bigNoteInput", "lblBig", (v) => Number(v).toFixed(2)],
+        bigNote: ["bigNoteInput", "lblBig", (v) => TaikoControlUI.format("bigNoteInput", v)],
         densityEasy: ["densityEasyInput", "lblDensityEasy", (v) => `${v}%`],
         densityNormal: ["densityNormalInput", "lblDensityNormal", (v) => `${v}%`],
         densityHard: ["densityHardInput", "lblDensityHard", (v) => `${v}%`],
@@ -648,8 +650,8 @@ function setupEventListeners() {
         tripleRamp: ["tripleRampInput", "lblTripleRamp", (v) => `${v}%`],
         tripleHits: ["tripleHitsInput", "lblTripleHits", (v) => v],
         quietThresh: ["quietThreshInput", "lblQuietThresh", (v) => Number(v).toFixed(2)],
-        vocalMin: ["vocalMinInput", "lblVocalMin", (v) => Number(v).toFixed(2)],
-        guitarMin: ["guitarMinInput", "lblGuitarMin", (v) => Number(v).toFixed(2)],
+        vocalMin: ["vocalMinInput", "lblVocalMin", (v) => TaikoControlUI.format("vocalMinInput", v)],
+        guitarMin: ["guitarMinInput", "lblGuitarMin", (v) => TaikoControlUI.format("guitarMinInput", v)],
         cymbalSens: ["cymbalSensInput", "lblCymbalSens", (v) => `${v}%`],
       };
       const entry = inputMap[resetKey];
@@ -658,8 +660,8 @@ function setupEventListeners() {
         const inp = document.getElementById(inpId);
         const lbl = document.getElementById(lblId);
         if (inp && lbl) {
-          inp.value = defVal;
-          lbl.textContent = fmt(defVal);
+          inp.value = String(TaikoControlUI.display(inpId, defVal));
+          lbl.textContent = fmt(inp.value);
         }
       }
     });
@@ -947,7 +949,7 @@ function saveWizardSession() {
   const sliders = Object.fromEntries(
     [...document.querySelectorAll('input[type="range"][id]')].map((control) => [
       control.id,
-      control.value,
+      String(TaikoControlUI.raw(control.id, control.value)),
     ]),
   );
   const selects = Object.fromEntries(
@@ -996,7 +998,7 @@ function restoreWizardSession() {
     const control = document.getElementById(id);
     const numericValue = Number(value);
     if (!control || control.type !== "range" || !Number.isFinite(numericValue)) continue;
-    control.value = String(Math.max(Number(control.min), Math.min(Number(control.max), numericValue)));
+    control.value = String(Math.max(Number(control.min), Math.min(Number(control.max), TaikoControlUI.display(id, numericValue))));
     control.dispatchEvent(new Event("input", { bubbles: true }));
   }
   for (const [id, value] of Object.entries(session.selects || {})) {
@@ -1025,6 +1027,7 @@ function restoreWizardSession() {
     }
   }
   TaikoTomUI.refresh("wizardTomControls");
+  TaikoControlUI.syncBig("chkBigNotes","bigNoteInput");
   for (const course of ["Easy", "Normal", "Hard", "Oni"]) syncRhythmSourceChecks(`follow${course}Select`);
   if (typeof session.title_append === "string") {
     const tagEl = document.getElementById("titleAppendInput");
