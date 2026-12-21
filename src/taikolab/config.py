@@ -132,6 +132,7 @@ def save_wizard_preferences(
     last_audio_directory: str | None = None,
     last_midi_directory: str | None = None,
     last_gp_directory: str | None = None,
+    last_musicxml_directory: str | None = None,
     chart_controls: dict[str, object] | None = None,
     use_demucs_stems: bool | None = None,
     append_version_tag: bool | None = None,
@@ -159,6 +160,8 @@ def save_wizard_preferences(
         preferences["last_midi_directory"] = last_midi_directory
     if last_gp_directory is not None:
         preferences["last_gp_directory"] = last_gp_directory
+    if last_musicxml_directory is not None:
+        preferences["last_musicxml_directory"] = last_musicxml_directory
     if chart_controls is not None:
         controls = ChartControlSettings.model_validate(chart_controls)
         preferences["chart_controls"] = controls.model_dump(exclude_none=True)

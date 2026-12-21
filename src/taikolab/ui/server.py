@@ -965,6 +965,11 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
     source_midi_path = available_source(manifest.get("midi_source_path") or "", [song_dir / "input.mid", song_dir / "input.midi"])
     source_gp_path = available_source(manifest.get("gp_source_path") or "", [song_dir / f"input{ext}" for ext in (".gp", ".gpx", ".gp5", ".gp4", ".gp3")])
 
+    # Prefer the exact staged score to a potentially edited or moved original.
+    source_musicxml_path = available_source("", [
+        song_dir / f"input{ext}" for ext in (".musicxml", ".xml", ".mxl")
+    ]) or available_source(manifest.get("musicxml_source_path") or "", [])
+
     return ArrangeResponse(
         song_id=song_id,
         analysis_summary={
@@ -975,6 +980,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "source_audio_path": source_audio_path,
             "source_midi_path": source_midi_path,
             "source_gp_path": source_gp_path,
+            "source_musicxml_path": source_musicxml_path,
             "background": background,
             "stems_available": stems_avail,
             "drum_hits": len(analysis.drum_hits),
@@ -1047,6 +1053,7 @@ def create_app() -> FastAPI:
             "audio_directory": prefs.get("last_audio_directory", ""),
             "midi_directory": prefs.get("last_midi_directory", ""),
             "gp_directory": prefs.get("last_gp_directory", ""),
+            "musicxml_directory": prefs.get("last_musicxml_directory", ""),
             "scene_preset": controls.get("scene_preset", "MARIO"),
             "chart_controls": controls,
             "edition": edition,
@@ -1120,6 +1127,12 @@ def create_app() -> FastAPI:
                 filetypes=[("Guitar Pro files", "*.gp *.gpx *.gp5 *.gp4"), ("All files", "*.*")],
                 initialdir=start_dir,
             )
+        elif kind == "musicxml":
+            path_str = filedialog.askopenfilename(
+                title="Choose matching MusicXML score",
+                filetypes=[("MusicXML scores", "*.musicxml *.xml *.mxl"), ("All files", "*.*")],
+                initialdir=start_dir,
+            )
         elif kind == "folder":
             path_str = filedialog.askdirectory(title="Choose OpenTaiko / YataiDON Songs folder")
         elif kind == "exe":
@@ -1182,6 +1195,7 @@ def create_app() -> FastAPI:
         import shutil
 
         from taikolab.song_setup import (
+            MUSICXML_EXTENSIONS,
             detect_next_version,
             make_song_id,
             normalize_songs_directory,
@@ -1207,12 +1221,21 @@ def create_app() -> FastAPI:
 
         midi_value = payload.get("midi_path")
         gp_value = payload.get("gp_path")
+        musicxml_value = payload.get("musicxml_path")
+        musicxml_src = Path(musicxml_value.strip()).expanduser() if isinstance(musicxml_value, str) and musicxml_value.strip() else None
         midi_src = Path(midi_value) if isinstance(midi_value, str) and midi_value.strip() else None
         gp_src = Path(gp_value) if isinstance(gp_value, str) and gp_value.strip() else None
         if midi_src is not None and not midi_src.is_file():
             raise HTTPException(status_code=422, detail="MIDI file does not exist.")
         if gp_src is not None and not gp_src.is_file():
             raise HTTPException(status_code=422, detail="Guitar Pro file does not exist.")
+        if musicxml_src is not None:
+            if midi_src is None:
+                raise HTTPException(status_code=422, detail="MusicXML requires a matching MIDI file.")
+            if musicxml_src.suffix.lower() not in MUSICXML_EXTENSIONS:
+                raise HTTPException(status_code=422, detail="Choose a MusicXML file (.musicxml, .xml, .mxl).")
+            if not musicxml_src.is_file():
+                raise HTTPException(status_code=422, detail="MusicXML file does not exist.")
         try:
             songs_dir = normalize_songs_directory(Path(songs_dir_value))
             chart_controls = ChartControlSettings.model_validate(payload.get("chart_controls") or {})
@@ -1320,8 +1343,10 @@ def create_app() -> FastAPI:
                     moved_audio = archived_source(audio_src)
                     moved_midi = archived_source(midi_src)
                     moved_gp = archived_source(gp_src)
+                    moved_musicxml = archived_source(musicxml_src)
                     shutil.move(str(song_dir), str(workspace_backup))
                     audio_src, midi_src, gp_src = moved_audio, moved_midi, moved_gp
+                    musicxml_src = moved_musicxml
                 simulator_backup_root = songs_dir.parent / "_TaikoLabBackups" / song_id / backup_stamp
                 for index, root in enumerate(simulator_roots):
                     simulator_dir = root / song_id
@@ -1330,7 +1355,10 @@ def create_app() -> FastAPI:
                         simulator_backup.parent.mkdir(parents=True, exist_ok=True)
                         shutil.move(str(simulator_dir), str(simulator_backup))
                         simulator_backups.append((simulator_dir, simulator_backup))
-            staged_audio, staged_midi = stage_song_inputs(song_dir, audio_src, midi_src, gp_source=gp_src)
+            staged_audio, staged_midi = stage_song_inputs(
+                song_dir, audio_src, midi_src, gp_source=gp_src,
+                musicxml_source=musicxml_src,
+            )
         except (OSError, ValueError) as exc:
             recovery_errors = restore_replaced_outputs()
             detail = str(exc)
@@ -1361,6 +1389,7 @@ def create_app() -> FastAPI:
                 audio_source=audio_src,
                 midi_source=midi_src,
                 gp_source=gp_src,
+                musicxml_source=musicxml_src,
                 metadata_source="manual",
                 version_num=version_num,
                 status="building",
@@ -1391,6 +1420,7 @@ def create_app() -> FastAPI:
                 last_audio_directory=str(audio_src.parent),
                 last_midi_directory=str(midi_src.parent) if midi_src else None,
                 last_gp_directory=str(gp_src.parent) if gp_src else None,
+                last_musicxml_directory=str(musicxml_src.parent) if musicxml_src else None,
                 chart_controls=controls_dump,
                 append_version_tag=append_version,
                 ingest_mode=ingest_mode,
@@ -1430,6 +1460,8 @@ def create_app() -> FastAPI:
             ))
             if gp_src:
                 cmd.extend(("--gp", str(song_dir / f"input{gp_src.suffix.lower()}")))
+            if musicxml_src is not None:
+                cmd.extend(("--musicxml", str(song_dir / f"input{musicxml_src.suffix.lower()}")))
             if ingest_mode == "gpu_full":
                 cmd.append("--use-stems")
         else:
@@ -1527,6 +1559,7 @@ def create_app() -> FastAPI:
                             audio_source=audio_src,
                             midi_source=midi_src,
                             gp_source=gp_src,
+                            musicxml_source=musicxml_src,
                             metadata_source="manual",
                             version_num=version_num,
                             status="failed",
@@ -1558,6 +1591,7 @@ def create_app() -> FastAPI:
                         audio_source=audio_src,
                         midi_source=midi_src,
                         gp_source=gp_src,
+                        musicxml_source=musicxml_src,
                         metadata_source="manual",
                         version_num=version_num,
                         status="complete",
@@ -1621,6 +1655,7 @@ def create_app() -> FastAPI:
                     audio_source=audio_src,
                     midi_source=midi_src,
                     gp_source=gp_src,
+                    musicxml_source=musicxml_src,
                     metadata_source="manual",
                     version_num=version_num,
                     status="failed",
@@ -1647,6 +1682,7 @@ def create_app() -> FastAPI:
             audio_source=audio_src,
             midi_source=midi_src,
             gp_source=gp_src,
+            musicxml_source=musicxml_src,
             metadata_source="manual",
             version_num=version_num,
             status="complete",

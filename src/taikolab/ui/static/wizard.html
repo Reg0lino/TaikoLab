@@ -85,6 +85,17 @@
               </div>
             </div>
 
+            <div class="dropzone-box">
+              <label title="Optional supplemental score. Requires the matching MIDI. Verifies repeat expansion and measure structure, protects authored meters and dense fills from unwanted splitting. Does not guarantee better audio synchronization. Leave blank for the existing MIDI/GP workflow.">MusicXML Score (Optional)
+                <div class="dropzone-row">
+                  <input type="text" id="musicxmlPathInput" placeholder="Matching .musicxml, .xml, .mxl" />
+                  <button type="button" id="btnBrowseMusicxml">Browse</button>
+                  <button type="button" id="btnClearMusicxml" title="Remove MusicXML from the next build.">Clear</button>
+                </div>
+              </label>
+              <span class="hint">Requires matching MIDI; structural verification.</span>
+            </div>
+
             <div class="two-col-row hidden" id="mlPipelineOptions">
               <label>Alignment / GPU Mode
                 <select id="ingestModeSelect" title="Fast CPU: standard HPSS-based analysis. Balanced GPU: separate selected anchor passages. Full GPU: separate full-song stems, with additional compute and storage. GPU modes require the ML edition.">

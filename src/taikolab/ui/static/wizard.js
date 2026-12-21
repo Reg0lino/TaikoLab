@@ -58,7 +58,7 @@ function readWizardSession() {
 }
 
 function clearWorkspaceFields() {
-  for (const id of ["audioPathInput", "midiPathInput", "gpPathInput", "titleInput", "artistInput", "titleAppendInput"]) {
+  for (const id of ["audioPathInput", "midiPathInput", "gpPathInput", "musicxmlPathInput", "titleInput", "artistInput", "titleAppendInput"]) {
     document.getElementById(id).value = "";
   }
   document.getElementById("chkAppendVersion").checked = false;
@@ -98,6 +98,10 @@ async function checkUrlSongParam() {
     projectMetadataKey = JSON.stringify([fullTitle, artist, tag]);
     if (saved?.workspaceId === songParam && (saved?.draftId || "") === activeDraft && saved?.metadataKey === projectMetadataKey) {
       // Same workspace and unchanged saved metadata: preserve the in-progress builder draft.
+      // Migrate sessions saved before the optional score field existed.
+      if (typeof saved.musicxml_path !== "string") {
+        document.getElementById("musicxmlPathInput").value = summary.source_musicxml_path || "";
+      }
       return;
     }
     clearWorkspaceFields();
@@ -108,6 +112,7 @@ async function checkUrlSongParam() {
     document.getElementById("audioPathInput").value = summary.source_audio_path || "";
     document.getElementById("midiPathInput").value = summary.source_midi_path || "";
     document.getElementById("gpPathInput").value = summary.source_gp_path || "";
+    document.getElementById("musicxmlPathInput").value = summary.source_musicxml_path || "";
     if (saved?.workspaceId !== songParam || (saved?.draftId || "") !== activeDraft) applyChartControls(overrides);
   } catch (err) {
     // Never let another song's staged files masquerade as this workspace.
@@ -303,6 +308,7 @@ async function loadWizardSettings() {
       audio: data.audio_directory || "",
       midi: data.midi_directory || "",
       gp: data.gp_directory || "",
+      musicxml: data.musicxml_directory || data.midi_directory || "",
     };
     applyChartControls(data.chart_controls || {});
     wizardState.profiles = data.slider_profiles || {};
@@ -869,7 +875,7 @@ function setupEventListeners() {
           if (inputId === "songsDirInput") {
             await persistSongsDirectory();
           }
-          if (endpoint === "audio" || endpoint === "midi" || endpoint === "gp") {
+          if (endpoint === "audio" || endpoint === "midi" || endpoint === "gp" || endpoint === "musicxml") {
             wizardState.directories[endpoint] = json.path.replace(/[\\/][^\\/]+$/, "");
           }
           if (endpoint === "audio" && json.title) {
@@ -885,6 +891,11 @@ function setupEventListeners() {
   wireBrowse("btnBrowseAudio", "audioPathInput", "audio");
   wireBrowse("btnBrowseMidi", "midiPathInput", "midi");
   wireBrowse("btnBrowseGp", "gpPathInput", "gp");
+  wireBrowse("btnBrowseMusicxml", "musicxmlPathInput", "musicxml");
+  document.getElementById("btnClearMusicxml")?.addEventListener("click", () => {
+    document.getElementById("musicxmlPathInput").value = "";
+    saveWizardSession();
+  });
   wireBrowse("btnBrowseSongsDir", "songsDirInput", "folder");
   wireBrowse("btnBrowseGameExe", "songsDirInput", "exe");
   document.getElementById("songsDirInput")?.addEventListener("change", () => {
@@ -960,6 +971,7 @@ function saveWizardSession() {
     audio_path: document.getElementById("audioPathInput")?.value || "",
     midi_path: document.getElementById("midiPathInput")?.value || "",
     gp_path: document.getElementById("gpPathInput")?.value || "",
+    musicxml_path: document.getElementById("musicxmlPathInput")?.value || "",
     title: document.getElementById("titleInput")?.value || "",
     artist: document.getElementById("artistInput")?.value || "",
     title_append: document.getElementById("titleAppendInput")?.value ?? "",
@@ -1003,6 +1015,7 @@ function restoreWizardSession() {
     ["audioPathInput", session.audio_path],
     ["midiPathInput", session.midi_path],
     ["gpPathInput", session.gp_path],
+    ["musicxmlPathInput", session.musicxml_path],
     ["titleInput", session.title],
     ["artistInput", session.artist],
   ]) {
@@ -1079,6 +1092,9 @@ async function startBuild() {
   const songsDir = document.getElementById("songsDirInput").value.trim();
 
   if (!audio) { labNotice("Please select an audio file first."); return; }
+  if (document.getElementById("musicxmlPathInput").value.trim() && !document.getElementById("midiPathInput").value.trim()) {
+    labNotice("MusicXML requires a matching MIDI file. Select MIDI or clear MusicXML."); return;
+  }
   if (!title || !artist) { labNotice("Please enter both title and artist."); return; }
   if (!songsDir) {
     const exportSettings = document.getElementById("exportSettingsDrawer");
@@ -1103,6 +1119,7 @@ async function startBuild() {
     audio_path: audio,
     midi_path: document.getElementById("midiPathInput").value.trim() || null,
     gp_path: document.getElementById("gpPathInput").value.trim() || null,
+    musicxml_path: document.getElementById("musicxmlPathInput").value.trim() || null,
     title,
     artist,
     songs_dir: songsDir,

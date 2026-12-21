@@ -89,6 +89,7 @@ def normalize_songs_directory(selected_path: Path) -> Path:
 
 
 _GP_EXTENSIONS = {".gp", ".gp5", ".gpx", ".gp4", ".gp3"}
+MUSICXML_EXTENSIONS = (".musicxml", ".xml", ".mxl")
 
 
 def find_staged_gp_input(song_dir: Path) -> Path | None:
@@ -104,6 +105,8 @@ def stage_song_inputs(
     audio_source: Path,
     midi_source: Path | None,
     gp_source: Path | None = None,
+    *,
+    musicxml_source: Path | None = None,
 ) -> tuple[Path, Path | None]:
     """Copy chosen source files into one new song folder using standard filenames."""
     if song_dir.exists():
@@ -130,6 +133,15 @@ def stage_song_inputs(
         if not gp_source.is_file():
             raise FileNotFoundError(f"Guitar Pro file not found: {gp_source}")
 
+    if musicxml_source is not None:
+        if midi_source is None:
+            raise ValueError("MusicXML requires a matching MIDI file.")
+        musicxml_source = musicxml_source.expanduser().resolve(strict=True)
+        if musicxml_source.suffix.lower() not in MUSICXML_EXTENSIONS:
+            raise ValueError("Choose a MusicXML file (.musicxml, .xml, .mxl).")
+        if not musicxml_source.is_file():
+            raise FileNotFoundError(f"MusicXML file not found: {musicxml_source}")
+
     song_dir.mkdir(parents=True)
     audio_path = song_dir / f"audio{audio_ext}"
     shutil.copy2(audio_source, audio_path)
@@ -138,6 +150,8 @@ def stage_song_inputs(
         shutil.copy2(midi_source, midi_path)
     if gp_source is not None:
         shutil.copy2(gp_source, song_dir / f"input{gp_source.suffix.lower()}")
+    if musicxml_source is not None:
+        shutil.copy2(musicxml_source, song_dir / f"input{musicxml_source.suffix.lower()}")
     return audio_path, midi_path
 
 
@@ -155,6 +169,7 @@ def write_build_manifest(
     error: str | None = None,
     gp_source: Path | None = None,
     version_num: int | None = None,
+    musicxml_source: Path | None = None,
 ) -> Path:
     """Record non-secret inputs and build state beside the generated chart."""
     manifest = {
@@ -171,6 +186,8 @@ def write_build_manifest(
         "gp_source_name": gp_source.name if gp_source else None,
         "gp_source_path": str(gp_source) if gp_source else None,
         "gp_supported": bool(gp_source),
+        "musicxml_source_name": musicxml_source.name if musicxml_source else None,
+        "musicxml_source_path": str(musicxml_source) if musicxml_source else None,
         "status": status,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
