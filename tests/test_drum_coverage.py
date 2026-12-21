@@ -80,7 +80,7 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(baseline.model_dump(),traced.model_dump())
         report=audit.report()
         self.assertEqual(report["input_hits"],68)
-        self.assertGreater(report["mapper_decisions"].get("flam_merged_foot",0),0)
+        self.assertGreater(report["mapper_decisions"].get("authored_pair_preserved",0),0)
         self.assertEqual(report["stage_coverage"]["final"]["playable_cells"],
                          sum(n in (1,2,3,4) for m in traced.measures for n in m.notes))
 

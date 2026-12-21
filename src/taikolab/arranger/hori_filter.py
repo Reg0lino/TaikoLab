@@ -6,6 +6,7 @@ import statistics
 from bisect import bisect_left
 
 from taikolab.arranger.mapper_drums import PlacedCandidate
+from taikolab.arranger.drum_fidelity import authored_candidate_cells, MIN_AUTHORED_GAP
 from taikolab.arranger.phrase_placement import EVIDENCE_STYLES, prioritize_phrases
 from taikolab.arranger.quantizer import MeasureSlot
 from taikolab.arranger.section_builder import MeasurePlan, source_allowed_at_time
@@ -442,17 +443,30 @@ def build_ergonomic_measures_with_balloons(
     items.sort(key=lambda x: (-x[0], x[1]))
 
     accepted_times: list[float] = []
+    accepted_authored_times: set[float] = set()
+    protected_attacks = authored_candidate_cells(candidates, slots, plans, overrides, analysis)
     kept: list[tuple[float, int, int, PlacedCandidate]] = []
     for _, t, m_idx, s_idx, cand in items:
         min_gap_sec = plans[m_idx].min_gap_ms / 1000.0
         pos = bisect_left(accepted_times, t)
         too_close = False
-        if pos > 0 and (t - accepted_times[pos - 1]) < min_gap_sec:
+        authored = (m_idx, s_idx) in protected_attacks
+        # Relax the generic course gap only for two distinct, grid-supported
+        # authored core attacks. Do not relax it against cymbals/inferred notes.
+        def conflicts(neighbor):
+            gap = abs(t-neighbor)
+            if authored and neighbor in accepted_authored_times:
+                return gap < min(min_gap_sec, MIN_AUTHORED_GAP)-1e-8
+            return gap < min_gap_sec
+
+        if pos > 0 and conflicts(accepted_times[pos - 1]):
             too_close = True
-        if pos < len(accepted_times) and (accepted_times[pos] - t) < min_gap_sec:
+        if pos < len(accepted_times) and conflicts(accepted_times[pos]):
             too_close = True
         if not too_close:
             accepted_times.insert(pos, t)
+            if authored:
+                accepted_authored_times.add(t)
             kept.append((t, m_idx, s_idx, cand))
 
     kept.sort(key=lambda x: x[0])

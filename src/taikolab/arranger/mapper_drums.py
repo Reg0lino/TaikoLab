@@ -6,6 +6,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
+from taikolab.arranger.drum_fidelity import preserve_authored_pair
 from taikolab.arranger.hihat_policy import allowed_hat_indices
 from taikolab.arranger.section_builder import source_allowed_at_time
 from taikolab.arranger.section_builder import MeasurePlan, resolve_follow_mode_at_time, resolve_section_context_at_time, resolve_section_thresholds_at_time
@@ -91,7 +92,7 @@ def _drum_priority(hit: DrumHit) -> float:
     return base * (0.5 + 0.5 * hit.velocity)
 
 
-def _merge_flam_drum_hits(drum_hits: list[DrumHit], flam_threshold_sec: float = 0.065, *, audit=None) -> list[DrumHit]:
+def _merge_flam_drum_hits(drum_hits: list[DrumHit], flam_threshold_sec: float = 0.065, *, audit=None, preserve_pair=None) -> list[DrumHit]:
     """Merge micro-displaced kick+snare/tom flams (<=65ms) so they do not produce colliding notes."""
     if len(drum_hits) < 2:
         return drum_hits
@@ -105,6 +106,13 @@ def _merge_flam_drum_hits(drum_hits: list[DrumHit], flam_threshold_sec: float = 
             classes = {cur.drum_class, nxt.drum_class}
             dt = abs(nxt.time_sec - cur.time_sec)
             if 0.005 <= dt <= flam_threshold_sec and "kick" in classes and ("snare" in classes or "tom" in classes):
+                if preserve_pair is not None and preserve_pair(cur, nxt):
+                    if audit is not None:
+                        audit.decision(cur, "authored_pair_preserved")
+                        audit.decision(nxt, "authored_pair_preserved")
+                    merged.append(cur)
+                    i += 1
+                    continue
                 hand_hit = nxt if nxt.drum_class in ("snare", "tom") else cur
                 foot_hit = cur if cur.drum_class == "kick" else nxt
                 merged.append(
@@ -351,7 +359,10 @@ def map_drum_hits(
     *, audit=None,
 ) -> dict[tuple[int, int], PlacedCandidate]:
     """Map DrumHits onto cells with Hands-Over-Feet fills, tom-pitch, and solo cymbal intelligence."""
-    clean_hits = _merge_flam_drum_hits(drum_hits, **({"audit": audit} if audit is not None else {}))
+    clean_hits = _merge_flam_drum_hits(
+        drum_hits, **({"audit": audit} if audit is not None else {}),
+        preserve_pair=lambda a, b: preserve_authored_pair(a, b, slots, plans, overrides),
+    )
     hat_mode = overrides.hihat_mode if overrides else "legacy"
     allowed_hats = allowed_hat_indices(clean_hits, slots, time_to_measure_slot, hat_mode)
     placed: dict[tuple[int, int], PlacedCandidate] = {}
