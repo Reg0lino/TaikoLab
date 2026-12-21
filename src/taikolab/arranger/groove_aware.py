@@ -1,5 +1,5 @@
 """Opt-in fast groove shaping and separately selectable creative expansion."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from statistics import median
 from .musical_tempo_audit import _bars, _groups, _gp_markers, _windows
@@ -20,23 +20,29 @@ class GrooveRun:
     section: str
     bpm: float
 
-def _feature(bar, rows):
-    if (bar.numerator,bar.denominator)!=(4,4) or bar.bpm<155:
+def _feature(bar, rows, rejected=None):
+    def reject(reason):
+        if rejected is not None:
+            rejected[reason] += 1
         return None
+    if (bar.numerator,bar.denominator)!=(4,4):
+        return reject("non_4_4")
+    if bar.bpm<155:
+        return reject("below_155_bpm")
     hits=[(f,h["drum_class"]) for f,h in rows if h.get("source")=="tab"]
     if any(c=="tom" for _,c in hits):
-        return None  # potential real fill
+        return reject("tom_fill")
     core=[(f,c) for f,c in hits if c in CORE]
     if {c for _,c in core}!=CORE:
-        return None
+        return reject("missing_kick_or_snare")
     sig={(round(f*32),c) for f,c in core}
     cells=sorted({j for j,_ in sig})
     if not 3<=len(cells) or not 3.8<=len(cells)/(bar.end-bar.start)<=12:
-        return None
+        return reject("core_density")
     if sum(abs(f*32-round(f*32))<=.25 for f,_ in core)/len(core)<.85:
-        return None
+        return reject("off_straight_grid")
     if any(j>=32 for j in cells):
-        return None
+        return reject("edge_collision")
     gaps=[b-a for a,b in zip(cells,cells[1:])]+[32+cells[0]-cells[-1]]
     triplet_cells=sum(a==b and 1.6*a<=c<=3.1*a
                       for a,b,c in zip(gaps,gaps[1:]+gaps[:1],gaps[2:]+gaps[:2]))
@@ -45,18 +51,23 @@ def _feature(bar, rows):
     family="gallop" if triplet_cells else "fast_driving"
     physical=[g*(bar.end-bar.start)/32 for g in gaps]
     if median(physical)<.065:
-        return None
+        return reject("fast_physical_spacing")
     return family,sig
 
-def detect(data):
+def detect(data, diagnostics=None):
     bars=_bars(data)
+    if diagnostics is not None:
+        diagnostics["source_bars"]=len(bars)
     if not bars:
         return []
-    markers,_=_gp_markers(data,bars)
+    markers,unresolved=_gp_markers(data,bars)
+    if diagnostics is not None:
+        diagnostics.update(gp_markers=len(markers),gp_unresolved=len(unresolved))
     if not markers:
         return []
     rows=_groups(bars,data.get("drum_hits") or [])
-    features=[_feature(b,r) for b,r in zip(bars,rows)]
+    rejected=Counter()
+    features=[_feature(b,r,rejected) for b,r in zip(bars,rows)]
     runs=[]
     for first,end in _windows(bars,markers,max(8,len(bars))):
         section=next((x["label"] for x in reversed(markers) if x["bar"]<=first+1),None)
@@ -75,6 +86,10 @@ def detect(data):
             if stop-start>=MIN_REPEAT:
                 runs.append(GrooveRun(start,stop,f[0],section,median(b.bpm for b in bars[start:stop])))
             start=stop
+    if diagnostics is not None:
+        diagnostics.update(feature_rejections=dict(rejected),
+                           feature_passed=sum(f is not None for f in features),
+                           recognized_bars=sum(r.end-r.first for r in runs))
     return runs
 
 def _roll_bars(measures):
@@ -201,20 +216,36 @@ def strict_source_at(t,p,ov):
     rule=explicit_rule(ov,p.difficulty,_find_section_override(t,ov),p.course_source_mode)
     return bool(rule and rule[0]=="strict")
 
-def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_bars=(),*,warped=False,strict_at=None):
+def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_bars=(),*,warped=False,strict_at=None,claimed_bars=None):
     stats={"runs":0,"changed":0,"removed":0,"added":0,"expanded":0,"gallop":0,"fast_driving":0,
            "motifs_reused":0,"motif_rhythms_reused":0,"rests_reused":0}
-    if warped or not any(p.groove_triple_style in STYLES for p in plans):
+    stats.update(status="not_requested", recognized_bars=0, eligible_bars=0)
+    if not any(p.groove_triple_style in STYLES for p in plans):
+        return measures,stats
+    if warped:
+        stats["status"]="warped_grid"
         return measures,stats
     data=analysis.model_dump(mode="json",include={"midi_measure_spans","drum_hits","gp_hints"})
     bars=_bars(data)
     if len(bars)!=len(measures) or len(plans)!=len(measures):
+        stats["status"]="source_bar_count_mismatch"
         return measures,stats
     if any(abs(m.start_sec-b.start)>.001 or abs(m.end_sec-b.end)>.001 or
            (m.numerator,m.denominator)!=(b.numerator,b.denominator) for m,b in zip(measures,bars)):
+        stats["status"]="source_geometry_mismatch"
         return measures,stats
-    runs=detect(data)
-    if not runs:return measures,stats
+    diagnostics={}
+    runs=detect(data,diagnostics)
+    stats["recognition"]=diagnostics
+    if not runs:
+        stats["status"]="no_confirmed_runs"
+        return measures,stats
+    stats["status"]="confirmed_runs"
+    stats["recognized_bars"]=sum(r.end-r.first for r in runs)
+    if claimed_bars is not None:
+        # Own the whole recognized run, including deliberate rests and
+        # safety-rejected bars; never fill these using a second engine.
+        claimed_bars.update(i for r in runs for i in range(r.first,r.end))
     if strict_at is None:
         strict_at=strict_source_at
     rows=_groups(bars,data.get("drum_hits") or [])
@@ -236,6 +267,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 or any(m.start_sec<t<m.end_sec for t in bounds)):
                 continue
             eligible.append(i)
+        stats["eligible_bars"]+=len(eligible)
         # Partition on gaps/setting changes; don't carry cadence or density
         # budgets across a section override.
         chunks=[]
@@ -342,9 +374,11 @@ def main():
     args=ap.parse_args()
     for w in args.workspaces:
         data=json.loads((w/"analysis.json").read_text(encoding="utf-8-sig"))
-        runs=detect(data)
+        diagnostics={}
+        runs=detect(data,diagnostics)
         print(f"{w.name}: {len(runs)} confirmed repeating runs")
         for r in runs:
             print(f"  bars {r.first+1}-{r.end}: {r.section} | {r.family} | {r.bpm:.1f} source BPM")
         if not runs: print("  No high-confidence fast 4/4 runs; source grid unchanged.")
+        print("  Recognition:", diagnostics)
 if __name__=="__main__":main()

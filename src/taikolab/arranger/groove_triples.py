@@ -1374,6 +1374,7 @@ def _partition_runs_by_plan(
     indices: list[int],
     plans: list[MeasurePlan],
     min_len: int,
+    break_before: set[int] | None = None,
 ) -> list[list[int]]:
     if not indices:
         return []
@@ -1383,6 +1384,7 @@ def _partition_runs_by_plan(
         prev = cur[-1]
         if (
             idx == prev + 1
+            and idx not in (break_before or ())
             and plans[idx].groove_triple_style == plans[prev].groove_triple_style
             and plans[idx].groove_phrase_cadence == plans[prev].groove_phrase_cadence
         ):
@@ -1569,6 +1571,7 @@ def apply_groove_triples(
     difficulty: DifficultyLevel,
     *,
     protected_bars: set[int] | None = None,
+    break_before: set[int] | None = None,
 ) -> list[ChartMeasure]:
     """Inject Hori-playtested Doubles, Triples, Quads, 5-note resolutions & multi-bar phrases."""
     if not measures or not plans or len(plans) != len(measures):
@@ -1593,12 +1596,12 @@ def apply_groove_triples(
         and (_bar_allows_triples(plans[i]) or _bar_allows_doubles(plans[i]) or _bar_allows_quads(plans[i], out[i].bpm))
     ]
     min_phrase_run = 2 if any(p.groove_triple_style == "universal" for p in plans) else 3
-    phrase_runs = _partition_runs_by_plan(phrase_indices, plans, min_len=min_phrase_run)
+    phrase_runs = _partition_runs_by_plan(phrase_indices, plans, min_len=min_phrase_run, break_before=break_before)
     if phrase_indices and not phrase_runs:
         phrase_runs = _partition_runs_by_plan(
             [i for i in phrase_indices if plans[i].groove_triple_style == "universal"],
             plans,
-            min_len=2,
+            min_len=2, break_before=break_before,
         )
 
     pattern_seq = [0]

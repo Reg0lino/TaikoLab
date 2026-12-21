@@ -257,9 +257,11 @@ def write_tja_file(
             with output_path.open("x", encoding="utf-8") as target:
                 target.write(text)
         except FileExistsError:
-            pass  # Another process created the chart during rendering.
+            return output_path  # Another process owns the chart/snapshot.
     else:
         output_path.write_text(text, encoding="utf-8")
+    from taikolab.exporters.chart_snapshot import write_workspace_snapshot
+    write_workspace_snapshot(chart, output_path)
     return output_path
 
 

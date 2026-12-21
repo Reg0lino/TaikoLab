@@ -3606,10 +3606,14 @@ function populateStemAudioSelector(availableStems, hasAudio = true) {
 async function loadSong(songId, { skipSessionRestore = false } = {}) {
   const res = await fetch(`/api/songs/${encodeURIComponent(songId)}`);
   if (!res.ok) {
-    showToast(`Could not load workspace song: ${songId}. Use Open Project to manage orphaned drafts.`);
+    const error = await res.json().catch(() => ({}));
+    showToast(typeof error.detail === "string" ? error.detail : `Could not load workspace song: ${songId}. Use Open Project to manage orphaned drafts.`);
     return false;
   }
   const incoming = await res.json();
+  if (incoming.analysis_summary?.chart_source === "legacy_tja_grid") {
+    showToast("Existing TJA notes loaded. Cached grid differs; inspect timing before rebuilding.");
+  }
   setChartBuilderLiveEnabled(false);
   if (![...editorField("songSelect").options].some(o => o.value === songId)) await refreshSongAndProjectDropdown(songId);
   state.editSeq += 1;
@@ -7916,8 +7920,11 @@ async function loadSavedProject(projectId) {
     populateInspector();
     updateSelectionUI();
     updateUndoButtons();
-  } else {
+  } else if (project.mode === "imported_tja") {
     await rebuildChart(false);
+  } else {
+    showToast("Draft has no saved chart. Rebuild explicitly to generate notes.");
+    return;
   }
   seekToSec(project.playhead_sec || 0);
   if (project.mode === "song") {
@@ -8089,13 +8096,13 @@ function renderSectionMatrixModal() {
             <option value="" ${tStyleVal === "" ? "selected" : ""}>Style: Auto</option>
             <option value="pockets" ${tStyleVal === "pockets" ? "selected" : ""}>Pockets Only</option>
             <option value="full_phrases" ${tStyleVal === "full_phrases" ? "selected" : ""}>Full Phrases</option>
-            <option value="hybrid" ${tStyleVal === "hybrid" ? "selected" : ""}>Hybrid / Both</option>
+            <option value="hybrid" ${tStyleVal === "hybrid" ? "selected" : ""}>Classic Phrases + Pockets</option>
             <option value="universal" ${tStyleVal === "universal" ? "selected" : ""}>Universal</option>
             <option value="source_patterns" ${tStyleVal === "source_patterns" ? "selected" : ""}>Source-Locked Patterns</option>
             <option value="evidence_phrases" ${tStyleVal === "evidence_phrases" ? "selected" : ""}>Evidence-Guided Phrases</option>
-            <option value="musical_hybrid" ${tStyleVal === "musical_hybrid" ? "selected" : ""}>Musical Hybrid (anchored)</option>
-            <option value="groove_aware" ${tStyleVal === "groove_aware" ? "selected" : ""} title="Opt-in Hard/Oni/Ura drums: recognize repeating fast 4/4 grooves and gallops from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. Other grooves retain the baseline. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (fast drums)</option>
-            <option value="groove_expanded" ${tStyleVal === "groove_expanded" ? "selected" : ""} title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors, adding limited offbeat hits at physically safe spacing. Preserve gallop spacing, accents, fills and strict rules. Falls back to Groove-Aware thinning if expansion is unsafe. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (creative bursts)</option>
+            <option value="musical_hybrid" ${tStyleVal === "musical_hybrid" ? "selected" : ""}>Anchored Motifs</option>
+            <option value="groove_aware" ${tStyleVal === "groove_aware" ? "selected" : ""} title="Opt-in Hard/Oni/Ura drums: recognize repeating fast 4/4 grooves and gallops from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. Outside confirmed runs, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Shape Hits)</option>
+            <option value="groove_expanded" ${tStyleVal === "groove_expanded" ? "selected" : ""} title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors, adding limited offbeat hits at physically safe spacing. Preserve gallop spacing, accents, fills and strict rules. Falls back to Groove-Aware thinning within confirmed runs if expansion is unsafe. Outside confirmed runs, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Add Bursts)</option>
           </select>
           <select class="mx-cadence" title="Multi-Bar Cadence">
             <option value="" ${cadenceVal === "" ? "selected" : ""}>Cadence: Auto</option>

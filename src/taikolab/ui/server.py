@@ -810,6 +810,7 @@ def _validate_manual_rolls(chart, auto_heal: bool = False) -> None:
 
 def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, export_sim: bool = False, chart_snapshot: TaikoChart | None = None, *, preview_only: bool = False, check_export: bool = False, confirmation: str = "") -> ArrangeResponse:
     persist_overrides = overrides is not None
+    loading_existing = preview_only and not persist_overrides and chart_snapshot is None and not export_sim
     cfg = load_config(overrides.preset if overrides else None)
     song_dir = cfg.song_dir(song_id)
     analysis_path = song_dir / "analysis.json"
@@ -817,7 +818,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         raise HTTPException(status_code=404, detail=f"Missing analysis.json for '{song_id}'")
 
     analysis = SongAnalysis.model_validate_json(analysis_path.read_text(encoding="utf-8"))
-    if not analysis.energy_curve:
+    if not loading_existing and not analysis.energy_curve:
         from taikolab.ingest.vocal_riff_tracker import ensure_energy_curve
 
         if ensure_energy_curve(analysis, song_dir=song_dir):
@@ -840,7 +841,25 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             )
     cfg = load_config(overrides.preset or cfg.preset.name)
     apply_chart_controls_to_config(cfg, overrides)
-    if chart_snapshot is not None:
+    chart_source = "explicit_arrangement"
+    if loading_existing:
+        from taikolab.exporters.chart_snapshot import load_published_chart
+        published = song_dir / f"{song_id}.tja"
+        if not published.is_file():
+            raise HTTPException(status_code=409, detail="No published chart yet. Build this song explicitly first.")
+        try:
+            chart, chart_source = load_published_chart(published, analysis, cfg, overrides)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Existing chart could not be loaded: {exc}") from exc
+        # Legacy TJA times include the exported offset. Avoid applying it twice.
+        if chart_source == "legacy_tja_grid":
+            overrides.global_offset_ms = 0.0
+        elif chart_source == "legacy_grid_matched" and chart.courses and chart.courses[0].measures:
+            shift = 1000.0 * (chart.offset_sec - chart.courses[0].measures[0].start_sec)
+            if abs(shift - (overrides.global_offset_ms or 0.0)) > 1.0:
+                overrides.global_offset_ms = shift
+    elif chart_snapshot is not None:
+        chart_source = "provided_snapshot"
         chart = chart_snapshot.model_copy(deep=True)
         if overrides.title:
             chart.title = overrides.title
@@ -852,7 +871,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
     else:
         chart = arrange_song(analysis, cfg, overrides=overrides)
     for course in chart.courses:
-        if course.difficulty in overrides.balloon_counts_by_course:
+        if not loading_existing and course.difficulty in overrides.balloon_counts_by_course:
             counts = overrides.balloon_counts_by_course[course.difficulty]
             if chart_snapshot is None and len(counts) != len(course.balloon_counts):
                 # A regenerated chart may contain fewer balloons than the saved
@@ -860,19 +879,19 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
                 overrides.balloon_counts_by_course[course.difficulty] = list(course.balloon_counts)
             else:
                 course.balloon_counts = list(counts)
-    if chart_snapshot is None and overrides.trim_end_sec is not None:
+    if not loading_existing and chart_snapshot is None and overrides.trim_end_sec is not None:
         try:
             overrides.trim_end_sec = trim_chart_tail(chart, overrides.trim_end_sec)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if chart_snapshot is None:
+    if not loading_existing and chart_snapshot is None:
         for course in chart.courses:
             if course.difficulty in overrides.balloon_counts_by_course:
                 overrides.balloon_counts_by_course[course.difficulty] = list(course.balloon_counts)
     _validate_manual_rolls(chart)
     tja_path = song_dir / f"{song_id}.tja"
     audio_file = song_dir / analysis.audio_path
-    if audio_file.is_file() and (
+    if not loading_existing and audio_file.is_file() and (
         overrides.trim_end_sec is not None or (chart.wave_filename or "").startswith(".taikolab-edit-")
     ):
         audio_file = _render_trimmed_audio(
@@ -883,7 +902,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             output_dir=song_dir,
         )
         chart.wave_filename = audio_file.name
-    elif overrides.audio_fade_duration_sec is not None:
+    elif not loading_existing and overrides.audio_fade_duration_sec is not None:
         raise HTTPException(status_code=422, detail="Audio fade was requested, but no source audio is available.")
     if export_sim and check_export:
         storage_id(song_id)
@@ -891,7 +910,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         if chart.subtitle:
             display_name(chart.subtitle)
         box = resolve_opentaiko_box_dir(cfg.settings.opentaiko_songs_dir)
-        targets = [tja_path, overrides_path]
+        targets = [tja_path, overrides_path, song_dir / "chart_snapshot.json"]
         if box:
             try:
                 target_tja = export_target_tja(cfg.settings.opentaiko_songs_dir, song_id, tja_path.name)
@@ -901,15 +920,13 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             targets += [target_tja, dest / export_audio_name(chart.subtitle or "", chart.title, song_id),
                         dest / "audio.wav", dest / "audio_clean.wav"]
         backup_files(confirm_files(targets, confirmation, note=f"Export {chart.title} — {chart.subtitle or ''}. Backups will be kept."))
-    # Only a first open can create a missing workspace TJA. Draft previews never publish.
-    first_open = preview_only and not persist_overrides and not tja_path.exists()
-    if not preview_only or first_open:
+    # Opening or previewing never publishes or regenerates a missing chart.
+    if not preview_only:
         if persist_overrides and overrides is not None:
             overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
         write_tja_file(
             chart,
             tja_path,
-            create_only=first_open,
             outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
             bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
             normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
@@ -981,6 +998,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "source_midi_path": source_midi_path,
             "source_gp_path": source_gp_path,
             "source_musicxml_path": source_musicxml_path,
+            "chart_source": chart_source,
             "background": background,
             "stems_available": stems_avail,
             "drum_hits": len(analysis.drum_hits),
@@ -2103,6 +2121,24 @@ def create_app() -> FastAPI:
             updated_ov = proj.overrides.model_copy(update={"song_id": import_id})
             return {"project": proj.model_copy(update={"overrides": updated_ov}).model_dump(), "import_id": import_id}
 
+        if proj.song_id and proj.chart_snapshot is None:
+            cfg = load_config(proj.overrides.preset)
+            analysis_path = cfg.song_dir(proj.song_id) / "analysis.json"
+            companion = proj_path.with_name(proj_path.name.removesuffix(".taikolab.json") + ".draft.tja")
+            if not analysis_path.is_file() or not companion.is_file():
+                raise HTTPException(409, "Legacy draft has no saved chart. Explicitly rebuild the source song instead.")
+            from taikolab.exporters.chart_snapshot import load_published_chart
+            try:
+                analysis = SongAnalysis.model_validate_json(analysis_path.read_text(encoding="utf-8"))
+                apply_chart_controls_to_config(cfg, proj.overrides)
+                chart, source = load_published_chart(companion, analysis, cfg, proj.overrides)
+                if source == "legacy_tja_grid":
+                    proj.overrides.global_offset_ms = 0.0
+                elif source == "legacy_grid_matched" and chart.courses and chart.courses[0].measures:
+                    proj.overrides.global_offset_ms = 1000.0 * (chart.offset_sec - chart.courses[0].measures[0].start_sec)
+                proj = proj.model_copy(update={"chart_snapshot": chart})
+            except (OSError, ValueError) as exc:
+                raise HTTPException(422, f"Legacy draft could not be loaded: {exc}") from exc
         return {"project": proj.model_dump(), "import_id": None}
 
     @app.delete("/api/projects/{project_id}")

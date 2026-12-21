@@ -7,7 +7,8 @@ from math import gcd, lcm
 
 from taikolab.arranger.groove_triples import apply_groove_triples
 from taikolab.arranger.paced_patterns import find_runs as find_paced_runs, apply_runs as apply_paced_runs
-from taikolab.arranger.groove_aware import STYLES as GROOVE_AWARE_STYLES, apply_groove_aware, strict_source_at, wants_groove, recognized_bars
+from taikolab.arranger.groove_aware import STYLES as GROOVE_AWARE_STYLES, strict_source_at, wants_groove, recognized_bars
+from taikolab.arranger.groove_fallback import apply_groove_with_fallback
 from taikolab.arranger.collision_subdivisions import refine_collision_slots
 from taikolab.arranger.source_patterns import STYLE as SOURCE_PATTERN_STYLE, apply_source_patterns
 from taikolab.arranger.phrase_placement import EVIDENCE_STYLES
@@ -533,10 +534,10 @@ def build_course(
               f"{pace_stats['pairs']} pairs; {pace_stats['changed']} changed; "
               f"{pace_stats['rejected']} safety rejections. Original grid retained.")
     if groove_aware_bars:
-        measures, groove_stats = apply_groove_aware(
+        measures, groove_stats = apply_groove_with_fallback(
             analysis, measures, plans, fused, overrides,
             protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
-            warped=warped,
+            warped=warped, drum_candidates=drum_cands, difficulty=difficulty,
         )
         print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
     if audit is not None:
