@@ -91,7 +91,7 @@ def _drum_priority(hit: DrumHit) -> float:
     return base * (0.5 + 0.5 * hit.velocity)
 
 
-def _merge_flam_drum_hits(drum_hits: list[DrumHit], flam_threshold_sec: float = 0.065) -> list[DrumHit]:
+def _merge_flam_drum_hits(drum_hits: list[DrumHit], flam_threshold_sec: float = 0.065, *, audit=None) -> list[DrumHit]:
     """Merge micro-displaced kick+snare/tom flams (<=65ms) so they do not produce colliding notes."""
     if len(drum_hits) < 2:
         return drum_hits
@@ -116,6 +116,8 @@ def _merge_flam_drum_hits(drum_hits: list[DrumHit], flam_threshold_sec: float = 
                         pitch=hand_hit.pitch,
                     )
                 )
+                if audit is not None:
+                    audit.flam(hand_hit, foot_hit, merged[-1])
                 i += 2
                 continue
         merged.append(cur)
@@ -346,9 +348,10 @@ def map_drum_hits(
     plans: list[MeasurePlan],
     cfg: AppConfig,
     overrides: SongOverrides | None = None,
+    *, audit=None,
 ) -> dict[tuple[int, int], PlacedCandidate]:
     """Map DrumHits onto cells with Hands-Over-Feet fills, tom-pitch, and solo cymbal intelligence."""
-    clean_hits = _merge_flam_drum_hits(drum_hits)
+    clean_hits = _merge_flam_drum_hits(drum_hits, **({"audit": audit} if audit is not None else {}))
     hat_mode = overrides.hihat_mode if overrides else "legacy"
     allowed_hats = allowed_hat_indices(clean_hits, slots, time_to_measure_slot, hat_mode)
     placed: dict[tuple[int, int], PlacedCandidate] = {}
@@ -359,9 +362,13 @@ def map_drum_hits(
 
     for hit_idx, hit in enumerate(clean_hits):
         if hit.drum_class == "hihat" and allowed_hats is not None and hit_idx not in allowed_hats:
+            if audit is not None:
+                audit.decision(hit, "hihat_policy")
             continue  # Deliberately suppressed hats must not enter the rescue pool.
         loc = time_to_measure_slot(hit.time_sec, slots)
         if loc is None:
+            if audit is not None:
+                audit.decision(hit, "outside_grid")
             continue
         m_idx, s_idx = loc
         plan = plans[m_idx]
@@ -376,25 +383,39 @@ def map_drum_hits(
         eff_big_thresh = float(big_thresh) if big_thresh is not None else cfg.preset.big_note_threshold
 
         if not source_allowed_at_time("drums", hit.time_sec, plan, overrides):
+            if audit is not None:
+                audit.decision(hit, "source_excluded")
             continue
         is_solo_fill = (hit_idx in fill_breakthrough and plan.difficulty != "easy" and plan.blend_style == "simultaneous")
         if eff_mode in ("vocals", "guitar", "vocals_guitar") and not is_solo_fill:
+            if audit is not None:
+                audit.decision(hit, "follow_mode_excluded")
             continue
 
         if cym_sens <= 0.01:
+            if audit is not None:
+                audit.decision(hit, "cymbal_sensitivity_gate")
             continue
         eff_vel = min(1.0, hit.velocity * drum_sens * cym_sens)
         if hit.drum_class == "ride":
             if ride_mode == "ignore":
                 ignored_cymbals.append(hit)
+                if audit is not None:
+                    audit.decision(hit, "ride_policy_rescue_pool")
                 continue
             if ride_mode == "accents_and_solo" and cfg.preset.drum_mapping.get("ride") == "ignore":
                 ignored_cymbals.append(hit)
+                if audit is not None:
+                    audit.decision(hit, "ride_policy_rescue_pool")
                 continue
         elif hit.drum_class == "hihat" and hat_mode == "legacy" and cfg.preset.drum_mapping.get("hihat") == "ignore":
             ignored_cymbals.append(hit)
+            if audit is not None:
+                audit.decision(hit, "hihat_mapping_rescue_pool")
             continue
         if eff_vel < 0.25:
+            if audit is not None:
+                audit.decision(hit, "effective_velocity_below_025")
             continue
 
         tom_mode, tom_bias, alternate = ("legacy", .5, False)
@@ -408,6 +429,8 @@ def map_drum_hits(
         eff_vel_big = eff_vel + (0.12 if (plan.gp_accent and (s_idx % beat_step) == 0) else 0.0)
         note = _target_to_note(target, min(1.0, eff_vel_big), cfg, enable_big, big_threshold=eff_big_thresh)
         if note == TaikoNote.REST:
+            if audit is not None:
+                audit.decision(hit, "mapping_ignore")
             continue
 
         core_times.append(hit.time_sec)
@@ -426,6 +449,8 @@ def map_drum_hits(
                 pitch=hit.pitch, tom_color_locked=tom_lock, tom_alternate=tom_alt,
             )
         else:
+            if audit is not None:
+                audit.decision(hit, "slot_collision_encountered")
             pair = {existing.source, f"drum:{hit.drum_class}"}
             # Measure downbeat (s_idx == 0): Kick + Crash / Snare favors Big Don
             if s_idx == 0 and enable_big and "drum:kick" in pair and ("drum:crash" in pair or "drum:snare" in pair):

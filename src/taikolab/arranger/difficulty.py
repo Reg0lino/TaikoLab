@@ -308,6 +308,7 @@ def build_course(
     rule_difficulty: DifficultyLevel | None = None,
     *,
     repair_manual_rolls: bool = False,
+    audit=None,
 ) -> ChartDifficulty:
     effective_rule_diff = rule_difficulty or difficulty
     if overrides is not None and overrides.include_ura and effective_rule_diff == "ura":
@@ -386,7 +387,12 @@ def build_course(
             for i, s in enumerate(slots)
         ]
 
-    drum_cands = map_drum_hits(drum_hits, slots, plans, cfg, overrides=overrides)
+    if audit is not None:
+        audit.begin(drum_hits, slots, plans, time_to_measure_slot, analysis.drum_hits)
+    drum_cands = map_drum_hits(drum_hits, slots, plans, cfg, overrides=overrides,
+                              **({"audit": audit} if audit is not None else {}))
+    if audit is not None:
+        audit.candidates("mapper", drum_cands)
     locked_tom_colors = {key: cand.note_type for key, cand in drum_cands.items() if cand.tom_color_locked}
     locked_tom_bars = {key[0] for key in locked_tom_colors}
     vocal_cands = map_vocal_cadence(vocal_events, drum_hits, slots, plans, cfg, overrides=overrides)
@@ -421,6 +427,8 @@ def build_course(
             big = cand.note_type in (TaikoNote.BIG_DON, TaikoNote.BIG_KAT)
             ka = color in (TaikoNote.KAT, TaikoNote.BIG_KAT)
             cand.note_type = (TaikoNote.BIG_KAT if big else TaikoNote.KAT) if ka else (TaikoNote.BIG_DON if big else TaikoNote.DON)
+    if audit is not None:
+        audit.candidates("source_fusion", fused)
     evidence_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in EVIDENCE_STYLES}
     phrase_guard = {}
     if evidence_bars:
@@ -431,8 +439,11 @@ def build_course(
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
         fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis,
         **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {}),
-        **phrase_guard
+        **phrase_guard,
+        **({"audit": audit} if audit is not None else {}),
     )
+    if audit is not None:
+        audit.measures("ergonomic", measures)
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
     protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence} | locked_tom_bars
     active_bars = {key[0] for key in fused}
@@ -457,6 +468,9 @@ def build_course(
             measures, plans, fused,
             protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
         )
+
+    if audit is not None:
+        audit.measures("patterns", measures)
 
     _color_flip = {
         TaikoNote.DON.value: TaikoNote.KAT.value,
@@ -653,6 +667,9 @@ def build_course(
         generated_balloon_counts.get(position, 10)
         for position in balloon_positions(measures)
     ]
+
+    if audit is not None:
+        audit.measures("final", measures)
 
     return ChartDifficulty(
         difficulty=difficulty,

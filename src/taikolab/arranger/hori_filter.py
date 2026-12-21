@@ -218,6 +218,7 @@ def build_ergonomic_measures_with_balloons(
     analysis: SongAnalysis | None = None,
     overrides: SongOverrides | None = None,
     *, protected_phrase_bars: set[int] | None = None,
+    audit=None,
 ) -> tuple[list[ChartMeasure], list[int]]:
     """Apply Hori limits, phrasing, multi-drum fill rolls, and climax balloons."""
     med_bar_hits, bar_drum_stats = _compute_song_drum_stats(analysis, slots)
@@ -425,6 +426,8 @@ def build_ergonomic_measures_with_balloons(
         for s_idx in range(start_slot, slots[m_idx].grid_size):
             by_measure[m_idx].pop(s_idx, None)
 
+    if audit is not None:
+        audit.pool("roll_pool", by_measure, roll_measures)
     items: list[tuple[float, float, int, int, PlacedCandidate]] = []
     for m_idx, bar_dict in enumerate(by_measure):
         if m_idx in roll_measures:
@@ -466,6 +469,8 @@ def build_ergonomic_measures_with_balloons(
     for _, m_idx, s_idx, cand in kept:
         filtered_by_measure[m_idx][s_idx] = cand
 
+    if audit is not None:
+        audit.pool("spacing", filtered_by_measure, roll_measures)
     evidence_enabled = any(p.groove_triple_style in EVIDENCE_STYLES for p in plans)
     # Snapshot the globally spacing-filtered pool, not the raw input.
     phrase_pool = [dict(bar) for bar in filtered_by_measure] if evidence_enabled else []
@@ -486,12 +491,16 @@ def build_ergonomic_measures_with_balloons(
             )
             del bar_dict[worst_key]
 
+    if audit is not None:
+        audit.pool("density", filtered_by_measure, roll_measures)
     if evidence_enabled:
         filtered_by_measure = prioritize_phrases(
             filtered_by_measure, phrase_pool, slots, plans,
             protected_bars=set(protected_phrase_bars or ()) | roll_measures | set(fill_roll_types),
         )
 
+    if audit is not None:
+        audit.pool("phrase_priority", filtered_by_measure, roll_measures)
     measures: list[ChartMeasure] = []
     for m_idx, slot in enumerate(slots):
         grid = [TaikoNote.REST.value] * slot.grid_size
