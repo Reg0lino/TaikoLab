@@ -38,7 +38,7 @@ def _steps(core,dt,p,family):
     observed=[g for g,n in gaps.items() if n>=2]
     if not observed:return []
     steps=set(observed)
-    if family=="fast_driving":
+    if family in ("fast_driving","midtempo_rock"):
         steps.update(g//2 for g in observed if g%2==0)
     elif family=="gallop":
         # A gallop's short spacing is the motif; its long gap is recovery.
@@ -73,7 +73,7 @@ def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family,prefer
         if (j==0 or notes[j] in (3,4) or not c
             or cls not in ("drum:kick","drum:snare","drum:hihat","drum:ride")
             or cells[j]&{"crash","tom"}
-            or ("snare" in cells[j] and j%(size//4)==0)
+            or ("snare" in cells[j] and j%(size//8)==0)
             or (hat_full and cls=="drum:hihat")
             or (p.ride_cymbal_mode=="full_kat" and cls=="drum:ride")):
             fixed.add(j)
@@ -129,7 +129,7 @@ def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family,prefer
             for j in added:
                 if j in backed:
                     working[j]=_color(mapped[j])
-                    if "snare" in cells[j] and j%(size//4)==0:protected.add(j)
+                    if "snare" in cells[j] and j%(size//8)==0:protected.add(j)
                 else:
                     working[j]=1 if notes[start] in (1,3) else 2
             colors=_motif(working,idx,protected,p)
@@ -144,7 +144,7 @@ def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family,prefer
             if any(working[j]!=notes[j] for j in fixed):continue
             # Prefer source-supported subdivisions, minimal removals, and
             # stable call/response placement in the repeated source phrase.
-            rank=(match_score(preferred,notes,working),len(backed)/length,-len(neighbors),-abs((start+idx[-1])/2/size-target),
+            rank=(match_score(preferred,notes,working),len(backed)/length,start%(size//8)==0,-len(neighbors),-abs((start+idx[-1])/2/size-target),
                   -len(synthetic),-start)
             options.append((rank,working))
     return max(options,key=lambda x:x[0])[1] if options else None

@@ -20,55 +20,22 @@ class GrooveRun:
     section: str
     bpm: float
 
-def _feature(bar, rows, rejected=None):
-    def reject(reason):
-        if rejected is not None:
-            rejected[reason] += 1
-        return None
-    if (bar.numerator,bar.denominator)!=(4,4):
-        return reject("non_4_4")
-    if bar.bpm<155:
-        return reject("below_155_bpm")
-    hits=[(f,h["drum_class"]) for f,h in rows if h.get("source")=="tab"]
-    if any(c=="tom" for _,c in hits):
-        return reject("tom_fill")
-    core=[(f,c) for f,c in hits if c in CORE]
-    if {c for _,c in core}!=CORE:
-        return reject("missing_kick_or_snare")
-    sig={(round(f*32),c) for f,c in core}
-    cells=sorted({j for j,_ in sig})
-    if not 3<=len(cells) or not 3.8<=len(cells)/(bar.end-bar.start)<=12:
-        return reject("core_density")
-    if sum(abs(f*32-round(f*32))<=.25 for f,_ in core)/len(core)<.85:
-        return reject("off_straight_grid")
-    if any(j>=32 for j in cells):
-        return reject("edge_collision")
-    gaps=[b-a for a,b in zip(cells,cells[1:])]+[32+cells[0]-cells[-1]]
-    triplet_cells=sum(a==b and 1.6*a<=c<=3.1*a
-                      for a,b,c in zip(gaps,gaps[1:]+gaps[:1],gaps[2:]+gaps[:2]))
-    # Gallops are a rhythmic relationship, not a genre label. A stable
-    # alternating short/long kick pattern can still be a driving groove.
-    family="gallop" if triplet_cells else "fast_driving"
-    physical=[g*(bar.end-bar.start)/32 for g in gaps]
-    if median(physical)<.065:
-        return reject("fast_physical_spacing")
-    return family,sig
-
 def detect(data, diagnostics=None):
+    from .groove_recognition import feature, recognition_rows, repeated_end
+    diagnostics = {} if diagnostics is None else diagnostics
     bars=_bars(data)
-    if diagnostics is not None:
-        diagnostics["source_bars"]=len(bars)
+    diagnostics["source_bars"]=len(bars)
     if not bars:
         return []
     markers,unresolved=_gp_markers(data,bars)
-    if diagnostics is not None:
-        diagnostics.update(gp_markers=len(markers),gp_unresolved=len(unresolved))
+    diagnostics.update(gp_markers=len(markers),gp_unresolved=len(unresolved))
     if not markers:
         return []
-    rows=_groups(bars,data.get("drum_hits") or [])
+    rows=recognition_rows(bars,_groups(bars,data.get("drum_hits") or []),diagnostics)
     rejected=Counter()
-    features=[_feature(b,r,rejected) for b,r in zip(bars,rows)]
+    features=[feature(b,r,rejected) for b,r in zip(bars,rows)]
     runs=[]
+    periods=Counter()
     for first,end in _windows(bars,markers,max(8,len(bars))):
         section=next((x["label"] for x in reversed(markers) if x["bar"]<=first+1),None)
         if section is None: continue
@@ -77,19 +44,24 @@ def detect(data, diagnostics=None):
             f=features[start]
             if f is None:
                 start+=1; continue
-            stop=start+1
-            while stop<end and features[stop]:
-                g=features[stop]
-                if g[0]!=f[0] or len(g[1]&f[1])/len(g[1]|f[1])<.75:
-                    break
-                stop+=1
-            if stop-start>=MIN_REPEAT:
-                runs.append(GrooveRun(start,stop,f[0],section,median(b.bpm for b in bars[start:stop])))
+            # Compare stable one- and two-bar phases, tolerating kick
+            # variation without allowing a shifted snare pulse.
+            stop,period=max((repeated_end(features,start,end,p),-p) for p in (1,2))
+            if stop-start<MIN_REPEAT:
+                start+=1; continue
+            period=-period
+            # Alternating distinct groove families must not share a run's
+            # expansion policy. Leave them to classic instead.
+            if any(g.family!=f.family for g in features[start:stop]):
+                start+=1; continue
+            periods[period]+=1
+            runs.append(GrooveRun(start,stop,f.family,section,median(b.bpm for b in bars[start:stop])))
             start=stop
-    if diagnostics is not None:
-        diagnostics.update(feature_rejections=dict(rejected),
-                           feature_passed=sum(f is not None for f in features),
-                           recognized_bars=sum(r.end-r.first for r in runs))
+    diagnostics.update(feature_rejections=dict(rejected),
+                       feature_passed=sum(f is not None for f in features),
+                       feature_families=dict(Counter(f.family for f in features if f)),
+                       repeat_periods=dict(periods),
+                       recognized_bars=sum(r.end-r.first for r in runs))
     return runs
 
 def _roll_bars(measures):
@@ -121,7 +93,10 @@ def _motif(notes, idx, fixed, p):
     patterns=[(anchor,)*len(idx)]
     c=p.groove_triple_complexity
     if p.difficulty!="hard" and c>=.35:
-        patterns += [(anchor,)*k+(other,)*(len(idx)-k) for k in range(1,len(idx))]
+        # For doubles, allow a mixed color only when the two existing
+        # anchors already have different colors. Do not invent a D-K flick.
+        if len(idx)!=2 or (old[0] in (1,3))!=(old[1] in (1,3)):
+            patterns += [(anchor,)*k+(other,)*(len(idx)-k) for k in range(1,len(idx))]
     if p.difficulty!="hard" and c>=.65 and len(idx)>=4:
         patterns += [tuple(anchor if k//2%2==0 else other for k in range(len(idx)))]
     def matches(pattern):
@@ -159,7 +134,7 @@ def _candidate(m,p,i,candidates,source_rows,length,phase,hat_full,preferred=None
         if (j==0 or notes[j] in (3,4) or not c
             or cls not in ("drum:kick","drum:snare","drum:hihat","drum:ride")
             or "crash" in cells[j] or "tom" in cells[j]
-            or ("snare" in cells[j] and j%(size//4)==0)
+            or ("snare" in cells[j] and j%(size//8)==0)
             or (hat_full and cls=="drum:hihat")
             or (p.ride_cymbal_mode=="full_kat" and cls=="drum:ride")):
             fixed.add(j)
@@ -194,7 +169,8 @@ def _candidate(m,p,i,candidates,source_rows,length,phase,hat_full,preferred=None
         # Reuse phase within recurring phrases; move the response later in the bar.
         cycle=8 if p.groove_phrase_cadence=="call_resp_8bar" else 4
         target=.30 if phase%cycle<cycle//2 else .68
-        rank=(match_score(preferred,notes,trial),len(neighbors)>0, -abs((idx[0]+idx[-1])/2/size-target), -len(neighbors), -idx[0])
+        rank=(match_score(preferred,notes,trial),idx[0]%(size//8)==0,
+              len(neighbors)>0, -abs((idx[0]+idx[-1])/2/size-target), -len(neighbors), -idx[0])
         options.append((rank,trial))
     return max(options,key=lambda x:x[0])[1] if options else None
 
@@ -217,7 +193,7 @@ def strict_source_at(t,p,ov):
     return bool(rule and rule[0]=="strict")
 
 def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_bars=(),*,warped=False,strict_at=None,claimed_bars=None):
-    stats={"runs":0,"changed":0,"removed":0,"added":0,"expanded":0,"gallop":0,"fast_driving":0,
+    stats={"runs":0,"changed":0,"removed":0,"added":0,"expanded":0,"gallop":0,"fast_driving":0,"midtempo_rock":0,
            "motifs_reused":0,"motif_rhythms_reused":0,"rests_reused":0}
     stats.update(status="not_requested", recognized_bars=0, eligible_bars=0)
     if not any(p.groove_triple_style in STYLES for p in plans):
@@ -242,10 +218,9 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
         return measures,stats
     stats["status"]="confirmed_runs"
     stats["recognized_bars"]=sum(r.end-r.first for r in runs)
-    if claimed_bars is not None:
-        # Own the whole recognized run, including deliberate rests and
-        # safety-rejected bars; never fill these using a second engine.
-        claimed_bars.update(i for r in runs for i in range(r.first,r.end))
+    stats["native_empty_chunks"]=0
+    stats["selected_patterns"]={}
+    stats["valid_proposals"]={}
     if strict_at is None:
         strict_at=strict_source_at
     rows=_groups(bars,data.get("drum_hits") or [])
@@ -309,6 +284,8 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 # current safety-validated alternative matches the memory better.
                 candidate=max(alternatives,key=lambda n:match_score(preferred,measures[i].notes,n)) if alternatives else None
                 proposals[cache_key]=candidate
+                if preferred is None and candidate is not None:
+                    stats["valid_proposals"][length]=stats["valid_proposals"].get(length,0)+1
                 return candidate
 
             def cadence_rank(i):
@@ -351,6 +328,15 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                     selected[i]=(length,notes)
                     budgets[length]-=1
 
+            # A recognized groove is not necessarily arrangeable. If every
+            # proposal failed, let the classic engine try instead. Once a
+            # chunk has a playable motif, retain its intentional plain bars.
+            if not selected and not resting:
+                stats["native_empty_chunks"]+=1
+                continue
+            if claimed_bars is not None:
+                claimed_bars.update(chunk)
+
             # Store the initial successful arrangement locally for this build.
             # Never overwrite it with a later variation or a failed recall.
             for i in chunk:
@@ -358,6 +344,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 length,notes=selected.get(i,(0,old))
                 memory.remember(keys[i],memory.position(i)[1],length,old,notes)
                 if not length:continue
+                stats["selected_patterns"][length]=stats["selected_patterns"].get(length,0)+1
                 out[i]=measures[i].model_copy(update={"notes":notes})
                 stats["changed"]+=1
                 stats["removed"]+=sum(a in HITS and b==0 for a,b in zip(old,notes))
@@ -379,6 +366,6 @@ def main():
         print(f"{w.name}: {len(runs)} confirmed repeating runs")
         for r in runs:
             print(f"  bars {r.first+1}-{r.end}: {r.section} | {r.family} | {r.bpm:.1f} source BPM")
-        if not runs: print("  No high-confidence fast 4/4 runs; source grid unchanged.")
+        if not runs: print("  No confirmed repeating 4/4 backbeats; source grid unchanged.")
         print("  Recognition:", diagnostics)
 if __name__=="__main__":main()

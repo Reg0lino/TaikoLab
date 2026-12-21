@@ -68,7 +68,7 @@ def _assert_unrecognized_matches_hybrid(style,family):
         plan.groove_triple_density=float(family=="triple")
     diag={}
     assert detect(data,diag)==[]
-    assert diag["feature_rejections"]=={"below_155_bpm":8}
+    assert diag["feature_rejections"]=={"core_density":8}
     old=deepcopy(m)
     out,stats=run(a,m,p,c)
     expected=apply_groove_triples(m,c,[NS(**dict(vars(x),groove_triple_style="hybrid")) for x in p],"oni")
