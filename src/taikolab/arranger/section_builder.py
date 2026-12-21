@@ -57,6 +57,7 @@ class MeasurePlan:
     groove_phrase_cadence: PhraseCadence = "classic_4bar"
     groove_double_density: float = 0.0
     groove_quad_density: float = 0.0
+    groove_stream_density: float = 0.0
     snare_upbeat_triple_chance: float = 0.15
     groove_syncopation_variety: float = 0.25
     groove_don_kat_balance: float = 0.35
@@ -250,6 +251,10 @@ def build_measure_plans(
         groove_quad_density = overrides.groove_quad_density_by_course["oni"]
     else:
         groove_quad_density = 0.0
+    groove_stream_density = 0.0
+    if overrides:
+        stream_values = overrides.groove_stream_density_by_course
+        groove_stream_density = stream_values.get(difficulty, stream_values.get("oni", 0.0) if difficulty == "ura" else 0.0)
     kusudama_density = (
         overrides.kusudama_density
         if overrides and overrides.kusudama_density is not None
@@ -265,6 +270,7 @@ def build_measure_plans(
                 max_groove_triples = int(round(max_groove_triples * d_scale))
             groove_double_density = groove_double_density * d_scale
             groove_quad_density = groove_quad_density * d_scale
+            groove_stream_density = groove_stream_density * d_scale
     default_triple_comp = {"easy": 0.0, "normal": 0.15, "hard": 0.25, "oni": 0.80, "ura": 0.85}.get(difficulty, 0.35)
     if overrides and difficulty in overrides.groove_triple_complexity_by_course:
         groove_triple_complexity = overrides.groove_triple_complexity_by_course[difficulty]
@@ -567,6 +573,7 @@ def build_measure_plans(
                 groove_phrase_cadence=sec_phrase_cadence,
                 groove_double_density=(0.0 if sec_free_timing else sec_double_density),
                 groove_quad_density=(0.0 if sec_free_timing else sec_quad_density),
+                groove_stream_density=(0.0 if sec_free_timing else groove_stream_density),
                 snare_upbeat_triple_chance=sec_snare_upbeat,
                 groove_syncopation_variety=sec_syncopation,
                 groove_don_kat_balance=sec_don_kat_balance,
@@ -881,6 +888,8 @@ def auto_build_sections(analysis: SongAnalysis, slots: list[MeasureSlot],
                 if course.source_policy in ("strict", "preferred") and course.follow_mode in MODES:
                     if diff in diff_rules:
                         diff_rules[diff].follow_mode = "auto"
+        if overrides and overrides.include_ura and "oni" in diff_rules:
+            diff_rules.setdefault("ura", diff_rules["oni"].model_copy(deep=True))
         out.append(
             SectionOverride(
                 start_sec=seg_start,

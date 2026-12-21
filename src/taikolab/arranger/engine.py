@@ -14,13 +14,17 @@ def arrange_song(
     analysis: SongAnalysis,
     cfg: AppConfig,
     overrides: SongOverrides | None = None,
-    difficulties: tuple[DifficultyLevel, ...] = ("easy", "normal", "hard", "oni"),
+    difficulties: tuple[DifficultyLevel, ...] | None = None,
 ) -> TaikoChart:
     """Convert cached SongAnalysis + optional overrides into a complete TaikoChart."""
     base_slots, slots = build_base_and_warped_slots(analysis, overrides)
     if not slots:
         raise ValueError(f"Could not generate any measures for song '{analysis.song_id}'.")
 
+    if difficulties is None:
+        difficulties = ("easy", "normal", "hard", "oni")
+        if overrides and (overrides.include_ura or "ura" in overrides.course_sources):
+            difficulties += ("ura",)
     disabled = set(overrides.disabled_courses) if overrides else set()
     active_difficulties = [diff for diff in difficulties if diff not in disabled]
     if not active_difficulties:

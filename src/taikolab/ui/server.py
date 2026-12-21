@@ -32,6 +32,8 @@ from taikolab.config import (
     save_wizard_preferences,
 )
 from taikolab.exporters.diagnostics import analyze_course
+from taikolab.exporters.chart_dna import analyze_chart_dna
+from taikolab.schemas import ChartDifficulty
 from taikolab.exporters.tja_writer import (
     export_to_opentaiko,
     resolve_opentaiko_box_dir,
@@ -1017,6 +1019,14 @@ def create_app() -> FastAPI:
     @app.get("/wizard")
     def wizard_page():
         return FileResponse(str(STATIC_DIR / "wizard.html"))
+
+    @app.post("/api/chart-dna")
+    def chart_dna_report(course: ChartDifficulty):
+        # Analyze the accepted snapshot without writing anything.
+        try:
+            return analyze_chart_dna(course)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/wizard/state")
     def get_wizard_state():

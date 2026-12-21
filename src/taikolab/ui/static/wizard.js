@@ -389,6 +389,7 @@ function resetStudioControlsToDefaults() {
   setControlValue("quietBehaviorSelect", "downbeat");
   setControlValue("rideModeSelect", "accents_and_solo");
   setCheckbox("chkAutoSection", true);
+  setCheckbox("chkIncludeUra", false);
   setCheckbox("chkBigNotes", true);
   setCheckbox("chkFoldBlasts", false);
   setControlValue("followEasySelect", "vocals");
@@ -434,6 +435,7 @@ function applyChartControls(controls) {
   scalarControls.forEach(([id, value, multiplier = 1]) => setControlValue(id, value, multiplier));
 
   setCheckbox("chkAutoSection", controls.auto_section_on_build);
+  setCheckbox("chkIncludeUra", controls.include_ura ?? false);
   setCheckbox("chkBigNotes", controls.enable_big_notes);
   setCheckbox("chkFoldBlasts", controls.fold_blasts_to_rolls);
   setCheckbox("chkSelectivePhrase", controls.selective_phrase_parts);
@@ -455,6 +457,8 @@ function applyChartControls(controls) {
     ["normal", "quadsNormalInput", controls.groove_quad_density_by_course],
     ["hard", "quadsHardInput", controls.groove_quad_density_by_course],
     ["oni", "quadsOniInput", controls.groove_quad_density_by_course],
+    ["hard", "streamsHardInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0}],
+    ["oni", "streamsOniInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0}],
     ["normal", "compNormalInput", controls.groove_triple_complexity_by_course],
     ["hard", "compHardInput", controls.groove_triple_complexity_by_course],
     ["oni", "compOniInput", controls.groove_triple_complexity_by_course],
@@ -464,6 +468,7 @@ function applyChartControls(controls) {
     if (id.startsWith("rolls") && value == null && controls.fill_rolls_by_course) {
       value = Math.min(100, Number(controls.fill_rolls_by_course[difficulty] || 0) * 15) / 100;
     }
+    if (id.startsWith("streams") && value == null) value = 0;
     setControlValue(id, value, 100);
   });
 
@@ -514,6 +519,8 @@ function collectChartControls() {
     groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni"]),
     groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni"]),
     groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni"]),
+    groove_stream_density_by_course: byCourse("streams", ["hard", "oni"]),
+    include_ura: document.getElementById("chkIncludeUra").checked,
     groove_triple_complexity_by_course: byCourse("comp", ["normal", "hard", "oni"]),
     groove_phrase_cadence: selectValue("phraseCadenceSelect", "classic_4bar"),
     snare_upbeat_triple_chance: number("snareUpbeatInput", 100),
@@ -585,6 +592,8 @@ function setupEventListeners() {
   bindSlider("quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`);
   bindSlider("quadsHardInput", "lblQuadsHard", (v) => `${v}%`);
   bindSlider("quadsOniInput", "lblQuadsOni", (v) => `${v}%`);
+  bindSlider("streamsHardInput", "lblStreamsHard", (v) => `${v}%`);
+  bindSlider("streamsOniInput", "lblStreamsOni", (v) => `${v}%`);
   bindSlider("snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`);
   bindSlider("syncopationInput", "lblSyncopation", (v) => `${v}%`);
   bindSlider("donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`);
@@ -631,6 +640,8 @@ function setupEventListeners() {
         quadsNormal: ["quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`],
         quadsHard: ["quadsHardInput", "lblQuadsHard", (v) => `${v}%`],
         quadsOni: ["quadsOniInput", "lblQuadsOni", (v) => `${v}%`],
+        streamsHard: ["streamsHardInput", "lblStreamsHard", (v) => `${v}%`],
+        streamsOni: ["streamsOniInput", "lblStreamsOni", (v) => `${v}%`],
         snareUpbeat: ["snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`],
         syncopation: ["syncopationInput", "lblSyncopation", (v) => `${v}%`],
         donKatBalance: ["donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`],

@@ -542,7 +542,8 @@ function seekToSec(t) {
 
 function currentGlobalHighwaySpeed() {
   const speed = Number(
-    (getVisibleChartBuilderPreview() ? chartBuilderDraft.overrides.target_highway_speed : null)
+    state.previewHighwaySpeed
+      ?? (getVisibleChartBuilderPreview() ? chartBuilderDraft.overrides.target_highway_speed : null)
       ?? state.data?.overrides?.target_highway_speed
       ?? DEFAULT_HIGHWAY_SPEED
   );
@@ -1408,6 +1409,9 @@ function updateSelectionUI() {
   document.getElementById("btnInchLeft").disabled = disabled;
   document.getElementById("btnInchRight").disabled = disabled;
   document.getElementById("btnFlipSelection").disabled = state.selectedKeys.size === 0;
+  for (const id of ["btnSetDonSelection", "btnSetKaSelection", "btnSetBigDonSelection", "btnSetBigKaSelection"]) {
+    document.getElementById(id).disabled = state.selectedKeys.size === 0;
+  }
   document.getElementById("btnCopySelection").disabled = disabled;
   document.getElementById("btnPasteSelection").disabled = !state.clipboard;
   document.getElementById("btnDeleteSelection").disabled = disabled;
@@ -1481,7 +1485,7 @@ function populateChartControls(overrideValues = null) {
   const laneSpeedInp = document.getElementById("laneHighwaySpeed");
   const laneSpeedLbl = document.getElementById("lblLaneSpeed");
   if (laneSpeedInp && laneSpeedLbl) {
-    laneSpeedInp.disabled = false;
+    laneSpeedInp.disabled = Boolean(chartBuilderDraft || state.rebuildInFlight);
     laneSpeedInp.value = String(Math.round(Number(speed)));
     laneSpeedLbl.textContent = Number(speed).toFixed(0);
   }
@@ -1549,6 +1553,12 @@ function populateChartControls(overrideValues = null) {
     quadLbl.textContent = `${quadDenPct}%`;
   }
 
+  const streamPct = Math.round(100 * (ov.groove_stream_density_by_course?.[diff] ??
+    (diff === "ura" ? ov.groove_stream_density_by_course?.oni : 0) ?? 0));
+  const streamInp = document.getElementById("ctrlCourseStreams");
+  streamInp.value = String(streamPct);
+  streamInp.disabled = diff === "easy" || diff === "normal";
+  document.getElementById("lblCtrlStreams").textContent = `${streamPct}%`;
   const cadenceSel = document.getElementById("ctrlPhraseCadence");
   if (cadenceSel) cadenceSel.value = ov.groove_phrase_cadence || "classic_4bar";
   const snareUpPct = Math.round((ov.snare_upbeat_triple_chance ?? 0.15) * 100);
@@ -1647,6 +1657,10 @@ function applyChartControlsToOverrides(ov) {
   if (!ov.groove_quad_density_by_course) ov.groove_quad_density_by_course = {};
   const quadEl = document.getElementById("ctrlCourseQuads");
   if (quadEl) ov.groove_quad_density_by_course[diff] = parseFloat(quadEl.value) / 100.0;
+  ov.groove_stream_density_by_course ||= {};
+  if (["hard", "oni", "ura"].includes(diff)) {
+    ov.groove_stream_density_by_course[diff] = Number(document.getElementById("ctrlCourseStreams").value) / 100;
+  }
   ov.groove_phrase_cadence = document.getElementById("ctrlPhraseCadence")?.value || "classic_4bar";
   const snEl = document.getElementById("ctrlSnareUpbeat");
   if (snEl) ov.snare_upbeat_triple_chance = parseFloat(snEl.value) / 100.0;
@@ -2949,6 +2963,7 @@ function syncCourseDropdown() {
 }
 
 function renderDiagnostics() {
+  window.invalidateChartDna?.();
   renderBackgroundInfo();
   syncCourseDropdown();
   const diff = document.getElementById("diffSelect").value;
@@ -5304,6 +5319,33 @@ function straightenGridRange() {
   showToast(`Straightened bars #${startBar}–#${endBar - 1} to ${bpm} BPM`);
 }
 
+function setSelectionColor(color, big = false) {
+  if (!state.data || !state.selectedKeys.size || !["don", "ka"].includes(color)) return;
+  if (chartBuilderDraft || state.rebuildInFlight || editorBusy || state.drag || state.tapArmed) {
+    showToast("Finish the current chart operation before editing notes.");
+    return;
+  }
+  const course = getActiveCourse();
+  if (!course) return;
+  const { notes } = computeFlattenedEvents(course);
+  const selected = notes.filter(n => state.selectedKeys.has(n.key));
+  if (selected.some(n => n.identityAmbiguous || !n.key)) {
+    showToast("Cannot recolor ambiguous note positions.");
+    return;
+  }
+  const patch = {};
+  for (const n of selected) {
+    if (![1, 2, 3, 4].includes(n.code)) continue;
+    const code = (color === "don" ? 1 : 2) + (big ? 2 : 0);
+    if (code !== n.code) patch[n.key] = code;
+  }
+  if (!Object.keys(patch).length) return;
+  saveUndoPoint("Set " + (big ? "Big " : "") + (color === "don" ? "Don" : "Ka"));
+  Object.assign(state.data.overrides.note_edits ||= {}, patch);
+  applyOptimisticNotePatch(patch);
+  finishLocalNoteEdit();
+}
+
 function flipSelectionColors() {
   if (!state.data || state.selectedKeys.size === 0) return;
   const course = getActiveCourse();
@@ -5987,16 +6029,55 @@ document.getElementById("btnSelectAll").addEventListener("click", () => {
   selectAllChartItems();
 });
 document.getElementById("btnFlipSelection").addEventListener("click", flipSelectionColors);
+document.getElementById("btnSetDonSelection").addEventListener("click", () => setSelectionColor("don"));
+document.getElementById("btnSetKaSelection").addEventListener("click", () => setSelectionColor("ka"));
+document.getElementById("btnSetBigDonSelection").addEventListener("click", () => setSelectionColor("don", true));
+document.getElementById("btnSetBigKaSelection").addEventListener("click", () => setSelectionColor("ka", true));
 document.getElementById("btnCopySelection").addEventListener("click", copySelection);
 document.getElementById("btnPasteSelection").addEventListener("click", pasteSelection);
 document.getElementById("btnDeleteSelection").addEventListener("click", deleteSelection);
 document.getElementById("btnClearSelection").addEventListener("click", clearSelection);
 
-document.getElementById("btnToggleChartControls").addEventListener("click", (e) => {
+// Lane-speed adjustments are independent of staged arrangement changes.
+function setChartBuilderVisible(visible) {
+  document.getElementById("chartControlsCard").classList.toggle("hidden", !visible);
+  const toggle = document.getElementById("btnToggleChartControls");
+  toggle.classList.toggle("btn-accent", visible);
+  toggle.setAttribute("aria-expanded", String(visible));
+}
+
+let chartBuilderClosePrompt = false;
+async function toggleChartBuilder() {
   const card = document.getElementById("chartControlsCard");
-  card.classList.toggle("hidden");
-  e.currentTarget.classList.toggle("btn-accent", !card.classList.contains("hidden"));
-  e.currentTarget.blur();
+  if (card.classList.contains("hidden")) {
+    setChartBuilderVisible(true);
+    return;
+  }
+  if (!chartBuilderDraft) {
+    setChartBuilderVisible(false);
+    return;
+  }
+  if (chartBuilderDraft.applying) {
+    showToast("Wait for the chart rebuild to finish.");
+    return;
+  }
+  if (chartBuilderClosePrompt) return;
+  const draft = chartBuilderDraft;
+  chartBuilderClosePrompt = true;
+  try {
+    const result = await labDialog("Unapplied Chart Builder changes",
+      "Close and discard the staged settings? Your accepted chart and manual edits will remain unchanged.",
+      [["cancel","Keep editing"],["discard","Discard and close","btn-danger"]]);
+    if (result === "discard" && chartBuilderDraft === draft && !draft.applying) {
+      discardChartBuilderDraft();
+      setChartBuilderVisible(false);
+    }
+  } finally {
+    chartBuilderClosePrompt = false;
+  }
+}
+document.getElementById("btnToggleChartControls").addEventListener("click", () => {
+  void toggleChartBuilder();
 });
 
 document.getElementById("btnExpandChartGroups").addEventListener("click", () => {
@@ -6045,8 +6126,10 @@ function beginChartBuilderDraft() {
       applying: false,
       timer: null,
     };
-    document.getElementById("chartControlsCard").classList.remove("hidden");
+    state.previewHighwaySpeed = null;
   }
+  // A pending draft must always expose the controls required to resolve it.
+  setChartBuilderVisible(true);
   return chartBuilderDraft;
 }
 
@@ -6062,6 +6145,11 @@ function chartBuilderCurrent(draft, version) {
 
 function updateChartBuilderStatus(message = "") {
   const draft = chartBuilderDraft;
+  if (draft) setChartBuilderVisible(true);
+  const laneSpeed = document.getElementById("laneHighwaySpeed");
+  if (laneSpeed && state.data && !state.importId) {
+    laneSpeed.disabled = Boolean(draft || state.rebuildInFlight);
+  }
   const status = document.getElementById("chartBuilderPendingStatus");
   status.textContent = message || (draft ? "Unapplied changes — displaying accepted chart." : "No pending changes.");
   const laneState = document.getElementById("chartBuilderLaneState");
@@ -6094,7 +6182,7 @@ function stageChartControl(id) {
       ctrlBigNote:"big_note_threshold", ctrlQuietThreshold:"quiet_guitar_rms_threshold",
       ctrlQuietBehavior:"quiet_guitar_behavior", ctrlCourseRolls:"fill_roll_density_by_course",
       ctrlCourseTriples:"groove_triple_density_by_course", ctrlCourseDoubles:"groove_double_density_by_course",
-      ctrlCourseQuads:"groove_quad_density_by_course", ctrlPhraseCadence:"groove_phrase_cadence",
+      ctrlCourseQuads:"groove_quad_density_by_course", ctrlCourseStreams:"groove_stream_density_by_course", ctrlPhraseCadence:"groove_phrase_cadence",
       ctrlSnareUpbeat:"snare_upbeat_triple_chance", ctrlSyncopation:"groove_syncopation_variety",
       ctrlDonKatBalance:"groove_don_kat_balance", ctrlKusudamaDensity:"kusudama_density",
       ctrlTripleComp:"groove_triple_complexity_by_course", ctrlTripleMaxBpm:"groove_triple_max_bpm",
@@ -6223,7 +6311,11 @@ async function applyChartBuilder() {
     if (!draft) return;
     draft.arrangementChanged = true; // explicit rebuild without slider changes
   }
-  if (draft.applying || !chartBuilderCurrent(draft, draft.version)) return;
+  if (draft.applying) return;
+  if (!chartBuilderCurrent(draft, draft.version)) {
+    updateChartBuilderStatus("The accepted chart changed. Discard the stale settings and try again.");
+    return;
+  }
   if (!draft.arrangementChanged) {
     pushUndoSnapshot(draft.snapshot);
     state.data.overrides.target_highway_speed = draft.overrides.target_highway_speed;
@@ -6316,9 +6408,10 @@ document.getElementById("chkChartBuilderLive").addEventListener("change", event 
 function chartBuilderActionAllowed(target) {
   if (!target?.closest) return false;
   if (target.closest(".lab-overlay")) return true;
+  if (target.closest('#btnToggleChartControls,#menuToggleSliders,[data-menu="menuView"]')) return true;
   if (target.closest("#chartControlsCard")) return !chartBuilderDraft?.applying;
-  if (target.closest("#laneHighwaySpeed") && chartBuilderDraft?.applying) return false;
-  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect,#laneHighwaySpeed"));
+  if (target.closest("#laneHighwaySpeed")) return false;
+  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect"));
 }
 for (const type of ["pointerdown","click","change","contextmenu"]) {
   document.addEventListener(type, event => {
@@ -6328,6 +6421,7 @@ for (const type of ["pointerdown","click","change","contextmenu"]) {
     event.stopImmediatePropagation();
     if (event.target.id === "diffSelect") event.target.value = chartBuilderDraft.diff;
     if (event.target.id === "songSelect") event.target.value = editorSelection;
+    setChartBuilderVisible(true);
     showToast("Apply or discard Chart Builder changes first.");
   }, true);
 }
@@ -6378,23 +6472,68 @@ const bindSliderPair = (inputId, labelId, fmt, defaultVal, resetBtnId) => {
 
 bindSliderPair("ctrlHighwaySpeed", "lblCtrlSpeed", (v) => v.toFixed(0), 101.343, "btnResetCtrlSpeed");
 
+function laneSpeedEditable() {
+  return Boolean(state.data && !state.importId && !chartBuilderDraft &&
+    !state.rebuildInFlight && !editorBusy && !state.tapArmed && !state.drag);
+}
+
+function syncLaneSpeedControls(speed) {
+  const value = String(Math.round(speed));
+  for (const id of ["laneHighwaySpeed", "ctrlHighwaySpeed"]) {
+    const field = document.getElementById(id);
+    if (field) field.value = value;
+  }
+  for (const id of ["lblLaneSpeed", "lblCtrlSpeed"]) {
+    const field = document.getElementById(id);
+    if (field) field.textContent = value;
+  }
+}
+
+function cancelLaneSpeedAdjustment() {
+  state.previewHighwaySpeed = null;
+  if (!state.data || state.importId) return;
+  const speed = Number((chartBuilderDraft?.overrides || state.data.overrides).target_highway_speed ?? DEFAULT_HIGHWAY_SPEED);
+  syncLaneSpeedControls(speed);
+}
+
+function readLaneSpeed(input) {
+  if (input.value === "") return null;
+  const speed = Number(input.value);
+  const lo = Number(input.min || 70), hi = Number(input.max || 280);
+  return Number.isFinite(speed) && speed >= lo && speed <= hi ? speed : null;
+}
+
+function previewLaneSpeed(input) {
+  const speed = readLaneSpeed(input);
+  if (!laneSpeedEditable() || speed === null) return cancelLaneSpeedAdjustment();
+  // Visual-only until release. Do not copy the chart or open a builder draft on input.
+  state.previewHighwaySpeed = speed;
+  syncLaneSpeedControls(speed);
+}
+
+function commitLaneSpeed(input) {
+  const speed = readLaneSpeed(input);
+  state.previewHighwaySpeed = null;
+  if (!laneSpeedEditable() || speed === null) return cancelLaneSpeedAdjustment();
+  const prior = Number(state.data.overrides.target_highway_speed ?? DEFAULT_HIGHWAY_SPEED);
+  if (speed !== Math.round(prior)) {
+    saveUndoPoint("Highway speed");
+    // #SCROLL target only. No arrangement endpoint, measure or note mutation.
+    state.data.overrides.target_highway_speed = speed;
+    state.editSeq += 1;
+    state.pendingRebuild = null;
+  }
+  syncLaneSpeedControls(speed);
+}
+
 const laneSpeedInpEl = document.getElementById("laneHighwaySpeed");
 const laneSpeedLblEl = document.getElementById("lblLaneSpeed");
 if (laneSpeedInpEl && laneSpeedLblEl) {
-  laneSpeedInpEl.addEventListener("input", e => {
-    const value = Number(e.target.value);
-    laneSpeedLblEl.textContent = String(Math.round(value));
-    document.getElementById("ctrlHighwaySpeed").value = String(value);
-    document.getElementById("lblCtrlSpeed").textContent = String(Math.round(value));
-    stageChartControl("ctrlHighwaySpeed");
-  });
-  laneSpeedInpEl.addEventListener("change", () => {
-    if (!state.data || state.importId) return;
-    stageChartControl("ctrlHighwaySpeed");
-  });
-  laneSpeedInpEl.addEventListener("pointercancel", () => {
-    populateChartControls(chartBuilderDraft?.overrides);
-    state.previewHighwaySpeed = null;
+  laneSpeedInpEl.addEventListener("input", e => previewLaneSpeed(e.target));
+  laneSpeedInpEl.addEventListener("change", e => commitLaneSpeed(e.target));
+  laneSpeedInpEl.addEventListener("pointercancel", cancelLaneSpeedAdjustment);
+  laneSpeedInpEl.addEventListener("blur", () => {
+    if (state.previewHighwaySpeed !== null) cancelLaneSpeedAdjustment();
   });
 }
 bindSliderPair("ctrlBigNote", "lblCtrlBig", (v) => v.toFixed(2), 0.88, "btnResetCtrlBig");
@@ -6429,6 +6568,7 @@ bindSliderPair(
   () => DEFAULT_GROOVE_QUAD_DENSITY[document.getElementById("diffSelect").value] ?? 0,
   "btnResetCtrlQuads"
 );
+bindSliderPair("ctrlCourseStreams", "lblCtrlStreams", (v) => `${Math.round(v)}%`, 0, "btnResetCtrlStreams");
 bindSliderPair("ctrlSnareUpbeat", "lblCtrlSnareUpbeat", (v) => `${Math.round(v)}%`, 15, "btnResetCtrlSnareUpbeat");
 bindSliderPair("ctrlSyncopation", "lblCtrlSyncopation", (v) => `${Math.round(v)}%`, 25, "btnResetCtrlSyncopation");
 bindSliderPair("ctrlDonKatBalance", "lblCtrlDonKatBalance", (v) => `${Math.round(v)}%`, 35, "btnResetCtrlDonKatBalance");
@@ -6519,9 +6659,10 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     "ride_cymbal_mode", "cymbal_sensitivity", "vocal_min_strength",
     "guitar_min_strength", "default_blend_style", "default_phrasing_lead",
     "selective_phrase_parts", "groove_triple_style", "groove_phrase_cadence",
-    "groove_quad_density_by_course", "snare_upbeat_triple_chance", "groove_syncopation_variety",
+    "groove_quad_density_by_course", "groove_stream_density_by_course", "snare_upbeat_triple_chance", "groove_syncopation_variety",
     "groove_don_kat_balance", "kusudama_density", "difficulty_overrides",
   ];
+  draft.overrides.groove_stream_density_by_course = {}; // Older profiles explicitly reset the new preference.
   for (const key of profileFields) {
     if (Object.prototype.hasOwnProperty.call(profile, key)) {
       draft.overrides[key] = JSON.parse(JSON.stringify(profile[key]));
@@ -7311,7 +7452,7 @@ function renderCourseModal() {
   const diags = state.data.diagnostics || [];
   const allDiffs = state.importId
     ? ["easy", "normal", "hard", "oni", ...(courses.some((c) => c.difficulty === "ura") ? ["ura"] : [])]
-    : ["easy", "normal", "hard", "oni"];
+    : ["easy", "normal", "hard", "oni", "ura"];
 
   const summary = document.getElementById("courseSummaryList");
   summary.innerHTML = "";
@@ -7400,6 +7541,7 @@ async function applyCourseTransfer(removeSource) {
   ov.balloon_counts_by_course[dst] = [...srcBalloons];
 
   ov.course_sources[dst] = ov.course_sources[src] || src;
+  if (dst === "ura" && !state.importId) ov.include_ura = true;
   ov.disabled_courses = ov.disabled_courses.filter((d) => d !== dst);
 
   const srcDiffOv = ov.difficulty_overrides[src] || {};
@@ -7794,6 +7936,7 @@ function renderSectionMatrixModal() {
             <option value="full_phrases" ${tStyleVal === "full_phrases" ? "selected" : ""}>Full Phrases</option>
             <option value="hybrid" ${tStyleVal === "hybrid" ? "selected" : ""}>Hybrid / Both</option>
             <option value="universal" ${tStyleVal === "universal" ? "selected" : ""}>Universal</option>
+            <option value="source_patterns" ${tStyleVal === "source_patterns" ? "selected" : ""}>Source-Locked Patterns</option>
           </select>
           <select class="mx-cadence" title="Multi-Bar Cadence">
             <option value="" ${cadenceVal === "" ? "selected" : ""}>Cadence: Auto</option>

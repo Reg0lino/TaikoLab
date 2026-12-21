@@ -6,6 +6,7 @@ from dataclasses import replace
 from math import gcd, lcm
 
 from taikolab.arranger.groove_triples import apply_groove_triples
+from taikolab.arranger.source_patterns import STYLE as SOURCE_PATTERN_STYLE, apply_source_patterns
 from taikolab.arranger.hori_filter import build_ergonomic_measures_with_balloons
 from taikolab.arranger.mapper_drums import PlacedCandidate, map_drum_hits
 from taikolab.arranger.mapper_fusion import apply_guitar_fusion
@@ -306,6 +307,18 @@ def build_course(
     repair_manual_rolls: bool = False,
 ) -> ChartDifficulty:
     effective_rule_diff = rule_difficulty or difficulty
+    if overrides is not None and overrides.include_ura and effective_rule_diff == "ura":
+        # Inherit source selection (strict/preferred and course follow mode)
+        # for a newly generated Ura course; explicit Ura rules always win.
+        if "ura" not in overrides.difficulty_overrides and "oni" in overrides.difficulty_overrides:
+            overrides = overrides.model_copy(deep=True)
+            oni_rule = overrides.difficulty_overrides["oni"]
+            overrides.difficulty_overrides["ura"] = oni_rule.model_copy(update={"star_rating": None})
+        if any("oni" in sec.difficulty_rules and "ura" not in sec.difficulty_rules for sec in overrides.sections):
+            overrides = overrides.model_copy(deep=True)
+            for sec in overrides.sections:
+                if "oni" in sec.difficulty_rules and "ura" not in sec.difficulty_rules:
+                    sec.difficulty_rules["ura"] = sec.difficulty_rules["oni"].model_copy(deep=True)
     source_slots = base_slots if base_slots is not None else slots
     warped = _slots_differ(source_slots, slots)
 
@@ -409,11 +422,16 @@ def build_course(
         boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)}
         protected_fills.update(i for i, slot in enumerate(slots)
                                if any(slot.start_sec < t < slot.end_sec for t in boundaries))
-    if protected_fills:
+    source_pattern_bars = {i for i, plan in enumerate(plans)
+                           if plan.groove_triple_style == SOURCE_PATTERN_STYLE}
+    legacy_protected = protected_fills | source_pattern_bars
+    if legacy_protected:
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
-                                        protected_bars=protected_fills)
+                                        protected_bars=legacy_protected)
     else:
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
+    if source_pattern_bars:
+        measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills)
 
     _color_flip = {
         TaikoNote.DON.value: TaikoNote.KAT.value,

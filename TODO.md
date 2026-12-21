@@ -197,3 +197,15 @@ The current baseline audit compares raw saved-grid times to raw reconstructed ti
 - [ ] T2.3b2: MIDI-supported mixed subdivisions; beat-relative evidence in fresh MIDI imports, require distinct ternary positions, retain compatible straight/ternary grids without meter or barline changes. Real-song validation: Anthem Part Two, straight and triplet fills.
 
 - [ ] T2.5: read-only structural phase review; class-aware ±1..8 output-bar alternatives on four-bar windows, compatible retained meter/geometry, two-half corroboration and competing-phase margin; repeated/weak evidence is ambiguous or unknown, adjacent same-shift windows indicate review only. Optional structured phase_audit in alignment.json. No warp changes. Validate Song For The Dead / correct songs and benchmark before proposing correction.
+
+## Pattern intelligence — sprint 1
+
+- [ ] Validate Set Don/Ka, undo/redo, and read-only Chart DNA report in Windows.
+- [ ] Confirm group metrics are stable under equivalent grid subdivisions; current grouping threshold is an eighth-note gap or closer, not a difficulty rating.
+- [ ] Next: generator pattern families, phrase/fill-aware scoring, ergonomic density limits, then redesigned profiles and profile inspector.
+- Keep MIDI/audio alignment, source policy, and existing generation settings unchanged in sprint 1.
+
+## Pattern intelligence — sprint 2
+
+- [ ] Validate opt-in Source-Locked Patterns, separate stream density, and optional Ura build/export.
+- [ ] Next: phrase/fill-aware onset selection, physical strain scoring, and rebuilt profiles.

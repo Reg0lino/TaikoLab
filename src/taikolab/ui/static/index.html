@@ -10,6 +10,7 @@
   <script src="/static/vendor/wavesurfer.min.js"></script>
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
+  <link rel="stylesheet" href="/static/pattern-visuals.css?v=2" />
 </head>
 <body class="editor-page">
   <nav class="menubar" aria-label="Editor Menu">
@@ -365,6 +366,14 @@
               <button type="button" class="btn-xs" id="btnResetCtrlQuads" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div>
+        <div title="Source-Locked Patterns only: independent preference for rapid groups of 5+ hits. Does not add hits." class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlCourseStreams">Streams (source-locked)</label><span id="lblCtrlStreams" class="cb-value">0%</span></div>
+          <div class="cb-pattern-examples">
+            <div class="cb-pattern" role="img" aria-label="Paired-color stream: Don Don Ka Ka Don Don Ka Ka"><span data-source-pattern="DDKKDDKK"></span></div>
+            <div class="cb-pattern" role="img" aria-label="Mixed-color stream: Don Don Ka Don Don Ka"><span data-source-pattern="DDKDDK"></span></div>
+          </div>
+          <div class="ctrl-row"><input type="range" id="ctrlCourseStreams" min="0" max="100" step="5" value="0" title="Source-Locked Patterns only: fraction of eligible groups to revoice. Hard/Oni/Ura only. No extra hits or timing changes." /><button type="button" class="btn-xs" id="btnResetCtrlStreams" title="Reset stream preference">Reset</button></div>
+        </div>
         <div title="Active course: increase variety of triple patterns." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlTripleComp">Phrase complexity</label><span id="lblCtrlTripleComp" class="cb-value">35%</span></div>
 <div class="ctrl-row">
@@ -379,6 +388,7 @@
               <option value="full_phrases">Full-Measure Phrases (Rhythmic)</option>
               <option value="hybrid" selected>Hybrid / Both (Phrases + Pockets)</option>
               <option value="universal">Universal (Any Repeating Beat)</option>
+              <option value="source_patterns" title="Revoice source-backed rapid groups without moving or adding notes.">Source-Locked Patterns</option>
             </select>
           </label>
         </div>
@@ -577,7 +587,7 @@
         <div class="lane-tools">
           <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" title="Magnify or compress the editor lane without changing chart timing." /></label>
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
-          <label title="Stage the global in-game highway scroll speed (#SCROLL). The lane changes only in an explicit preview or after Apply.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
+          <label title="Adjust global in-game highway scroll speed (#SCROLL). Updates immediately while dragging; release commits one undoable speed change. No chart rebuild. Unavailable while a Chart Builder draft is pending.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="chartBuilderLaneState" class="badge mono" hidden role="status"></span>
           <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (global speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
           <label class="inline-check" title="On: snap edits to the selected musical grid. Off: free off-grid millisecond placement (240 micro-slots/bar) across any time signature.">
@@ -659,6 +669,10 @@
           <button type="button" id="btnInchLeft" title="Move selected notes/rolls left by 1 active grid step ([ or Alt+Left)" disabled>&lsaquo; -1 Step</button>
           <button type="button" id="btnInchRight" title="Move selected notes/rolls right by 1 active grid step (] or Alt+Right)" disabled>+1 Step &rsaquo;</button>
           <button type="button" id="btnFlipSelection" title="Swap Don and Ka colors for the selected notes (F)" disabled>Flip Don/Ka</button>
+          <button type="button" id="btnSetDonSelection" class="dna-fill-don" title="Convert selected ordinary hits to small Don. Rolls and balloons are unchanged." disabled>Set Don</button>
+          <button type="button" id="btnSetKaSelection" class="dna-fill-ka" title="Convert selected ordinary hits to small Ka. Rolls and balloons are unchanged." disabled>Set Ka</button>
+          <button type="button" id="btnSetBigDonSelection" class="dna-fill-don" title="Convert selected ordinary hits to Big Don. Rolls and balloons are unchanged." disabled>Set BDon</button>
+          <button type="button" id="btnSetBigKaSelection" class="dna-fill-ka" title="Convert selected ordinary hits to Big Ka. Rolls and balloons are unchanged." disabled>Set BKa</button>
           <button type="button" id="btnCopySelection" title="Copy selected notes and rolls (Ctrl+C)" disabled>Copy</button>
           <button type="button" id="btnPasteSelection" title="Paste copied notes and rolls at playhead (Ctrl+V)" disabled>Paste</button>
           <button type="button" id="btnDeleteSelection" class="btn-danger" title="Delete all selected notes and rolls (Delete)" disabled>Delete</button>
@@ -693,6 +707,8 @@
         <input type="range" id="laneScroll" min="0" max="1" step="0.01" value="0" title="Navigate along the chart timeline." />
       </div>
       <div id="diagBar" class="diag-bar mono"></div>
+      <button type="button" id="btnChartDna" class="dna-report-button" aria-controls="chartDnaPanel" aria-expanded="false" title="Inspect the current accepted course without rebuilding or saving it." disabled>Chart DNA</button>
+      <div id="chartDnaPanel" class="dna-report" hidden role="region" aria-label="Chart DNA report"></div>
     </section>
 
     <!-- WaveSurfer Waveform + Regions + Downbeat Markers -->
@@ -910,6 +926,7 @@
                       <option value="full_phrases">Full Phrases</option>
                       <option value="hybrid">Hybrid / Both</option>
                       <option value="universal">Universal (Any Beat)</option>
+                      <option value="source_patterns">Source-Locked Patterns</option>
                     </select>
                   </label>
                   <label style="flex:1">Cadence
@@ -1290,9 +1307,11 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/static/pattern-visuals.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/app.js?v=safe-close-1"></script>
+  <script src="/static/app.js?v=source-patterns-1"></script>
+  <script src="/static/chart-dna-editor.js?v=1"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
 </body>
 </html>

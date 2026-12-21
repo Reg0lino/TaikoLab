@@ -12,7 +12,7 @@ DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
 RhythmSourcePolicy = Literal["strict", "preferred", "automatic"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
-GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal"]
+GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns"]
 PhraseCadence = Literal["classic_4bar", "turnaround", "escalate_4bar", "call_resp_8bar", "asymmetric"]
 FollowMode = Literal[
     "auto",
@@ -302,6 +302,8 @@ class ChartControlSettings(BaseModel):
     groove_triple_style: GrooveTripleStyle | None = None
     groove_phrase_cadence: PhraseCadence | None = None
     groove_quad_density_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
+    groove_stream_density_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
+    include_ura: bool = False
     snare_upbeat_triple_chance: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_syncopation_variety: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_don_kat_balance: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -343,6 +345,9 @@ class ChartControlSettings(BaseModel):
                 raise ValueError(
                     f"Groove-quad density for {difficulty} must be between 0.0 and 1.0"
                 )
+        for difficulty, density in self.groove_stream_density_by_course.items():
+            if not 0.0 <= density <= 1.0:
+                raise ValueError(f"Groove-stream density for {difficulty} must be between 0.0 and 1.0")
         for difficulty, comp in self.groove_triple_complexity_by_course.items():
             if not 0.0 <= comp <= 1.0:
                 raise ValueError(
@@ -374,6 +379,12 @@ class SongOverrides(ChartControlSettings):
 
     @model_validator(mode="after")
     def _validate_balloon_counts(self) -> SongOverrides:
+        if self.include_ura and "ura" not in self.course_sources:
+            if "ura" not in self.difficulty_overrides and "oni" in self.difficulty_overrides:
+                self.difficulty_overrides["ura"] = self.difficulty_overrides["oni"].model_copy(update={"star_rating": None})
+            for section in self.sections:
+                if "ura" not in section.difficulty_rules and "oni" in section.difficulty_rules:
+                    section.difficulty_rules["ura"] = section.difficulty_rules["oni"].model_copy(deep=True)
         if self.audio_fade_duration_sec is not None and self.trim_end_sec is None:
             raise ValueError("An audio fade requires a chart tail trim.")
         for difficulty, counts in self.balloon_counts_by_course.items():
