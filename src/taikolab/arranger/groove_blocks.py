@@ -1,6 +1,5 @@
 """Whole-phrase fast groove arrangement; exact source grid is never changed."""
-from .groove_expansion import _cells, _core_candidate
-from .groove_recognition import backbeat
+from collections import Counter
 
 HITS={1,2,3,4}
 
@@ -25,101 +24,148 @@ def _colors(p, phase, cycle, group, count):
     return result
 
 
-def chain_bar(m,p,i,candidates,rows,phase,cycle,ending,hat_full):
-    """Source-backed whole-bar chain with isolated quarter-pulse recovery."""
+def chain_bar(m,p,i,candidates,rows,phase,cycle,ending,hat_full,diagnostics=None):
+    """Arrange a verified groove as a phrase, not a literal drum transcription.
+
+    Backbeat evidence guides selection, but ordinary drum hits may be omitted
+    or recolored in call bars. Strict/manual/fill bars are excluded by caller.
+    """
+    rejected=Counter()
+    diagnostics={} if diagnostics is None else diagnostics
+    def fail(reason):
+        rejected[reason]+=1
+        diagnostics["reasons"]=dict(rejected)
+        return None
     notes=m.notes
     size=len(notes)
     dur=m.end_sec-m.start_sec
-    if (not 172<=m.bpm<250 or dur<=0 or size<16 or size%16
-        or (m.numerator,m.denominator)!=(4,4) or p.groove_triple_max_hits<3
-        or any(n not in (0,1,2,3,4) for n in notes)
-        or getattr(p,"gp_tremolo",False)):
-        return None
+    diagnostics.update(bpm=round(m.bpm,1),grid=size,notes=sum(n in HITS for n in notes),
+                       min_gap_ms=p.min_gap_ms,max_bpm=p.groove_triple_max_bpm,
+                       max_nps=p.max_nps,max_hits=p.groove_triple_max_hits)
+    if not 172<=m.bpm<250:return fail("tempo")
+    if dur<=0 or size<16 or size%16 or (m.numerator,m.denominator)!=(4,4):
+        return fail("grid")
+    if p.groove_triple_max_hits<3:return fail("max_hits")
+    if any(n not in (0,1,2,3,4) for n in notes) or getattr(p,"gp_tremolo",False):
+        return fail("roll_or_tremolo")
     step=size//16
     dt=dur/size
-    if step*dt<max(.055,p.min_gap_ms/1000,15/max(1.,p.groove_triple_max_bpm))-1e-7:
-        return None
-    cells=_cells(rows,size)
-    if any("tom" in v for v in cells.values()):return None
+    minimum=max(.055,p.min_gap_ms/1000,15/max(1.,p.groove_triple_max_bpm))
+    if step*dt<minimum-1e-7:return fail("physical_spacing")
+    # Round authored evidence independently of the mapper. Aligned MIDI
+    # hits often sit just off a cell; exact class/cell equality is not
+    # necessary to establish a beat's identity.
+    cells={}
+    for frac,h in rows:
+        j=round(frac*size)
+        if h.get("source")=="tab" and 0<=j<size:
+            cells.setdefault(j,set()).add(h["drum_class"])
+    if any("tom" in v for v in cells.values()):return fail("tom_fill")
+    def classes(j):return cells.get(j,set())
+    core={j for j,v in cells.items() if v&{"kick","snare"}}
+    snare={j for j,v in cells.items() if "snare" in v}
     active={j for j,n in enumerate(notes) if n in HITS}
     mapped={j:candidates.get((i,j)) for j in range(size)}
-    backed={j for j in range(size) if _core_candidate(mapped[j],cells[j])}
-    if len(active&backed)<4:return None
-    snare={round(j*32/size) for j,v in cells.items() if "snare" in v}
-    lattice=backbeat(snare,m.bpm) if snare else None
+    ordinary={"drum:kick","drum:snare","drum:hihat","drum:ride"}
+    # Native mapping is independent evidence even if aligned source
+    # fractions are off by a cell.
+    mapped_core={j for j in active if getattr(mapped[j],"source","") in ("drum:kick","drum:snare")}
+    support=core|mapped_core
+    diagnostics.update(source_core=len(core),mapped_core=len(mapped_core))
+    if len(support)<4 or len(active)<4:return fail("insufficient_core")
     fixed_color=set()
-    fixed_time=set()
     for j in active:
         cls=getattr(mapped[j],"source","")
-        if (notes[j] in (3,4) or cls not in ("drum:kick","drum:snare","drum:hihat","drum:ride")
-            or cells[j]&{"crash","tom"} or cls.split(":")[-1] not in cells[j]
+        # A small note with no provenance is kept unless there is nearby
+        # drum evidence. Do not overwrite actual non-drum or unknown hits.
+        near_core=any(abs(j-k)<=max(1,step//2) for k in core)
+        if (notes[j] in (3,4) or (cls not in ordinary and not (not cls and near_core))
+            or classes(j)&{"crash","tom"}
             or (hat_full and cls=="drum:hihat")
             or (p.ride_cymbal_mode=="full_kat" and cls=="drum:ride")):
             fixed_color.add(j)
-        # Retain all strong snare backbeats and quarter pulses; only a
-        # non-lattice ghost may be simplified when phase is verified.
-        snare_anchor="snare" in cells[j] and (
-            lattice is None or round(j*32/size)%lattice[0]==lattice[1])
-        if j%(4*step)==0 or snare_anchor or j in fixed_color:fixed_time.add(j)
+    fixed_time=fixed_color|({0} if 0 in active else set())
     limit=int(round(p.max_nps*dur))
     if getattr(p,"density_scale",1.)<.999:limit=min(limit,len(active))
-    synthetic_cap={"hard":4,"oni":5,"ura":6}[p.difficulty]
-    # Prefer three consecutive triples; phrase endings use two triples
-    # followed by single pulses and a longer tail. Alternate placement
-    # is a safe fallback, not a random choice for every measure.
-    two=[(0,3),(4,3),(8,1),(12,1)]
-    three=[(0,3),(4,3),(8,3),(12,1)]
-    shifted=[(0,1),(4,3),(8,3),(12,1)]
-    separated=[(0,3),(4,1),(8,3),(12,1)]
-    variants=[two,shifted,separated,three] if ending else [three,two,shifted,separated]
-    for groups in variants:
-        idxs=[]
-        invalid=False
-        for start,count in groups:
-            g=tuple((start+k)*step for k in range(count))
-            if count==1 and g[0] not in active:
-                # A quiet quarter is not a reason to invent a strike.
-                continue
-            if count==3:
-                # One mapped attack inside every triple, plus a second
-                # authored core attack somewhere in that same beat.
-                beat={j for j in backed if g[0]<=j<g[0]+4*step}
-                if not(set(g)&active&backed) or len(beat)<2:
-                    invalid=True;break
-            idxs.append(g)
-        if invalid:continue
-        desired={j for g in idxs for j in g}
+    diagnostics.update(fixed=len(fixed_time),limit=limit)
+    synthetic_cap={"hard":6,"oni":7,"ura":7}[p.difficulty]
+    # Select original, recognizable triple-chain shapes. A later group
+    # may start on an upbeat if the source anchors make that safer.
+    # The two-group response ending is deliberately lighter.
+    triples=[(0,4,8),(4,8,12),(2,6,10)]
+    pairs=[(0,4),(4,8),(0,8),(4,12),(8,12),(2,6),(6,10)]
+    variants=pairs+triples if ending else triples+pairs
+    for starts in variants:
+        groups=[tuple((s+k)*step for k in range(3)) for s in starts]
+        desired={j for g in groups for j in g}
+        # The entire repeated groove already passed recognition. Each
+        # triple needs one local beat anchor; not two pre-existing hits
+        # on the exact output cells, which defeats creative arranging.
+        if any(not any(g[0]-step<=j<=g[-1]+step for j in support) for g in groups):
+            rejected["no_local_anchor"]+=1;continue
+        # Reserve a real subdivision on each side of the group. Protected
+        # accents can be part of triples but cannot be erased or squeezed.
+        forbidden={j for g in groups for j in (g[0]-step,g[-1]+step) if 0<=j<size}
+        forbidden-=desired
+        # On finer grids, even off-sixteenth protected events cannot
+        # create a fourth hit between or adjacent to the three strokes.
+        if any(j not in desired and any(g[0]-step<=j<=g[-1]+step for g in groups)
+               for j in fixed_time):
+            rejected["protected_accent_conflict"]+=1;continue
+        desired|=fixed_time
+        if len(desired)>limit:
+            rejected["note_budget"]+=1;continue
+        # Recover the underlying pulse with at most one isolated original
+        # hit per uncovered beat. Favor quarter pulses, then snare accents.
+        pulse_groups=[]
+        for q in range(4):
+            left=q*4*step;right=left+4*step
+            if any(left<=j<right for g in groups for j in g):continue
+            if any(left<=j<right for j in desired):continue
+            pulse=[j for j in active if left<=j<right and j not in forbidden
+                   and all(abs(j-k)*dt>=max(.055,p.min_gap_ms/1000)-1e-7 for k in desired)]
+            if pulse and len(desired)<limit:
+                j=max(pulse,key=lambda j:(j==left,j in snare,j in support,-j))
+                desired.add(j);pulse_groups.append((j,))
+        # Bound actual added attacks. Synthesizing a quarter attack is
+        # permitted only when a mapped/authored drum pulse is nearby.
         added=desired-active
-        if fixed_time-desired:continue
-        if any((cells[j]&{"kick","snare"} and j not in backed)
-               or cells[j]&{"crash","tom"}
-               or (hat_full and "hihat" in cells[j])
-               or (p.ride_cymbal_mode=="full_kat" and "ride" in cells[j])
-               for j in added):continue
-        synthetic=added-backed
-        if len(synthetic)>synthetic_cap or any(j%(4*step)==0 for j in synthetic):
-            continue
-        if len(desired)>limit:continue
-        # Bounded redistribution, not a raw density increase. Ordinary
-        # weak source hits may be dropped; no protected hit disappears.
-        removed=active-desired
-        if len(removed)>{"hard":5,"oni":5,"ura":6}[p.difficulty]:continue
+        new_synthetic={j for j in added if j not in support}
+        if len(new_synthetic)>synthetic_cap:
+            rejected["synthetic_budget"]+=1;continue
+        if any(j%(4*step)==0 and not any(abs(j-k)<=step*2 for k in support)
+               for j in new_synthetic):
+            rejected["unsupported_quarter_pulse"]+=1;continue
+        if any(classes(j)&{"crash","tom"} and j not in core for j in added):
+            rejected["omitted_accent"]+=1;continue
+        if any((hat_full and "hihat" in classes(j)) or
+               (p.ride_cymbal_mode=="full_kat" and "ride" in classes(j)) for j in added):
+            rejected["full_cymbal"]+=1;continue
+        # No ordinary note-count explosion or uncontrolled thinning.
+        # Calls may redistribute weak kicks and snares to preserve rests.
+        if len(active-desired)>max(6,len(active)//2):
+            rejected["removal_budget"]+=1;continue
+        ordered=sorted(desired)
+        if any((y-x)*dt<max(.055,p.min_gap_ms/1000)-1e-7 for x,y in zip(ordered,ordered[1:])):
+            rejected["output_spacing"]+=1;continue
+        # Confirm each run of three is actually isolated in the final shape.
+        if any(j not in g and g[0]-step<=j<=g[-1]+step for g in groups for j in desired):
+            rejected["burst_not_isolated"]+=1;continue
         trial=[0]*size
-        for k,g in enumerate(idxs):
+        all_groups=sorted(groups+pulse_groups+[(j,) for j in fixed_time if all(j not in g for g in groups)],key=lambda g:g[0])
+        for k,g in enumerate(all_groups):
             for j,col in zip(g,_colors(p,phase,cycle,k,len(g))):
                 trial[j]=notes[j] if j in fixed_color else col
-        occupied=sorted(desired)
-        if any((b-a)*dt<max(.055,p.min_gap_ms/1000)-1e-7 for a,b in zip(occupied,occupied[1:])):
-            continue
-        return trial,tuple(len(g) for g in idxs if len(g)>1)
-    return None
-
+        diagnostics["reasons"]={}
+        return trial,tuple(3 for _ in groups)
+    return fail("no_template")
 
 def arrange_chunk(measures,plans,candidates,rows,chunk,phases,hat_full,fast,trace,stats):
     """Commit contiguous calls only; missing/protected bars never get bridged."""
     report=stats.setdefault("groove_blocks",{"eligible":0,"scheduled_calls":0,
         "committed_calls":0,"changed":0,"call_bars":[],"response_bars":[],
-        "rejected_bars":[],"patterns":{},"blocks":[]})
+        "rejected_bars":[],"patterns":{},"blocks":[],
+        "rejection_reasons":{},"rejection_samples":[]})
     report["eligible"]+=len(chunk) if fast else 0
     if not fast:
         for i in chunk:trace.setdefault(i,{}).update(engine="native_plain",block_role="non_fast")
@@ -155,12 +201,17 @@ def arrange_chunk(measures,plans,candidates,rows,chunk,phases,hat_full,fast,trac
                 trace.setdefault(j,{}).update(engine="native_burst",block_role="call",fast_compound=label,pattern_target=3)
         for i in indices:
             ending=phases[i]%cycle==width-1
-            result=chain_bar(measures[i],plans[i],i,candidates,rows[i],phases[i],cycle,ending,hat_full)
+            diag={}
+            result=chain_bar(measures[i],plans[i],i,candidates,rows[i],phases[i],cycle,ending,hat_full,diag)
             if result is None or (streak and i!=streak[-1][0]+1):
                 commit()
                 streak=[]
             if result is None:
                 report["rejected_bars"].append(i+1)
+                for reason in diag.get("reasons",{}):
+                    report["rejection_reasons"][reason]=report["rejection_reasons"].get(reason,0)+1
+                if len(report["rejection_samples"])<5:
+                    report["rejection_samples"].append(dict(bar=i+1,**diag))
                 trace.setdefault(i,{}).update(engine="native_plain",block_role="unsafe_call")
             else:streak.append((i,*result))
         commit()

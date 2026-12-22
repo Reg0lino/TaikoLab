@@ -95,6 +95,8 @@ def arrange_doublepace(data,bars,measures,plans,candidates,blocked,bounds,strict
     report["blocks"]=[[loc(j) for j in group] for group in detail.get("blocks",[])]
     report["rejected_halves"]=[loc(j) for j in detail.get("rejected_bars",[])]
     report["response_halves"]=len(detail.get("response_bars",[]))
+    report["rejection_reasons"]=detail.get("rejection_reasons",{})
+    report["rejection_samples"]=[dict(loc(sample["bar"]),**{k:v for k,v in sample.items() if k!="bar"}) for sample in detail.get("rejection_samples",[])]
     changed={}
     claimed={j//2 for j in eligible}
     for i in sorted(claimed):
