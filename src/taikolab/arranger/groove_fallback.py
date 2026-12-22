@@ -15,7 +15,9 @@ def _has_budget(p):
 
 def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
                                protected_bars=(), *, warped=False, strict_at=None,
-                               drum_candidates=None, difficulty=None, engine=None):
+                               drum_candidates=None, difficulty=None, engine=None, trace=None):
+    trace={} if trace is None else trace
+    default_engine=engine is None
     if engine is None:
         from .groove_triples import apply_groove_triples
         engine=apply_groove_triples
@@ -38,7 +40,7 @@ def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
     native, stats = apply_groove_aware(
         analysis, measures, plans, candidates, overrides,
         protected_bars=protected, warped=warped, strict_at=strict_at,
-        claimed_bars=claimed,
+        claimed_bars=claimed, trace=trace,
     )
     eligible = set()
     skipped = Counter()
@@ -47,6 +49,7 @@ def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
     for i,(m,p) in enumerate(zip(native,plans)):
         if p.groove_triple_style not in STYLES:continue
         requested+=1
+        prior=skipped.copy()
         if i in claimed:skipped["native_run"]+=1
         elif i in protected:skipped["protected"]+=1
         elif strict_at((m.start_sec+m.end_sec)/2,p,overrides):skipped["strict_source"]+=1
@@ -61,6 +64,10 @@ def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
             temporary=copy(p)
             temporary.groove_triple_style=HYBRID
             fallback_plans[i]=temporary
+        if i in eligible:trace.setdefault(i,{})["fallback_result"]="eligible_unchanged"
+        else:
+            reason=next((k for k in skipped if skipped[k]>prior[k]),"unknown")
+            trace.setdefault(i,{})["fallback_result"]=reason
     stats.update(requested_bars=requested,fallback_engine="phrases_and_pockets",
                  fallback_eligible=len(eligible),fallback_changed=0,fallback_added=0,
                  fallback_removed=0,fallback_recolored=0,fallback_skipped=dict(skipped))
@@ -75,10 +82,14 @@ def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
     )}
     from .groove_memory import settings_key
     breaks.update(i for i in eligible if i and settings_key(plans[i])!=settings_key(plans[i-1]))
+    memory=None
+    if default_engine:
+        from .section_motifs import SectionMotifs
+        memory=SectionMotifs(analysis,native,fallback_plans,set(range(len(native)))-eligible,warped=warped)
     proposed=engine(native,drum_candidates,fallback_plans,
                     plans[min(eligible)].difficulty,
                     protected_bars=set(range(len(native)))-eligible,
-                    break_before=breaks)
+                    break_before=breaks, **({"section_motifs":memory} if memory is not None else {}))
     # Defense-in-depth: don't ever accept a change outside the fallback mask.
     out=list(native)
     for i in eligible:
@@ -87,9 +98,12 @@ def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
             n.start_sec,n.end_sec,n.bpm,n.numerator,n.denominator):
             continue
         if m.notes==n.notes:continue
+        trace.setdefault(i,{}).update(engine="classic_fallback",fallback_result="changed")
         out[i]=m.model_copy(update={"notes":list(n.notes)})
         stats["fallback_changed"]+=1
         stats["fallback_added"]+=sum(a==0 and b in HITS for a,b in zip(m.notes,n.notes))
         stats["fallback_removed"]+=sum(a in HITS and b==0 for a,b in zip(m.notes,n.notes))
         stats["fallback_recolored"]+=sum(a in HITS and b in HITS and a!=b for a,b in zip(m.notes,n.notes))
+    if memory is not None:
+        stats["section_motifs"]=memory.finish(native,out,trace)
     return out,stats

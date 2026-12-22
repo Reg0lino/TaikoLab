@@ -728,6 +728,7 @@
         <input type="range" id="laneScroll" min="0" max="1" step="0.01" value="0" title="Navigate along the chart timeline." />
       </div>
       <div id="diagBar" class="diag-bar mono"></div>
+      <button type="button" id="btnBuildReport" title="Inspect the last accepted arrangement; never rebuilds.">Build Report</button>
       <button type="button" id="btnChartDna" class="dna-report-button" aria-controls="chartDnaPanel" aria-expanded="false" title="Inspect the current accepted course without rebuilding or saving it." disabled>Chart DNA</button>
       <div id="chartDnaPanel" class="dna-report" hidden role="region" aria-label="Chart DNA report"></div>
     </section>
@@ -1329,5 +1330,6 @@
   <script src="/static/app.js?v=mapping-1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
+  <script src="/static/build-report.js?v=2"></script>
 </body>
 </html>

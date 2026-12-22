@@ -1404,6 +1404,7 @@ def _place_phrase_in_run(
     run: list[int],
     phrase_touched: set[int],
     pattern_seq: list[int],
+    section_motifs=None,
 ) -> None:
     """Schedule multi-bar phrases within one style/cadence-consistent run."""
     cadence: PhraseCadence = plans[run[0]].groove_phrase_cadence
@@ -1419,17 +1420,18 @@ def _place_phrase_in_run(
         allow_s = _bar_allows_streams(p, m.bpm)
         allow_d = _bar_allows_doubles(p)
         step_u = max(1, len(m.notes) // 16)
+        motif_seq,motif_bar = section_motifs.seed("turnaround",m_idx,(seq_val,m_idx)) if section_motifs else (seq_val,m_idx)
 
-        if allow_q and (not allow_t or (seq_val % 3 == 1 and p.groove_quad_density >= 0.35)):
+        if allow_q and (not allow_t or (motif_seq % 3 == 1 and p.groove_quad_density >= 0.35)):
             tags = _short_quad_turnarounds(comp, bal, allow_streams=allow_s)
         elif allow_t:
-            allow_upbeat = _snare_upbeat_allowed(p, m_idx, seq_val)
+            allow_upbeat = _snare_upbeat_allowed(p, motif_bar, motif_seq)
             tags = _short_triple_turnarounds(comp, bal, allow_upbeat=allow_upbeat)
         elif allow_d:
             tags = _short_double_turnarounds(comp, bal)
         else:
             return
-        tag = tags[seq_val % len(tags)]
+        tag = tags[motif_seq % len(tags)]
         _apply_half_measure_turnaround(m.notes, tag, step_u, start_slot16=slot_start)
         phrase_touched.add(m_idx)
         pattern_seq[0] += 1
@@ -1451,8 +1453,9 @@ def _place_phrase_in_run(
                 _apply_turnaround_bar(target_m, slot_start=8)
             return
 
+        motif_seq = section_motifs.seed(("full_phrase",m2_idx is not None and allow_two_bar),m1_idx,pattern_seq[0],partner=m2_idx if allow_two_bar else None) if section_motifs else pattern_seq[0]
         pat1, pat2 = _build_bar_motif_pair(
-            p1, m1.bpm, pattern_seq[0],
+            p1, m1.bpm, motif_seq,
             allow_triples=allow_t, allow_doubles=allow_d,
             allow_quads=allow_q, allow_streams=allow_s,
         )
@@ -1572,6 +1575,7 @@ def apply_groove_triples(
     *,
     protected_bars: set[int] | None = None,
     break_before: set[int] | None = None,
+    section_motifs=None,
 ) -> list[ChartMeasure]:
     """Inject Hori-playtested Doubles, Triples, Quads, 5-note resolutions & multi-bar phrases."""
     if not measures or not plans or len(plans) != len(measures):
@@ -1582,6 +1586,16 @@ def apply_groove_triples(
     has_any_quad = any(_bar_allows_quads(p, measures[i].bpm) for i, p in enumerate(plans))
     if not has_any_triple and not has_any_double and not has_any_quad:
         return measures
+
+    if section_motifs and not section_motifs.reference:
+        section_motifs=None
+    if section_motifs:
+        break_before=set(break_before or ())|section_motifs.breaks
+    def phase(i):
+        return section_motifs.phase_index(i) if section_motifs else i
+    def select(candidates,total,cap,ramp):
+        result=_select_weighted_bars(candidates,total,cap,ramp)
+        return section_motifs.choose(candidates,result) if section_motifs else result
 
     out = [m.model_copy(deep=True) for m in measures]
     # Authored MIDI fills are not synthetic groove-pattern targets.
@@ -1606,7 +1620,7 @@ def apply_groove_triples(
 
     pattern_seq = [0]
     for run in phrase_runs:
-        _place_phrase_in_run(out, plans, run, phrase_touched, pattern_seq)
+        _place_phrase_in_run(out, plans, run, phrase_touched, pattern_seq, section_motifs)
 
     # 2. Pocket Triples, Hori-Safe Quads & End-of-Phrase Doubles
     pocket_eligible = [
@@ -1642,10 +1656,10 @@ def apply_groove_triples(
         for (g_den, g_cap, g_ramp), grp_cands in by_group.items():
             if g_cap is not None:
                 if g_cap > 0:
-                    selected_triple_bars.extend(_select_weighted_bars(grp_cands, len(out), g_cap, g_ramp))
+                    selected_triple_bars.extend(select(grp_cands, len(out), g_cap, g_ramp))
             elif g_den is not None and g_den > 0.0:
                 t_cap = len(grp_cands) if g_den >= 0.999 else max(1, round(len(grp_cands) * g_den))
-                selected_triple_bars.extend(_select_weighted_bars(grp_cands, len(out), t_cap, g_ramp))
+                selected_triple_bars.extend(select(grp_cands, len(out), t_cap, g_ramp))
 
         for seq_idx, m_idx in enumerate(sorted(set(selected_triple_bars))):
             plan = plans[m_idx]
@@ -1653,15 +1667,16 @@ def apply_groove_triples(
                 continue
             comp = max(0.0, min(1.0, plan.groove_triple_complexity))
             nxt_m = out[m_idx + 1] if m_idx + 1 < len(out) else None
-            allow_upbeat = _snare_upbeat_allowed(plan, m_idx, seq_idx)
+            motif_seq,motif_bar=section_motifs.seed("pocket_triple",m_idx,(seq_idx,m_idx)) if section_motifs else (seq_idx,m_idx)
+            allow_upbeat = _snare_upbeat_allowed(plan, motif_bar, motif_seq)
             if plan.groove_triple_style == "universal" and not _is_eligible_bar(out[m_idx], nxt_m, plan, difficulty, universal_mode=False):
                 tags = _short_triple_turnarounds(comp, plan.groove_don_kat_balance, allow_upbeat=allow_upbeat)
-                tag = tags[(seq_idx + m_idx) % len(tags)]
+                tag = tags[(motif_seq + motif_bar) % len(tags)]
                 _apply_half_measure_turnaround(out[m_idx].notes, tag, max(1, len(out[m_idx].notes) // 16))
                 triple_touched.add(m_idx)
             elif _apply_pocket_to_measure(
-                out[m_idx], nxt_m, comp, seq_idx + m_idx, difficulty,
-                prefer_second=(seq_idx % 2 == 1),
+                out[m_idx], nxt_m, comp, motif_seq + motif_bar, difficulty,
+                prefer_second=(motif_seq % 2 == 1),
                 allow_snare_upbeat=allow_upbeat,
                 don_kat_balance=plan.groove_don_kat_balance,
                 fallback_snare_upbeat=(plan.snare_upbeat_triple_chance > 0.0),
@@ -1670,7 +1685,7 @@ def apply_groove_triples(
 
     # 2b. Pocket Quads (strictly Q1 Beat-4 pickups or S1-S3 5-note downbeat resolutions)
     quad_cands = [
-        (m_idx, (m_idx % 4 == 3) or is_p)
+        (m_idx, (phase(m_idx) % 4 == 3) or is_p)
         for m_idx, is_p in cands
         if _bar_allows_quads(plans[m_idx], out[m_idx].bpm)
         and m_idx not in triple_touched
@@ -1684,28 +1699,29 @@ def apply_groove_triples(
             by_qgroup.setdefault((p.groove_quad_density, p.groove_triple_ramp), []).append((m_idx, is_p))
         for (q_den, q_ramp), grp in by_qgroup.items():
             q_cap = len(grp) if q_den >= 0.999 else max(1, round(len(grp) * q_den * 0.65))
-            for seq_idx, m_idx in enumerate(_select_weighted_bars(grp, len(out), q_cap, q_ramp)):
+            for seq_idx, m_idx in enumerate(select(grp, len(out), q_cap, q_ramp)):
                 plan = plans[m_idx]
                 nxt_m = out[m_idx + 1] if m_idx + 1 < len(out) else None
                 step_u = max(1, len(out[m_idx].notes) // 16)
+                motif_seq,motif_bar=section_motifs.seed("pocket_quad",m_idx,(seq_idx,m_idx)) if section_motifs else (seq_idx,m_idx)
                 if _try_apply_quad_pocket(
                     out[m_idx].notes,
                     nxt_m.notes if nxt_m else None,
                     step_u,
                     plan.groove_triple_complexity,
                     plan.groove_don_kat_balance,
-                    seq_idx + m_idx,
+                    motif_seq + motif_bar,
                 ):
                     triple_touched.add(m_idx)
 
     # 3. Decoupled Doubles ? heavily weighted toward end-of-phrase A5 turnarounds & Beat 4 A1/A2 pickups
     dbl_cands = [
-        (m_idx, (m_idx % 4 == 3))
+        (m_idx, (phase(m_idx) % 4 == 3))
         for m_idx, is_p in cands
         if _bar_allows_doubles(plans[m_idx])
         and len(out[m_idx].notes) in (16, 32)
         and not (len(out[m_idx].notes) == 32 and out[m_idx].bpm < 135.0)
-        and (m_idx not in triple_touched or (m_idx % 4 == 3))
+        and (m_idx not in triple_touched or (phase(m_idx) % 4 == 3))
     ]
     if dbl_cands:
         by_dgroup: dict[tuple[float, float], list[tuple[int, bool]]] = {}
@@ -1713,25 +1729,26 @@ def apply_groove_triples(
             p = plans[m_idx]
             by_dgroup.setdefault((p.groove_double_density, p.groove_triple_ramp), []).append((m_idx, is_p))
         for (d_den, d_ramp), grp in by_dgroup.items():
-            # Restrict standalone decoupled doubles to phrase-ending bars (m_idx % 4 == 3) when available
-            end_grp = [(m, is_p) for m, is_p in grp if (m % 4 == 3)]
+            # Restrict standalone decoupled doubles to phrase-ending bars (phase(m_idx) % 4 == 3) when available
+            end_grp = [(m, is_p) for m, is_p in grp if (phase(m) % 4 == 3)]
             active_grp = end_grp if end_grp else grp
             d_cap = len(active_grp) if d_den >= 0.999 else max(1, round(len(active_grp) * d_den * 0.55))
-            for seq_idx, m_idx in enumerate(_select_weighted_bars(active_grp, len(out), d_cap, d_ramp)):
+            for seq_idx, m_idx in enumerate(select(active_grp, len(out), d_cap, d_ramp)):
                 plan = plans[m_idx]
                 if not _bar_allows_doubles(plan):
                     continue
                 comp = max(0.0, min(1.0, plan.groove_triple_complexity))
                 step_u = max(1, len(out[m_idx].notes) // 16)
+                motif_seq,motif_bar=section_motifs.seed("pocket_double",m_idx,(seq_idx,m_idx)) if section_motifs else (seq_idx,m_idx)
                 # Prefer A5 Beat 3..4 turnaround at phrase ends; occasional A1/A2 Beat 4 pickup on non-phrase-end bars
-                if (m_idx % 4 == 3) or (seq_idx % 3 != 2):
+                if (phase(m_idx) % 4 == 3) or (motif_seq % 3 != 2):
                     dbl_tags = _short_double_turnarounds(comp, plan.groove_don_kat_balance)
-                    tag = dbl_tags[(seq_idx + m_idx) % len(dbl_tags)]
+                    tag = dbl_tags[(motif_seq + motif_bar) % len(dbl_tags)]
                     _apply_half_measure_turnaround(out[m_idx].notes, tag, step_u, start_slot16=8)
                 else:
-                    if not _apply_beat4_double_pickup(out[m_idx].notes, step_u, plan.groove_don_kat_balance, seq_idx + m_idx):
+                    if not _apply_beat4_double_pickup(out[m_idx].notes, step_u, plan.groove_don_kat_balance, motif_seq + motif_bar):
                         dbl_tags = _short_double_turnarounds(comp, plan.groove_don_kat_balance)
-                        tag = dbl_tags[(seq_idx + m_idx) % len(dbl_tags)]
+                        tag = dbl_tags[(motif_seq + motif_bar) % len(dbl_tags)]
                         _apply_half_measure_turnaround(out[m_idx].notes, tag, step_u, start_slot16=8)
 
     _apply_compound_triplet_grooves(out, plans, phrase_touched | triple_touched)

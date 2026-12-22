@@ -5,6 +5,7 @@ No barline, tempo, grid-length or timestamp changes. Expansion is opt-in.
 from collections import Counter,defaultdict
 from statistics import median
 from .groove_memory import match_score
+from .groove_connectivity import fast_step, connect_expansion
 
 HITS={1,2,3,4}
 CORE={"kick","snare"}
@@ -86,6 +87,7 @@ def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family,prefer
     target=.68 if response else .30
     options=[]
     for step in _steps(source_core,dt,p,family):
+        if not fast_step(m,step):continue
         for start in sorted(anchors):
             idx=tuple(start+k*step for k in range(length))
             if idx[-1]>=size or start<1.6*step or size-idx[-1]<1.6*step:continue
@@ -102,7 +104,8 @@ def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family,prefer
             # A source strike excluded by the mapper is not a synthetic slot;
             # do not override user sensitivity or a rejected source hit.
             if any((cells[j]&CORE) and j not in backed for j in added):continue
-            if len(synthetic)>MAX_SYNTHETIC[p.difficulty]:continue
+            synthetic_cap=MAX_SYNTHETIC[p.difficulty]+int(p.difficulty=="hard" and length==2)
+            if len(synthetic)>synthetic_cap:continue
             if any(j%(size//4)==0 or cells[j]&{"tom","crash"} or
                    (hat_full and "hihat" in cells[j]) or
                    (p.ride_cymbal_mode=="full_kat" and "ride" in cells[j])
@@ -117,7 +120,7 @@ def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family,prefer
             # thinning fallback; it cannot be silently recolored here.
             if any(j not in anchors for j in existing):continue
             neighbors=[j for j in active if j not in idx and
-                       idx[0]-1.6*step<j<idx[-1]+1.6*step]
+                       (idx[0]<j<idx[-1] or min(abs(j-idx[0]),abs(j-idx[-1]))*dt<max(.055,p.min_gap_ms/1000)-1e-7)]
             if len(neighbors)> (2 if p.difficulty=="hard" else 1) or any(j in fixed for j in neighbors):
                 continue
             # Protect recovery at both ends without moving hits. Existing
@@ -135,6 +138,24 @@ def expanded_candidate(m,p,i,candidates,rows,length,phase,hat_full,family,prefer
             colors=_motif(working,idx,protected,p)
             if colors is None:continue
             for j,n in zip(idx,colors):working[j]=n
+            def can_connect(j):
+                if j in fixed or notes[j] or family=="gallop":return False
+                if cells[j]&{"crash","tom"}:return False
+                if any(abs(j-k)*dt<max(.055,p.min_gap_ms/1000)-1e-7
+                       for k,n in enumerate(working) if n in HITS):return False
+                if _core_candidate(mapped[j],cells[j]):return True
+                if cells[j]&CORE or j%(size//4)==0:return False
+                if hat_full and "hihat" in cells[j]:return False
+                if p.ride_cymbal_mode=="full_kat" and "ride" in cells[j]:return False
+                return len(synthetic)<synthetic_cap
+            connected_notes=connect_expansion(working,idx,step,turnaround,can_connect)
+            if connected_notes is None:continue
+            for j,(a,b) in enumerate(zip(working,connected_notes)):
+                if not a and b:
+                    if _core_candidate(mapped[j],cells[j]):connected_notes[j]=_color(mapped[j])
+                    added.append(j)
+            working=connected_notes
+            if sum(n in HITS for n in working)>limit:continue
             # Verify the proposal against physical spacing on all newly
             # occupied cells; pre-existing short gaps elsewhere aren't touched.
             occupied=[j for j,n in enumerate(working) if n in HITS]

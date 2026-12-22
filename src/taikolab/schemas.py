@@ -446,6 +446,7 @@ class ChartMeasure(BaseModel):
 
 
 class ChartDifficulty(BaseModel):
+    build_report: dict | None = None
     difficulty: DifficultyLevel
     level_stars: int = Field(default=5, ge=1, le=12)
     measures: list[ChartMeasure] = Field(default_factory=list)

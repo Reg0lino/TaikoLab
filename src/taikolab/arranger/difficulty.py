@@ -511,8 +511,34 @@ def build_course(
     source_pattern_bars = {i for i, plan in enumerate(plans)
                            if plan.groove_triple_style == SOURCE_PATTERN_STYLE}
     groove_aware_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in GROOVE_AWARE_STYLES}
+    report_baseline = [tuple(m.notes) for m in measures]
+    report_trace = {}
+    groove_stats = {}
+    pace_stats = {}
     legacy_protected = protected_fills | source_pattern_bars | evidence_bars | groove_aware_bars
-    if legacy_protected:
+    from .section_motifs import SectionMotifs
+    classic_motif_stats = {}
+    if any(p.groove_triple_style=="hybrid" for p in plans):
+        motif_protected = set(legacy_protected) | phrase_guard.get("protected_phrase_bars", set())
+        if overrides:
+            for key in getattr(overrides,"note_edits",{}):
+                parts=key.split(":",2)
+                if len(parts)==3 and parts[0]==difficulty:
+                    try:motif_protected.add(int(parts[1]))
+                    except ValueError:pass
+            bounds={t for sec in overrides.sections for t in (sec.start_sec,sec.end_sec)}
+            motif_protected.update(i for i,m in enumerate(measures)
+                                   if any(m.start_sec<t<m.end_sec for t in bounds))
+        motif_protected.update(i for (i,_),c in drum_cands.items() if c.source=="drum:tom")
+        memory = SectionMotifs(analysis, measures, plans, motif_protected, warped=warped,
+                              strict_at=lambda i: strict_source_at(
+                                  (measures[i].start_sec+measures[i].end_sec)/2,plans[i],overrides))
+        before_classic = measures
+        measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
+                                       protected_bars=legacy_protected, section_motifs=memory)
+        classic_motif_stats = memory.finish(before_classic,measures,report_trace)
+        print(f"[TaikoLab Section Motifs] {effective_rule_diff}: {classic_motif_stats}")
+    elif legacy_protected:
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
                                         protected_bars=legacy_protected)
     else:
@@ -533,16 +559,21 @@ def build_course(
         print(f"[TaikoLab Phrasing] {effective_rule_diff}: logical half-pace "
               f"{pace_stats['pairs']} pairs; {pace_stats['changed']} changed; "
               f"{pace_stats['rejected']} safety rejections. Original grid retained.")
+    paced_bars = {j for run in pace_runs for k in run for j in (k,k+1)} if pace_runs else set()
+    for i,m in enumerate(measures):
+        if tuple(m.notes)!=report_baseline[i]:
+            report_trace.setdefault(i,{})["engine"]="logical_pace" if i in paced_bars else plans[i].groove_triple_style
     if groove_aware_bars:
         measures, groove_stats = apply_groove_with_fallback(
             analysis, measures, plans, fused, overrides,
             protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
-            warped=warped, drum_candidates=drum_cands, difficulty=difficulty,
+            warped=warped, drum_candidates=drum_cands, difficulty=difficulty, trace=report_trace,
         )
         print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
     if audit is not None:
         audit.measures("patterns", measures)
 
+    report_pattern_notes = [tuple(m.notes) for m in measures]
     _color_flip = {
         TaikoNote.DON.value: TaikoNote.KAT.value,
         TaikoNote.KAT.value: TaikoNote.DON.value,
@@ -742,7 +773,12 @@ def build_course(
     if audit is not None:
         audit.measures("final", measures)
 
+    from .build_report import make_build_report
+    build_report = make_build_report(measures, plans, report_baseline,
+                                     report_pattern_notes, report_trace,
+                                     groove_stats, pace_stats, protected_fills, classic_motif_stats)
     return ChartDifficulty(
+        build_report=build_report,
         difficulty=difficulty,
         level_stars=stars,
         measures=measures,

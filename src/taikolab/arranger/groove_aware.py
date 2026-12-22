@@ -151,10 +151,16 @@ def _candidate(m,p,i,candidates,source_rows,length,phase,hat_full,preferred=None
             continue  # physical sixteenth-equivalent BPM; no logical half-time assumption
         if length>p.groove_triple_max_hits and length<=4:
             continue
+        # Expanded mode must never silently substitute slow eighth-note
+        # recoloring for a physical burst.
+        if p.groove_triple_style==EXPANDED_STYLE:
+            from .groove_connectivity import fast_step
+            if not fast_step(m,round(step/dt)):continue
         # Give the burst a natural entrance and exit. Remove only movable
         # neighboring hits, including a cymbal interleaved between core strikes.
         neighbors=[j for j in active if j not in idx and
-                   idx[0]*dt-1.3*step<=j*dt<=idx[-1]*dt+1.3*step]
+                   (idx[0]<j<idx[-1] if p.groove_triple_style==EXPANDED_STYLE
+                    else idx[0]*dt-1.3*step<=j*dt<=idx[-1]*dt+1.3*step)]
         if any(j in fixed for j in neighbors) or len(neighbors)> (3 if p.difficulty=="hard" else 2):
             continue
         # Avoid creating a burst that crosses a barline in this first version.
@@ -165,6 +171,10 @@ def _candidate(m,p,i,candidates,source_rows,length,phase,hat_full,preferred=None
         trial=list(notes)
         for j in neighbors: trial[j]=0
         for j,n in zip(idx,colors): trial[j]=n
+        if p.groove_triple_style==EXPANDED_STYLE:
+            from .groove_connectivity import connected
+            cycle=8 if p.groove_phrase_cadence=="call_resp_8bar" else 4
+            if not connected(trial,idx,round(step/dt),phase%cycle==cycle-1):continue
         if trial==notes: continue
         # Reuse phase within recurring phrases; move the response later in the bar.
         cycle=8 if p.groove_phrase_cadence=="call_resp_8bar" else 4
@@ -192,7 +202,8 @@ def strict_source_at(t,p,ov):
     rule=explicit_rule(ov,p.difficulty,_find_section_override(t,ov),p.course_source_mode)
     return bool(rule and rule[0]=="strict")
 
-def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_bars=(),*,warped=False,strict_at=None,claimed_bars=None):
+def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_bars=(),*,warped=False,strict_at=None,claimed_bars=None, trace=None):
+    trace={} if trace is None else trace
     stats={"runs":0,"changed":0,"removed":0,"added":0,"expanded":0,"gallop":0,"fast_driving":0,"midtempo_rock":0,
            "motifs_reused":0,"motif_rhythms_reused":0,"rests_reused":0}
     stats.update(status="not_requested", recognized_bars=0, eligible_bars=0)
@@ -237,6 +248,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
         stats[run.family]+=1
         for i in range(run.first,run.end):
             m,p=measures[i],plans[i]
+            trace.setdefault(i,{}).update(family=run.family,section=run.section)
             if (i in blocked or p.groove_triple_style not in STYLES or p.difficulty not in ("hard","oni","ura")
                 or p.follow_mode!="drums" or p.is_blast_zone or p.free_timing or m.free_timing
                 or len(m.notes)<16 or len(m.notes)%16 or p.low_energy_guitar
@@ -244,6 +256,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 or any(m.start_sec<t<m.end_sec for t in bounds)):
                 continue
             eligible.append(i)
+            trace.setdefault(i,{})["native_eligible"]=True
         stats["eligible_bars"]+=len(eligible)
         # Partition on gaps/setting changes; don't carry cadence or density
         # budgets across a section override.
@@ -344,6 +357,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
             # proposal failed, let the classic engine try instead. Once a
             # chunk has a playable motif, retain its intentional plain bars.
             if not selected and not resting:
+                for i in chunk:trace.setdefault(i,{})["native_result"]="no_valid_selection"
                 stats["native_empty_chunks"]+=1
                 continue
             if claimed_bars is not None:
@@ -355,6 +369,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 old=measures[i].notes
                 length,notes=selected.get(i,(0,recovery.get(i,old)))
                 memory.remember(keys[i],memory.position(i)[1],length,old,notes)
+                trace.setdefault(i,{}).update(engine="native_burst" if length else ("recovery" if notes!=old else "native_plain"), pattern_target=length)
                 if not length:
                     if notes!=old:
                         out[i]=measures[i].model_copy(update={"notes":notes})

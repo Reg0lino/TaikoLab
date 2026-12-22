@@ -21,9 +21,10 @@ class Motif:
 
 
 def _label(label):
-    value=_section_key(label)
-    if value in FINAL_CHORUS:value="chorus"
-    return value if value not in GENERIC and any(c.isalpha() for c in value) else None
+    # Shared vocabulary; native expansion still requires its existing
+    # authored-grid signature, phase, settings and freshly validated proposal.
+    from .section_motifs import section_identity
+    return section_identity(label)
 
 
 def _source_signature(rows,size):
