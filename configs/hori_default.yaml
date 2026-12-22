@@ -3,13 +3,13 @@
 
 max_nps_easy: 2.2
 max_nps_normal: 3.8
-max_nps_hard: 6.8
+max_nps_hard: 9.0
 max_nps_oni: 11.5
 
 # Minimum milliseconds between hits per difficulty (prevents Easy/Normal from feeling like Hard!)
 min_gap_ms_easy: 240.0
 min_gap_ms_normal: 135.0
-min_gap_ms_hard: 80.0
+min_gap_ms_hard: 65.0
 min_gap_ms_oni: 55.0
 
 blast_bpm_threshold: 215.0

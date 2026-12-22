@@ -14,8 +14,8 @@ def fixture(bpm=200,course="hard",pattern=(0,2,4,6,8,10,12,14)):
     return a,ms,ps,c,data
 
 class ExpansionTests(unittest.TestCase):
-    def test_fast_driving_inserts_anchored_triples(self):
-        a,ms,ps,c,data=fixture()
+    def test_midtempo_driving_inserts_anchored_triples(self):
+        a,ms,ps,c,data=fixture(170)
         old=deepcopy(ms)
         out,st=run(a,ms,ps,c)
         self.assertGreater(st["added"],0)

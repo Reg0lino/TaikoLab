@@ -2,7 +2,7 @@
 from collections import Counter
 from copy import copy
 
-from .groove_aware import STYLES, _roll_bars, apply_groove_aware, strict_source_at
+from .groove_aware import EXPANDED_STYLE, STYLES, _roll_bars, apply_groove_aware, strict_source_at
 
 HYBRID = "hybrid"
 HITS = (1,2,3,4)
@@ -58,6 +58,9 @@ def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
               or p.density_scale<.999 or (m.numerator,m.denominator)!=(4,4)
               or len(m.notes) not in (16,32) or m.end_sec<=m.start_sec):
             skipped["grid_or_safety"]+=1
+        elif (stats.get("fast_compound",{}).get("eligible",0)>0 and
+              p.groove_triple_style==EXPANDED_STYLE and 180<=m.bpm<250):
+            skipped["fast_source_preserved"]+=1
         elif not _has_budget(p):skipped["zero_pattern_budget"]+=1
         else:
             eligible.add(i)

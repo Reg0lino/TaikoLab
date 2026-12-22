@@ -234,6 +234,8 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
     stats["valid_proposals"]={}
     stats["recovery_bars"]=0
     stats["recovery_removed"]=0
+    stats["fast_compound"]={"eligible":0,"selected":0,"bars":[],"patterns":{},"no_safe_candidate":0}
+    from .fast_punk_phrases import fast_run, compound_candidate
     if strict_at is None:
         strict_at=strict_source_at
     rows=_groups(bars,data.get("drum_hits") or [])
@@ -277,6 +279,17 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
             families=list(reversed(list(_families(plans[chunk[0]]))))
             budgets={length:max(0,int(len(chunk)*min(1.,amount)+.5)) for length,amount in families if amount>0}
             proposals={}
+            compounds={}
+            fast_bars={i for i in chunk if fast_run(run) and plans[i].groove_triple_style==EXPANDED_STYLE}
+            stats["fast_compound"]["eligible"]+=len(fast_bars)
+            attempted=set()
+            # Fast phrases have a shared ceiling and fixed GP-relative
+            # slots. A failed candidate means retain the real beat.
+            fast_cap=(len(chunk)+1)//2 if fast_bars else len(chunk)
+            if fast_bars:
+                fast_cap=min(fast_cap,sum(budgets.values()))
+                stats["fast_compound"].setdefault("plain_reserved",0)
+                stats["fast_compound"]["plain_reserved"]+=sum(phases[i]%4 in (0,2) for i in fast_bars)
             # Reserve only bars where actual tail recovery is safe.
             # Zero pattern budgets remain a no-op. A fully failed native
             # chunk still falls back to Classic, without thinning first.
@@ -293,6 +306,20 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 if cache_key in proposals:return proposals[cache_key]
                 p=plans[i]
                 phase=phases[i]
+                if i in fast_bars:
+                    if phase%4 in (0,2) or (length==2 and phase%4!=3):
+                        return None
+                    if length in (2,3):
+                        attempted.add(i)
+                        compound=compound_candidate(measures[i],p,i,candidates,rows[i],length,phase,hat_full,preferred)
+                        candidate=None
+                        if compound is not None:
+                            candidate,groups=compound
+                            compounds[i,tuple(candidate)]=groups
+                            if preferred is None:
+                                stats["valid_proposals"][length]=stats["valid_proposals"].get(length,0)+1
+                        proposals[cache_key]=candidate
+                        return candidate
                 candidate=None
                 alternatives=[]
                 if p.groove_triple_style==EXPANDED_STYLE:
@@ -316,6 +343,8 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
             def cadence_rank(i):
                 phase=phases[i]
                 cycle=8 if plans[i].groove_phrase_cadence=="call_resp_8bar" else 4
+                if i in fast_bars:
+                    return (phase%4==1,phase%cycle==1,-phase%4,-phase)
                 return (memory.final_response(i,plans[i]),phase%cycle in (cycle-2,cycle-1),phase%cycle,-phase)
 
             # Revalidate remembered selections before assigning new motifs.
@@ -330,7 +359,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                     score=match_score(old,measures[i].notes,proposed) if proposed is not None else 0
                     if score:
                         choices.append((score,cadence_rank(i),i,proposed))
-                for score,_,i,notes in sorted(choices,reverse=True)[:budgets[length]]:
+                for score,_,i,notes in sorted(choices,reverse=True)[:min(budgets[length],max(0,fast_cap-len(selected)))]:
                     selected[i]=(length,notes)
                     budgets[length]-=1
                     stats["motifs_reused"]+=1
@@ -349,14 +378,17 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                     candidate=propose(i,length)
                     if candidate is not None:
                         choices.append((cadence_rank(i),i,candidate))
-                for _,i,notes in sorted(choices,reverse=True)[:budgets[length]]:
+                for _,i,notes in sorted(choices,reverse=True)[:min(budgets[length],max(0,fast_cap-len(selected)))]:
                     selected[i]=(length,notes)
                     budgets[length]-=1
+
+            stats["fast_compound"]["no_safe_candidate"]+=sum(
+                not any(bar==i for bar,_ in compounds) for i in attempted)
 
             # A recognized groove is not necessarily arrangeable. If every
             # proposal failed, let the classic engine try instead. Once a
             # chunk has a playable motif, retain its intentional plain bars.
-            if not selected and not resting:
+            if not selected and not resting and not fast_bars:
                 for i in chunk:trace.setdefault(i,{})["native_result"]="no_valid_selection"
                 stats["native_empty_chunks"]+=1
                 continue
@@ -378,6 +410,14 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                         stats["recovery_removed"]+=count
                         stats["removed"]+=count
                     continue
+                groups=compounds.get((i,tuple(notes)))
+                if groups:
+                    fast=stats["fast_compound"]
+                    fast["selected"]+=1
+                    fast["bars"].append(i+1)
+                    label="+".join(map(str,groups))
+                    fast["patterns"][label]=fast["patterns"].get(label,0)+1
+                    trace[i]["fast_compound"]=label
                 stats["selected_patterns"][length]=stats["selected_patterns"].get(length,0)+1
                 out[i]=measures[i].model_copy(update={"notes":notes})
                 stats["changed"]+=1
