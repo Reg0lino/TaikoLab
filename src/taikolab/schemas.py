@@ -13,7 +13,7 @@ RhythmSourcePolicy = Literal["strict", "preferred", "automatic"]
 TomMode = Literal["legacy", "faithful", "creative"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
-GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases", "musical_hybrid", "groove_aware", "groove_expanded"]
+GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases", "musical_hybrid", "groove_aware", "groove_expanded", "groove_blocks"]
 PhraseCadence = Literal["classic_4bar", "turnaround", "escalate_4bar", "call_resp_8bar", "asymmetric"]
 FollowMode = Literal[
     "auto",

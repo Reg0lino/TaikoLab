@@ -37,6 +37,7 @@
     line(Object.entries(report.engines||{}).map(([k,v])=>k.replaceAll("_"," ")+": "+v).join(" · "));
     const g=report.groove||{};
     if(g.status) line("Groove recognition: "+g.status+" · recognized "+(g.recognized_bars||0)+" · eligible "+(g.eligible_bars||0)+" · native changed "+(g.changed||0)+" · Classic fallback changed "+(g.fallback_changed||0));
+    if(g.groove_blocks) line("Multi-measure calls: "+g.groove_blocks.committed_calls+" / "+g.groove_blocks.scheduled_calls+" · call bars "+g.groove_blocks.call_bars.length+" · original response bars "+g.groove_blocks.response_bars.length+" · rejected "+g.groove_blocks.rejected_bars.length+" · "+Object.entries(g.groove_blocks.patterns||{}).map(([k,v])=>k+": "+v).join(" · "));
     if(g.fast_compound) line("Fast compound phrases: "+g.fast_compound.selected+" selected / "+g.fast_compound.eligible+" eligible · "+Object.entries(g.fast_compound.patterns||{}).map(([k,v])=>k+": "+v).join(" · ")+" · no safe candidate: "+g.fast_compound.no_safe_candidate);
     if(g.recognition?.feature_rejections) line("Recognition rejections: "+Object.entries(g.recognition.feature_rejections).map(([k,v])=>k+": "+v).join(" · "));
     for(const [label,motif] of [["Classic",report.section_motifs],["Classic fallback",g.section_motifs]]) {
@@ -58,7 +59,7 @@
     for(const b of report.bars||[]) {
       if(filter.value!=="all" && filter.value!==b.engine)continue;
       row([b.bar,b.start_sec,b.bpm,b.style+" / "+b.engine,b.family||b.section,
-        [b.protected?"protected":null,b.native_result,b.fallback_result,b.pattern_target?"target "+b.pattern_target:null,b.motif_match?("motif "+b.motif_match+" from bar "+b.motif_reference_bar):b.motif_compatible_reference?("compatible bar "+b.motif_compatible_reference):null,b.rolling_triple?"rolling triple":null,b.fast_compound?"fast "+b.fast_compound:null,b.final_changed?"later edit":null].filter(Boolean).join(" · "),
+        [b.protected?"protected":null,b.native_result,b.fallback_result,b.pattern_target?"target "+b.pattern_target:null,b.motif_match?("motif "+b.motif_match+" from bar "+b.motif_reference_bar):b.motif_compatible_reference?("compatible bar "+b.motif_compatible_reference):null,b.rolling_triple?"rolling triple":null,b.fast_compound?"fast "+b.fast_compound:null,b.block_role?"block "+b.block_role:null,b.final_changed?"later edit":null].filter(Boolean).join(" · "),
         "+"+b.added+" / −"+b.removed+" / "+b.recolored,b.final_hits]);
     }
     body.append(table);

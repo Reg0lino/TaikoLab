@@ -403,6 +403,7 @@
               <option value="musical_hybrid" title="Beat-anchored creative phrases; Hard favors same-color doubles/triples. Oni/Ura allow longer motifs. Straight 4/4 only.">Anchored Motifs</option>
               <option value="groove_aware" title="Opt-in Hard/Oni/Ura drums: recognize stable 4/4 backbeats (midtempo rock, driving grooves and gallops) across one- or two-bar patterns from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Shape Hits)</option>
               <option value="groove_expanded" title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors, adding limited offbeat hits at physically safe spacing. Preserve gallop spacing, accents, fills and strict rules. Falls back to Groove-Aware thinning within confirmed runs if expansion is unsafe. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Add Bursts)</option>
+              <option value="groove_blocks" title="Fast Hard/Oni/Ura drum grooves only. Alternate contiguous triple-chain calls and unchanged source-groove responses. Triples sets call duration; complexity sets color variation. Double/quad/stream sliders are not used in this experimental mode. Unsafe or unrecognized passages retain the source mapping.">Groove-Aware (Multi-Measure Calls)</option>
             </select>
           </label>
         </div>
@@ -958,6 +959,7 @@
                       <option value="musical_hybrid">Anchored Motifs</option>
                       <option value="groove_aware" title="Opt-in Hard/Oni/Ura drums: recognize stable 4/4 backbeats (midtempo rock, driving grooves and gallops) across one- or two-bar patterns from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Shape Hits)</option>
                       <option value="groove_expanded" title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors, adding limited offbeat hits at physically safe spacing. Preserve gallop spacing, accents, fills and strict rules. Falls back to Groove-Aware thinning within confirmed runs if expansion is unsafe. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Add Bursts)</option>
+                      <option value="groove_blocks" title="Fast Hard/Oni/Ura drum grooves only. Alternate contiguous triple-chain calls and unchanged source-groove responses. Triples sets call duration; complexity sets color variation. Double/quad/stream sliders are not used in this experimental mode. Unsafe or unrecognized passages retain the source mapping.">Groove-Aware (Multi-Measure Calls)</option>
                     </select>
                   </label>
                   <label style="flex:1">Cadence
@@ -1330,6 +1332,6 @@
   <script src="/static/app.js?v=mapping-1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
-  <script src="/static/build-report.js?v=4"></script>
+  <script src="/static/build-report.js?v=multi-measure-1"></script>
 </body>
 </html>

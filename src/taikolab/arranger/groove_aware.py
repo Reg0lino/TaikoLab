@@ -7,7 +7,8 @@ from .groove_memory import MotifMemory, match_score, settings_key
 
 STYLE = "groove_aware"
 EXPANDED_STYLE = "groove_expanded"
-STYLES = frozenset((STYLE, EXPANDED_STYLE))
+BLOCK_STYLE = "groove_blocks"
+STYLES = frozenset((STYLE, EXPANDED_STYLE, BLOCK_STYLE))
 HITS = {1,2,3,4}
 CORE = {"kick","snare"}
 MIN_REPEAT = 4
@@ -84,7 +85,7 @@ def _families(p):
 
 def wants_groove(p):
     return (p.groove_triple_style in STYLES and p.follow_mode=="drums" and
-            p.difficulty in ("hard","oni","ura") and any(amount>0 for _,amount in _families(p)))
+            p.difficulty in ("hard","oni","ura") and (bool(p.groove_triple_density) if p.groove_triple_style==BLOCK_STYLE else any(amount>0 for _,amount in _families(p))))
 
 def _motif(notes, idx, fixed, p):
     old=tuple(notes[j] for j in idx)
@@ -194,7 +195,8 @@ def recognized_bars(analysis,slots,plans,*,warped=False):
         abs(s.start_sec-b.start)>.001 or abs(s.end_sec-b.end)>.001 or
         (s.numerator,s.denominator)!=(b.numerator,b.denominator) for s,b in zip(slots,bars)):
         return set()
-    return {i for run in detect(data) for i in range(run.first,run.end)}
+    return {i for run in detect(data) for i in range(run.first,run.end)
+            if plans[i].groove_triple_style!=BLOCK_STYLE}
 
 def strict_source_at(t,p,ov):
     from .rhythm_sources import explicit_rule
@@ -273,6 +275,14 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
             # GP-relative phase survives a fill or protected bar interrupting
             # a recognized run. Repeated sections can keep the same call/response.
             phases={i:memory.phase(i) for i in chunk}
+            if plans[chunk[0]].groove_triple_style==BLOCK_STYLE:
+                from .groove_blocks import arrange_chunk
+                selected=arrange_chunk(measures,plans,candidates,rows,chunk,phases,
+                                       hat_full,fast_run(run),trace,stats)
+                if claimed_bars is not None:claimed_bars.update(chunk)
+                for i,notes in selected.items():
+                    out[i]=measures[i].model_copy(update={"notes":notes})
+                continue
             keys={i:memory.key(i,measures[i],plans[i],rows[i],run.family) for i in chunk}
             recalls={i:memory.recall(keys[i],memory.position(i)[1],measures[i].notes) for i in chunk}
             selected={}
