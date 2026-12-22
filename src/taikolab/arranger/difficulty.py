@@ -536,7 +536,15 @@ def build_course(
         before_classic = measures
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
                                        protected_bars=legacy_protected, section_motifs=memory)
+        from .rolling_triples import apply_rolling_triples
+        rolling_protected=motif_protected | {i for i,m in enumerate(before_classic)
+            if strict_source_at((m.start_sec+m.end_sec)/2,plans[i],overrides)}
+        measures,rolling_stats=apply_rolling_triples(before_classic,measures,plans,drum_cands,
+                                                      rolling_protected,memory)
         classic_motif_stats = memory.finish(before_classic,measures,report_trace)
+        classic_motif_stats["rolling_triples"]=rolling_stats
+        for bar in rolling_stats["bars"]:
+            report_trace.setdefault(bar-1,{})["rolling_triple"]=True
         print(f"[TaikoLab Section Motifs] {effective_rule_diff}: {classic_motif_stats}")
     elif legacy_protected:
         measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,

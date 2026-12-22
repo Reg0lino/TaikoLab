@@ -119,27 +119,55 @@ def _signature(rows):
     return result
 
 
+def _near_overlap(a,b):
+    """One-to-one comparison with one comparison-cell tolerance."""
+    remaining=set(b)
+    matches=0
+    for j in sorted(a):
+        near=[k for k in remaining if abs(j-k)<=1]
+        if near:
+            remaining.remove(min(near,key=lambda k:(abs(j-k),k)))
+            matches+=1
+    return matches/max(1,len(a)+len(b)-matches)
+
+
+def compatibility_reason(a,b):
+    # A changing crash is an accent, not a different underlying groove.
+    # Real tom fills and substantially shifted backbeats still veto reuse.
+    if len(a["tom"])>1 or len(b["tom"])>1:return "tom_fill"
+    if len(a["kick"]|a["snare"])<3 or len(b["kick"]|b["snare"])<3:return "sparse_core"
+    if not a["snare"] or not b["snare"] or _near_overlap(a["snare"],b["snare"])<.60:
+        return "backbeat_difference"
+    if not a["kick"] or not b["kick"] or _near_overlap(a["kick"],b["kick"])<.50:
+        return "kick_difference"
+    return None
+
+
 def _compatible(a,b):
-    if a["tom"] or b["tom"]:return False
-    if not a["snare"] or a["snare"]!=b["snare"] or a["crash"]!=b["crash"]:return False
-    if len(a["kick"]|a["snare"])<3 or len(b["kick"]|b["snare"])<3:return False
-    union=a["kick"]|b["kick"]
-    return bool(union) and len(a["kick"]&b["kick"])/len(union)>=.67
+    return compatibility_reason(a,b) is None
 
 
 def _plan_key(p):
-    return settings_key(p)+tuple(getattr(p,k,None) for k in (
-        "max_groove_triples","groove_triple_ramp","rhythm_sources","gp_accent","gp_tremolo",
-        "vocal_sensitivity","guitar_min_strength","vocal_min_strength","big_note_threshold",
-        "quiet_guitar_behavior","quiet_guitar_rms_threshold","fill_roll_density"))
+    # Match the actual phrase vocabulary and source-selection policy. Mapper
+    # accent flags and detection sensitivity are not motif settings: the
+    # current bar's own pocket generator and prepared notes remain authoritative.
+    fields=("difficulty","follow_mode","course_source_mode","rhythm_sources",
+            "groove_triple_style","groove_phrase_cadence","groove_double_density",
+            "groove_triple_density","groove_quad_density","groove_stream_density",
+            "groove_triple_complexity","max_groove_triples","groove_triple_max_hits",
+            "groove_triple_max_bpm","groove_don_kat_balance","groove_syncopation_variety",
+            "snare_upbeat_triple_chance","invert_colors","min_gap_ms")
+    return tuple(getattr(p,k,None) for k in fields)
 
 
 class SectionMotifs:
     def __init__(self, analysis, measures, plans, protected=(), *, warped=False, strict_at=None):
         self.sections=[]; self.by_bar={}; self.reference={}; self.seeds={}; self.breaks=set(); self.anchor_bars=set()
         self.stats=dict(status="no_compatible_repeats",markers=0,unresolved=0,repeated_sections=0,
-                        compatible_phases=0,shifted_selections=0,reused_choices=0,
-                        exact_motifs=0,rhythm_motifs=0,labels={})
+                        compatible_phases=0,shifted_selections=0,shifted_phrases=0,reused_choices=0,
+                        exact_motifs=0,rhythm_motifs=0,labels={}, candidate_section_pairs=0,
+                        phase_pairs=0, phase_rejections={}, bar_rejections={},
+                        rejected_section_pairs=0)
         if warped:
             self.stats["status"]="warped_grid";return
         data=analysis.model_dump(mode="json",include={"midi_measure_spans","gp_hints","drum_hits"})
@@ -172,40 +200,63 @@ class SectionMotifs:
         blocked=set(protected)
         signatures=[_signature(r) for r in _groups(bars,data.get("drum_hits") or [])]
         prior=defaultdict(list)
-        def safe(i):
+        def unsafe_reason(i):
             m,p=measures[i],plans[i]
-            return (i not in blocked and (m.numerator,m.denominator)==(4,4)
-                    and len(m.notes) in (16,32) and m.bpm>0
-                    and getattr(p,"groove_triple_style",None)=="hybrid"
-                    and all(n in (0,1,2) for n in m.notes)
-                    and not getattr(p,"free_timing",False) and not getattr(m,"free_timing",False)
-                    and not getattr(p,"low_energy_guitar",False) and not getattr(p,"is_blast_zone",False)
-                    and getattr(p,"density_scale",1.)>=.999 and not (strict_at and strict_at(i)))
-        safe_bars={i for i in range(len(measures)) if safe(i)}
+            if i in blocked:return "protected"
+            if (m.numerator,m.denominator)!=(4,4) or len(m.notes) not in (16,32) or m.bpm<=0:return "grid"
+            if getattr(p,"groove_triple_style",None)!="hybrid":return "style"
+            if any(n not in (0,1,2) for n in m.notes):return "big_or_roll"
+            if getattr(p,"free_timing",False) or getattr(m,"free_timing",False):return "free_timing"
+            if getattr(p,"low_energy_guitar",False) or getattr(p,"is_blast_zone",False):return "special_passage"
+            if strict_at and strict_at(i):return "strict_source"
+            return None
+        reasons={i:unsafe_reason(i) for i in range(len(measures))}
+        self.stats["bar_rejections"]=dict(Counter(r for r in reasons.values() if r))
+        rejected=Counter()
         for sec in self.sections:
             if sec.identity is None:continue
             options=[]
             for old in prior[sec.identity]:
+                self.stats["candidate_section_pairs"]+=1
                 pairs=[]
                 comparable=0
                 for phase in range(min(sec.end-sec.start,old.end-old.start)):
                     i,j=sec.start+phase,old.start+phase
-                    if i not in safe_bars or j not in safe_bars:continue
+                    self.stats["phase_pairs"]+=1
+                    if reasons[i] or reasons[j]:
+                        rejected[reasons[i] or reasons[j]]+=1;continue
                     m,x=measures[i],measures[j]
                     p,q=plans[i],plans[j]
-                    if (len(x.notes)!=len(m.notes) or abs(m.bpm/x.bpm-1)>.10
-                        or _plan_key(p)!=_plan_key(q)):continue
+                    if len(x.notes)!=len(m.notes):
+                        rejected["grid_size"]+=1;continue
+                    if abs(m.bpm/x.bpm-1)>.15:
+                        rejected["tempo_difference"]+=1;continue
+                    if _plan_key(p)!=_plan_key(q):
+                        rejected["pattern_or_source_settings"]+=1;continue
+                    # Density reductions are respected locally; never borrow a
+                    # seed from a substantially different density/NPS context.
+                    density_a=getattr(p,"density_scale",1.) or 1.
+                    density_b=getattr(q,"density_scale",1.) or 1.
+                    nps_a=getattr(p,"max_nps",None) or 1.
+                    nps_b=getattr(q,"max_nps",None) or 1.
+                    if abs(density_a-density_b)>.1 or abs(nps_a/nps_b-1)>.15:
+                        rejected["density_context"]+=1;continue
                     comparable+=1
-                    if _compatible(signatures[i],signatures[j]):pairs.append((i,j))
-                # Single arbitrary bars or sparse evidence do not identify a section.
-                if len(pairs)>=2 and len(pairs)>=.5*comparable:
+                    reason=compatibility_reason(signatures[i],signatures[j])
+                    if reason:rejected[reason]+=1
+                    else:pairs.append((i,j))
+                # A few incompatible bars do not invalidate a mostly repeating
+                # section. Only validated pairs participate, never the entire section.
+                if len(pairs)>=2 and len(pairs)>=.30*comparable:
                     options.append((len(pairs),len(pairs)/comparable,-old.start,old,pairs))
+                else:self.stats["rejected_section_pairs"]+=1
             if options:
                 _,_,_,old,pairs=max(options,key=lambda option:option[:3])
                 self.reference.update(pairs)
                 self.breaks.update((sec.start,sec.end,old.start,old.end))
                 self.stats["repeated_sections"]+=1
             prior[sec.identity].append(sec)
+        self.stats["phase_rejections"]=dict(rejected)
         self.anchor_bars=set(self.reference.values())
         self.stats["compatible_phases"]=len(self.reference)
         if self.reference:self.stats["status"]="active"
@@ -224,6 +275,12 @@ class SectionMotifs:
                 chosen.remove(donor);chosen.add(target)
                 self.stats["shifted_selections"]+=1
         return sorted(chosen)
+
+    def has_choice(self,stage,i,partner=None):
+        j=self.reference.get(i)
+        if j is None:return False
+        if partner is not None and self.reference.get(partner)!=j+partner-i:return False
+        return (stage,j) in self.seeds
 
     def seed(self, stage, i, original, partner=None):
         j=self.reference.get(i)

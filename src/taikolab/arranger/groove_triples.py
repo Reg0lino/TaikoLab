@@ -1555,6 +1555,24 @@ def _place_phrase_in_run(
         if block_len < 2:
             continue
         phrase_start = pos + 2 if block_len >= 3 else pos + 1
+        if section_motifs:
+            # One phrase per existing block as before. When a fill removed
+            # an earlier bar, prefer the previously selected GP-relative
+            # launch rather than counting from the shifted eligible run.
+            pair_default=phrase_start+1<block_end
+            choices=[]
+            for k in range(pos,block_end):
+                if (k+1<block_end)!=pair_default:continue
+                i=run[k]; partner=run[k+1] if pair_default else None
+                if not _bar_allows_triples(plans[i]) and not _bar_allows_quads(plans[i],out[i].bpm):
+                    continue
+                if section_motifs.has_choice(("full_phrase",pair_default),i,partner):
+                    choices.append(k)
+            if choices:
+                remembered=min(choices,key=lambda k:(abs(k-phrase_start),k))
+                if remembered!=phrase_start:
+                    section_motifs.stats["shifted_phrases"]+=1
+                    phrase_start=remembered
         m1_idx = run[phrase_start]
         p1 = plans[m1_idx]
         if not _bar_allows_triples(p1) and not _bar_allows_quads(p1, out[m1_idx].bpm):

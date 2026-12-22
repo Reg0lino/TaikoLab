@@ -90,6 +90,11 @@ def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
                     plans[min(eligible)].difficulty,
                     protected_bars=set(range(len(native)))-eligible,
                     break_before=breaks, **({"section_motifs":memory} if memory is not None else {}))
+    rolling_stats=None
+    if memory is not None:
+        from .rolling_triples import apply_rolling_triples
+        proposed,rolling_stats=apply_rolling_triples(native,proposed,fallback_plans,drum_candidates,
+                                                     set(range(len(native)))-eligible,memory)
     # Defense-in-depth: don't ever accept a change outside the fallback mask.
     out=list(native)
     for i in eligible:
@@ -106,4 +111,8 @@ def apply_groove_with_fallback(analysis, measures, plans, candidates, overrides,
         stats["fallback_recolored"]+=sum(a in HITS and b in HITS and a!=b for a,b in zip(m.notes,n.notes))
     if memory is not None:
         stats["section_motifs"]=memory.finish(native,out,trace)
+        stats["section_motifs"]["rolling_triples"]=rolling_stats
+        for bar in rolling_stats["bars"]:
+            if out[bar-1].notes!=native[bar-1].notes:
+                trace.setdefault(bar-1,{})["rolling_triple"]=True
     return out,stats
