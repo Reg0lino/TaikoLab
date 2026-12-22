@@ -226,10 +226,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
     diagnostics={}
     runs=detect(data,diagnostics)
     stats["recognition"]=diagnostics
-    if not runs:
-        stats["status"]="no_confirmed_runs"
-        return measures,stats
-    stats["status"]="confirmed_runs"
+    stats["status"]="confirmed_runs" if runs else "no_confirmed_runs"
     stats["recognized_bars"]=sum(r.end-r.first for r in runs)
     stats["native_empty_chunks"]=0
     stats["selected_patterns"]={}
@@ -245,6 +242,21 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
     bounds={t for sec in overrides.sections for t in (sec.start_sec,sec.end_sec)} if overrides else set()
     hat_full=bool(overrides and overrides.hihat_mode=="full")
     out=list(measures)
+    double_claimed=set()
+    if any(p.groove_triple_style==BLOCK_STYLE for p in plans):
+        from .groove_doublepace import arrange_doublepace
+        double_edits,double_claimed=arrange_doublepace(
+            data,bars,measures,plans,candidates,blocked,bounds,strict_at,overrides,hat_full,trace,stats)
+        double_ids=stats["doublepace_blocks"].get("source_bar_ids",[])
+        stats["recognized_bars"]=len({i+1 for r in runs for i in range(r.first,r.end)}|set(double_ids))
+        if double_ids:
+            stats["status"]="doublepace_and_native" if runs else "doublepace_confirmed"
+        if double_claimed:
+            stats["eligible_bars"]+=len(double_claimed)
+            if claimed_bars is not None:claimed_bars.update(double_claimed)
+            for i,notes in double_edits.items():
+                out[i]=measures[i].model_copy(update={"notes":notes})
+    if not runs:return out,stats
     memory=MotifMemory(data,bars)
     for run in runs:
         eligible=[]
@@ -253,7 +265,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
         for i in range(run.first,run.end):
             m,p=measures[i],plans[i]
             trace.setdefault(i,{}).update(family=run.family,section=run.section)
-            if (i in blocked or p.groove_triple_style not in STYLES or p.difficulty not in ("hard","oni","ura")
+            if (i in blocked or i in double_claimed or p.groove_triple_style not in STYLES or p.difficulty not in ("hard","oni","ura")
                 or p.follow_mode!="drums" or p.is_blast_zone or p.free_timing or m.free_timing
                 or len(m.notes)<16 or len(m.notes)%16 or p.low_energy_guitar
                 or strict_at((m.start_sec+m.end_sec)/2,p,overrides)

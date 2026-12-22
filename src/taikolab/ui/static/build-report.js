@@ -37,6 +37,7 @@
     line(Object.entries(report.engines||{}).map(([k,v])=>k.replaceAll("_"," ")+": "+v).join(" · "));
     const g=report.groove||{};
     if(g.status) line("Groove recognition: "+g.status+" · recognized "+(g.recognized_bars||0)+" · eligible "+(g.eligible_bars||0)+" · native changed "+(g.changed||0)+" · Classic fallback changed "+(g.fallback_changed||0));
+    if(g.doublepace_blocks?.recognized_logical_bars) line("Double-time feel: "+g.doublepace_blocks.recognized_logical_bars+" logical bars · "+g.doublepace_blocks.committed_calls+" calls · "+g.doublepace_blocks.changed_source_bars+" source bars changed · "+Object.entries(g.doublepace_blocks.patterns||{}).map(([k,v])=>k+": "+v).join(" · "));
     if(g.groove_blocks) line("Multi-measure calls: "+g.groove_blocks.committed_calls+" / "+g.groove_blocks.scheduled_calls+" · call bars "+g.groove_blocks.call_bars.length+" · original response bars "+g.groove_blocks.response_bars.length+" · rejected "+g.groove_blocks.rejected_bars.length+" · "+Object.entries(g.groove_blocks.patterns||{}).map(([k,v])=>k+": "+v).join(" · "));
     if(g.fast_compound) line("Fast compound phrases: "+g.fast_compound.selected+" selected / "+g.fast_compound.eligible+" eligible · "+Object.entries(g.fast_compound.patterns||{}).map(([k,v])=>k+": "+v).join(" · ")+" · no safe candidate: "+g.fast_compound.no_safe_candidate);
     if(g.recognition?.feature_rejections) line("Recognition rejections: "+Object.entries(g.recognition.feature_rejections).map(([k,v])=>k+": "+v).join(" · "));

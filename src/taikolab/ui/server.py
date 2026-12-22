@@ -1118,6 +1118,14 @@ def create_app() -> FastAPI:
         title = ""
         artist = ""
         start_dir = initialdir if initialdir and Path(initialdir).is_dir() else None
+        # MusicXML selection must survive closing/reopening the wizard,
+        # even when the user has not yet started a successful build.
+        if kind == "musicxml":
+            cfg = load_config()
+            prefs = load_wizard_preferences(cfg.root_dir)
+            saved_dir = prefs.get("last_musicxml_directory")
+            if isinstance(saved_dir, str) and saved_dir and Path(saved_dir).is_dir():
+                start_dir = saved_dir
 
         if kind == "audio":
             path_str = filedialog.askopenfilename(
@@ -1151,6 +1159,12 @@ def create_app() -> FastAPI:
                 filetypes=[("MusicXML scores", "*.musicxml *.xml *.mxl"), ("All files", "*.*")],
                 initialdir=start_dir,
             )
+            if path_str:
+                try:
+                    save_wizard_preferences(cfg.root_dir,
+                                            last_musicxml_directory=str(Path(path_str).parent))
+                except (OSError, ValueError) as exc:
+                    print(f"[TaikoLab] Could not save MusicXML browse directory: {exc}")
         elif kind == "folder":
             path_str = filedialog.askdirectory(title="Choose OpenTaiko / YataiDON Songs folder")
         elif kind == "exe":
