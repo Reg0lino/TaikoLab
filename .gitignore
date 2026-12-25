@@ -65,3 +65,11 @@ src/taikolab/ui/static/assets/mario.png
 /alignment_benchmarks/
 /Apply_TaikoLab_*
 /Fix_TaikoLab_*
+
+# Dated development documentation
+/TaikoLab_CHANGELOG_*.md
+/TaikoLab_NEXT_SESSION_HANDOVER_*.md
+
+# Local one-off maintenance scripts
+/Audit_TaikoLab_*
+/Migrate_TaikoLab_*
