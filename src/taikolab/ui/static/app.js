@@ -281,7 +281,8 @@ function isTextInputElement(el) {
 
 // --- WebAudio Synth Hitsounds with Boostable Gain & Limiter ---
 function ensureAudioCtx() {
-  if (!audioCtx) {
+  try {
+  if (!audioCtx || audioCtx.state === "closed") {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     audioCtx = new Ctx();
     const comp = audioCtx.createDynamicsCompressor();
@@ -304,16 +305,24 @@ function ensureAudioCtx() {
     metroLimiter.ratio.value = 20;
     metroLimiter.attack.value = 0.001;
     metroLimiter.release.value = 0.04;
-    qmetronomeMasterGain.connect(metroLimiter).connect(audioCtx.destination);
+    metronomeMasterGain.connect(metroLimiter).connect(audioCtx.destination);
   }
   if (audioCtx.state === "suspended") {
-    audioCtx.resume();
+    void audioCtx.resume().catch(error => console.warn("Audio resume failed:", error));
+  }
+  return true;
+  } catch (error) {
+    console.warn("Could not initialize synthesizer audio:", error);
+    const failed = audioCtx;
+    audioCtx = hitMasterGain = referenceMasterGain = metronomeMasterGain = null;
+    if (failed && failed.state !== "closed") void failed.close().catch(() => {});
+    return false;
   }
 }
 
 function playTaikoSound(noteCode, delaySec = 0) {
   if (!document.getElementById("chkHitsounds").checked) return;
-  ensureAudioCtx();
+  if (!ensureAudioCtx()) return;
   const now = audioCtx.currentTime + Math.max(0, delaySec);
 
   if (noteCode === 1 || noteCode === 3) {
@@ -342,7 +351,7 @@ function playTaikoSound(noteCode, delaySec = 0) {
 }
 
 function playTapTickSound() {
-  ensureAudioCtx();
+  if (!ensureAudioCtx()) return;
   const now = audioCtx.currentTime;
   const osc = audioCtx.createOscillator();
   const gain = audioCtx.createGain();
@@ -357,7 +366,7 @@ function playTapTickSound() {
 }
 
 function playGridMetronomeTick(tick, delaySec) {
-  ensureAudioCtx();
+  if (!ensureAudioCtx()) return;
   const now = audioCtx.currentTime + Math.max(0, delaySec);
   const osc = audioCtx.createOscillator();
   const gain = audioCtx.createGain();
@@ -404,7 +413,7 @@ function updateChartMetronome(course, startAt, endAt, offsetDelta) {
 
 function playReferenceSound(drumClass) {
   if (!document.getElementById("chkReferenceClicks").checked) return;
-  ensureAudioCtx();
+  if (!ensureAudioCtx()) return;
   const now = audioCtx.currentTime;
   const isKick = drumClass === "kick";
   const osc = audioCtx.createOscillator();
@@ -582,7 +591,15 @@ window.addEventListener("keydown", (event) => {
   toggleHighwayVisualSmoothing();
 }, true);
 
+let pendingLaneWheel = null;
+let laneWheelFrame = 0;
+function cancelLaneWheel() {
+  if (laneWheelFrame) cancelAnimationFrame(laneWheelFrame);
+  laneWheelFrame = 0;
+  pendingLaneWheel = null;
+}
 function seekToSec(t) {
+  cancelLaneWheel();
   resetChartMetronome();
   const dur = getChartDuration();
   const clamped = Math.max(0, Math.min(dur || 0, t));
@@ -860,11 +877,32 @@ function getSectionTrimLimitSec() {
   return Math.max(...ends) - importedOffset;
 }
 
+let tailChoiceData = null, tailChoiceManual = false;
+function suggestedTailCutoff(cutoffs) {
+  if (!cutoffs.length) return "";
+  const course = getActiveCourse();
+  const pinned = Number.isInteger(state.gridAnchorIdx) ? getBaseBarlinesForCourse(course)[state.gridAnchorIdx] : null;
+  if (Number.isFinite(pinned)) {
+    const match = cutoffs.find(t=>Math.abs(t-pinned)<=.025);
+    if (match !== undefined) return match.toFixed(3);
+  }
+  const baseTime = getCurrentTimeSec()-sectionDisplayOffset();
+  return cutoffs.reduce((best,t)=>Math.abs(t-baseTime)<Math.abs(best-baseTime)?t:best).toFixed(3);
+}
+function chooseHighwayTailCutoff() {
+  const select = document.getElementById("trimCutoffSelect");
+  select.value = suggestedTailCutoff(getSharedTailTrimCutoffs());
+  document.getElementById("btnApplyTailTrim").disabled = !select.value;
+}
 function refreshTailTrimControls() {
   const select = document.getElementById("trimCutoffSelect");
   if (!select) return;
   const currentCutoff = Number(state.data?.overrides?.trim_end_sec);
   const hasCurrentCutoff = Number.isFinite(currentCutoff) && currentCutoff > 0;
+  if (tailChoiceData !== state.data) {
+    tailChoiceData = state.data;
+    tailChoiceManual = false;
+  }
   const previousValue = select.value;
   const cutoffs = getSharedTailTrimCutoffs();
   select.innerHTML = '<option value="">Choose a barline</option>';
@@ -888,10 +926,12 @@ function refreshTailTrimControls() {
     option.disabled = true;
     select.appendChild(option);
   }
-  if (hasCurrentCutoff) {
-    select.value = currentOptionValue;
-  } else if (cutoffs.some((timeSec) => timeSec.toFixed(3) === previousValue)) {
+  if (tailChoiceManual && cutoffs.some(t=>t.toFixed(3)===previousValue)) {
     select.value = previousValue;
+  } else if (hasCurrentCutoff) {
+    select.value = currentOptionValue;
+  } else {
+    select.value = suggestedTailCutoff(cutoffs);
   }
 
   const fadeCheck = document.getElementById("chkTrimFade");
@@ -1391,6 +1431,25 @@ function selectAllChartItems() {
   updateSelectionUI();
 }
 
+function selectedSectionRange() {
+  const sec = state.data?.overrides?.sections?.[state.selectedSectionIdx];
+  return sec && sec.end_sec > sec.start_sec ? [sec.start_sec, Math.min(sec.end_sec, getSectionTrimLimitSec())] : null;
+}
+function sectionDisplayOffset() {
+  return state.importId ? getImportedOffsetDeltaSec() : (Number(state.data?.overrides?.global_offset_ms) || 0) / 1000;
+}
+function selectSectionNotes() {
+  const course = getActiveCourse();
+  const range = selectedSectionRange();
+  if (!course || !range || range[1] <= range[0]) return showToast("Select a section first.");
+  const offset = sectionDisplayOffset();
+  const lo = range[0] + offset, hi = range[1] + offset;
+  const {notes, rolls} = computeFlattenedEvents(course);
+  state.selectedKeys = new Set(notes.filter(n=>n.key && !n.identityAmbiguous && n.time >= lo-1e-7 && n.time < hi-1e-7).map(n=>n.key));
+  state.selectedRollKeys = new Set(rolls.filter(r=>r.startKey && !r.identityAmbiguous && r.end > lo+1e-7 && r.start < hi-1e-7).map(r=>r.startKey));
+  updateSelectionUI();
+  showToast(`Selected ${state.selectedKeys.size} notes and ${state.selectedRollKeys.size} rolls in section.`);
+}
 function setSingleNoteSelection(key) {
   state.selectedKeys.clear();
   state.selectedRollKeys.clear();
@@ -1463,9 +1522,18 @@ function updateSelectionUI() {
   const disabled = count === 0;
   const selectAllButton = document.getElementById("btnSelectAll");
   if (selectAllButton) selectAllButton.disabled = !state.data;
+  document.getElementById("btnSelectSectionNotes").disabled = !selectedSectionRange();
+  document.getElementById("btnRemoveBigNotes").disabled = !getActiveCourse();
+  document.getElementById("btnRemoveSectionBigNotes").disabled = !selectedSectionRange();
+  const canTransfer = (state.data?.chart?.courses?.length || 0)>1;
+  document.getElementById("btnSendSelection").disabled = !canTransfer || count===0;
+  document.getElementById("btnSendSection").disabled = !canTransfer || !selectedSectionRange();
+  for (const id of ["btnApplyKaBalance","btnShuffleKaBalance","btnApplySelectionComplexity","btnSmallSelection"])
+    document.getElementById(id).disabled = state.selectedKeys.size===0;
   document.getElementById("btnInchLeft").disabled = disabled;
   document.getElementById("btnInchRight").disabled = disabled;
   document.getElementById("btnFlipSelection").disabled = state.selectedKeys.size === 0;
+  document.getElementById("btnQuantizeNotes").disabled = state.selectedKeys.size === 0;
   for (const id of ["btnSetDonSelection", "btnSetKaSelection", "btnSetBigDonSelection", "btnSetBigKaSelection"]) {
     document.getElementById(id).disabled = state.selectedKeys.size === 0;
   }
@@ -1825,6 +1893,7 @@ function cloneEditState(actionLabel = "Edit") {
   return {
     label: actionLabel,
     activeDifficulty: diff,
+    viewTime: getCurrentTimeSec(),
     selectedKeys: [...state.selectedKeys],
     selectedRollKeys: [...state.selectedRollKeys],
     overrides: sanitizeOverridesForClone(state.data?.overrides || {}),
@@ -1932,30 +2001,67 @@ function restoreEditState(snapshot) {
   finishLocalNoteEdit();
 }
 
+// Find actual changed measures, independent of which difficulty is currently displayed.
+function historyAffected(before, after, preferred) {
+  return TaikoEditorCorrectness.historyAffected(before, after, preferred);
+}
+function navigateHistoryChange(affected, snapshot) {
+  state.historyFocus = null;
+  if (!affected) return;
+  const course = getActiveCourse();
+  const first = course?.measures?.find(m => m.measure_idx >= affected.first) || course?.measures?.at(-1);
+  if (!first) return;
+  const last = [...course.measures].reverse().find(m => m.measure_idx <= affected.last) || first;
+  const offset = state.importId ? 0 : (Number(state.data.overrides.global_offset_ms) || 0) / 1000;
+  const start = first.start_sec + offset;
+  const end = last.end_sec + offset;
+  state.historyFocus = {difficulty:course.difficulty, first:first.measure_idx, last:Math.max(first.measure_idx,last.measure_idx),
+    until:performance.now()+5000, data:state.data};
+  if (wavesurfer?.isPlaying()) wavesurfer.pause();
+  // Audio refresh can be asynchronous after a trim undo. Seek once ready.
+  const wave = wavesurfer;
+  const data = state.data;
+  const target = Math.max(0, start);
+  state.viewTime = target;
+  if (wave && !hasWaveAudio()) wave.once("ready", () => {
+    if (wavesurfer === wave && state.data === data) seekToSec(target);
+  });
+  else seekToSec(target);
+}
+function applyHistoryStep(source, destination, verb) {
+  if (!state.data || !source.length) return;
+  const target = source.pop();
+  const current = cloneEditState(target.label);
+  const affected = historyAffected(current.chartSnapshot, target.chartSnapshot, target.activeDifficulty);
+  // Preserve the action's course on both history stacks, even if the user has since switched courses.
+  const focus = affected?.difficulty || target.activeDifficulty;
+  if (affected && wavesurfer?.isPlaying()) wavesurfer.pause();
+  destination.push({...current, activeDifficulty:focus});
+  trimUndoHistory();
+  restoreEditState({...target, activeDifficulty:focus,
+    selectedKeys:focus === target.activeDifficulty ? target.selectedKeys : [],
+    selectedRollKeys:focus === target.activeDifficulty ? target.selectedRollKeys : []});
+  navigateHistoryChange(affected, target);
+  showToast(`${verb}: ${target.label}${affected ? " · " + affected.difficulty.toUpperCase() +
+    " · bars " + affected.first + "–" + affected.last : ""}`);
+}
 function undoEdit() {
   if (chartBuilderDraft) return discardChartBuilderDraft();
-  if (!state.data || state.editUndo.length === 0) return;
-  const target = state.editUndo.pop();
-  state.editRedo.push(cloneEditState(target.label));
-  restoreEditState(target);
-  showToast(`Undid: ${target.label}`);
+  if (state.rebuildInFlight || editorBusy) return showToast("Wait for the current operation.");
+  applyHistoryStep(state.editUndo, state.editRedo, "Undid");
 }
-
 function redoEdit() {
   if (chartBuilderDraft) return showToast("Apply or discard the Chart Rebuilder preview first.");
-  if (!state.data || state.editRedo.length === 0) return;
-  const target = state.editRedo.pop();
-  state.editUndo.push(cloneEditState(target.label));
-  restoreEditState(target);
-  showToast(`Redid: ${target.label}`);
+  if (state.rebuildInFlight || editorBusy) return showToast("Wait for the current operation.");
+  applyHistoryStep(state.editRedo, state.editUndo, "Redid");
 }
 
-function editKey(measureIndex, numerator, denominator) {
+function editKey(measureIndex, numerator, denominator, difficulty = document.getElementById("diffSelect").value) {
   const nRaw = Math.max(0, Math.min(denominator - 1, Math.round(numerator)));
   const divisor = gcd(nRaw, denominator);
   const n = nRaw / divisor;
   const d = denominator / divisor;
-  return `${document.getElementById("diffSelect").value}:${measureIndex}:p${n}/${d}`;
+  return `${difficulty}:${measureIndex}:p${n}/${d}`;
 }
 
 // Match Python's round() behavior (ties to even) when materializing fractions.
@@ -1969,8 +2075,7 @@ function roundToNearestEven(value) {
 // A chart slot is only the current display representation of a note position.
 // When an off-grid edit is rendered on a coarser grid, preserve the original
 // active note_edits key so a later move/delete tombstones the real ledger entry.
-function resolveRenderedEditIdentity(measureIndex, slotIndex, grid, visibleCode) {
-  const difficulty = document.getElementById("diffSelect").value;
+function resolveRenderedEditIdentity(measureIndex, slotIndex, grid, visibleCode, difficulty = document.getElementById("diffSelect").value) {
   const prefix = `${difficulty}:${measureIndex}:`;
   const edits = state.data?.overrides?.note_edits || {};
   let matchedKey = null;
@@ -2006,7 +2111,7 @@ function resolveRenderedEditIdentity(measureIndex, slotIndex, grid, visibleCode)
 
   if (ambiguous) return { key: null, ambiguous: true };
   return {
-    key: matchedKey || editKey(measureIndex, slotIndex, grid),
+    key: matchedKey || editKey(measureIndex, slotIndex, grid, difficulty),
     ambiguous: false,
   };
 }
@@ -2476,6 +2581,7 @@ function selectSection(idx) {
   state.selectedSectionIdx = idx;
   renderSectionList();
   populateInspector();
+  updateSelectionUI();
   scheduleEditorSliderSessionSave();
 }
 
@@ -3071,6 +3177,36 @@ const COURSE_LABELS = {
   ura: "Ura / Edit",
 };
 
+const LANE_COURSE_COLORS = {easy:"#ed9c53", normal:"#91cf73", hard:"#86b8ff", oni:"#eb9de1", ura:"#d6a6ff"};
+function syncLaneCourseTabs() {
+  const host = document.getElementById("laneCourseTabs");
+  const diff = document.getElementById("diffSelect").value;
+  const courses = state.data?.chart?.courses || [];
+  const keys = courses.map(c=>c.difficulty).join(",");
+  if (host.dataset.courses !== keys) {
+    host.dataset.courses = keys;
+    host.replaceChildren();
+    for (const course of courses) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.course = course.difficulty;
+      button.style.setProperty("--course-color", LANE_COURSE_COLORS[course.difficulty] || "#b8bcc4");
+      button.textContent = COURSE_LABELS[course.difficulty] || course.difficulty;
+      button.title = "Switch highway to " + button.textContent + " without rebuilding or changing playback position.";
+      button.addEventListener("click", () => {
+        if (chartBuilderDraft || editorBusy || state.rebuildInFlight || state.drag || state.tapArmed) return showToast("Finish the current operation before switching courses.");
+        const select = document.getElementById("diffSelect");
+        if (select.value === button.dataset.course) return;
+        select.value = button.dataset.course;
+        select.dispatchEvent(new Event("change", {bubbles:true}));
+      });
+      host.appendChild(button);
+    }
+  }
+  for (const button of host.children) button.setAttribute("aria-pressed", String(button.dataset.course === diff));
+  const top = document.getElementById("diffSelect");
+  top.style.borderColor = LANE_COURSE_COLORS[diff] || "";
+}
 function syncCourseDropdown() {
   const courses = state.data?.chart?.courses || [];
   const sel = document.getElementById("diffSelect");
@@ -3092,6 +3228,7 @@ function syncCourseDropdown() {
   if (starsInput && active) {
     starsInput.value = String(active.level_stars || 5);
   }
+  syncLaneCourseTabs();
 }
 
 function renderDiagnostics() {
@@ -3170,7 +3307,7 @@ async function switchEditor(action) {
   if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before switching songs.");
   if (state.tapArmed) return showToast("Finish recording downbeats before switching songs.");
   if (hasEdits()) {
-    const answer = await labDialog("Unsaved chart changes","Save your work before switching?",
+    const answer = await labDialog("Unsaved chart changes","Save an editable project draft before switching? This does not export to YataiDON or overwrite the song workspace chart.",
       [["cancel","Cancel"],["discard","Discard edits","btn-warn"],["save","Save draft and continue","btn-accent"]]);
     if (answer === "save") {
       afterDraftSave = action;
@@ -3986,14 +4123,14 @@ wireMenuClick("menuDeleteSel", "btnDeleteSelection");
 wireMenuClick("menuResetCourse", "btnResetEdits");
 wireMenuClick("menuToggleSliders", "btnToggleChartControls");
 wireMenuClick("menuSectionMatrix", "btnOpenSectionMatrix");
-wireMenuClick("menuZoomIn", null, () => {
+function adjustLaneZoom(direction) {
   const zoom = document.getElementById("laneZoom");
-  zoom.value = String(Math.min(Number(zoom.max), Number(zoom.value) + 40));
-});
-wireMenuClick("menuZoomOut", null, () => {
-  const zoom = document.getElementById("laneZoom");
-  zoom.value = String(Math.max(Number(zoom.min), Number(zoom.value) - 40));
-});
+  const next = Math.round(Number(zoom.value) * (direction > 0 ? 1.17 : 1/1.17));
+  zoom.value = String(Math.max(Number(zoom.min), Math.min(Number(zoom.max), next)));
+  scheduleEditorSliderSessionSave();
+}
+wireMenuClick("menuZoomIn", null, () => adjustLaneZoom(1));
+wireMenuClick("menuZoomOut", null, () => adjustLaneZoom(-1));
 wireMenuClick("menuWaveFit", "btnWaveFit");
 wireMenuClick("menuShortcuts", "btnHelp");
 
@@ -4503,6 +4640,7 @@ function drawLoop(rafTimestamp) {
       Math.max(x1, x2) >= -margin && Math.min(x1, x2) <= W + margin
     );
     const screenMeasures = new Map();
+    let lastBarLabelEnd = -Infinity;
 
     for (let idx = 0; idx < course.measures.length; idx++) {
       const m = course.measures[idx];
@@ -4528,17 +4666,24 @@ function drawLoop(rafTimestamp) {
 
       const L = m.notes.length;
       const mDur = mEnd - mStart;
+      const focus = state.historyFocus;
+      if (focus && focus.data === state.data && focus.until > performance.now() && focus.difficulty === course.difficulty &&
+          m.measure_idx >= focus.first && m.measure_idx <= focus.last) {
+        ctx.fillStyle = "rgba(100, 190, 235, 0.16)";
+        ctx.fillRect(Math.min(xBar,xEnd), 32, Math.abs(xEnd-xBar), ghostY-70);
+        ctx.strokeStyle = "#76c4ed";
+        ctx.strokeRect(Math.min(xBar,xEnd), 32, Math.abs(xEnd-xBar), ghostY-70);
+      }
       if (snapOn && !m.free_timing) {
-        const subdivisions = gridChoice === "chart"
-          ? L
-          : Math.max(1, Math.round(m.numerator * Number(gridChoice) / m.denominator));
+        const spec = TaikoEditorCorrectness.gridSpec(m, gridChoice);
+        const subdivisions = spec ? spec.den : L;
+        const stride = spec ? spec.step : 1;
         const stepPx = (xEnd - xBar) / subdivisions;
-        const beatEvery = Math.max(1, Math.round(subdivisions / Math.max(1, m.numerator)));
 
-        if (Math.abs(stepPx) >= 6) {
-          for (let s = 1; s < subdivisions; s++) {
+        if (Math.abs(stepPx * stride) >= 6) {
+          for (let s = stride; s < subdivisions; s += stride) {
             const sx = xBar + s * stepPx;
-            const isBeat = (s % beatEvery) === 0;
+            const isBeat = (s * m.numerator) % subdivisions === 0;
             ctx.strokeStyle = blackHighway ? (isBeat ? "#343434" : "#202020") : (isBeat ? "#2b3342" : "#1c222e");
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -4548,7 +4693,7 @@ function drawLoop(rafTimestamp) {
           }
         } else {
           const beatStepPx = (xEnd - xBar) / Math.max(1, m.numerator);
-          for (let b = 1; b < m.numerator; b++) {
+          for (let b = 1; Math.abs(beatStepPx) >= 5 && b < m.numerator; b++) {
             const bx = xBar + b * beatStepPx;
             ctx.strokeStyle = blackHighway ? "#343434" : "#2b3342";
             ctx.lineWidth = 1;
@@ -4594,11 +4739,13 @@ function drawLoop(rafTimestamp) {
         : m.bpm;
       ctx.fillStyle = isPinned ? "#3ddc84" : "#8b95a8";
       ctx.font = "11px monospace";
-      ctx.fillText(
-        `#${m.measure_idx} ${m.free_timing ? "FREE (OFF-GRID)" : `${Math.round(displayBpm)}bpm ${m.numerator}/${m.denominator}`}${isPinned ? " [PIN]" : ""}`,
-        xBar + 6,
-        18
-      );
+      const barLabel = Math.abs(xEnd-xBar) < 115
+        ? `#${m.measure_idx}${isPinned ? " [PIN]" : ""}`
+        : `#${m.measure_idx} ${m.free_timing ? "FREE (OFF-GRID)" : `${Math.round(displayBpm)}bpm ${m.numerator}/${m.denominator}`}${isPinned ? " [PIN]" : ""}`;
+      if (xBar + 6 >= lastBarLabelEnd || isPinned) {
+        ctx.fillText(barLabel,xBar+6,18);
+        lastBarLabelEnd = xBar+6+ctx.measureText(barLabel).width+8;
+      }
 
       for (let s = 0; s < L; s++) {
         const st = mStart + (s / L) * mDur;
@@ -4706,7 +4853,7 @@ function drawLoop(rafTimestamp) {
       const x = measure.x1 + (n.sIdx / n.grid) * (measure.x2 - measure.x1);
       if (!isVisibleX(x, 35)) continue;
       const isBig = n.code === 3 || n.code === 4;
-      const rad = isBig ? 20 : 15;
+      const rad = Math.max(isBig ? 3 : 2, (isBig ? 20 : 15) * Math.min(1,laneZoom/180));
       const isSelected = state.selectedKeys.has(n.key);
 
       ctx.fillStyle = NOTE_COLORS[n.code];
@@ -4714,7 +4861,7 @@ function drawLoop(rafTimestamp) {
       ctx.arc(x, chartY, rad, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = isSelected ? "#3ddc84" : "#ffffff";
-      ctx.lineWidth = isSelected ? 4 : 2.5;
+      ctx.lineWidth = isSelected ? Math.min(4,rad) : Math.min(2.5,rad*.5);
       ctx.stroke();
 
       if (isSelected) {
@@ -4728,7 +4875,7 @@ function drawLoop(rafTimestamp) {
       state.hitScreenItems.push({
         x,
         y: chartY,
-        r: rad + 7,
+        r: rad + Math.min(7,rad),
         time: nTime,
         mIdx: n.mIdx,
         sIdx: n.sIdx,
@@ -4765,14 +4912,15 @@ function drawLoop(rafTimestamp) {
       const snare = hit.drum_class === "snare";
       ctx.fillStyle = kick ? "#72c8a4" : snare ? "#d29cff" : "#8792a3";
       ctx.globalAlpha = 0.72;
+      const ghostRadius = Math.max(1,6*Math.min(1,laneZoom/180));
       ctx.beginPath();
       if (kick) {
-        ctx.arc(x, ghostY, 6, 0, Math.PI * 2);
+        ctx.arc(x, ghostY, ghostRadius, 0, Math.PI * 2);
       } else {
-        ctx.moveTo(x, ghostY - 7);
-        ctx.lineTo(x + 6, ghostY);
-        ctx.lineTo(x, ghostY + 7);
-        ctx.lineTo(x - 6, ghostY);
+        ctx.moveTo(x, ghostY - ghostRadius);
+        ctx.lineTo(x + ghostRadius, ghostY);
+        ctx.lineTo(x, ghostY + ghostRadius);
+        ctx.lineTo(x - ghostRadius, ghostY);
         ctx.closePath();
       }
       ctx.fill();
@@ -4851,12 +4999,13 @@ function subdivisionsForMeasure(measure) {
   const snap = document.getElementById("snapToggle").checked;
   const gridValue = document.getElementById("editGrid").value;
   if (!snap || measure.free_timing) return 240;
-  const nativeGrid = measure.grid ?? measure.notes?.length ?? 16;
-  return gridValue === "chart"
-    ? nativeGrid
-    : Math.max(1, Math.round(measure.numerator * Number(gridValue) / measure.denominator));
+  return TaikoEditorCorrectness.gridSpec(measure, gridValue)?.den || 16;
 }
 
+function editGridStride(measure) {
+  if (!document.getElementById("snapToggle").checked || measure.free_timing) return 1;
+  return TaikoEditorCorrectness.gridSpec(measure, document.getElementById("editGrid").value)?.step || 1;
+}
 function pointFromPointer(x, referenceTime = getCurrentTimeSec()) {
   const measures = state.measureScreenItems;
   const result = laneMeasureAtX(x, referenceTime);
@@ -4864,7 +5013,8 @@ function pointFromPointer(x, referenceTime = getCurrentTimeSec()) {
   let { measure } = result;
   const position = result.position;
   let subdivisions = subdivisionsForMeasure(measure);
-  let numerator = Math.round(position * subdivisions);
+  let stride = editGridStride(measure);
+  let numerator = Math.round(position * subdivisions / stride) * stride;
 
   if (numerator >= subdivisions) {
     const nextMeasure = measures.find((item) => item.mIdx === measure.mIdx + 1);
@@ -4873,7 +5023,7 @@ function pointFromPointer(x, referenceTime = getCurrentTimeSec()) {
       subdivisions = subdivisionsForMeasure(measure);
       numerator = 0;
     } else {
-      numerator = subdivisions - 1;
+      numerator = Math.floor((subdivisions - 1) / stride) * stride;
     }
   }
   numerator = Math.max(0, numerator);
@@ -4901,7 +5051,9 @@ function pointForTime(time) {
   const end = measure.end_sec + offset;
   const position = (time - start) / (end - start);
   const subdivisions = subdivisionsForMeasure(measure);
-  const numerator = Math.max(0, Math.min(subdivisions - 1, Math.round(position * subdivisions)));
+  const stride = editGridStride(measure);
+  const numerator = Math.max(0, Math.min(Math.floor((subdivisions-1)/stride)*stride,
+    Math.round(position * subdivisions / stride)*stride));
   const snappedPosition = numerator / subdivisions;
   return {
     mIdx: measure.measure_idx,
@@ -4949,7 +5101,7 @@ function shiftCoursePosition(course, mIdx, sIdx, grid, stepDelta) {
       if (workDen > 256) workDen = stepDen;
     }
     const curSlot = Math.round((curNum / curDen) * workDen);
-    const deltaSlots = dir * Math.max(1, Math.round(workDen / stepDen));
+    const deltaSlots = dir * Math.max(1, Math.round(workDen * editGridStride(measure) / stepDen));
     const nextSlot = curSlot + deltaSlots;
 
     if (nextSlot >= 0 && nextSlot < workDen) {
@@ -5460,6 +5612,184 @@ function straightenGridRange() {
   showToast(`Straightened bars #${startBar}–#${endBar - 1} to ${bpm} BPM`);
 }
 
+function quantizeSelectedNotes() {
+  if (!state.data || !state.selectedKeys.size) return;
+  if (chartBuilderDraft || state.rebuildInFlight || editorBusy || state.drag || state.tapArmed)
+    return showToast("Finish the current operation first.");
+  if (!document.getElementById("snapToggle").checked)
+    return showToast("Enable Snap and choose a subdivision first.");
+  if (state.selectedRollKeys.size) return showToast("Quantize ordinary notes separately from rolls.");
+  const course = getActiveCourse();
+  const {notes, rolls} = computeFlattenedEvents(course);
+  const selected = notes.filter(n => state.selectedKeys.has(n.key));
+  if (selected.length !== state.selectedKeys.size || selected.some(n => n.identityAmbiguous || !n.key))
+    return showToast("Selection contains ambiguous or stale note positions.");
+  const choice = document.getElementById("editGrid").value;
+  const result = TaikoEditorCorrectness.quantizePlan(course.measures, notes, rolls, selected, choice,
+    document.getElementById("diffSelect").value);
+  if (result.error) return showToast(result.error);
+  if (!Object.keys(result.patch).length) return showToast("Selected notes already follow this grid.");
+  saveUndoPoint("Quantize notes");
+  Object.assign(state.data.overrides.note_edits ||= {}, result.patch);
+  applyOptimisticNotePatch(result.patch);
+  state.selectedKeys = new Set(result.keys);
+  finishLocalNoteEdit();
+  showToast(`Quantized ${result.moved} note(s) to ${choice === "chart" ? "Auto" : "1/"+choice}. Timing unchanged.`);
+}
+document.getElementById("btnQuantizeNotes").addEventListener("click", quantizeSelectedNotes);
+
+function planRemoveBigNotes(courses, range, getBarlines, resolveIdentity) {
+  const changes = [], patch = {};
+  for (const course of courses) {
+    const times = range ? getBarlines(course) : null;
+    if (range && times.length !== course.measures.length + 1) return {error:"Section timing unavailable."};
+    for (const [idx,m] of course.measures.entries()) {
+      const grid = m.notes.length;
+      for (let slot=0; slot<grid; slot++) {
+        const code = m.notes[slot];
+        if (code !== 3 && code !== 4) continue;
+        if (range) {
+          const t = times[idx] + (times[idx+1]-times[idx])*slot/grid;
+          if (t < range[0]-1e-7 || t >= range[1]-1e-7) continue;
+        }
+        const identity = resolveIdentity(m.measure_idx, slot, grid, code, course.difficulty);
+        if (!identity.key || identity.ambiguous || Object.hasOwn(patch,identity.key)) {
+          return {error:`Ambiguous note position in ${course.difficulty}, bar ${m.measure_idx}; no notes changed.`};
+        }
+        patch[identity.key] = code-2;
+        changes.push({m,slot,code:code-2});
+      }
+    }
+  }
+  return {changes,patch};
+}
+async function removeBigNotes(difficulties, section = null) {
+  if (!state.data || chartBuilderDraft || state.rebuildInFlight || editorBusy || state.drag || state.tapArmed) return showToast("Finish the current chart operation first.");
+  if (hasPendingMatrixEdits()) return showToast("Apply or discard pending Matrix settings before removing big notes.");
+  const courses = state.data.chart.courses.filter(c=>difficulties.includes(c.difficulty));
+  if (!courses.length) return showToast("Select at least one difficulty.");
+  const range = section ? [section.start_sec, Math.min(section.end_sec,getSectionTrimLimitSec())] : null;
+  if (range && range[1]<=range[0]) return showToast("Select a valid section.");
+  const plan = planRemoveBigNotes(courses,range,getBaseBarlinesForCourse,resolveRenderedEditIdentity);
+  if (plan.error) return showToast(plan.error);
+  if (!plan.changes.length) return showToast("No big Don/Ka in this scope.");
+  const scope = courses.map(c=>COURSE_LABELS[c.difficulty] || c.difficulty).join(", ");
+  const where = section ? (section.label || "Selected section") : "Whole song";
+  const data = state.data, sequence = state.editSeq;
+  if (!await labConfirm("Remove Big Notes?", `${where} · ${scope}: convert ${plan.changes.length} big hits to small hits. Timing, colors, rolls and balloons stay unchanged. This edits the current chart, not future generation settings.`, "Remove big notes")) return;
+  if (state.data !== data || state.editSeq !== sequence || chartBuilderDraft || state.rebuildInFlight || editorBusy || hasPendingMatrixEdits()) return showToast("Chart changed; try again.");
+  saveUndoPoint(`Remove Big Notes (${where} · ${scope})`);
+  Object.assign(data.overrides.note_edits ||= {},plan.patch);
+  // Only change existing slots; no new grid, no position rounding, no roll mutations.
+  for (const item of plan.changes) item.m.notes[item.slot] = item.code;
+  state.editSeq += 1;
+  state.pendingRebuild = null;
+  refreshLocalCourseDiagnostics();
+  updateSelectionUI();
+  updateUndoButtons();
+  showToast(`Converted ${plan.changes.length} big hits to small hits.`);
+}
+function selectionOperationReady() {
+  if (!state.data || chartBuilderDraft || state.rebuildInFlight || editorBusy || state.drag || state.tapArmed || hasPendingMatrixEdits()) {
+    showToast("Finish or apply the current chart operation first.");
+    return false;
+  }
+  return true;
+}
+function activeSelectedNotes() {
+  const course=getActiveCourse();
+  if(!course) return null;
+  const {notes}=computeFlattenedEvents(course);
+  const selected=notes.filter(n=>state.selectedKeys.has(n.key));
+  if(selected.length!==state.selectedKeys.size||selected.some(n=>!n.key||n.identityAmbiguous)){
+    showToast("Selection contains stale or ambiguous note positions.");return null;
+  }
+  return {course,selected};
+}
+function applySelectionColorAdjustments(shuffle=false,smallOnly=false) {
+  if(!selectionOperationReady())return;
+  const active=activeSelectedNotes();if(!active||!active.selected.length)return;
+  const {course,selected}=active;
+  const changes=smallOnly?selected.filter(n=>n.code>2).map(n=>({...n,newCode:n.code-2})):
+    TaikoSelectionTools.colorPlan(selected,Number(document.getElementById("selectionKa").value),shuffle,shuffle?Math.floor(Math.random()*0xffffffff):0);
+  if(!changes.length)return showToast("Selection already matches this color/size setting.");
+  saveUndoPoint(smallOnly?"Make selected notes small":shuffle?"Shuffle selected colors":"Apply selected Ka balance");
+  const ledger=state.data.overrides.note_edits ||= {};
+  for(const n of changes){ledger[n.key]=n.newCode;course.measures[n.mIdx].notes[n.sIdx]=n.newCode;}
+  finishLocalNoteEdit();
+  showToast(`Changed ${changes.length} selected hit(s). Timing unchanged.`);
+}
+function applySelectionRhythm() {
+  if(!selectionOperationReady())return;
+  const active=activeSelectedNotes();if(!active||!active.selected.length)return;
+  const {course,selected}=active;
+  const choice=document.getElementById("editGrid").value;
+  const amount=Number(document.getElementById("selectionComplexity").value);
+  if(amount===50)return showToast("50% is neutral. Move left to simplify or right to enrich.");
+  const keys=new Set(selected.map(n=>TaikoSelectionTools.key(course.difficulty,n.mIdx,n.sIdx,n.grid)));
+  const plan=TaikoSelectionTools.complexityPlan(course,keys,amount,m=>TaikoEditorCorrectness.gridSpec(m,choice),state.data.overrides.note_edits);
+  if(plan.error)return showToast(plan.error);
+  if(!plan.changed)return showToast("No eligible pockets at this grid and strength.");
+  saveUndoPoint(amount<50?"Simplify selection":"Enrich selection");
+  Object.assign(state.data.overrides.note_edits ||= {},plan.patch);
+  for(const [i,notes] of plan.arrays)course.measures[i].notes=notes;
+  for(const [key,code] of Object.entries(plan.patch)) {
+    if(code)state.selectedKeys.add(key);else state.selectedKeys.delete(key);
+  }
+  finishLocalNoteEdit();
+  showToast(`${amount<50?"Removed":"Added"} ${plan.changed} hit(s); other notes unchanged.`);
+}
+async function sendChartRange(section=null) {
+  if(!selectionOperationReady())return;
+  const source=getActiveCourse(), data=state.data, seq=state.editSeq;
+  if(!source)return;
+  const api=TaikoSelectionTools;
+  let range, selected=null, where="Selected range";
+  if(section){
+    const times=getBaseBarlinesForCourse(source);
+    if(times.length!==source.measures.length+1)return showToast("Section timing unavailable.");
+    range={lo:api.timeUnit(times,section.start_sec),hi:api.timeUnit(times,Math.min(section.end_sec,getSectionTrimLimitSec())),inclusive:false};
+    where=section.label||"Section";
+    if(range.hi<=range.lo)return showToast("Section is outside the playable chart.");
+  } else {
+    const {notes,rolls}=computeFlattenedEvents(source);
+    const hits=notes.filter(n=>state.selectedKeys.has(n.key));
+    const spans=rolls.filter(r=>state.selectedRollKeys.has(r.startKey));
+    if(hits.length!==state.selectedKeys.size||spans.length!==state.selectedRollKeys.size||hits.some(n=>n.identityAmbiguous)||spans.some(r=>r.identityAmbiguous))
+      return showToast("Selection contains stale or ambiguous positions.");
+    selected=new Set();
+    const positions=[];
+    const add=(m,n,d)=>{selected.add(api.key(source.difficulty,m,n,d));positions.push(m+n/d);};
+    for(const n of hits)add(n.mIdx,n.sIdx,n.grid);
+    for(const r of spans){add(r.mIdx,r.sIdx,r.grid);add(r.endMIdx,r.endSIdx,r.endGrid);}
+    if(!positions.length)return showToast("Select notes or rolls first.");
+    range={lo:Math.min(...positions),hi:Math.max(...positions),inclusive:true};
+  }
+  const destinations=data.chart.courses.filter(c=>c.difficulty!==source.difficulty);
+  if(!destinations.length)return showToast("No other difficulty is available.");
+  const chosen=await labDialog("Send to difficulty",`From ${COURSE_LABELS[source.difficulty]||source.difficulty} · ${where}. Choose the destination to overwrite at the original positions.`,
+    [["cancel","Cancel"],...destinations.map(c=>[c.difficulty,COURSE_LABELS[c.difficulty]||c.difficulty,"btn-accent"])]);
+  const target=destinations.find(c=>c.difficulty===chosen);
+  if(!target||state.data!==data||state.editSeq!==seq||getActiveCourse()!==source||!selectionOperationReady())return;
+  const plan=api.planTransfer(source,target,range,selected,data.overrides.note_edits,
+    getEffectiveBalloonCounts(source,source.difficulty),getEffectiveBalloonCounts(target,target.difficulty));
+  if(plan.error)return showToast(plan.error);
+  if(!plan.arrays.size)return showToast("No notes to change in this range.");
+  if(!await labConfirm("Replace destination notes?",
+    `${where}: ${COURSE_LABELS[source.difficulty]||source.difficulty} → ${COURSE_LABELS[target.difficulty]||target.difficulty}. Replace ${plan.removed} existing ordinary hit(s) with ${plan.copied} selected/source hit(s), including rolls and rests. Other ranges and the source course are unchanged.`,
+    "Replace range"))return;
+  if(state.data!==data||state.editSeq!==seq||getActiveCourse()!==source||!selectionOperationReady())return;
+  const snapshot=cloneEditState(`Send ${where} to ${target.difficulty.toUpperCase()}`);
+  snapshot.activeDifficulty=target.difficulty;
+  snapshot.selectedKeys=[];snapshot.selectedRollKeys=[];
+  pushUndoSnapshot(snapshot);
+  Object.assign(data.overrides.note_edits ||= {},plan.patch);
+  for(const [i,notes] of plan.arrays)target.measures[i].notes=notes;
+  (data.overrides.balloon_counts_by_course ||= {})[target.difficulty]=plan.counts;
+  target.balloon_counts=[...plan.counts];
+  finishLocalNoteEdit();
+  showToast(`Replaced range in ${COURSE_LABELS[target.difficulty]||target.difficulty}. Source still selected.`);
+}
 function setSelectionColor(color, big = false) {
   if (!state.data || !state.selectedKeys.size || !["don", "ka"].includes(color)) return;
   if (chartBuilderDraft || state.rebuildInFlight || editorBusy || state.drag || state.tapArmed) {
@@ -5651,12 +5981,12 @@ function selectMarqueeBox(x1, x2, additive) {
     state.selectedRollKeys.clear();
   }
   for (const note of state.hitScreenItems) {
-    if (note.x >= minX && note.x <= maxX) {
+    if (note.key && note.x >= minX && note.x <= maxX) {
       state.selectedKeys.add(note.key);
     }
   }
   for (const roll of state.rollScreenItems) {
-    if (roll.spans.some((span) => span.right >= minX && span.left <= maxX)) {
+    if (roll.startKey && roll.spans.some((span) => span.right >= minX && span.left <= maxX)) {
       state.selectedRollKeys.add(roll.startKey);
     }
   }
@@ -5681,6 +6011,13 @@ function finishCanvasEdit(event) {
     if (!drag.moved) {
       state.gridAnchorIdx = state.gridAnchorIdx === drag.barIdx ? null : drag.barIdx;
       updateGridUI();
+      if (state.gridAnchorIdx !== null) {
+        const time = getBaseBarlinesForCourse(getActiveCourse())[state.gridAnchorIdx];
+        if (getSharedTailTrimCutoffs().some(t=>Math.abs(t-time)<=.025)) {
+          chooseHighwayTailCutoff();
+          tailChoiceManual = true;
+        }
+      }
       return;
     }
     if (preview && preview.length === drag.origTimes.length) {
@@ -5707,7 +6044,7 @@ function finishCanvasEdit(event) {
     if (!drag.moved) return;
     const measure = state.measureScreenItems.find((m) => m.mIdx === drag.startPoint.mIdx);
     const subs = measure ? subdivisionsForMeasure(measure) : 16;
-    const stepSec = measure ? (measure.end - measure.start) / subs : 0.1;
+    const stepSec = measure ? (measure.end - measure.start) * editGridStride(measure) / subs : 0.1;
     const stepDelta = Math.round((point.time - drag.startPoint.time) / Math.max(0.01, stepSec));
     if (stepDelta !== 0) {
       nudgeSelection(stepDelta);
@@ -5780,7 +6117,8 @@ function finishCanvasEdit(event) {
 }
 
 function handleCanvasPointerDown(event) {
-  if (!state.data || event.button === 2) return;
+  if (!state.data || event.button !== 0) return;
+  cancelLaneWheel();
   const canvas = document.getElementById("taikoCanvas");
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
@@ -5788,6 +6126,12 @@ function handleCanvasPointerDown(event) {
 
   if (wavesurfer?.isPlaying()) wavesurfer.pause();
 
+  if (event.ctrlKey || event.metaKey) {
+    state.drag = {kind:"marquee",startX:x,startY:y,currentX:x,currentY:y,additive:event.shiftKey,moved:false};
+    canvas.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    return;
+  }
   if (state.activeTool === "grid") {
     const barline = findBarlineAt(x);
     if (!barline) return;
@@ -5913,7 +6257,9 @@ function handleCanvasPointerMove(event) {
   state.hoverY = y;
 
   if (!state.drag) {
-    if (state.activeTool === "grid") {
+    if (event.ctrlKey || event.metaKey) {
+      canvas.style.cursor = "crosshair";
+    } else if (state.activeTool === "grid") {
       canvas.style.cursor = findBarlineAt(x) ? "ew-resize" : "default";
     } else if (state.activeTool === "select") {
       const roll = findRollAt(x, y);
@@ -5986,23 +6332,59 @@ function handleCanvasPointerMove(event) {
   state.drag.moved = state.drag.moved || Math.abs(x - state.drag.startX) > 4;
 }
 
+function hideLaneContextMenu() {
+  document.getElementById("laneContextMenu").hidden=true;
+}
 function handleCanvasContextMenu(event) {
   event.preventDefault();
-  const rect = event.currentTarget.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
-  const note = findNoteAt(x, y);
-  const roll = findRollAt(x, y);
-  if (note) {
-    setSingleEdit(
-      { mIdx: note.mIdx, numerator: note.sIdx, denominator: note.grid, position: note.sIdx / note.grid, key: note.key },
-      0,
-      note.key
-    );
-  } else if (roll) {
-    removeRoll(roll);
+  if(!selectionOperationReady())return;
+  const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
+  const note=findNoteAt(x,y), roll=note?null:findRollAt(x,y);
+  if(note?.identityAmbiguous||roll?.identityAmbiguous)return showToast("Ambiguous note position.");
+  if(note?.key&&!state.selectedKeys.has(note.key))setSingleNoteSelection(note.key);
+  else if(roll?.startKey&&!state.selectedRollKeys.has(roll.startKey))setSingleRollSelection(roll.startKey);
+  const menu=document.getElementById("laneContextMenu");
+  for(const button of menu.querySelectorAll("[data-lane-action]")){
+    const id=button.dataset.laneAction, target=document.getElementById(id);
+    button.disabled=id==="selection-adjustments"?state.selectedKeys.size===0:!target||target.disabled;
+    if(target?.title)button.title=target.title;
   }
+  menu.hidden=false;
+  menu.style.left="0px";menu.style.top="0px";
+  const w=menu.offsetWidth,h=menu.offsetHeight;
+  menu.style.left=Math.max(4,Math.min(event.clientX,window.innerWidth-w-4))+"px";
+  menu.style.top=Math.max(4,Math.min(event.clientY,window.innerHeight-h-4))+"px";
+  menu.querySelector("button:not(:disabled)")?.focus({preventScroll:true});
 }
+const laneContextMenu = document.getElementById("laneContextMenu");
+laneContextMenu.addEventListener("click",event=>{
+  const button=event.target.closest("[data-lane-action]");
+  if(!button||button.disabled)return;
+  hideLaneContextMenu();
+  const id=button.dataset.laneAction;
+  if(id==="selection-adjustments"){
+    const details=document.querySelector(".selection-adjustment-card");details.open=true;
+    document.getElementById("selectionKa").focus();
+  }else document.getElementById(id)?.click();
+});
+document.addEventListener("pointerdown",event=>{if(!laneContextMenu.contains(event.target))hideLaneContextMenu();},true);
+window.addEventListener("resize",hideLaneContextMenu);
+window.addEventListener("scroll",event=>{if(!laneContextMenu.contains(event.target instanceof Node?event.target:null))hideLaneContextMenu();},true);
+window.addEventListener("keydown",event=>{
+  if(laneContextMenu.hidden)return;
+  if(event.code==="Tab"){hideLaneContextMenu();return;}
+  if(event.code==="Escape"){event.preventDefault();event.stopImmediatePropagation();hideLaneContextMenu();return;}
+  if(["ArrowDown","ArrowUp"].includes(event.code)){
+    event.preventDefault();event.stopImmediatePropagation();
+    const buttons=[...laneContextMenu.querySelectorAll("button:not(:disabled)")];
+    const idx=buttons.indexOf(document.activeElement);
+    if(buttons.length)buttons[(idx+(event.code==="ArrowDown"?1:-1)+buttons.length)%buttons.length].focus();
+  }else if(event.code==="Enter"||event.code==="Space"){
+    event.preventDefault();event.stopImmediatePropagation();if(laneContextMenu.contains(document.activeElement))document.activeElement?.click();
+  }
+},true);
+document.getElementById("diffSelect").addEventListener("change",hideLaneContextMenu);
+document.getElementById("songSelect").addEventListener("change",hideLaneContextMenu);
 
 // --- Event Listeners ---
 const taikoCanvas = document.getElementById("taikoCanvas");
@@ -6017,22 +6399,29 @@ taikoCanvas.addEventListener("pointercancel", () => {
 });
 taikoCanvas.addEventListener("contextmenu", handleCanvasContextMenu);
 taikoCanvas.addEventListener("wheel", (e) => {
+  hideLaneContextMenu();
   if (!state.data) return;
   e.preventDefault();
+  if (state.drag) return;
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  if (!delta) return;
   if (e.ctrlKey || e.metaKey) {
-    const zoom = document.getElementById("laneZoom");
-    const step = e.deltaY < 0 ? 25 : -25;
-    zoom.value = String(Math.max(Number(zoom.min), Math.min(Number(zoom.max), Number(zoom.value) + step)));
+    adjustLaneZoom(delta < 0 ? 1 : -1);
     return;
   }
-  const laneZoom = parseFloat(document.getElementById("laneZoom").value || String(DEFAULT_LANE_ZOOM));
-  const deltaPx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-  const effectiveSpeed = laneSpeedAtTime(getCurrentTimeSec());
-  const effectivePxPerSec = laneZoom * effectiveSpeed / DEFAULT_HIGHWAY_SPEED;
-  const deltaSec = Math.abs(effectivePxPerSec) < 1
-    ? (deltaPx / laneZoom) * 0.75
-    : (deltaPx / effectivePxPerSec) * 0.75;
-  seekToSec(getCurrentTimeSec() + deltaSec);
+  const laneZoom = Number(document.getElementById("laneZoom").value) || DEFAULT_LANE_ZOOM;
+  const pixels = delta * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? taikoCanvas.clientWidth : 1);
+  const speed = laneSpeedAtTime(getCurrentTimeSec());
+  const pixelsPerSecond = Math.max(45, Math.abs(laneZoom * speed / DEFAULT_HIGHWAY_SPEED));
+  const deltaSec = Math.max(-8,Math.min(8,pixels / pixelsPerSecond * .75));
+  const data = state.data;
+  const base = pendingLaneWheel?.data === data ? pendingLaneWheel.time : getCurrentTimeSec();
+  pendingLaneWheel = {data, time:Math.max(0,Math.min(getChartDuration(),base+deltaSec))};
+  if (!laneWheelFrame) laneWheelFrame = requestAnimationFrame(() => {
+    const pending = pendingLaneWheel;
+    laneWheelFrame = 0; pendingLaneWheel = null;
+    if (pending?.data === state.data && !state.drag) seekToSec(pending.time);
+  });
 }, { passive: false });
 
 const laneScroll = document.getElementById("laneScroll");
@@ -6043,6 +6432,8 @@ laneScroll.addEventListener("input", (e) => {
 });
 laneScroll.addEventListener("change", () => { state.scrubbingLane = false; });
 laneScroll.addEventListener("pointerup", () => { state.scrubbingLane = false; });
+laneScroll.addEventListener("pointercancel", () => { state.scrubbingLane = false; });
+laneScroll.addEventListener("lostpointercapture", () => { state.scrubbingLane = false; });
 
 document.getElementById("waveZoom").addEventListener("input", (e) => {
   if (hasWaveAudio()) {
@@ -6168,6 +6559,29 @@ document.getElementById("btnInchRight").addEventListener("click", () => nudgeSel
 document.getElementById("btnSelectAll").addEventListener("click", () => {
   setEditorTool("select");
   selectAllChartItems();
+});
+document.getElementById("btnSelectSectionNotes").addEventListener("click", selectSectionNotes);
+document.getElementById("btnSendSelection").addEventListener("click",()=>sendChartRange());
+document.getElementById("btnSendSection").addEventListener("click",()=>{
+  const sec=state.data?.overrides?.sections?.[state.selectedSectionIdx];if(sec)sendChartRange(sec);
+});
+document.getElementById("btnSmallSelection").addEventListener("click",()=>applySelectionColorAdjustments(false,true));
+document.getElementById("btnApplyKaBalance").addEventListener("click",()=>applySelectionColorAdjustments());
+document.getElementById("btnShuffleKaBalance").addEventListener("click",()=>applySelectionColorAdjustments(true));
+document.getElementById("btnApplySelectionComplexity").addEventListener("click",applySelectionRhythm);
+document.getElementById("selectionKa").addEventListener("input",e=>document.getElementById("selectionKaValue").textContent=e.target.value+"%");
+document.getElementById("selectionComplexity").addEventListener("input",e=>{
+  const v=Number(e.target.value);document.getElementById("selectionComplexityValue").textContent=v+"% ("+(v===50?"neutral":v<50?"simplify":"enrich")+")";
+});
+document.getElementById("btnRemoveBigNotes").addEventListener("click", () => {
+  const active = getActiveCourse();
+  if (!active) return;
+  const scope = document.getElementById("removeBigScope").value;
+  removeBigNotes(scope === "all" ? state.data.chart.courses.map(c=>c.difficulty) : [active.difficulty]);
+});
+document.getElementById("btnRemoveSectionBigNotes").addEventListener("click", () => {
+  const section = state.data?.overrides?.sections?.[state.selectedSectionIdx], active = getActiveCourse();
+  if (active && section) removeBigNotes([active.difficulty],section);
 });
 document.getElementById("btnFlipSelection").addEventListener("click", flipSelectionColors);
 document.getElementById("btnSetDonSelection").addEventListener("click", () => setSelectionColor("don"));
@@ -7102,11 +7516,9 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     seekToSec(e.code === "Home" ? 0 : getChartDuration());
   } else if (e.code === "Equal" || e.code === "NumpadAdd") {
-    const zoom = document.getElementById("laneZoom");
-    zoom.value = String(Math.min(Number(zoom.max), Number(zoom.value) + 20));
+    adjustLaneZoom(1);
   } else if (e.code === "Minus" || e.code === "NumpadSubtract") {
-    const zoom = document.getElementById("laneZoom");
-    zoom.value = String(Math.max(Number(zoom.min), Number(zoom.value) - 20));
+    adjustLaneZoom(-1);
   } else if (e.code === "Escape") {
     state.drag = null;
     state.gridPreviewTimes = null;
@@ -7442,7 +7854,7 @@ document.getElementById("btnApplySection").addEventListener("click", () => {
   const activeDiff = document.getElementById("diffSelect").value;
   const mode = document.getElementById("secFollow").value;
   document.getElementById("lblSectionApplySummary").textContent =
-    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) to the selected difficulties? The visible course settings are copied to each checked difficulty. TaikoLab recalculates the chart from the saved scan. Other notes may change. This does not export to YataiDON.`;
+    `Apply "${sec.label || `Part ${state.selectedSectionIdx + 1}`}" (${mode}) to the selected difficulties? The visible course settings are copied to each checked difficulty. Regenerates the selected section bars and replaces old note edits there; other bars stay unchanged. Timing changes require separate confirmation. This does not export to YataiDON.`;
   document.querySelectorAll(".sec-diff-chk").forEach((chk) => {
     chk.disabled = !state.data.chart.courses.some(c => c.difficulty === chk.value);
     chk.checked = !chk.disabled && chk.value === activeDiff;
@@ -7464,7 +7876,7 @@ document.getElementById("btnSecDiffAll").addEventListener("click", () => {
     chk.checked = !chk.disabled;
   });
 });
-document.getElementById("btnConfirmApplySection").addEventListener("click", () => {
+document.getElementById("btnConfirmApplySection").addEventListener("click", async () => {
   const chosen = [...document.querySelectorAll(".sec-diff-chk")]
     .filter((chk) => chk.checked && !chk.disabled)
     .map((chk) => chk.value);
@@ -7472,18 +7884,47 @@ document.getElementById("btnConfirmApplySection").addEventListener("click", () =
     showToast("Select at least one difficulty.");
     return;
   }
-  saveUndoPoint();
-  readInspectorIntoSelected(chosen);
+  if (state.importId || state.rebuildInFlight || editorBusy || chartBuilderDraft)
+    return showToast("Finish the current operation; section rebuild requires cached analysis.");
+  const snapshot = cloneEditState("Rebuild Section");
+  const acceptedSeq = state.editSeq;
+  const accepted = state.data.overrides;
+  const staged = sanitizeOverridesForClone(accepted);
+  const idx = state.selectedSectionIdx;
+  try {
+    state.data.overrides = staged;
+    readInspectorIntoSelected(chosen);
+  } finally { state.data.overrides = accepted; }
+  const sec = staged.sections[idx], old = accepted.sections[idx];
+  if (!sec || !old) return;
+  const changedTiming = ["offset_shift_ms","bpm","bpm_multiplier","numerator","denominator","free_timing"]
+    .some(k => (sec[k] ?? null) !== (old[k] ?? null));
   document.getElementById("sectionApplyModal").classList.add("hidden");
-  state.editSeq += 1;
-  rebuildChart(false);
-  showToast(`Applied section to ${chosen.join(", ")}`);
+  if (changedTiming) {
+    // Existing timing-altering workflow is intentional, not a scoped arrangement operation.
+    if (!await labConfirm("Apply timing changes?", "The section timing settings changed. This uses the existing whole-chart timing rebuild rather than a grid-locked replacement. Other notes may change. Undo is available.", "Apply timing")) return;
+    if (state.data?.overrides !== accepted || state.editSeq !== acceptedSeq || state.rebuildInFlight || chartBuilderDraft) return;
+    pushUndoSnapshot(snapshot);
+    state.data.overrides = staged;
+    state.editSeq += 1;
+    await rebuildChart(false);
+    return;
+  }
+  await rebuildSectionRanges(staged, [[sec.start_sec,sec.end_sec]], chosen, snapshot, idx);
 });
 
 document.getElementById("btnSplitHere").addEventListener("click", splitSectionAtPlayhead);
 document.getElementById("btnSplitAtPlayhead").addEventListener("click", splitSectionAtPlayhead);
 document.getElementById("btnSectionFromSel").addEventListener("click", createSectionFromSelection);
+document.getElementById("btnTailFromHighway").addEventListener("click", () => {
+  chooseHighwayTailCutoff();
+  tailChoiceManual = true;
+});
+document.getElementById("trimCutoffSelect").addEventListener("focus", () => {
+  if (!tailChoiceManual && !state.data?.overrides?.trim_end_sec) chooseHighwayTailCutoff();
+});
 document.getElementById("trimCutoffSelect").addEventListener("change", (event) => {
+  tailChoiceManual = true;
   const selected = event.target.value;
   document.getElementById("btnApplyTailTrim").disabled =
     !getSharedTailTrimCutoffs().some((timeSec) => timeSec.toFixed(3) === selected);
@@ -7494,6 +7935,7 @@ document.getElementById("chkTrimFade").addEventListener("change", (event) => {
 });
 document.getElementById("btnApplyTailTrim").addEventListener("click", async () => {
   if (!state.data) return;
+  if (!tailChoiceManual && !state.data.overrides.trim_end_sec) chooseHighwayTailCutoff();
   const selectedEnd = document.getElementById("trimCutoffSelect").value;
   const cutoffSec = getSharedTailTrimCutoffs().find((t) => t.toFixed(3) === selectedEnd);
   if (!Number.isFinite(cutoffSec) || !getSharedTailTrimCutoffs().some((timeSec) => Math.abs(timeSec - cutoffSec) <= 0.025)) {
@@ -7543,20 +7985,57 @@ document.getElementById("secBpm").addEventListener("change", () => {
   showToast("Section BPM staged. Use Apply Section to rebuild.");
 });
 
-document.getElementById("btnDeleteSection").addEventListener("click", () => {
+async function rebuildSectionRanges(staged, ranges, difficulties, snapshot, selectedIdx) {
+  if (state.rebuildInFlight || editorBusy || chartBuilderDraft) return false;
+  const originalData = state.data, songId = state.songId, seq = state.editSeq;
+  state.rebuildInFlight = true;
+  try {
+    const response = await fetch(`/api/songs/${encodeURIComponent(songId)}/rebuild-locked`, {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({overrides:staged, chart_snapshot:snapshot.chartSnapshot,
+        difficulties, keep_manual_edits:false, recovery:true,
+        recovery_overrides:snapshot.overrides, section_ranges:ranges})
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Section rebuild failed.");
+    if (state.data !== originalData || state.songId !== songId || state.editSeq !== seq) {
+      showToast("Editor changed; stale section rebuild discarded."); return false;
+    }
+    pushUndoSnapshot(snapshot);
+    state.data = {...state.data, chart:payload.chart, overrides:payload.overrides, diagnostics:payload.diagnostics};
+    if (staged.title) state.data.chart.title = staged.title;
+    if (staged.artist) state.data.chart.subtitle = staged.artist;
+    state.selectedSectionIdx = selectedIdx;
+    clearSelection();
+    renderSectionList(); renderRegions(false); populateChartControls();
+    finishLocalNoteEdit();
+    showToast("Section rebuilt in place — Undo and recovery available.");
+    return true;
+  } catch (error) {
+    showToast(error.message || "Section rebuild failed.");
+    return false;
+  } finally { state.rebuildInFlight = false; }
+}
+document.getElementById("btnDeleteSection").addEventListener("click", async () => {
   const secs = state.data?.overrides?.sections || [];
-  if (secs.length <= 1 || state.selectedSectionIdx <= 0) {
-    showToast("Cannot merge the first section");
-    return;
-  }
-  saveUndoPoint("Merge Section");
-  const cur = secs[state.selectedSectionIdx];
-  secs[state.selectedSectionIdx - 1].end_sec = cur.end_sec;
-  secs.splice(state.selectedSectionIdx, 1);
-  selectSection(state.selectedSectionIdx - 1);
-  finishLocalNoteEdit();
+  const idx = state.selectedSectionIdx;
+  if (secs.length <= 1 || idx <= 0) return showToast("Cannot merge the first section");
+  if (state.importId) return showToast("Merge and regenerate requires a generated project with cached analysis.");
+  if (state.rebuildInFlight || chartBuilderDraft || editorBusy) return showToast("Finish the current operation first.");
+  const snapshot = cloneEditState("Merge Section");
+  const seq = state.editSeq, data = state.data;
+  if (!await labConfirm("Merge and rebuild section?",
+    "Merge into the previous section and regenerate both sections using the previous section's rules. All difficulties are affected. Old manual notes and rests inside the rebuilt bars are replaced; other bars, grid and audio stay unchanged. Undo and a recovery snapshot are available.", "Merge and rebuild")) return;
+  if (state.data !== data || state.editSeq !== seq || state.selectedSectionIdx !== idx) return;
+  const staged = snapshot.overrides;
+  const current = staged.sections[idx];
+  const previous = staged.sections[idx-1];
+  previous.end_sec = current.end_sec;
+  staged.sections.splice(idx,1);
+  // Recovery must contain the original overrides, not the staged merge.
+  const recovery = cloneEditState("Merge Section");
+  await rebuildSectionRanges(staged, [[previous.start_sec,previous.end_sec]], null, recovery, idx-1);
 });
-
 document.getElementById("btnResetEdits").addEventListener("click", () => {
   if (!state.data) return;
   const difficulty = document.getElementById("diffSelect").value;
@@ -8143,7 +8622,7 @@ function renderSectionMatrixModal() {
           <label class="inline-check"><input type="checkbox" class="mx-baroff" ${barOffChecked ? "checked" : ""} /> Hide Barlines</label>
         </div>
       </td>
-      <td><button type="button" class="btn-xs mx-jump">Go</button></td>
+      <td><div class="mx-note-actions"><button type="button" class="btn-xs mx-jump" title="Seek to this section">Go</button><button type="button" class="btn-xs mx-remove-big" title="Convert existing Big Don/Ka in this row to small hits on the checked target difficulties. Apply pending row edits first. No rebuild; undoable.">Remove Big</button></div></td>
     `;
 
     tr.querySelector(".matrix-section-name").textContent = sec.label || `Part ${idx + 1}`;
@@ -8212,6 +8691,10 @@ function renderSectionMatrixModal() {
     tr.querySelectorAll(".mx-lead, .mx-tstyle, .mx-cadence, .mx-speed, .mx-density, .mx-triples, .mx-doubles, .mx-quads, .mx-comp, .mx-syncopation, .mx-snare-up, .mx-donkat, .mx-rolls, .mx-kusu, .mx-maxhits, .mx-invert, .mx-gogo, .mx-baroff").forEach((el) => {
       el.addEventListener("change", markDirty);
       if (el instanceof HTMLInputElement && el.type === "number") el.addEventListener("input", markDirty);
+    });
+    tr.querySelector(".mx-remove-big").addEventListener("click", () => {
+      const targets = [...document.querySelectorAll(".matrix-diff-chk:checked")].map(c=>c.value);
+      removeBigNotes(targets,sec);
     });
     tr.querySelector(".mx-jump").addEventListener("click", () => {
       selectSection(idx);
@@ -8456,26 +8939,53 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
   showToast("Reset per-section customizations");
 });
 
-document.getElementById("btnPreviewSectionMatrix").addEventListener("click", async () => {
-  if (!state.data || state.importId) return;
-  saveUndoPoint();
-  if (!commitName("matrixName")) return;
-  const changed = applySectionMatrixToOverrides();
-  if (changed < 0) return;
-  const profileRows = [...document.querySelectorAll("#sectionMatrixBody tr")].some(row => row._stagedProfile);
-  const targets = [...document.querySelectorAll(".matrix-diff-chk:checked")].map(c => c.value);
-  // The edited rows now live in state.data.overrides, not only in matrix controls.
-  // They remain unsaved at the editor checkpoint even if the rebuild needs retrying.
-  markMatrixRowsApplied();
-  state.editSeq += 1;
-  await rebuildChart(false);
-  if (profileRows) {
-    renderSectionMatrixModal();
-    document.querySelectorAll(".matrix-diff-chk").forEach(c => c.checked = targets.includes(c.value));
+// Apply just the dirty matrix rows, rather than regenerating and overlaying the entire chart.
+async function applyDirtyMatrixRows(namePrefix) {
+  if (!state.data || state.importId || state.rebuildInFlight || editorBusy || chartBuilderDraft) return false;
+  const rows = [...document.querySelectorAll('#sectionMatrixBody tr[data-dirty="1"]')];
+  const targets = [...document.querySelectorAll(".matrix-diff-chk:checked")].map(c=>c.value);
+  if (!rows.length) {
+    const n = readName(namePrefix), old = currentName();
+    if (!n.base) { labNotice("Enter a display title for the song."); return false; }
+    if (n.title !== old.title || n.artist !== old.artist || n.tag !== old.tag) {
+      saveUndoPoint("Edit title and artist");
+      if (!commitName(namePrefix)) return false;
+      state.editSeq += 1;
+    }
+    return true;
   }
-  populateInspector();
-  renderSectionList();
-  showToast(changed > 0 ? `Applied ${changed} modified section(s) to preview` : "Preview refreshed");
+  if (!targets.length) { showToast("Check at least one Target Difficulty."); return false; }
+  const snapshot = cloneEditState("Rebuild Section Matrix");
+  const data = state.data, seq = state.editSeq;
+  if (!await labConfirm("Replace notes in modified sections?",
+      "Rebuild only the modified section bars on the checked difficulties. Old manual note edits within those bars are replaced, including rests. Other bars and accepted timing stay unchanged. Undo and recovery are available.", "Rebuild sections")) return false;
+  if (state.data !== data || state.editSeq !== seq || state.rebuildInFlight || chartBuilderDraft) return false;
+  const n = readName(namePrefix);
+  if (!n.base) { labNotice("Enter a display title for the song."); return false; }
+  const staged = sanitizeOverridesForClone(data.overrides);
+  n.artist ||= currentName().artist || "Unknown";
+  Object.assign(staged,{title:n.title,artist:n.artist,editor_append_tag:n.tag});
+  let changed;
+  const accepted = data.overrides;
+  try {
+    data.overrides = staged;
+    changed = applySectionMatrixToOverrides();
+  } finally { data.overrides = accepted; }
+  if (changed < 0) return false;
+  const ranges = rows.map(row=>staged.sections[Number(row.dataset.secIdx)])
+    .filter(Boolean).map(sec=>[sec.start_sec,sec.end_sec]);
+  if (!ranges.length) return false;
+  const ok = await rebuildSectionRanges(staged,ranges,targets,snapshot,state.selectedSectionIdx);
+  if (ok) {
+    markMatrixRowsApplied();
+    renderSectionMatrixModal();
+    document.querySelectorAll(".matrix-diff-chk").forEach(c=>c.checked=targets.includes(c.value));
+    showToast(`Applied ${changed} modified section(s) — other chart bars preserved.`);
+  }
+  return ok;
+}
+document.getElementById("btnPreviewSectionMatrix").addEventListener("click", async () => {
+  await applyDirtyMatrixRows("matrixName");
 });
 
 document.getElementById("btnSaveSectionMatrixPrompt").addEventListener("click", () => {
@@ -8491,10 +9001,7 @@ document.getElementById("btnCloseSaveAsModal").addEventListener("click", () => {
 
 document.getElementById("btnMatrixOverwrite").addEventListener("click", async () => {
   if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before exporting.");
-  saveUndoPoint();
-  if (!commitName("saveAs")) return;
-  const changed = applySectionMatrixToOverrides();
-  if (changed < 0) return;
+  if (!await applyDirtyMatrixRows("saveAs")) return;
   document.getElementById("saveAsModal").classList.add("hidden");
   document.getElementById("sectionMatrixModal").classList.add("hidden");
   state.editSeq += 1;
@@ -8503,9 +9010,7 @@ document.getElementById("btnMatrixOverwrite").addEventListener("click", async ()
 
 document.getElementById("btnMatrixSaveAsNew").addEventListener("click", async () => {
   if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes before exporting.");
-  if (!commitName("saveAs")) return;
-  const changed = applySectionMatrixToOverrides();
-  if (changed < 0) return;
+  if (!await applyDirtyMatrixRows("saveAs")) return;
   const newTitle = state.data.overrides.title;
   const newId = document.getElementById("saveAsIdInput").value.trim();
   state.data.overrides.preset = document.getElementById("presetSelect").value;

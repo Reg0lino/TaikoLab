@@ -1,7 +1,7 @@
 """Rearrange cached analysis against the active editor's immutable bar geometry."""
 from __future__ import annotations
 
-from math import isclose
+from math import isclose, isfinite
 
 from taikolab.arranger.difficulty import build_course
 from taikolab.arranger.quantizer import MeasureSlot, build_base_and_warped_slots
@@ -15,10 +15,45 @@ def geometry(measure):
             measure.bpm, measure.numerator, measure.denominator)
 
 
+def _section_mask(measures, ranges):
+    """Use the same midpoint convention as the section inspector."""
+    return {m.measure_idx for m in measures if any(
+        start <= (m.start_sec + m.end_sec) / 2 < end for start, end in ranges)}
+
+
+def _check_scope_rolls(measures, mask):
+    """Never splice a roll across a changed/unchanged bar boundary."""
+    active = None
+    for m in measures:
+        inside = m.measure_idx in mask
+        if active is not None and active != inside:
+            raise ValueError("A roll crosses the section replacement boundary. Expand the section or remove that roll first.")
+        for note in m.notes:
+            if note in (5, 6, 7, 9):
+                active = inside
+            elif note == 8:
+                active = None
+
+
+def _replace_section_measures(old, rebuilt, mask):
+    _check_scope_rolls(old.measures, mask)
+    _check_scope_rolls(rebuilt.measures, mask)
+    old_counts = dict(zip(balloon_positions(old.measures), old.balloon_counts))
+    new_counts = dict(zip(balloon_positions(rebuilt.measures), rebuilt.balloon_counts))
+    rebuilt.measures = [new if new.measure_idx in mask else prior
+                        for prior, new in zip(old.measures, rebuilt.measures)]
+    rebuilt.balloon_counts = [
+        (new_counts if pos[0] in mask else old_counts).get(pos, 10)
+        for pos in balloon_positions(rebuilt.measures)
+    ]
+    return rebuilt
+
+
 def rebuild_locked_chart(
     analysis: SongAnalysis, cfg: AppConfig, overrides: SongOverrides,
     snapshot: TaikoChart, difficulties: list[DifficultyLevel] | None = None,
     keep_manual_edits: bool = True,
+    section_ranges: list[tuple[float, float]] | None = None,
 ) -> tuple[TaikoChart, SongOverrides]:
     """Keep the chart clock and unselected courses exactly; never silently re-grid."""
     chart = snapshot.model_copy(deep=True)
@@ -32,7 +67,30 @@ def rebuild_locked_chart(
     base, warped = build_base_and_warped_slots(analysis, ov)
     if not base or len(base) != len(warped):
         raise ValueError("Could not match cached analysis to the chart's grid.")
-    if not keep_manual_edits:
+    masks = {}
+    if section_ranges is not None:
+        if keep_manual_edits:
+            raise ValueError("Section replacement must explicitly replace manual edits in scope.")
+        if not section_ranges or any(not isfinite(a) or not isfinite(b) or b <= a
+                                     for a, b in section_ranges):
+            raise ValueError("Select valid section ranges.")
+        masks = {c.difficulty: _section_mask(c.measures, section_ranges)
+                 for c in chart.courses if c.difficulty in selected}
+        if not all(masks.values()):
+            raise ValueError("No chart bars fall inside the selected section.")
+        def retain_edit(key):
+            parts = key.split(":")
+            if len(parts) != 3 or parts[0] not in masks:
+                return True
+            try:
+                return int(parts[1]) not in masks[parts[0]]
+            except ValueError:
+                return True
+        ov.note_edits = {k: v for k, v in ov.note_edits.items() if retain_edit(k)}
+        # Candidate balloon counts must come from its generated positions, not stale list indices.
+        for difficulty in selected:
+            ov.balloon_counts_by_course.pop(difficulty, None)
+    elif not keep_manual_edits:
         ov.note_edits = {k: v for k, v in ov.note_edits.items()
                          if k.partition(":")[0] not in selected}
         for difficulty in selected:
@@ -73,12 +131,22 @@ def rebuild_locked_chart(
         if [geometry(m) for m in rebuilt.measures] != [geometry(m) for m in old.measures]:
             raise ValueError("Rebuild changed chart timing; result discarded.")
         for previous, new in zip(old.measures, rebuilt.measures):
-            # Preserve editing/visual markers, not just bar times.
-            new.gogo = previous.gogo
-            new.barline_off = previous.barline_off
+            # Preserve clock and free-timing semantics. A scoped section rebuild
+            # may deliberately change its visual/arrangement rules.
             new.free_timing = previous.free_timing
-            new.scroll = previous.scroll
-        if old.difficulty in ov.balloon_counts_by_course:
+            if section_ranges is None:
+                new.gogo = previous.gogo
+                new.barline_off = previous.barline_off
+                new.scroll = previous.scroll
+        if section_ranges is not None:
+            rebuilt = _replace_section_measures(old, rebuilt, masks[old.difficulty])
+            # Course-level rating should not be replaced by a rating for a different,
+            # entirely regenerated chart. The scoped edit updates actual diagnostics.
+            rebuilt.level_stars = old.level_stars
+            # A whole-candidate trace is not a report for the final spliced chart.
+            rebuilt.build_report = None
+            ov.balloon_counts_by_course[old.difficulty] = list(rebuilt.balloon_counts)
+        elif old.difficulty in ov.balloon_counts_by_course:
             # Old custom counts belong to their original starts, not to a new
             # balloon at the same list index after density changes.
             positions = balloon_positions(old.measures)

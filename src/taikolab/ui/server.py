@@ -538,6 +538,7 @@ class LockedRebuildRequest(BaseModel):
     keep_manual_edits: bool = True
     recovery: bool = False
     recovery_overrides: SongOverrides | None = None
+    section_ranges: list[tuple[float, float]] | None = None
 
 
 class ImportedTjaExportRequest(SongOverrides):
@@ -2283,7 +2284,7 @@ def create_app() -> FastAPI:
                 raise ValueError("Replacing manual edits requires a recovery snapshot.")
             chart, overrides = rebuild_locked_chart(
                 analysis, cfg, req.overrides, req.chart_snapshot,
-                req.difficulties, req.keep_manual_edits,
+                req.difficulties, req.keep_manual_edits, req.section_ranges,
             )
             _validate_manual_rolls(chart)
             recovery_path = None

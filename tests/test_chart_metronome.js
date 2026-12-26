@@ -6,7 +6,7 @@ assert.deepEqual(times(buildTicks([m(0,2),m(2,3)],"half")),[0,1,2,2.5]);
 assert.deepEqual(times(buildTicks([m(0,2),m(2,3)],"beat")),[0,.5,1,1.5,2,2.25,2.5,2.75]);
 assert.deepEqual(buildTicks([m(0,2)],"half").map(t=>t.accent),[true,false]);
 assert.deepEqual(times(buildTicks([m(0,1.5,6,8)],"half")),[0,.75]);
-assert.deepEqual(times(buildTicks([m(0,2.5,5,4)],"half")),[0,1,2]);
+assert.deepEqual(times(buildTicks([m(0,2.5,5,4)],"half")),[0,.5,1,1.5,2]);
 assert.deepEqual(times(buildTicks([m(0,1.75,7,8)],"beat")),[0,.25,.5,.75,1,1.25,1.5]);
 assert.deepEqual(buildTicks([m(0,2,4,4,true)],"beat"),[]);
 assert.deepEqual(buildTicks([m(0,2)],"off"),[]);

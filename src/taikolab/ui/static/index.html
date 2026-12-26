@@ -14,6 +14,21 @@
   <link rel="stylesheet" href="/static/tom-controls.css?v=2" />
   <link rel="stylesheet" href="/static/control-mapping.css?v=2" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=3" />
+  <style>
+    .lane-courses { display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin:6px 0; }
+    .lane-courses button { border:1px solid var(--course-color); color:inherit; border-radius:0; padding:4px 11px; }
+    .lane-courses button[aria-pressed="true"] { background:var(--course-color); color:#101010; font-weight:700; outline:1px solid var(--course-color); outline-offset:1px; }
+    .lane-courses button:disabled { opacity:.45; }
+    .lane-big-tools { display:inline-flex; flex-wrap:wrap; gap:4px; align-items:center; }
+    .mx-note-actions { display:flex; gap:4px; flex-wrap:wrap; }
+    .selection-adjustments { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin:4px 0; }
+    .selection-adjustments label { display:inline-flex; gap:5px; align-items:center; }
+    .selection-adjustments input[type=range] { width:110px; }
+    .lane-context-menu { position:fixed; z-index:1000; min-width:180px; max-width:calc(100vw - 8px); max-height:calc(100vh - 8px); overflow:auto; background:var(--panel, #161616); border:1px solid var(--border,#666); padding:4px; box-shadow:0 4px 16px #0009; }
+    .lane-context-menu[hidden] { display:none; }
+    .lane-context-menu button { display:block; width:100%; text-align:left; border-radius:0; padding:5px 9px; }
+    .lane-context-menu hr { border:0; border-top:1px solid var(--border,#666); margin:3px 0; }
+  </style>
 </head>
 <body class="editor-page">
   <nav class="menubar" aria-label="Editor Menu">
@@ -562,10 +577,10 @@
           <input type="range" id="referenceVol" min="0" max="1" step="0.05" value="0.8" title="MIDI reference hitsound volume." />
           <span id="lblReferenceVol">80%</span>
         </label>
-        <label title="Independent grid click: Half-time plays beats 1 and 3 in 4/4; Every beat follows the meter. Compound meters use dotted beats. Free-timing bars are silent.">Metronome
+        <label title="Independent meter-aware click. Half-time skips alternate beats only in even meters with at least four pulses; odd meters click every beat. Compound meters use dotted beats. Free-timing bars are silent. Independent of the editing grid.">Metronome
           <select id="metronomeMode">
             <option value="off" selected>Off</option>
-            <option value="half">Half-time (1 &amp; 3)</option>
+            <option value="half">Half-time (even meters)</option>
             <option value="beat">Every beat</option>
           </select>
         </label>
@@ -604,10 +619,10 @@
       <div class="lane-header">
         <div>
           <strong>Real-Time Taiko Lane</strong>
-          <span class="hint">Drag empty lane to box-select &bull; Shift+Click toggles &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
+          <span class="hint">Ctrl+Drag selects in any tool &bull; Right-click for actions &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
         </div>
         <div class="lane-tools">
-          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="90" max="1240" value="340" title="Magnify or compress the editor lane without changing chart timing." /></label>
+          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="12" max="1240" value="340" title="Magnify or compress the editor lane without changing chart timing. Low zoom shows many bars with smaller note markers. Ctrl+Wheel or +/- changes zoom proportionally." /></label>
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
           <label title="Adjust global in-game highway scroll speed (#SCROLL). Updates immediately while dragging; release commits one undoable speed change. No chart rebuild. Unavailable while a Chart Rebuilder draft is pending.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="chartBuilderLaneState" class="badge mono" hidden role="status"></span>
@@ -620,6 +635,7 @@
             Grid
             <select id="editGrid">
               <option value="chart" selected>Auto</option>
+              <option value="4">1/4</option>
               <option value="8">1/8</option>
               <option value="12">1/12 (Triplet)</option>
               <option value="16">1/16</option>
@@ -635,6 +651,7 @@
         </div>
       </div>
 
+      <div id="laneCourseTabs" class="lane-courses" role="group" aria-label="Highway difficulty"></div>
       <div class="tool-strip">
         <div class="tool-palette" role="toolbar" aria-label="Chart editing tools">
           <button type="button" class="tool-btn active" data-tool="select" title="Select, box-select, move notes/groups, or drag roll edges (A)">
@@ -687,14 +704,22 @@
             <input id="balloonCount" type="number" min="1" max="1000" step="1" value="10" />
           </label>
           <span id="selectionBadge" class="mono badge">0 selected</span>
+          <button type="button" id="btnSelectSectionNotes" title="Select every ordinary note and intersecting roll within the highlighted section of the active difficulty. This does not modify notes." disabled>Select Section</button>
+          <span class="lane-big-tools">
+            <select id="removeBigScope" aria-label="Remove big notes scope" title="Choose whether to convert big notes in the entire active difficulty or in every difficulty."><option value="course">Active course</option><option value="all">All courses</option></select>
+            <button type="button" id="btnRemoveBigNotes" title="Convert every Big Don to Don and Big Ka to Ka in the chosen course scope, across the whole song. Keeps colors, timing, rolls and balloons; one undo step." disabled>Remove Big Notes</button>
+          </span>
           <button type="button" id="btnSelectAll" title="Select all notes and rolls in the active chart (Ctrl+A)" disabled>Select All</button>
           <button type="button" id="btnInchLeft" title="Move selected notes/rolls left by 1 active grid step ([ or Alt+Left)" disabled>&lsaquo; -1 Step</button>
           <button type="button" id="btnInchRight" title="Move selected notes/rolls right by 1 active grid step (] or Alt+Right)" disabled>+1 Step &rsaquo;</button>
+          <button type="button" id="btnQuantizeNotes" title="Snap selected ordinary notes to the chosen Grid subdivision within each measure. Does not change barlines, audio or unselected notes. Rejects collisions; enable Snap first." disabled>Quantize</button>
           <button type="button" id="btnFlipSelection" title="Swap Don and Ka colors for the selected notes (F)" disabled>Flip Don/Ka</button>
           <button type="button" id="btnSetDonSelection" class="dna-fill-don" title="Convert selected ordinary hits to small Don. Rolls and balloons are unchanged." disabled>Set Don</button>
           <button type="button" id="btnSetKaSelection" class="dna-fill-ka" title="Convert selected ordinary hits to small Ka. Rolls and balloons are unchanged." disabled>Set Ka</button>
           <button type="button" id="btnSetBigDonSelection" class="dna-fill-don" title="Convert selected ordinary hits to Big Don. Rolls and balloons are unchanged." disabled>Set BDon</button>
+          <button type="button" id="btnSmallSelection" title="Convert selected Big Don and Big Ka to small hits while preserving their colors." disabled>Make Small</button>
           <button type="button" id="btnSetBigKaSelection" class="dna-fill-ka" title="Convert selected ordinary hits to Big Ka. Rolls and balloons are unchanged." disabled>Set BKa</button>
+          <button type="button" id="btnSendSelection" title="Copy the selected notes and rolls to another existing difficulty at their original positions. Replaces notes and rests between the first and last selected positions. Rolls crossing the boundaries are protected. One undo step." disabled>Send To…</button>
           <button type="button" id="btnCopySelection" title="Copy selected notes and rolls (Ctrl+C)" disabled>Copy</button>
           <button type="button" id="btnPasteSelection" title="Paste copied notes and rolls at playhead (Ctrl+V)" disabled>Paste</button>
           <button type="button" id="btnDeleteSelection" class="btn-danger" title="Delete all selected notes and rolls (Delete)" disabled>Delete</button>
@@ -702,6 +727,36 @@
         </div>
       </div>
 
+      <details class="selection-adjustment-card">
+        <summary title="Change selected ordinary notes only. These tools are independent of arrangement generation.">Selection adjustments</summary>
+        <div class="selection-adjustments">
+          <label title="Target percentage of selected ordinary hits that should be Ka; changes the minimum number of colors to reach that percentage. Big notes retain their size.">Ka balance <input id="selectionKa" type="range" min="0" max="100" step="5" value="50" /><output id="selectionKaValue">50%</output></label>
+          <button type="button" id="btnApplyKaBalance" title="Apply target Ka percentage with the fewest possible color changes. Keeps positions, sizes and rolls." disabled>Apply Colors</button>
+          <button type="button" id="btnShuffleKaBalance" title="Redistribute Don/Ka colors randomly while keeping the target Ka percentage, note positions and sizes." disabled>Shuffle Colors</button>
+          <label title="50% is unchanged. Below 50 removes eligible interior subdivision hits while keeping burst endpoints and meter beats. Above 50 inserts hits into eligible one-step gaps between selected notes. Uses chosen Grid. No rolls or unrelated notes change.">Rhythm complexity <input id="selectionComplexity" type="range" min="0" max="100" step="5" value="50" /><output id="selectionComplexityValue">50% (neutral)</output></label>
+          <button type="button" id="btnApplySelectionComplexity" title="Apply a deterministic local simplify/enrich pass. This is not the generator's complexity setting. Changes only eligible selected pockets; neutral does nothing." disabled>Apply Rhythm</button>
+        </div>
+      </details>
+      <div id="laneContextMenu" class="lane-context-menu" role="menu" aria-label="Highway editing actions" hidden>
+        <button type="button" role="menuitem" data-lane-action="btnCopySelection">Copy selection</button>
+        <button type="button" role="menuitem" data-lane-action="btnPasteSelection">Paste at playhead</button>
+        <button type="button" role="menuitem" data-lane-action="btnSendSelection">Send to difficulty…</button>
+        <button type="button" role="menuitem" data-lane-action="btnSendSection">Send current section…</button>
+        <hr>
+        <button type="button" role="menuitem" data-lane-action="btnSelectSectionNotes">Select section</button>
+        <button type="button" role="menuitem" data-lane-action="btnSelectAll">Select all</button>
+        <button type="button" role="menuitem" data-lane-action="btnQuantizeNotes">Quantize to grid</button>
+        <button type="button" role="menuitem" data-lane-action="btnFlipSelection">Flip Don/Ka</button>
+        <button type="button" role="menuitem" data-lane-action="btnSetDonSelection">Set Don</button>
+        <button type="button" role="menuitem" data-lane-action="btnSetKaSelection">Set Ka</button>
+        <button type="button" role="menuitem" data-lane-action="btnSetBigDonSelection">Set Big Don</button>
+        <button type="button" role="menuitem" data-lane-action="btnSetBigKaSelection">Set Big Ka</button>
+        <button type="button" role="menuitem" data-lane-action="btnSmallSelection">Make small</button>
+        <button type="button" role="menuitem" data-lane-action="selection-adjustments">Selection adjustments…</button>
+        <hr>
+        <button type="button" role="menuitem" class="btn-danger" data-lane-action="btnDeleteSelection">Delete selection</button>
+        <button type="button" role="menuitem" data-lane-action="btnClearSelection">Clear selection</button>
+      </div>
       <div id="shortcutPanel" class="shortcut-panel hidden">
         <strong>Keyboard shortcuts</strong>
         <span><kbd>Space</kbd> Play / pause</span>
@@ -709,6 +764,7 @@
         <span><kbd>Ctrl</kbd>+<kbd>Y</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> Redo</span>
         <span><kbd>Ctrl</kbd>+<kbd>S</kbd> Save and export</span>
         <span><kbd>Ctrl</kbd>+<kbd>A</kbd> Select all notes / rolls</span>
+        <span><kbd>Ctrl</kbd>+Drag on highway: select with any tool; add <kbd>Shift</kbd> to extend selection</span>
         <span><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> Copy / Paste selection</span>
         <span><kbd>Delete</kbd> Delete selected notes/rolls</span>
         <span><kbd>[</kbd> / <kbd>]</kbd> or <kbd>Alt</kbd>+<kbd>Left</kbd>/<kbd>Right</kbd> Inch selection left/right 1 step</span>
@@ -772,17 +828,18 @@
           <button type="button" id="btnCreateMarkedSection" class="btn-primary" disabled>Create Section</button>
         </div>
         <div id="sectionList" class="section-list"></div>
-        <details class="tail-trim-card">
+        <details class="tail-trim-card" open>
           <summary class="tail-trim-header">
             <strong>Chart Tail</strong>
             <span class="hint">One shared cutoff for every difficulty</span>
           </summary>
           <div class="tail-trim-controls">
             <label>Trim after shared barline
-              <select id="trimCutoffSelect">
+              <select id="trimCutoffSelect" title="Choose a barline shared by every difficulty. If you have not chosen one manually, the pinned barline or nearest playhead barline is suggested. Nothing is trimmed until Apply Tail.">
                 <option value="">Choose a barline</option>
               </select>
             </label>
+            <button type="button" id="btnTailFromHighway" title="Suggest the pinned grid barline, or the nearest shared barline to the highway playhead. Does not trim anything.">Use Highway Bar</button>
             <label id="outroWrap">Chart only &middot; keep full audio
               <select id="outroBars" title="Extra empty measures give the game more time before results. No new hits.">
                 <option value="0">No extra bars</option>
@@ -1117,9 +1174,11 @@
                 <label class="inline-check" title="Emit #BARLINEOFF / #BARLINEON around this section"><input type="checkbox" id="secBarlineOff" /> Hide Barlines</label>
               </div>
               <div class="inspector-actions">
-                <button type="button" id="btnQuantizeSection" class="btn-warn">Straighten BPM</button>
+                <button type="button" id="btnQuantizeSection" class="btn-warn" title="Even out tempo across the selected section using the actual time signatures. First and last barlines remain fixed; note positions within each measure stay intact. This is grid timing, not note quantization.">Straighten BPM</button>
+                <button type="button" id="btnSendSection" title="Overwrite the corresponding range in another difficulty with all notes, rests and rolls from the selected section of this difficulty. Source remains unchanged." disabled>Send Section To…</button>
+                <button type="button" id="btnRemoveSectionBigNotes" title="Convert Big Don/Ka to small hits in the selected section of the active course. No rebuild; keeps existing notes, timing, rolls and generation settings. Undoable.">Remove Big Notes</button>
                 <button id="btnApplySection" class="btn-accent">Rebuild Section</button>
-                <button id="btnDeleteSection" class="btn-danger">Merge Prev</button>
+                <button id="btnDeleteSection" class="btn-danger" title="Merge this section into the previous section and replace their notes on all existing difficulties using the previous rules. Keeps the grid and unrelated bars. Confirmation, Undo and recovery available.">Merge Prev</button>
               </div>
             </div>
           </div>
@@ -1254,7 +1313,7 @@
               <th scope="col" title="Shaking Ball density">Ball (9) %</th>
               <th scope="col" title="Maximum existing hit count for applicable triple eligibility">Max hits</th>
               <th scope="col" title="Invert Don/Ka, Go-Go and hide barlines">Effects</th>
-              <th scope="col" title="Seek to section">Jump</th>
+              <th scope="col" title="Seek to section or convert existing big notes in this row, on checked difficulties">Actions</th>
             </tr>
           </thead>
           <tbody id="sectionMatrixBody"></tbody>
@@ -1328,8 +1387,10 @@
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/chart-metronome.js?v=1"></script>
-  <script src="/static/app.js?v=mapping-1"></script>
+  <script src="/static/chart-metronome.js?v=2"></script>
+  <script src="/static/editor-correctness.js?v=1"></script>
+  <script src="/static/selection-tools.js?v=1"></script>
+  <script src="/static/app.js?v=editor-selection-3"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

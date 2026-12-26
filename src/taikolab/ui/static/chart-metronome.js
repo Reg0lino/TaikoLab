@@ -15,7 +15,7 @@
       const compound = den === 8 && num >= 6 && num % 3 === 0;
       const beats = compound ? num / 3 : num;
       // Half-time: 1/3 in 4/4; don't collapse short two-beat meters to one pulse.
-      const stride = mode === "half" && beats > 2 ? 2 : 1;
+      const stride = mode === "half" && beats >= 4 && beats % 2 === 0 ? 2 : 1;
       for (let b = 0; b < beats; b += stride) {
         const time = start + (end-start)*b/beats;
         if (time >= 0) ticks.push({time, accent:b===0});
@@ -75,7 +75,10 @@
         const tick=ticks[cursor++];
         if(tick.time>=end) break;
         const delay=Math.max(0,(tick.time-time)/speed);
-        const cancel=playTick(tick,delay);
+        let cancel;
+        try { cancel=playTick(tick,delay); } catch (error) {
+          console.warn("Metronome click could not be scheduled:", error);
+        }
         pending.push({cancel,doneAt:now+delay*1000+100});
       }
       lastTime=time; lastNow=now;
