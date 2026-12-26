@@ -1592,3 +1592,35 @@ body.editor-page[data-theme="taiko-dark"], body.editor-page:not([data-theme]) {
 .editor-page .side-selection-toolbox h4:first-child {margin-top:0;}
 .editor-page .side-action-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;}
 .editor-page .side-action-grid button,.editor-page .side-action-grid select {min-width:0;white-space:normal;font-size:11px;}
+
+/* Sprint 7.1 — workspace identity and five-course matrix */
+.wizard-page .wizard-layout {max-width:none;}
+.wizard-page .course-matrix {min-width:665px;}
+.wizard-page .course-matrix .course-ura {color:#d8a1e8;}
+.wizard-page .course-ura label {display:flex;align-items:center;justify-content:center;gap:4px;flex-direction:row;}
+.wizard-page #workspaceSelect {width:min(650px,100%);min-width:180px;flex:1;}
+.wizard-page #workspaceSourceStatus {color:var(--workbench-gold);font-size:11px;}
+.wizard-page.realign-existing .arrangement-mode {border-color:var(--workbench-orange);}
+.wizard-page.grid-locked-mode .arrangement-mode {border-color:var(--workbench-blue);}
+.wizard-page #btnCopyOniToUra {font-size:11px;float:right;}
+.editor-page .song-rebuild-row {display:grid;grid-template-columns:minmax(0,2fr) minmax(230px,1fr);gap:8px;width:100%;align-items:stretch;}
+.editor-page .song-rebuild-row #songInfo,.editor-page .song-rebuild-card {border:1px solid var(--border);padding:8px;min-width:0;}
+.editor-page .song-rebuild-title {color:var(--workbench-orange);display:block;margin-bottom:7px;font-size:12px;text-transform:uppercase;}
+.editor-page .song-rebuild-buttons {display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;}
+.editor-page .song-rebuild-buttons button {border-color:var(--accent);}
+.editor-page.imported-tja .song-rebuild-card {display:none;}
+@media(max-width:800px){.editor-page .song-rebuild-row {grid-template-columns:minmax(0,1fr);}}
+@container (min-width:1000px){.wizard-page .workbench-studio {grid-template-columns:minmax(680px,1fr) minmax(230px,280px);}}
+
+/* Sprint 8 — shared diagnostics, bottom readout plus optional side view. */
+.unified-diagnostics-bottom {border:1px solid var(--border);background:var(--card);padding:7px 9px;}
+.editor-page .unified-diagnostics-bottom {position:sticky;bottom:0;z-index:400;margin:6px 10px 0;}
+.unified-diagnostics-bottom summary {cursor:pointer;color:var(--accent);font-size:12px;}
+.unified-diagnostics-controls {display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 0;}
+.unified-diagnostics-controls label {display:flex;flex-direction:row;gap:5px;align-items:center;font-size:11px;}
+.unified-diagnostics-controls button,.unified-diagnostics-controls select {font-size:11px;padding:3px 6px;}
+.unified-diagnostics-log {box-sizing:border-box;display:block;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.4 Consolas,monospace;color:var(--text);background:#080808;border:1px solid var(--border);margin:0;padding:6px;overflow:auto;resize:vertical;height:130px;min-height:42px;max-height:45vh;user-select:text;}
+.side-diagnostics-live {margin-top:10px;border-top:1px solid var(--border);padding-top:9px;}
+.side-diagnostics-live>strong {color:var(--accent);font-size:12px;}
+.side-diagnostics-live .unified-diagnostics-log {height:240px;max-height:62vh;}
+.wizard-page .unified-diagnostics-log {height:150px;}

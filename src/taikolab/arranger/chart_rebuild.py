@@ -54,6 +54,7 @@ def rebuild_locked_chart(
     snapshot: TaikoChart, difficulties: list[DifficultyLevel] | None = None,
     keep_manual_edits: bool = True,
     section_ranges: list[tuple[float, float]] | None = None,
+    diagnostic_events: list[dict] | None = None,
 ) -> tuple[TaikoChart, SongOverrides]:
     """Keep the chart clock and unselected courses exactly; never silently re-grid."""
     chart = snapshot.model_copy(deep=True)
@@ -138,6 +139,15 @@ def rebuild_locked_chart(
                 new.gogo = previous.gogo
                 new.barline_off = previous.barline_off
                 new.scroll = previous.scroll
+        if diagnostic_events is not None:
+            report = rebuilt.build_report or {}
+            diagnostic_events.append({
+                "difficulty": old.difficulty,
+                "scope": "whole-song candidate; only selected bars applied" if section_ranges is not None else "generated course candidate",
+                "engines": report.get("engines", {}),
+                "groove": report.get("groove") or {},
+                "section_motifs": report.get("section_motifs") or {},
+            })
         if section_ranges is not None:
             rebuilt = _replace_section_measures(old, rebuilt, masks[old.difficulty])
             # Course-level rating should not be replaced by a rating for a different,

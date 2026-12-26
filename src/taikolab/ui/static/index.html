@@ -188,7 +188,7 @@
         <input type="text" id="customScenePresetInput" class="hidden custom-scene-preset-input" placeholder="Custom SCENEPRESET" />
       </label>
       <button type="button" id="btnManageCourses" title="Copy, move, or remove an existing difficulty.">Course Manager&hellip;</button>
-      <button type="button" id="btnToggleChartControls" title="Open chart-wide rebuild controls for the current project.">Quick Arrangement</button>
+      
       <button type="button" id="btnSaveProject" title="Save a separate working draft without exporting to the game.">Save Draft</button>
       <button type="button" id="btnOpenProject" title="Open a previously saved draft.">Open Draft&hellip;</button>
       <input type="file" id="tjaFileInput" accept=".tja" class="hidden" />
@@ -198,8 +198,8 @@
       <button id="btnExport" class="btn-primary" title="Save accepted chart changes and export to the configured simulator folder.">Export to OpenTaiko / YataiDON</button>
     </div>
     <div id="backgroundInfo" class="background-info" role="status" title="Read from the actual exported TJA. Background media is independent of the scene preset." hidden></div>
-    <details id="songInfo" open hidden>
-      <summary>Song Information</summary>
+    <div class="song-rebuild-row"><section id="songInfo" hidden>
+      <strong class="song-rebuild-title">Song Information</strong>
       <div class="top-controls" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
         <label>Song title<input id="matrixNameTitleInput" type="text" title="Displayed in YataiDON. Independent of draft and folder names."></label>
         <label>Artist<input id="matrixNameArtist" type="text" title="Written to the TJA subtitle."></label>
@@ -210,14 +210,14 @@
       </div>
       <div class="hint" role="status" id="matrixNamePreview"></div>
 
-    </details>
+    </section><section class="song-rebuild-card"><strong class="song-rebuild-title">Chart Rebuild</strong><div class="song-rebuild-buttons"><button type="button" id="btnToggleChartControls" title="Open chart-wide rebuild controls for the current project.">Quick Arrangement</button><button type="button" id="btnOpenFullStudio" class="btn-primary" title="Open the Auto Builder course matrix in preserve-grid mode. Save unsaved grid and note edits as a draft first.">Full Arrangement Studio &rarr;</button></div><span class="hint">Existing grid preserved · Preview / Apply</span></section></div>
   </section>
 
   <main class="layout">
     <!-- Collapsible Chart & Course Control Sliders -->
     <section id="chartControlsCard" class="card chart-controls-card hidden">
       <div class="chart-controls-header">
-        <strong>Quick Arrangement (<span id="lblCtrlCourseName">ONI</span>)</strong><button type="button" id="btnOpenFullStudio" class="btn-primary" title="Open the Auto Builder course matrix in preserve-grid mode. Save unsaved grid and note edits as a draft first.">Full Arrangement Studio &rarr;</button>
+        <strong>Quick Arrangement (<span id="lblCtrlCourseName">ONI</span>)</strong>
       </div>
       <div class="chart-builder-footer cb-toolbar">
         <p class="hint chart-builder-hint">Stage settings • Preview optional • Apply commits • Discard restores</p>
@@ -1102,7 +1102,7 @@
       </div>
     </section>
   </main>
-
+<details class="card unified-diagnostics-bottom" open><summary><strong>Diagnostics</strong> <span data-diagnostics-count class="hint"></span></summary><div class="unified-diagnostics-controls"><label>Filter <select data-diagnostics-filter title="Filter the shared history in both views."><option value="all">All events</option><option value="pipeline">Pipeline</option><option value="groove">Grooves / fallback</option><option value="rebuild">Rebuild</option><option value="editor">Editor</option><option value="history">Undo / history</option><option value="error">Errors / warnings</option></select></label><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Download the filtered diagnostic log as a text file.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></details>
   <dialog id="shortcutPanel" aria-labelledby="shortcutTitle" class="shortcut-dialog">
     <div class="shortcut-heading"><strong id="shortcutTitle">Keyboard Shortcuts</strong><button type="button" id="btnCloseShortcuts" title="Close keyboard shortcuts (Escape)">Close</button></div>
     <label class="shortcut-search">Search shortcuts <input type="search" id="shortcutSearch" placeholder="e.g. delete, Don, Ctrl" title="Filter shortcuts by action or key combination." /></label>
@@ -1220,7 +1220,7 @@
 </div><p class="hint">Listening controls only. These do not change the notes or alignment.</p></section>
       <section data-side-page="diagnostics" hidden><div id="sideDiagnosticSummary" class="side-selection-stats"></div><div class="side-report-buttons">      <button type="button" id="btnBuildReport" title="Inspect the last accepted arrangement; never rebuilds.">Build Report</button>
       <button type="button" id="btnChartDna" class="dna-report-button" aria-controls="chartDnaPanel" aria-expanded="false" title="Inspect the current accepted course without rebuilding or saving it." disabled>Chart DNA</button>
-      </div><div id="chartDnaPanel" class="dna-report" hidden role="region" aria-label="Chart DNA report"></div>
+      </div><div id="chartDnaPanel" class="dna-report" hidden role="region" aria-label="Chart DNA report"></div><div class="side-diagnostics-live"><strong>Live diagnostics</strong><div class="unified-diagnostics-controls"><label>Filter <select data-diagnostics-filter title="Filter the shared history in both views."><option value="all">All events</option><option value="pipeline">Pipeline</option><option value="groove">Grooves / fallback</option><option value="rebuild">Rebuild</option><option value="editor">Editor</option><option value="history">Undo / history</option><option value="error">Errors / warnings</option></select></label><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Download the filtered diagnostic log as a text file.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></div>
 </section>
     </div>
   </aside>
@@ -1428,7 +1428,8 @@
   <script src="/static/chart-metronome.js?v=2"></script>
   <script src="/static/editor-correctness.js?v=1"></script>
   <script src="/static/selection-tools.js?v=2"></script>
-  <script src="/static/app.js?v=editor-workbench-6"></script>
+  <script src="/static/diagnostics.js?v=8"></script>
+  <script src="/static/app.js?v=editor-workbench-8"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

@@ -988,9 +988,21 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         song_dir / f"input{ext}" for ext in (".musicxml", ".xml", ".mxl")
     ]) or available_source(manifest.get("musicxml_source_path") or "", [])
 
+    source_warnings = []
+    for kind, original, resolved in (
+        ("Audio", manifest.get("audio_source_path"), source_audio_path),
+        ("MIDI", manifest.get("midi_source_path"), source_midi_path),
+        ("GP", manifest.get("gp_source_path"), source_gp_path),
+        ("MusicXML", manifest.get("musicxml_source_path"), source_musicxml_path),
+    ):
+        if original and not Path(original).is_file():
+            source_warnings.append(f"{kind}: original unavailable; " + ("using staged copy" if resolved else "no staged file found"))
+        elif kind == "Audio" and not resolved:
+            source_warnings.append("Audio source unavailable")
     return ArrangeResponse(
         song_id=song_id,
         analysis_summary={
+            "source_warnings": source_warnings,
             "title": analysis.title,
             "artist": analysis.artist,
             "duration_sec": analysis.duration_sec,
@@ -2187,6 +2199,7 @@ def create_app() -> FastAPI:
                             if item["has_overrides"]:
                                 meta = json.loads((d / "overrides.json").read_text(encoding="utf-8-sig"))
                                 item["label"] = " — ".join(filter(None, (meta.get("title"), meta.get("artist"))))
+                                item.update(title=meta.get("title"), artist=meta.get("artist"), tag=meta.get("editor_append_tag", ""))
                         except (ValueError, OSError, TypeError, AttributeError):
                             pass
                     songs.append(item)
@@ -2282,9 +2295,11 @@ def create_app() -> FastAPI:
                 raise ValueError("Cached analysis belongs to a different song.")
             if not req.keep_manual_edits and not req.recovery:
                 raise ValueError("Replacing manual edits requires a recovery snapshot.")
+            arrangement_diagnostics = []
             chart, overrides = rebuild_locked_chart(
                 analysis, cfg, req.overrides, req.chart_snapshot,
                 req.difficulties, req.keep_manual_edits, req.section_ranges,
+                diagnostic_events=arrangement_diagnostics,
             )
             _validate_manual_rolls(chart)
             recovery_path = None
@@ -2300,6 +2315,7 @@ def create_app() -> FastAPI:
                     stream.write(project.model_dump_json(indent=2))
             return {"chart": chart.model_dump(), "overrides": overrides.model_dump(),
                     "diagnostics": [vars(analyze_course(c)) for c in chart.courses],
+                    "arrangement_diagnostics": arrangement_diagnostics,
                     "recovery_path": str(recovery_path) if recovery_path else None}
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc

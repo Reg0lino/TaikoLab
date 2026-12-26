@@ -33,6 +33,7 @@ let activeWorkspace = "";
 let activeDraft = "";
 let projectMetadataKey = "";
 let wizardReady = false;
+let workspaceBaseline="", workspaceLoading=false;
 let lockedTarget = null;
 let lockedBaseline = null;
 let fullStudioValues=null,lockedStudioValues=null,lastStudioMode="full";
@@ -57,9 +58,10 @@ function updateArrangementMode(){
   }
   lastStudioMode=locked?"locked":"full";
   document.body.classList.toggle("grid-locked-mode",locked);
+  document.body.classList.toggle("realign-existing",!locked&&!!activeWorkspace);
   document.getElementById("arrangementModeHint").textContent=locked
     ?"Existing saved grid, audio, sections and course list stay fixed. Source files, title/tag, scene and auto-section settings are ignored. Adjust the course matrix, then review and apply in the editor."
-    :"Full build: analyze input files, align timing and export.";
+    :(activeWorkspace?"FULL REALIGN: a new grid will be calculated. Keep existing creates a separate revision; Archive & Replace replaces the live chart and grid.":"Full build: analyze input files, align timing and export.");
   document.getElementById("btnBuildAndLaunch").querySelector("span").textContent=locked?"STAGE GRID-LOCKED REBUILD":">>> BUILD & EXPORT CHART <<<";
   for(const id of ["chkAutoSection","chkIncludeUra","scenePresetSelect"])document.getElementById(id).disabled=locked;
   if(locked&&!lockedBaseline){
@@ -67,6 +69,9 @@ function updateArrangementMode(){
     applyChartControls(lockedTarget.overrides);
     lockedBaseline=collectChartControls();
   }
+  const noExistingUra=locked&&!lockedTarget.overrides.include_ura;
+  for(const el of document.querySelectorAll(".course-matrix tbody tr td:last-child input,.course-matrix tbody tr td:last-child select,.course-matrix tbody tr td:last-child button"))el.disabled=noExistingUra;
+  document.getElementById("btnCopyOniToUra").disabled=noExistingUra;
 }
 function changedStudioValues(before,after){
   const result={};
@@ -90,6 +95,7 @@ function stageLockedArrangement(){
     }));
   }catch(_e){return labNotice("Could not stage settings in this browser session.");}
   saveWizardSession();
+  window.TaikoDiagnostics?.log("rebuild","Staged grid-locked rebuild from full studio; awaiting editor confirmation.",activeWorkspace);
   location.assign("/console?song="+encodeURIComponent(target)+"&arrangement=1");
 }
 
@@ -109,6 +115,7 @@ function rememberWorkspace(songId) {
   else url.searchParams.delete("draft");
   history.replaceState(null, "", url);
   document.getElementById("activeWorkspaceLabel").textContent = activeWorkspace || "New song";
+  document.getElementById("workspaceSelect").value=activeDraft?"project:"+activeDraft:activeWorkspace;
 }
 
 function readWizardSession() {
@@ -123,66 +130,101 @@ function clearWorkspaceFields() {
   document.getElementById("chkAppendVersion").checked = false;
 }
 
-async function checkUrlSongParam() {
-  const params = new URLSearchParams(window.location.search);
-  let songParam = params.get("song");
-  if (!songParam && !params.has("new")) {
-    try { songParam = localStorage.getItem(ACTIVE_WORKSPACE_KEY); } catch (_) {}
-  }
-  if (!songParam) {
-    if (readWizardSession()?.workspaceId) clearWorkspaceFields();
-    rememberWorkspace("");
-    return;
-  }
-  activeDraft = params.get("draft") || "";
-  rememberWorkspace(songParam);
-  const saved = readWizardSession();
-  try {
-    const res = await fetch(`/api/songs/${encodeURIComponent(songParam)}`);
-    if (!res.ok) throw new Error("Workspace unavailable");
-    const songData = await res.json();
-    const summary = songData.analysis_summary;
-    let overrides = songData.overrides || {};
-    let chart=songData.chart;
-    if (activeDraft) {
-      const draftRes = await fetch(`/api/projects/${encodeURIComponent(activeDraft)}/open`, {method:"POST"});
-      if (!draftRes.ok) throw new Error("Saved draft unavailable");
-      const {project} = await draftRes.json();
-      if (project.mode !== "song" || project.song_id !== songParam) throw new Error("Draft workspace mismatch");
-      overrides = project.overrides || overrides;
-      chart=project.chart_snapshot;
+function baseSongTitle(title,tag=""){
+  const text=String(title||"").trim();
+  const suffix=tag&&text.endsWith(" "+tag)?" "+tag:"";
+  return (suffix?text.slice(0,-suffix.length):text).replace(/\s*--?auto[\s-]*v?\d+(?:[.\-]\d+)*$/i,"").trim();
+}
+function workspaceLabel(item){
+  const title=baseSongTitle(item.title||item.label?.split(" — ")[0]||item.song_id,item.tag||"");
+  const artist=item.artist||item.label?.split(" — ").slice(1).join(" — ")||"";
+  const revision=item.song_id.match(/-v(\d+)$/i)?.[1]||"1";
+  return [title,artist].filter(Boolean).join(" — ")+"  ·  v"+revision+(item.tag&&!/^--?auto/i.test(item.tag)?"  ·  "+item.tag:"");
+}
+async function refreshWorkspaceChoices(){
+  const select=document.getElementById("workspaceSelect"),previous=activeDraft?"project:"+activeDraft:activeWorkspace;
+  try{
+    const [songs,projects]=await Promise.all([fetch("/api/songs?labels=true"),fetch("/api/projects")]);
+    if(!songs.ok||!projects.ok)throw Error("workspace catalog unavailable");
+    const songRows=(await songs.json()).songs||[],draftRows=(await projects.json()).projects||[];
+    const options=[new Option("New Song","")],group=document.createElement("optgroup");group.label="Workspace songs";
+    for(const item of songRows.sort((a,b)=>workspaceLabel(a).localeCompare(workspaceLabel(b),undefined,{numeric:true}))){
+      const o=new Option(workspaceLabel(item),item.song_id);o.title=item.song_id;group.append(o);
     }
-    if(chart?.courses?.length&&chart.courses.every(c=>c.measures?.length)){
-      lockedTarget={song:songParam,draft:activeDraft,grid:arrangementGridKey(chart),overrides};
+    options.push(group);
+    const drafts=document.createElement("optgroup");drafts.label="Saved drafts";
+    for(const item of draftRows.filter(p=>p.mode==="song"&&p.song_id)){
+      const o=new Option("★ "+item.project_name,"project:"+item.project_id);o.dataset.song=item.song_id;o.title=item.song_id;drafts.append(o);
     }
-    const fullTitle = overrides.title || songData.chart?.title || summary.title || "";
-    const artist = overrides.artist || summary.artist || "";
-    const tag = overrides.editor_append_tag || "";
-    const tagged = !!tag && fullTitle.endsWith(" " + tag);
-    projectMetadataKey = JSON.stringify([fullTitle, artist, tag]);
-    if (saved?.workspaceId === songParam && (saved?.draftId || "") === activeDraft && saved?.metadataKey === projectMetadataKey) {
-      // Same workspace and unchanged saved metadata: preserve the in-progress builder draft.
-      // Migrate sessions saved before the optional score field existed.
-      if (typeof saved.musicxml_path !== "string") {
-        document.getElementById("musicxmlPathInput").value = summary.source_musicxml_path || "";
+    options.push(drafts);select.replaceChildren(...options);select.value=previous;
+  }catch(e){setProfileStatus("Could not fetch workspace catalog: "+e.message);}
+}
+function workspaceStamp(){
+  return JSON.stringify([collectChartControls(),...["audioPathInput","midiPathInput","gpPathInput","musicxmlPathInput","titleInput","artistInput","titleAppendInput","arrangementBuildMode"].map(id=>document.getElementById(id).value),document.getElementById("chkAppendVersion").checked]);
+}
+function markWorkspaceClean(){workspaceBaseline=workspaceStamp();}
+async function selectWorkspace(value,{initial=false,explicitDraft=""}={}){
+  const select=document.getElementById("workspaceSelect"),prior=activeDraft?"project:"+activeDraft:activeWorkspace;
+  if(workspaceLoading||wizardState.building){select.value=prior;return;}
+  if(!initial&&workspaceBaseline&&workspaceBaseline!==workspaceStamp()&&!(await labConfirm("Discard unsaved Builder settings?","Source choices and staged arrangement settings will be discarded. Saved charts and drafts will not change.","Discard and switch"))){select.value=prior;return;}
+  workspaceLoading=true;select.disabled=true;document.getElementById("btnBuildAndLaunch").disabled=true;
+  try{
+    let song=value,draft=explicitDraft,chart,overrides,summary;
+    if(value.startsWith("project:")){draft=value.slice(8);song=select.selectedOptions[0]?.dataset.song||"";}
+    if(song){
+      const res=await fetch("/api/songs/"+encodeURIComponent(song));
+      if(!res.ok)throw Error("Workspace unavailable (HTTP "+res.status+").");
+      const data=await res.json();summary=data.analysis_summary||{};overrides=data.overrides||{};chart=data.chart;
+      if(draft){
+        const r=await fetch("/api/projects/"+encodeURIComponent(draft)+"/open",{method:"POST"});
+        if(!r.ok)throw Error("Saved draft unavailable.");
+        const {project}=await r.json();
+        if(project.mode!=="song"||project.song_id!==song)throw Error("Saved draft workspace mismatch.");
+        chart=project.chart_snapshot;overrides=project.overrides||overrides;
       }
-      return;
     }
-    clearWorkspaceFields();
-    document.getElementById("titleInput").value = tagged ? fullTitle.slice(0, -tag.length - 1) : fullTitle;
-    document.getElementById("artistInput").value = artist;
-    document.getElementById("chkAppendVersion").checked = tagged;
-    document.getElementById("titleAppendInput").value = tagged ? tag : "";
-    document.getElementById("audioPathInput").value = summary.source_audio_path || "";
-    document.getElementById("midiPathInput").value = summary.source_midi_path || "";
-    document.getElementById("gpPathInput").value = summary.source_gp_path || "";
-    document.getElementById("musicxmlPathInput").value = summary.source_musicxml_path || "";
-    if (saved?.workspaceId !== songParam || (saved?.draftId || "") !== activeDraft) applyChartControls(overrides);
-  } catch (err) {
-    // Never let another song's staged files masquerade as this workspace.
-    if (saved?.workspaceId !== songParam) clearWorkspaceFields();
-    setProfileStatus(`Could not reopen ${songParam}. Choose New song or check that the workspace still exists.`);
-  }
+    // Only replace UI state after all requests succeed.
+    lockedTarget=null;lockedBaseline=null;lockedStudioValues=null;fullStudioValues=null;lastStudioMode="full";
+    activeDraft=draft;rememberWorkspace(song);
+    document.getElementById("arrangementBuildMode").value="full";
+    if(song){
+      clearWorkspaceFields();
+      for(const el of document.querySelectorAll(".course-matrix tbody tr td:last-child input,.course-matrix tbody tr td:last-child select,.course-matrix tbody tr td:last-child button"))el.disabled=false;
+      resetStudioControlsToDefaults();
+      const fullTitle=overrides.title||chart?.title||summary.title||"";
+      document.getElementById("titleInput").value=baseSongTitle(fullTitle,overrides.editor_append_tag);
+      document.getElementById("artistInput").value=overrides.artist||summary.artist||"";
+      for(const [field,key] of [["audioPathInput","source_audio_path"],["midiPathInput","source_midi_path"],["gpPathInput","source_gp_path"],["musicxmlPathInput","source_musicxml_path"]])document.getElementById(field).value=summary[key]||"";
+      applyChartControls({...overrides,include_ura:chart?.courses?.some(c=>c.difficulty==="ura")||false});
+      projectMetadataKey=JSON.stringify([fullTitle,overrides.artist||summary.artist||"",overrides.editor_append_tag||""]);
+      const warnings=summary.source_warnings||[];
+      if(!summary.source_audio_path&&!warnings.length)warnings.push("Audio not found.");
+      document.getElementById("workspaceSourceStatus").textContent=warnings.length?warnings.join(" · "):"Source files loaded.";
+      if(warnings.length)setProfileStatus(warnings.join(" | "));
+      if(chart?.courses?.length&&chart.courses.every(c=>c.measures?.length)){
+        lockedTarget={song,draft,grid:arrangementGridKey(chart),overrides:{...overrides,include_ura:chart.courses.some(c=>c.difficulty==="ura")}};
+        document.getElementById("arrangementBuildMode").querySelector('[value="locked"]').disabled=false;
+        document.getElementById("arrangementBuildMode").value="locked";
+      }
+    }else{
+      if(!initial||readWizardSession()?.workspaceId)clearWorkspaceFields();
+      document.getElementById("chkAppendVersion").checked=false;
+      document.getElementById("titleAppendInput").value="";
+      projectMetadataKey="";
+      document.getElementById("workspaceSourceStatus").textContent="";
+    }
+    updateArrangementMode();updatePreview();markWorkspaceClean();saveWizardSession();
+    window.TaikoDiagnostics?.log("editor",song?"Opened workspace in Auto Builder":"New Song selected",song);
+  }catch(e){
+    select.value=prior;
+    document.getElementById("workspaceSourceStatus").textContent="Load failed: "+e.message;
+    setProfileStatus("Workspace load failed: "+e.message);
+  }finally{workspaceLoading=false;select.disabled=false;document.getElementById("btnBuildAndLaunch").disabled=false;}
+}
+async function checkUrlSongParam(){
+  await refreshWorkspaceChoices();
+  const params=new URLSearchParams(location.search),song=params.get("song")||"",draft=params.get("draft")||"";
+  await selectWorkspace(song,{initial:true,explicitDraft:draft});
 }
 // TaikoLab Web Wizard Frontend Controller
 
@@ -212,6 +254,7 @@ async function initWizard() {
   }
   updateArrangementMode();
   wizardReady = true;
+  markWorkspaceClean();
   saveWizardSession();
   updatePreview();
 }
@@ -355,10 +398,6 @@ async function loadWizardSettings() {
     if (data.scene_preset) document.getElementById("scenePresetSelect").value = data.scene_preset;
     if (data.ingest_mode) document.getElementById("ingestModeSelect").value = data.ingest_mode;
     if (data.demucs_model) document.getElementById("demucsModelSelect").value = data.demucs_model;
-    if (typeof data.append_version_tag === "boolean") {
-      document.getElementById("chkAppendVersion").checked = data.append_version_tag;
-    }
-    if (data.title_append_text) document.getElementById("titleAppendInput").value = data.title_append_text;
     wizardState.directories = {
       audio: data.audio_directory || "",
       midi: data.midi_directory || "",
@@ -444,6 +483,8 @@ function resetStudioControlsToDefaults() {
   setControlValue("followNormalSelect", "vocals");
   setControlValue("followHardSelect", "drums");
   setControlValue("followOniSelect", "hybrid");
+  setControlValue("followUraSelect", "hybrid");
+  for(const cap of ["Easy","Normal","Hard","Oni","Ura"])setControlValue("policy"+cap+"Select","strict");
 }
 
 function setProfileStatus(msg) {
@@ -495,26 +536,32 @@ function applyChartControls(controls) {
     ["normal", "rollsNormalInput", controls.fill_roll_density_by_course],
     ["hard", "rollsHardInput", controls.fill_roll_density_by_course],
     ["oni", "rollsOniInput", controls.fill_roll_density_by_course],
+    ["ura", "rollsUraInput", controls.fill_roll_density_by_course],
     ["easy", "triplesEasyInput", controls.groove_triple_density_by_course],
     ["normal", "triplesNormalInput", controls.groove_triple_density_by_course],
     ["hard", "triplesHardInput", controls.groove_triple_density_by_course],
     ["oni", "triplesOniInput", controls.groove_triple_density_by_course],
+    ["ura", "triplesUraInput", controls.groove_triple_density_by_course],
     ["easy", "doublesEasyInput", controls.groove_double_density_by_course],
     ["normal", "doublesNormalInput", controls.groove_double_density_by_course],
     ["hard", "doublesHardInput", controls.groove_double_density_by_course],
     ["oni", "doublesOniInput", controls.groove_double_density_by_course],
+    ["ura", "doublesUraInput", controls.groove_double_density_by_course],
     ["easy", "quadsEasyInput", controls.groove_quad_density_by_course],
     ["normal", "quadsNormalInput", controls.groove_quad_density_by_course],
     ["hard", "quadsHardInput", controls.groove_quad_density_by_course],
     ["oni", "quadsOniInput", controls.groove_quad_density_by_course],
+    ["ura", "quadsUraInput", controls.groove_quad_density_by_course],
     ["hard", "streamsHardInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0}],
     ["oni", "streamsOniInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0}],
+    ["ura", "streamsUraInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0,"ura":0}],
     ["normal", "compNormalInput", controls.groove_triple_complexity_by_course],
     ["hard", "compHardInput", controls.groove_triple_complexity_by_course],
     ["oni", "compOniInput", controls.groove_triple_complexity_by_course],
+    ["ura", "compUraInput", controls.groove_triple_complexity_by_course],
   ];
   courseInputs.forEach(([difficulty, id, values]) => {
-    let value = values && values[difficulty];
+    let value = values && (values[difficulty] ?? (difficulty==="ura"?values.oni:undefined));
     if (id.startsWith("rolls") && value == null && controls.fill_rolls_by_course) {
       value = Math.min(100, Number(controls.fill_rolls_by_course[difficulty] || 0) * 15) / 100;
     }
@@ -522,8 +569,9 @@ function applyChartControls(controls) {
     setControlValue(id, value, 100);
   });
 
-  const difficultyOverrides = controls.difficulty_overrides || {};
-  const variationInputs = { hard: "varHardInput", oni: "varOniInput" };
+  const difficultyOverrides = {...controls.difficulty_overrides};
+  difficultyOverrides.ura ||= difficultyOverrides.oni;
+  const variationInputs = { hard: "varHardInput", oni: "varOniInput", ura:"varUraInput" };
   Object.keys(difficultyOverrides).forEach((difficulty) => {
     const rule = difficultyOverrides[difficulty] || {};
     const cap = difficulty[0].toUpperCase() + difficulty.slice(1);
@@ -543,14 +591,14 @@ function collectChartControls() {
     return value && [...control.options].some((option) => option.value === value) ? value : fallback;
   };
   const difficultyOverrides = {};
-  ["easy", "normal", "hard", "oni"].forEach((difficulty) => {
+  ["easy", "normal", "hard", "oni", "ura"].forEach((difficulty) => {
     const cap = difficulty[0].toUpperCase() + difficulty.slice(1);
     difficultyOverrides[difficulty] = {
-      follow_mode: selectValue(`follow${cap}Select`, { easy: "vocals", normal: "vocals", hard: "drums", oni: "hybrid" }[difficulty]),
+      follow_mode: selectValue(`follow${cap}Select`, { easy: "vocals", normal: "vocals", hard: "drums", oni: "hybrid", ura:"hybrid" }[difficulty]),
       source_policy: selectValue(`policy${cap}Select`, "strict"),
       density_scale: number(`density${cap}Input`, 100),
-      phrase_variation: ["hard", "oni"].includes(difficulty)
-        ? number(difficulty === "hard" ? "varHardInput" : "varOniInput", 100)
+      phrase_variation: ["hard", "oni", "ura"].includes(difficulty)
+        ? number(`var${cap}Input`, 100)
         : 0,
     };
   });
@@ -565,13 +613,13 @@ function collectChartControls() {
     big_note_threshold: number("bigNoteInput"),
     quiet_guitar_rms_threshold: number("quietThreshInput"),
     quiet_guitar_behavior: selectValue("quietBehaviorSelect", "downbeat"),
-    fill_roll_density_by_course: byCourse("rolls", ["easy", "normal", "hard", "oni"]),
-    groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni"]),
-    groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni"]),
-    groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni"]),
-    groove_stream_density_by_course: byCourse("streams", ["hard", "oni"]),
+    fill_roll_density_by_course: byCourse("rolls", ["easy", "normal", "hard", "oni", "ura"]),
+    groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni", "ura"]),
+    groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni", "ura"]),
+    groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni", "ura"]),
+    groove_stream_density_by_course: byCourse("streams", ["hard", "oni", "ura"]),
     include_ura: document.getElementById("chkIncludeUra").checked,
-    groove_triple_complexity_by_course: byCourse("comp", ["normal", "hard", "oni"]),
+    groove_triple_complexity_by_course: byCourse("comp", ["normal", "hard", "oni", "ura"]),
     groove_phrase_cadence: selectValue("phraseCadenceSelect", "classic_4bar"),
     snare_upbeat_triple_chance: number("snareUpbeatInput", 100),
     groove_syncopation_variety: number("syncopationInput", 100),
@@ -625,33 +673,41 @@ function setupEventListeners() {
   bindSlider("densityNormalInput", "lblDensityNormal", (v) => `${v}%`);
   bindSlider("densityHardInput", "lblDensityHard", (v) => `${v}%`);
   bindSlider("densityOniInput", "lblDensityOni", (v) => `${v}%`);
+  bindSlider("densityUraInput", "lblDensityUra", (v) => `${v}%`);
   bindSlider("varHardInput", "lblVarHard", (v) => `${v}%`);
   bindSlider("varOniInput", "lblVarOni", (v) => `${v}%`);
+  bindSlider("varUraInput", "lblVarUra", (v) => `${v}%`);
   bindSlider("kusudamaInput", "lblKusudama", (v) => `${v}%`);
   bindSlider("rollsEasyInput", "lblRollsEasy", (v) => `${v}%`);
   bindSlider("rollsNormalInput", "lblRollsNormal", (v) => `${v}%`);
   bindSlider("rollsHardInput", "lblRollsHard", (v) => `${v}%`);
   bindSlider("rollsOniInput", "lblRollsOni", (v) => `${v}%`);
+  bindSlider("rollsUraInput", "lblRollsUra", (v) => `${v}%`);
   bindSlider("triplesEasyInput", "lblTriplesEasy", (v) => `${v}%`);
   bindSlider("triplesNormalInput", "lblTriplesNormal", (v) => `${v}%`);
   bindSlider("triplesHardInput", "lblTriplesHard", (v) => `${v}%`);
   bindSlider("triplesOniInput", "lblTriplesOni", (v) => `${v}%`);
+  bindSlider("triplesUraInput", "lblTriplesUra", (v) => `${v}%`);
   bindSlider("doublesEasyInput", "lblDoublesEasy", (v) => `${v}%`);
   bindSlider("doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`);
   bindSlider("doublesHardInput", "lblDoublesHard", (v) => `${v}%`);
   bindSlider("doublesOniInput", "lblDoublesOni", (v) => `${v}%`);
+  bindSlider("doublesUraInput", "lblDoublesUra", (v) => `${v}%`);
   bindSlider("quadsEasyInput", "lblQuadsEasy", (v) => `${v}%`);
   bindSlider("quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`);
   bindSlider("quadsHardInput", "lblQuadsHard", (v) => `${v}%`);
   bindSlider("quadsOniInput", "lblQuadsOni", (v) => `${v}%`);
+  bindSlider("quadsUraInput", "lblQuadsUra", (v) => `${v}%`);
   bindSlider("streamsHardInput", "lblStreamsHard", (v) => `${v}%`);
   bindSlider("streamsOniInput", "lblStreamsOni", (v) => `${v}%`);
+  bindSlider("streamsUraInput", "lblStreamsUra", (v) => `${v}%`);
   bindSlider("snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`);
   bindSlider("syncopationInput", "lblSyncopation", (v) => `${v}%`);
   bindSlider("donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`);
   bindSlider("compNormalInput", "lblCompNormal", (v) => `${v}%`);
   bindSlider("compHardInput", "lblCompHard", (v) => `${v}%`);
   bindSlider("compOniInput", "lblCompOni", (v) => `${v}%`);
+  bindSlider("compUraInput", "lblCompUra", (v) => `${v}%`);
   bindSlider("tripleBpmInput", "lblTripleBpm", (v) => v);
   bindSlider("tripleRampInput", "lblTripleRamp", (v) => `${v}%`);
   bindSlider("tripleHitsInput", "lblTripleHits", (v) => v);
@@ -673,33 +729,41 @@ function setupEventListeners() {
         densityNormal: ["densityNormalInput", "lblDensityNormal", (v) => `${v}%`],
         densityHard: ["densityHardInput", "lblDensityHard", (v) => `${v}%`],
         densityOni: ["densityOniInput", "lblDensityOni", (v) => `${v}%`],
+        densityUra: ["densityUraInput", "lblDensityUra", (v) => `${v}%`],
         varHard: ["varHardInput", "lblVarHard", (v) => `${v}%`],
         varOni: ["varOniInput", "lblVarOni", (v) => `${v}%`],
+        varUra: ["varUraInput", "lblVarUra", (v) => `${v}%`],
         kusudama: ["kusudamaInput", "lblKusudama", (v) => `${v}%`],
         rollsEasy: ["rollsEasyInput", "lblRollsEasy", (v) => `${v}%`],
         rollsNormal: ["rollsNormalInput", "lblRollsNormal", (v) => `${v}%`],
         rollsHard: ["rollsHardInput", "lblRollsHard", (v) => `${v}%`],
         rollsOni: ["rollsOniInput", "lblRollsOni", (v) => `${v}%`],
+        rollsUra: ["rollsUraInput", "lblRollsUra", (v) => `${v}%`],
         triplesEasy: ["triplesEasyInput", "lblTriplesEasy", (v) => `${v}%`],
         triplesNormal: ["triplesNormalInput", "lblTriplesNormal", (v) => `${v}%`],
         triplesHard: ["triplesHardInput", "lblTriplesHard", (v) => `${v}%`],
         triplesOni: ["triplesOniInput", "lblTriplesOni", (v) => `${v}%`],
+        triplesUra: ["triplesUraInput", "lblTriplesUra", (v) => `${v}%`],
         doublesEasy: ["doublesEasyInput", "lblDoublesEasy", (v) => `${v}%`],
         doublesNormal: ["doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`],
         doublesHard: ["doublesHardInput", "lblDoublesHard", (v) => `${v}%`],
         doublesOni: ["doublesOniInput", "lblDoublesOni", (v) => `${v}%`],
+        doublesUra: ["doublesUraInput", "lblDoublesUra", (v) => `${v}%`],
         quadsEasy: ["quadsEasyInput", "lblQuadsEasy", (v) => `${v}%`],
         quadsNormal: ["quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`],
         quadsHard: ["quadsHardInput", "lblQuadsHard", (v) => `${v}%`],
         quadsOni: ["quadsOniInput", "lblQuadsOni", (v) => `${v}%`],
+        quadsUra: ["quadsUraInput", "lblQuadsUra", (v) => `${v}%`],
         streamsHard: ["streamsHardInput", "lblStreamsHard", (v) => `${v}%`],
         streamsOni: ["streamsOniInput", "lblStreamsOni", (v) => `${v}%`],
+        streamsUra: ["streamsUraInput", "lblStreamsUra", (v) => `${v}%`],
         snareUpbeat: ["snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`],
         syncopation: ["syncopationInput", "lblSyncopation", (v) => `${v}%`],
         donKatBalance: ["donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`],
         compNormal: ["compNormalInput", "lblCompNormal", (v) => `${v}%`],
         compHard: ["compHardInput", "lblCompHard", (v) => `${v}%`],
         compOni: ["compOniInput", "lblCompOni", (v) => `${v}%`],
+        compUra: ["compUraInput", "lblCompUra", (v) => `${v}%`],
         tripleBpm: ["tripleBpmInput", "lblTripleBpm", (v) => v],
         tripleRamp: ["tripleRampInput", "lblTripleRamp", (v) => `${v}%`],
         tripleHits: ["tripleHitsInput", "lblTripleHits", (v) => v],
@@ -826,24 +890,21 @@ function setupEventListeners() {
   });
   // Navigation Button
   document.getElementById("btnOpenConsole").addEventListener("click", () => {
+    if(wizardState.building||workspaceLoading)return labNotice("Wait for the current workspace/build operation.");
     saveWizardSession();
     const target = activeDraft ? `project:${activeDraft}` : activeWorkspace;
     window.location.href = target ? `/console?song=${encodeURIComponent(target)}` : "/console?empty=1";
   });
-  document.getElementById("btnNewWorkspace").addEventListener("click", () => {
-    if (wizardState.building) return;
-    clearWorkspaceFields();
-    projectMetadataKey = "";
-    activeDraft = "";
-    lockedTarget=null;lockedBaseline=null;lockedStudioValues=null;
-    rememberWorkspace("");
-    updateArrangementMode();
-    lockedStudioValues=null;
-    const url = new URL(window.location.href);
-    url.searchParams.set("new", "1");
-    history.replaceState(null, "", url);
-    saveWizardSession();
-    updatePreview();
+  document.getElementById("workspaceSelect").addEventListener("change",e=>selectWorkspace(e.target.value));
+  document.getElementById("btnNewWorkspace").addEventListener("click",()=>selectWorkspace(""));
+  document.getElementById("btnRefreshWorkspaces").addEventListener("click",()=>{if(!workspaceLoading&&!wizardState.building)refreshWorkspaceChoices();});
+  document.getElementById("btnCopyOniToUra").addEventListener("click",()=>{
+    for(const prefix of ["density","var","rolls","triples","doubles","quads","streams","comp"]){
+      const from=document.getElementById(prefix+"OniInput"),to=document.getElementById(prefix+"UraInput");
+      to.value=from.value;to.dispatchEvent(new Event("input",{bubbles:true}));
+    }
+    for(const prefix of ["follow","policy"]){const from=document.getElementById(prefix+"OniSelect"),to=document.getElementById(prefix+"UraSelect");to.value=from.value;to.dispatchEvent(new Event("change",{bubbles:true}));}
+    syncRhythmSourceChecks("followUraSelect");
   });
   window.addEventListener("pagehide", saveWizardSession);
 
@@ -967,29 +1028,6 @@ function setupEventListeners() {
   document.addEventListener("input", handleWizardSessionInput);
   document.addEventListener("change", handleWizardSessionInput);
 
-  // Copy & Clear Console Log
-  document.getElementById("btnCopyLog")?.addEventListener("click", async () => {
-    const log = document.getElementById("consoleLog");
-    const text = log?.textContent || "";
-    try {
-      await navigator.clipboard.writeText(text);
-      setProfileStatus("Pipeline log copied to clipboard.");
-    } catch (error) {
-      console.error("Could not copy pipeline log:", error);
-      if (log) {
-        const range = document.createRange();
-        range.selectNodeContents(log);
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      }
-      setProfileStatus("Clipboard access was blocked. Pipeline log selected; press Ctrl+C.");
-    }
-  });
-  document.getElementById("btnClearLog")?.addEventListener("click", () => {
-    setBuildLog("Log cleared.");
-  });
-
   document.getElementById("btnBuildAndLaunch")?.addEventListener("click", startBuild);
 }
 
@@ -1089,7 +1127,7 @@ function restoreWizardSession() {
   }
   TaikoTomUI.refresh("wizardTomControls");
   TaikoControlUI.syncBig("chkBigNotes","bigNoteInput");
-  for (const course of ["Easy", "Normal", "Hard", "Oni"]) syncRhythmSourceChecks(`follow${course}Select`);
+  for (const course of ["Easy", "Normal", "Hard", "Oni", "Ura"]) syncRhythmSourceChecks(`follow${course}Select`);
   if (typeof session.title_append === "string") {
     const tagEl = document.getElementById("titleAppendInput");
     if (tagEl) tagEl.value = session.title_append;
@@ -1116,7 +1154,7 @@ function chooseExistingChartAction(conflict) {
   const modal = document.getElementById("existingChartModal");
   if (!modal) return Promise.resolve(null);
   document.getElementById("existingChartMessage").textContent =
-    `An output for "${conflict.song_id}" already exists. Keep it and build a separate version, or archive it before replacing it.`;
+    `An output for "${conflict.song_id}" already exists. New version keeps the existing chart and grid. Archive & Replace archives the old chart and overwrites the live grid with newly aligned timing.`;
   document.getElementById("existingChartVersion").textContent = conflict.next_version_id;
   modal.classList.remove("hidden");
 
@@ -1149,7 +1187,7 @@ function chooseExistingChartAction(conflict) {
 }
 
 async function startBuild() {
-  if (wizardState.building) return;
+  if (wizardState.building||workspaceLoading) return;
   if(document.getElementById("arrangementBuildMode").value==="locked")return stageLockedArrangement();
   const audio = document.getElementById("audioPathInput").value.trim();
   const title = document.getElementById("titleInput").value.trim();
@@ -1168,6 +1206,7 @@ async function startBuild() {
     return;
   }
 
+  if(activeWorkspace&&!(await labConfirm("Full realignment — new grid","This build calculates new barlines instead of retaining your edited grid. Choose a separate version to keep the original. Continue?","Continue to full build")))return;
   const drawer = document.getElementById("monitorDrawer");
   if (drawer) drawer.open = true;
   wizardState.building = true;
@@ -1299,44 +1338,11 @@ async function startBuild() {
   }
 }
 
-function setBuildLog(value) {
-  const log = document.getElementById("consoleLog");
-  if (!log) return;
-  log.textContent = value;
-  log.scrollTop = log.scrollHeight;
-  persistBuildLog();
-}
-
-function persistBuildLog() {
-  const log = document.getElementById("consoleLog");
-  if (!log) return;
-  try {
-    sessionStorage.setItem(BUILD_LOG_SESSION_KEY, log.textContent || "");
-  } catch (error) {
-    console.warn("Could not preserve pipeline build log for this app session:", error);
-  }
-}
-
-function restoreBuildLog() {
-  const log = document.getElementById("consoleLog");
-  if (!log) return;
-  try {
-    const savedLog = sessionStorage.getItem(BUILD_LOG_SESSION_KEY);
-    if (savedLog !== null) {
-      log.textContent = savedLog;
-      log.scrollTop = log.scrollHeight;
-    }
-  } catch (error) {
-    console.warn("Could not restore pipeline build log:", error);
-  }
-}
-
-function appendBuildLog(message) {
-  const log = document.getElementById("consoleLog");
-  if (!log) return;
-  log.textContent += `${message}\n`;
-  log.scrollTop = log.scrollHeight;
-  persistBuildLog();
+function setBuildLog(value){appendBuildLog(value);}
+function restoreBuildLog(){window.TaikoDiagnostics?.render();}
+function appendBuildLog(message){
+  const d=window.TaikoDiagnostics;
+  d?.log(d.classify(message,"pipeline"),message,activeWorkspace);
 }
 
 async function monitorBackgroundBuild(jobId, spinner) {

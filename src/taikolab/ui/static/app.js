@@ -428,7 +428,12 @@ function playReferenceSound(drumClass) {
   osc.stop(now + 0.06);
 }
 
+function editorDiagnostic(category,message,context=state.songId||state.activeProjectName){
+  window.TaikoDiagnostics?.log(category,message,context);
+}
 function showToast(msg) {
+  const d=window.TaikoDiagnostics;
+  if(d)editorDiagnostic(d.classify(String(msg),/^(Undid|Redid):/.test(String(msg))?"history":"editor"),msg);
   const el = document.getElementById("toast");
   el.textContent = msg;
   el.classList.remove("hidden");
@@ -1938,6 +1943,7 @@ function saveUndoPoint(actionLabel = "Edit") {
   const diff = document.getElementById("diffSelect")?.value?.toUpperCase() || "";
   const fullLabel = diff && !actionLabel.includes("(") ? `${actionLabel} (${diff})` : actionLabel;
   state.editUndo.push(cloneEditState(fullLabel));
+  editorDiagnostic("history","Undo checkpoint: "+fullLabel+" @ "+fmtTime(getCurrentTimeSec()));
   trimUndoHistory();
   state.editRedo = [];
   updateUndoButtons();
@@ -1946,6 +1952,7 @@ function saveUndoPoint(actionLabel = "Edit") {
 function pushUndoSnapshot(snapshot) {
   if (!snapshot) return;
   state.editUndo.push(snapshot);
+  editorDiagnostic("history","Undo checkpoint: "+(snapshot.label||"Edit")+" ("+String(snapshot.activeDifficulty||"").toUpperCase()+") @ "+fmtTime(snapshot.viewTime));
   trimUndoHistory();
   state.editRedo = [];
   updateUndoButtons();
@@ -3585,6 +3592,7 @@ async function rebuildChart(exportToSim = false, locked = null) {
   }
 
   state.rebuildInFlight = true;
+  editorDiagnostic("rebuild",exportToSim?"Export requested":locked?"Grid-locked rebuild started":"Arrangement rebuild started (may update timing)");
   const chartBuilderCard = document.getElementById("chartControlsCard");
   if (chartBuilderCard) chartBuilderCard.inert = true;
   const laneSpeed = document.getElementById("laneHighwaySpeed");
@@ -3637,7 +3645,9 @@ async function rebuildChart(exportToSim = false, locked = null) {
       return;
     }
     const payload = await res.json();
+    if(!exportToSim)window.TaikoDiagnostics?.report(payload,state.songId,locked?"Locked rebuild candidate":"Arrangement result");
     if (sentSeq === state.editSeq) {
+      editorDiagnostic("rebuild",exportToSim?"Export response accepted":"Rebuild response accepted");
       if (locked && !state.importId) {
         if (prior) pushUndoSnapshot(prior);
         state.data = {...state.data, chart:payload.chart, overrides:payload.overrides,
@@ -3773,6 +3783,7 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
     return false;
   }
   const incoming = await res.json();
+  editorDiagnostic("editor","Workspace opened (no arrangement requested)",songId);
   if (incoming.analysis_summary?.chart_source === "legacy_tja_grid") {
     showToast("Existing TJA notes loaded. Cached grid differs; inspect timing before rebuilding.");
   }
@@ -6755,6 +6766,7 @@ function updateChartBuilderStatus(message = "") {
     laneSpeed.disabled = Boolean(draft || state.rebuildInFlight);
   }
   const status = document.getElementById("chartBuilderPendingStatus");
+  if(message)editorDiagnostic(window.TaikoDiagnostics?.classify(message,"rebuild")||"rebuild",message);
   status.textContent = message || (draft ? "Unapplied changes — displaying accepted chart." : "No pending changes.");
   const laneState = document.getElementById("chartBuilderLaneState");
   if (laneState) {
@@ -6857,6 +6869,8 @@ function discardChartBuilderDraft() {
 }
 
 async function requestChartBuilder(draft, difficulties, keepManualEdits, recovery) {
+  const label=recovery?"Apply grid-locked rebuild":"Temporary grid-locked preview";
+  editorDiagnostic("rebuild",label+" started · "+(difficulties?.join(", ")||"all existing courses"),draft.songId);
   const response = await fetch(`/api/songs/${encodeURIComponent(draft.songId)}/rebuild-locked`, {
     method: "POST",
     headers: {"Content-Type":"application/json"},
@@ -6869,6 +6883,7 @@ async function requestChartBuilder(draft, difficulties, keepManualEdits, recover
   });
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Rebuild could not be completed.");
+  window.TaikoDiagnostics?.report(result,draft.songId,label+" candidate");
   return result;
 }
 
@@ -7022,7 +7037,7 @@ document.getElementById("chkChartBuilderLive").addEventListener("change", event 
 function chartBuilderActionAllowed(target) {
   if (target?.closest?.("#metronomeMode,#metronomeVol,#btnShowMixerPanel,[data-side-open='mixer'],#btnCloseSidePanel,#btnPinSidePanel,#editorSideResize")) return true;
   if (!target?.closest) return false;
-  if (target.closest(".lab-overlay")) return true;
+  if (target.closest(".lab-overlay,.unified-diagnostics-bottom,.side-diagnostics-live,[data-side-open=diagnostics]")) return true;
   if (target.closest('#btnToggleChartControls,#menuToggleSliders,[data-menu="menuView"]')) return true;
   if (target.closest("#chartControlsCard")) return !chartBuilderDraft?.applying;
   if (target.closest("#laneHighwaySpeed")) return false;
@@ -7483,7 +7498,7 @@ document.getElementById("btnLoopSec").addEventListener("click", (e) => {
 
 // Capture Space strictly for Play/Pause on both keydown and keyup
 window.addEventListener("keydown", (e) => {
-  if(document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail"))return;
+  if(document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail,.unified-diagnostics-bottom"))return;
   if (e.target?.closest?.(".lab-overlay")) return;
   if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) {
     // The modal owns keyboard focus. Never route keys to note editing or playback.
@@ -7617,7 +7632,7 @@ window.addEventListener("keydown", (e) => {
 }, { capture: true });
 
 window.addEventListener("keyup", (e) => {
-  if(document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail"))return;
+  if(document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail,.unified-diagnostics-bottom"))return;
   if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) return;
   if (e.code === "Space" && !isTextInputElement(e.target)) {
     e.preventDefault();
@@ -8081,6 +8096,7 @@ async function rebuildSectionRanges(staged, ranges, difficulties, snapshot, sele
   if (state.rebuildInFlight || editorBusy || chartBuilderDraft) return false;
   const originalData = state.data, songId = state.songId, seq = state.editSeq;
   state.rebuildInFlight = true;
+  editorDiagnostic("rebuild","Section rebuild started · "+(difficulties?.join(", ")||"all courses")+" · "+JSON.stringify(ranges),songId);
   try {
     const response = await fetch(`/api/songs/${encodeURIComponent(songId)}/rebuild-locked`, {
       method:"POST", headers:{"Content-Type":"application/json"},
@@ -8090,6 +8106,7 @@ async function rebuildSectionRanges(staged, ranges, difficulties, snapshot, sele
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Section rebuild failed.");
+    window.TaikoDiagnostics?.report(payload,songId,"Section rebuild candidate");
     if (state.data !== originalData || state.songId !== songId || state.editSeq !== seq) {
       showToast("Editor changed; stale section rebuild discarded."); return false;
     }
@@ -9201,7 +9218,12 @@ async function refreshSongAndProjectDropdown(selectValue = null) {
   songs.forEach((s) => {
     const opt = document.createElement("option");
     opt.value = s.song_id;
-    opt.textContent = s.label ? [s.label, s.song_id].join("  ·  ") : s.song_id;
+    const title=String(s.title||s.label?.split(" — ")[0]||s.song_id);
+    const tag=s.tag||"";
+    const base=(tag&&title.endsWith(" "+tag)?title.slice(0,-tag.length-1):title).replace(/\s*--?auto[\s-]*v?\d+(?:[.\-]\d+)*$/i,"").trim();
+    const artist=s.artist||s.label?.split(" — ").slice(1).join(" — ")||"";
+    const rev=s.song_id.match(/-v(\d+)$/i)?.[1]||"1";
+    opt.textContent=[base,artist].filter(Boolean).join(" — ")+"  ·  v"+rev+(tag&&!/^--?auto/i.test(tag)?"  ·  "+tag:"");
     opt.title = s.song_id;
     grpSongs.appendChild(opt);
   });
@@ -9552,7 +9574,7 @@ function consumeArrangementStudioHandoff(){
   ]);
   const maps=new Set(["fill_roll_density_by_course","groove_triple_density_by_course","groove_double_density_by_course",
     "groove_quad_density_by_course","groove_stream_density_by_course","groove_triple_complexity_by_course"]);
-  const courses=new Set(["easy","normal","hard","oni"]);
+  const courses=new Set(["easy","normal","hard","oni","ura"]);
   for(const [key,value] of Object.entries(handoff.changes||{})){
     if(scalar.has(key))draft.overrides[key]=value;
     else if(maps.has(key)){
