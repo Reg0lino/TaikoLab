@@ -4977,6 +4977,33 @@ function drawLoop(rafTimestamp) {
         ctx.setLineDash([4, 3]);
         ctx.strokeRect(mx1, my1, mx2 - mx1, my2 - my1);
         ctx.setLineDash([]);
+      } else if (drag.kind === "group-move" && drag.moved && drag.currentPoint) {
+        const delta = groupDragStepDelta(drag.startPoint, drag.currentPoint);
+        const course = getActiveCourse();
+        ctx.save();
+        ctx.strokeStyle = "#3ddc84";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        if (delta && Math.abs(delta) <= 256) {
+          for (const n of state.hitScreenItems) {
+            if (!state.selectedKeys.has(n.key)) continue;
+            const dest = shiftCoursePosition(course, n.mIdx, n.sIdx, n.grid, delta);
+            if (!dest) continue;
+            ctx.beginPath();
+            ctx.arc(xForTime(dest.time), n.y, Math.max(3, n.r - 2), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          for (const r of state.rollScreenItems) {
+            if (!state.selectedRollKeys.has(r.startKey)) continue;
+            const v = r.roll;
+            const a = shiftCoursePosition(course, v.mIdx, v.sIdx, v.grid, delta);
+            const b = shiftCoursePosition(course, v.endMIdx, v.endSIdx, v.endGrid, delta);
+            if (!a || !b) continue;
+            for (const span of laneScreenSpansBetween(a.time, b.time, state.laneTimeMap))
+              ctx.strokeRect(span.left, chartY - 14, Math.max(1, span.right - span.left), 28);
+          }
+        }
+        ctx.restore();
       } else if (drag.currentPoint) {
         const point = drag.currentPoint;
         const x = xForTime(point.time);
@@ -5886,6 +5913,10 @@ function nudgeSelection(stepDelta) {
     showToast("Cannot move notes where multiple manual positions share one display slot.");
     return;
   }
+  if (selectedNotes.length !== state.selectedKeys.size || selectedRolls.length !== state.selectedRollKeys.size) {
+    showToast("Selection changed; reselect the notes before moving.");
+    return;
+  }
   if (selectedNotes.length === 0 && selectedRolls.length === 0) return;
 
   const movedNotes = [];
@@ -5952,6 +5983,21 @@ function nudgeSelection(stepDelta) {
     }
   }
 
+  for (const item of movedNotes) {
+    if (unselectedRolls.some(r => item.dest.time >= r.start - 1e-7 && item.dest.time <= r.end + 1e-7)) {
+      showToast("Target note would overlap an unselected roll.");
+      return;
+    }
+  }
+  for (const mr of movedRolls) {
+    for (const point of [mr.newStart, mr.newEnd]) {
+      if (targetKeys.has(point.key) || unselectedNotes.some(n => Math.abs(n.time - point.time) < 1e-7)) {
+        showToast("Moved roll endpoint would overwrite a note or another roll.");
+        return;
+      }
+      targetKeys.add(point.key);
+    }
+  }
   saveUndoPoint("Move Selection");
   if (!state.data.overrides.note_edits) {
     state.data.overrides.note_edits = {};
@@ -6024,6 +6070,23 @@ function selectMarqueeBox(x1, x2, additive) {
   updateSelectionUI();
 }
 
+// Count actual grid steps through each crossed measure instead of deriving
+// a displacement from seconds in the starting measure (wrong at tempo changes
+// and on fine/off-grid subdivisions).
+function groupDragStepDelta(start, end) {
+  const course = getActiveCourse();
+  if (!course || !start || !end) return 0;
+  const a = start.mIdx, b = end.mIdx;
+  if (!course.measures[a] || !course.measures[b]) return 0;
+  const stepCount = m => subdivisionsForMeasure(m) / editGridStride(m);
+  const slot = (p, m) => Math.round(p.position * stepCount(m));
+  if (a === b) return slot(end, course.measures[b]) - slot(start, course.measures[a]);
+  if (a > b) return -groupDragStepDelta(end, start);
+  let count = Math.ceil(stepCount(course.measures[a])) - slot(start, course.measures[a]);
+  for (let i = a + 1; i < b; i++) count += Math.ceil(stepCount(course.measures[i]));
+  return count + slot(end, course.measures[b]);
+}
+
 function finishCanvasEdit(event) {
   const drag = state.drag;
   if (!drag) return;
@@ -6072,11 +6135,9 @@ function finishCanvasEdit(event) {
   const tool = state.activeTool;
 
   if (drag.kind === "group-move") {
+    event.currentTarget.style.cursor = "grab";
     if (!drag.moved) return;
-    const measure = state.measureScreenItems.find((m) => m.mIdx === drag.startPoint.mIdx);
-    const subs = measure ? subdivisionsForMeasure(measure) : 16;
-    const stepSec = measure ? (measure.end - measure.start) * editGridStride(measure) / subs : 0.1;
-    const stepDelta = Math.round((point.time - drag.startPoint.time) / Math.max(0.01, stepSec));
+    const stepDelta = groupDragStepDelta(drag.startPoint, point);
     if (stepDelta !== 0) {
       nudgeSelection(stepDelta);
     }
@@ -6231,16 +6292,15 @@ function handleCanvasPointerDown(event) {
   }
 
   const totalSel = state.selectedKeys.size + state.selectedRollKeys.size;
-  if (note && state.selectedKeys.has(note.key) && totalSel > 1 && state.activeTool === "select") {
+  const selectedTarget = note
+    ? state.selectedKeys.has(note.key)
+    : roll && state.selectedRollKeys.has(roll.startKey);
+  // Grid and Erase have already returned above. A selected group can be
+  // moved in every other tool, including Don/Ka after Ctrl+drag selection.
+  if (selectedTarget && totalSel > 1) {
     state.drag = { kind: "group-move", startPoint: point, startX: x, currentPoint: point, moved: false };
     canvas.setPointerCapture(event.pointerId);
-    event.preventDefault();
-    return;
-  }
-
-  if (roll && state.selectedRollKeys.has(roll.startKey) && totalSel > 1 && state.activeTool === "select") {
-    state.drag = { kind: "group-move", startPoint: point, startX: x, currentPoint: point, moved: false };
-    canvas.setPointerCapture(event.pointerId);
+    canvas.style.cursor = "grabbing";
     event.preventDefault();
     return;
   }
@@ -6436,6 +6496,7 @@ taikoCanvas.addEventListener("pointermove", handleCanvasPointerMove);
 taikoCanvas.addEventListener("pointerleave", () => { state.hoverX = null; state.hoverY = null; });
 taikoCanvas.addEventListener("pointerup", finishCanvasEdit);
 taikoCanvas.addEventListener("pointercancel", () => {
+  taikoCanvas.style.cursor = "default";
   state.drag = null;
   state.gridPreviewTimes = null;
   state.gridStatusText = "";

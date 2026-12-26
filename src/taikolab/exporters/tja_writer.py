@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
 from pathlib import Path
+
+from taikolab.exporters.audio_preroll import export_preroll
 
 from taikolab.schemas import ChartDifficulty, ChartMeasure, DifficultyLevel, TaikoChart, TaikoNote
 
@@ -543,11 +546,33 @@ def export_to_opentaiko(
             incoming = merge_background_headers(incoming, rebased_background(capture_background(tja_path), dest_tja))
     if dest_tja.is_symlink():
         raise ValueError("Refusing to replace a linked TJA.")
-    dest_tja.write_bytes(incoming)
     if audio_path and audio_path.exists():
-        dest_audio = dest_dir / _artist_title_audio_filename(dest_tja)
-        _export_full_mix_as_wav(audio_path, dest_audio)
-        _write_tja_wave_filename(dest_tja, dest_audio.name)
+        # Stage both assets before publication, while preserving the name and
+        # leaving workspace audio, chart offset and grid untouched.
+        with tempfile.TemporaryDirectory(prefix=".taikolab-export-", dir=dest_dir) as tmp:
+            stage = Path(tmp)
+            staged_tja = stage / dest_tja.name
+            staged_tja.write_bytes(incoming)
+            dest_audio = dest_dir / _artist_title_audio_filename(staged_tja)
+            if dest_audio.is_symlink():
+                raise ValueError("Refusing to replace a linked simulator audio file.")
+            staged_audio = stage / dest_audio.name
+            _export_full_mix_as_wav(audio_path, staged_audio)
+            _write_tja_wave_filename(staged_tja, dest_audio.name)
+            export_preroll(staged_tja, staged_audio)
+            # If the TJA cannot be committed, restore the previous WAV.
+            old_audio = stage / ".previous-audio"
+            if dest_audio.exists():
+                shutil.copy2(dest_audio, old_audio)
+            staged_audio.replace(dest_audio)
+            try:
+                staged_tja.replace(dest_tja)
+            except OSError:
+                if old_audio.exists():
+                    old_audio.replace(dest_audio)
+                else:
+                    dest_audio.unlink(missing_ok=True)
+                raise
         # Remove legacy simulator filenames from folders exported by earlier builds.
         legacy_audio = dest_dir / "audio.wav"
         if legacy_audio != dest_audio:
@@ -555,4 +580,6 @@ def export_to_opentaiko(
         legacy_clean_audio = dest_dir / "audio_clean.wav"
         if legacy_clean_audio != dest_audio:
             legacy_clean_audio.unlink(missing_ok=True)
+    else:
+        dest_tja.write_bytes(incoming)
     return dest_tja
