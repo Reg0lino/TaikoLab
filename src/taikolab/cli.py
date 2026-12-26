@@ -113,6 +113,15 @@ def _cmd_arrange(args: argparse.Namespace) -> None:
             overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
 
     chart = arrange_song(analysis, cfg, overrides=overrides)
+    # A new Auto Builder chart keeps the 2s default; explicit legacy/workspace
+    # preferences survive future pipeline builds. Do not change arrangement
+    # inputs merely to initialize an export preference.
+    if overrides is None:
+        overrides = SongOverrides(song_id=args.song, title=analysis.title,
+                                  artist=analysis.artist, preset=cfg.preset.name)
+    if overrides.startup_preroll_sec is None:
+        overrides.startup_preroll_sec = 2
+    overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
     tja_path = song_dir / f"{args.song}.tja"
     write_tja_file(
         chart,
@@ -120,12 +129,14 @@ def _cmd_arrange(args: argparse.Namespace) -> None:
         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
         target_highway_speed=cfg.settings.target_highway_speed,
+        startup_preroll_sec=overrides.startup_preroll_sec,
     )
     print(format_chart_report(chart))
     print(f"\n[TaikoLab] Wrote chart -> {tja_path}")
 
     audio_file = song_dir / analysis.audio_path
-    copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir, folder_name=args.song)
+    copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
+                                 folder_name=args.song, startup_preroll_sec=overrides.startup_preroll_sec)
     if copied:
         print(f"[TaikoLab] Exported to Simulator -> {copied}")
 

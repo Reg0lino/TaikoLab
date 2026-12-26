@@ -41,6 +41,36 @@ def marked(raw: bytes) -> bool:
     return MARKER in decode(raw)[0].splitlines()
 
 
+def inspect_preroll(tja: Path | None) -> int | None:
+    """Return actual exported marker status, or None when there is no readable TJA."""
+    if tja is None:
+        return None
+    try:
+        if not tja.is_file():
+            return None
+        raw = tja.read_bytes()
+        if not marked(raw):
+            return 0
+        h = headers(raw)
+        if len(h.get("WAVE", [])) != 1:
+            return None
+        audio = tja.parent / h["WAVE"][0].replace("\\", "/")
+        # A marker without its referenced audio must not appear as an applied repair.
+        if not audio.is_file():
+            return None
+        with wave.open(str(audio), "rb") as wav:
+            frames = 2 * wav.getframerate()
+            if wav.getnframes() <= frames:
+                return None
+            width = wav.getsampwidth()
+            silence = (b"\x80" if width == 1 else b"\x00" * width) * wav.getnchannels()
+            if wav.readframes(frames) != silence * frames:
+                return None
+        return 2
+    except (OSError, ValueError, wave.Error, EOFError):
+        return None
+
+
 def video_reference(raw: bytes):
     h = headers(raw)
     vals = [(key, val) for key in ("BGMOVIE", "BGVIDEO") for val in h.get(key, []) if val]
@@ -119,7 +149,7 @@ def pad_pcm_wav(source: Path, destination: Path) -> None:
             raise ValueError("Unexpected padded WAV duration.")
 
 
-def export_preroll(tja: Path, audio: Path) -> bool:
+def export_preroll(tja: Path, audio: Path, *, strict: bool = False) -> bool:
     """Operate on staged fresh export only, never on a workspace or imported TJA."""
     raw = tja.read_bytes()
     if marked(raw):
@@ -134,6 +164,8 @@ def export_preroll(tja: Path, audio: Path) -> bool:
             pad_pcm_wav(audio, padded)
         except (wave.Error, EOFError, ValueError) as exc:
             # Existing float WAVs or unsupported WAV variants continue exporting unchanged.
+            if strict:
+                raise ValueError(f"Startup preroll requires a readable integer PCM WAV: {exc}") from exc
             print(f"[TaikoLab Audio] Preroll skipped for unsupported WAV: {exc}")
             return False
         os.replace(padded, audio)

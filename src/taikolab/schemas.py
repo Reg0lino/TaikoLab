@@ -377,6 +377,7 @@ class SongOverrides(ChartControlSettings):
     artist: str | None = None
     preset: str = "punk_gallop"
     global_offset_ms: float | None = None
+    startup_preroll_sec: Literal[0, 2] | None = None  # Simulator-only, never a grid shift.
     tempo_anchors: list[TempoAnchor] = Field(default_factory=list)
     sections: list[SectionOverride] = Field(default_factory=list)
     note_edits: dict[str, int] = Field(default_factory=dict)

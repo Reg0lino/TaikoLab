@@ -255,6 +255,10 @@ def write_tja_file(
         target_highway_speed=target_highway_speed,
         outro_bars=kwargs.get("outro_bars", 0),
     )
+    # Keep the workspace TJA playable against its original audio. Persist an
+    # explicit setting comment before the workspace snapshot is hashed.
+    if kwargs.get("startup_preroll_sec") is not None:
+        text = f"// TaikoLab startup preroll setting: {kwargs['startup_preroll_sec']}s (simulator export only)\n" + text
     if kwargs.get("create_only"):
         try:
             with output_path.open("x", encoding="utf-8") as target:
@@ -521,7 +525,11 @@ def export_to_opentaiko(
     audio_path: Path | None,
     opentaiko_songs_dir: str,
     folder_name: str | None = None,
+    *,
+    startup_preroll_sec: int = 2,
 ) -> Path | None:
+    if startup_preroll_sec not in (0, 2):
+        raise ValueError("Startup preroll must be 0 or 2 seconds.")
     box_root = resolve_opentaiko_box_dir(opentaiko_songs_dir)
     if box_root is None:
         return None
@@ -559,7 +567,10 @@ def export_to_opentaiko(
             staged_audio = stage / dest_audio.name
             _export_full_mix_as_wav(audio_path, staged_audio)
             _write_tja_wave_filename(staged_tja, dest_audio.name)
-            export_preroll(staged_tja, staged_audio)
+            if startup_preroll_sec:
+                export_preroll(staged_tja, staged_audio, strict=True)
+            else:
+                print("[TaikoLab Audio] Startup preroll disabled for this workspace.")
             # If the TJA cannot be committed, restore the previous WAV.
             old_audio = stage / ".previous-audio"
             if dest_audio.exists():

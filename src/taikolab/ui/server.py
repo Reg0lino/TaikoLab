@@ -31,6 +31,7 @@ from taikolab.config import (
     load_wizard_preferences,
     save_wizard_preferences,
 )
+from taikolab.exporters.audio_preroll import inspect_preroll
 from taikolab.exporters.diagnostics import analyze_course
 from taikolab.exporters.chart_dna import analyze_chart_dna
 from taikolab.schemas import ChartDifficulty
@@ -571,6 +572,7 @@ def _imported_chart_payload(
             "source_offset_sec": document.chart.offset_sec,
             "audio_path": str(document.audio_path) if document.audio_path else "",
             "source_tja_path": str(document.path),
+            "startup_preroll_exported_sec": inspect_preroll(document.path),
             "background": background_summary(document.path),
             "stems_available": ["mix"] if document.audio_path else [],
             "drum_hits": 0,
@@ -841,6 +843,14 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
                 sections=_default_sections_from_analysis(analysis),
             )
     cfg = load_config(overrides.preset or cfg.preset.name)
+    # Existing workspaces made before this preference was introduced adopt the
+    # actual simulator export state without changing anything simply by opening.
+    if overrides.startup_preroll_sec is None:
+        try:
+            existing = game_tja_paths(cfg.settings.opentaiko_songs_dir, song_id)
+            overrides.startup_preroll_sec = inspect_preroll(existing[0] if existing else None) or 0
+        except (OSError, ValueError):
+            overrides.startup_preroll_sec = 0
     apply_chart_controls_to_config(cfg, overrides)
     chart_source = "explicit_arrangement"
     if loading_existing:
@@ -905,6 +915,8 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         chart.wave_filename = audio_file.name
     elif not loading_existing and overrides.audio_fade_duration_sec is not None:
         raise HTTPException(status_code=422, detail="Audio fade was requested, but no source audio is available.")
+    if export_sim and overrides.startup_preroll_sec == 2 and not audio_file.is_file():
+        raise HTTPException(422, "Startup preroll requires the original workspace audio.")
     if export_sim and check_export:
         storage_id(song_id)
         display_name(chart.title)
@@ -929,6 +941,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             chart,
             tja_path,
             outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
+            startup_preroll_sec=overrides.startup_preroll_sec,
             bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
             normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
             target_highway_speed=cfg.settings.target_highway_speed,
@@ -937,12 +950,21 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
     exported_str = None
     if export_sim:
         try:
-            copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir, folder_name=song_id)
+            copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
+                                         folder_name=song_id, startup_preroll_sec=overrides.startup_preroll_sec)
         except (OSError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
         exported_str = str(copied) if copied else None
+    exported_preroll = None
+    saved_preroll = None
+    try:
+        if overrides_path.is_file():
+            saved_preroll = json.loads(overrides_path.read_text(encoding="utf-8")).get("startup_preroll_sec")
+    except (OSError, ValueError, TypeError):
+        pass
     try:
         existing_game = game_tja_paths(cfg.settings.opentaiko_songs_dir, song_id)
+        exported_preroll = inspect_preroll(existing_game[0] if existing_game else None)
         background = background_summary(existing_game[0] if existing_game else None,
                                         inherited_background(song_dir) if not existing_game else None)
     except (OSError, ValueError) as exc:
@@ -1012,6 +1034,8 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "source_gp_path": source_gp_path,
             "source_musicxml_path": source_musicxml_path,
             "chart_source": chart_source,
+            "startup_preroll_saved_sec": saved_preroll,
+            "startup_preroll_exported_sec": exported_preroll,
             "background": background,
             "stems_available": stems_avail,
             "drum_hits": len(analysis.drum_hits),
@@ -1413,8 +1437,18 @@ def create_app() -> FastAPI:
 
         try:
             controls_dump = chart_controls.model_dump(exclude_none=True)
+            # Replacing a workspace is still the same song. Keep its saved
+            # startup preference even though the Auto Builder recreates overrides.
+            previous_preroll = 2
+            if workspace_backup:
+                previous_overrides = workspace_backup / "overrides.json"
+                if previous_overrides.is_file():
+                    previous_value = json.loads(previous_overrides.read_text(encoding="utf-8")).get("startup_preroll_sec")
+                    if previous_value in (0, 2):
+                        previous_preroll = previous_value
             overrides = SongOverrides(
                 song_id=song_id,
+                startup_preroll_sec=previous_preroll,
                 title=chart_title,
                 artist=artist,
                 editor_append_tag=version_tag if append_version else "",

@@ -610,6 +610,7 @@
           </label>
           <button id="btnUndo" title="Undo the most recent chart edit (Ctrl+Z).">Undo</button>
           <button id="btnRedo" title="Redo the last undone chart edit (Ctrl+Y).">Redo</button>
+          <label class="inline-check" title="When dragging a barline, shift all following barlines by the same amount (also available in Timing Tools)."><input type="checkbox" id="chkShiftFollowingLane" /> Shift following</label>
           <button type="button" id="btnShowTimingPanel" title="Open the Timing &amp; Alignment side panel.">Timing Tools</button>
         </div>
       </div>
@@ -1200,6 +1201,12 @@
         <button class="nudge-global" data-ms="5" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">+5ms</button>
         <button class="nudge-global" data-ms="25" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">+25ms</button>
         </div>
+        <div class="timing-workbench-row" style="flex-wrap:wrap">
+          <strong title="Insert silent audio before playback in the simulator. The editor audio and MIDI grid remain unchanged. This is NOT the Global Offset control.">Audio startup preroll</strong>
+          <output id="startupPrerollStatus" class="mono badge" aria-live="polite">No workspace</output>
+          <button type="button" id="btnApplyStartupPreroll" class="btn-accent" title="Save the current workspace and export its current chart with 2 seconds of silent audio, compensating TJA OFFSET and DEMOSTART. No arrangement rebuild. Existing background video remains unchanged.">Apply +2s &amp; Save</button>
+          <button type="button" id="btnRemoveStartupPreroll" title="Save the current workspace and re-export from original working audio without startup padding. No notes or barlines are moved.">Remove &amp; Save</button>
+        </div>
       </details>
 </section>
       <section data-side-page="mixer" hidden><div class="side-mixer-controls">        <label class="mixer-lbl" title="Set the volume of MIDI reference clicks independently from the music and chart clicks.">
@@ -1429,7 +1436,7 @@
   <script src="/static/editor-correctness.js?v=1"></script>
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/diagnostics.js?v=8"></script>
-  <script src="/static/app.js?v=editor-workbench-9-startup"></script>
+  <script src="/static/app.js?v=editor-workbench-10-preroll"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

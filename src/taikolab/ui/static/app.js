@@ -279,6 +279,38 @@ function isTextInputElement(el) {
   return false;
 }
 
+// Global Customizer transport hotkey. Capture before all editor/sidebar
+// hotkeys. Actual text editing and modal dialogs retain their keyboard behavior.
+let globalTransportSpace = false;
+function transportSpaceEvent(e) {
+  if (e.code !== "Space" && e.key !== " ") return false;
+  if (e.target?.closest?.(".lab-overlay") ||
+      !document.getElementById("sectionMatrixModal")?.classList.contains("hidden") ||
+      !document.getElementById("saveAsModal")?.classList.contains("hidden") ||
+      !document.getElementById("exportDraftModal")?.classList.contains("hidden")) return false;
+  const typing = isTextInputElement(e.target) && e.target?.getAttribute?.("type") !== "number";
+  return !typing && !e.isComposing;
+}
+window.addEventListener("keydown", e => {
+  if (!transportSpaceEvent(e)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  globalTransportSpace = true;
+  if (e.repeat) return;
+  if (state.data && wavesurfer && !document.getElementById("btnPlay")?.disabled) {
+    ensureAudioCtx();
+    wavesurfer.playPause();
+  }
+}, true);
+window.addEventListener("keyup", e => {
+  if (e.code !== "Space" && e.key !== " ") return;
+  if (!globalTransportSpace && !transportSpaceEvent(e)) return;
+  globalTransportSpace = false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+window.addEventListener("blur", () => { globalTransportSpace = false; });
+
 // --- WebAudio Synth Hitsounds with Boostable Gain & Limiter ---
 function ensureAudioCtx() {
   try {
@@ -3263,7 +3295,45 @@ function syncCourseDropdown() {
   syncLaneCourseTabs();
 }
 
+function refreshStartupPrerollStatus() {
+  const status = document.getElementById("startupPrerollStatus");
+  const apply = document.getElementById("btnApplyStartupPreroll");
+  const remove = document.getElementById("btnRemoveStartupPreroll");
+  if (!status || !apply || !remove) return;
+  const summary = state.data?.analysis_summary || {};
+  const saved = summary.startup_preroll_saved_sec;
+  const exported = summary.startup_preroll_exported_sec;
+  const ok = Boolean(state.data && !state.importId && state.songId && summary.simulator_dir && !state.activeProjectId);
+  apply.disabled = !ok || state.rebuildInFlight || (saved === 2 && exported === 2);
+  remove.disabled = !ok || state.rebuildInFlight || (saved !== 2 && exported !== 2);
+  let label = "No workspace";
+  if (state.importId) label = exported === 2 ? "Imported TJA: +2s applied" : "Imported TJA: no TaikoLab preroll marker";
+  else if (state.data) {
+    if (saved === 2 && exported === 2) label = "Saved +2s · export padded";
+    else if (exported === 2) label = "Export padded · save setting";
+    else if (saved === 2) label = "Saved +2s · export needs repair";
+    else if (exported === null || exported === undefined) label = "No verified export";
+    else label = "Not applied";
+    if (state.activeProjectId) label += " · export draft first";
+  }
+  status.textContent = label;
+  status.style.color = exported === 2 ? "#3ddc84" : "";
+}
+
+async function saveStartupPreroll(seconds) {
+  if (!selectionOperationReady() || !state.songId || state.importId || state.activeProjectId) return;
+  if (!state.data.analysis_summary?.simulator_dir) return showToast("Choose the simulator Songs folder in Auto Builder first.");
+  if (!await labConfirm("Save audio startup preroll",
+    (seconds ? "Add two seconds of silent audio to the simulator export." : "Remove the silent startup lead-in from the simulator export.") +
+    " The workspace preference and CURRENT chart edits will be saved too. No chart rebuild or gridline shift. Existing video stays unchanged.",
+    seconds ? "Apply and save" : "Remove and save")) return;
+  // Existing guarded export backs up files and uses the accepted chart snapshot.
+  await rebuildChart(true, null, seconds);
+  refreshStartupPrerollStatus();
+}
+
 function renderDiagnostics() {
+  refreshStartupPrerollStatus();
   window.invalidateChartDna?.();
   renderBackgroundInfo();
   syncCourseDropdown();
@@ -3580,7 +3650,7 @@ async function removeEditorItem(projectId = null, unlinkedId = null, scope = "bo
   } finally { editorBusy = false; }
 }
 
-async function rebuildChart(exportToSim = false, locked = null) {
+async function rebuildChart(exportToSim = false, locked = null, startupPreroll = null) {
   if (!state.data) return;
   if (chartBuilderDraft) return showToast("Apply or discard Chart Rebuilder changes first.");
   if (state.rebuildInFlight) {
@@ -3615,7 +3685,8 @@ async function rebuildChart(exportToSim = false, locked = null) {
   const requestBody = exportToSim
     ? (state.importId
       ? { ...state.data.overrides, chart_snapshot: state.data.chart }
-      : { overrides: state.data.overrides, chart_snapshot: state.data.chart })
+      : { overrides: startupPreroll === null ? state.data.overrides :
+          {...state.data.overrides, startup_preroll_sec: startupPreroll}, chart_snapshot: state.data.chart })
     : locked && !state.importId
       ? { overrides: state.data.overrides, chart_snapshot: state.data.chart,
           difficulties: locked.difficulties ?? null,
@@ -3673,6 +3744,14 @@ async function rebuildChart(exportToSim = false, locked = null) {
         state.editRedo = [];
       }
       updateUndoButtons();
+      if (exportToSim && startupPreroll !== null && !state.importId) {
+        // This is a published export setting, not an undoable note operation.
+        // Earlier note history should never accidentally revert it.
+        for (const snapshot of [...state.editUndo, ...state.editRedo]) {
+          if (snapshot.overrides) snapshot.overrides.startup_preroll_sec = payload.overrides.startup_preroll_sec;
+        }
+        editorDiagnostic("editor", "Startup preroll saved: " + payload.overrides.startup_preroll_sec + "s; grid unchanged");
+      }
       if (exportToSim && !state.activeProjectId) checkpoint();
       if (exportToSim) {
         const verb = state.importId ? "Saved" : "Exported";
@@ -3686,6 +3765,7 @@ async function rebuildChart(exportToSim = false, locked = null) {
     state.rebuildInFlight = false;
     if (chartBuilderCard) chartBuilderCard.inert = false;
     if (laneSpeed) laneSpeed.disabled = oldLaneDisabled;
+    refreshStartupPrerollStatus();
     if (state.pendingRebuild) {
       const next = state.pendingRebuild;
       state.pendingRebuild = null;
@@ -6490,6 +6570,11 @@ document.getElementById("diffSelect").addEventListener("change",hideLaneContextM
 document.getElementById("songSelect").addEventListener("change",hideLaneContextMenu);
 
 // --- Event Listeners ---
+const shiftFollowingSide = document.getElementById("chkShiftFollowing");
+const shiftFollowingLane = document.getElementById("chkShiftFollowingLane");
+shiftFollowingLane.checked = shiftFollowingSide.checked;
+shiftFollowingSide.addEventListener("change", () => { shiftFollowingLane.checked = shiftFollowingSide.checked; });
+shiftFollowingLane.addEventListener("change", () => { shiftFollowingSide.checked = shiftFollowingLane.checked; });
 const taikoCanvas = document.getElementById("taikoCanvas");
 taikoCanvas.addEventListener("pointerdown", handleCanvasPointerDown);
 taikoCanvas.addEventListener("pointermove", handleCanvasPointerMove);
@@ -7571,15 +7656,7 @@ window.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (e.code === "Space" && !isTextInputElement(e.target)) {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!e.repeat) {
-      ensureAudioCtx();
-      if (wavesurfer) wavesurfer.playPause();
-    }
-    return;
-  }
+
 
 
 
@@ -7692,14 +7769,7 @@ window.addEventListener("keydown", (e) => {
   }
 }, { capture: true });
 
-window.addEventListener("keyup", (e) => {
-  if(document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail,.unified-diagnostics-bottom"))return;
-  if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) return;
-  if (e.code === "Space" && !isTextInputElement(e.target)) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-}, { capture: true });
+
 
 document.getElementById("btnUndo").addEventListener("click", undoEdit);
 document.getElementById("btnRedo").addEventListener("click", redoEdit);
@@ -8223,6 +8293,8 @@ document.getElementById("btnResetEdits").addEventListener("click", () => {
   showToast(`${difficulty} manual edits cleared`);
 });
 
+document.getElementById("btnApplyStartupPreroll").addEventListener("click", () => void saveStartupPreroll(2));
+document.getElementById("btnRemoveStartupPreroll").addEventListener("click", () => void saveStartupPreroll(0));
 document.getElementById("btnExport").addEventListener("click", () => {
   if (!state.data) return;
   if (state.importId) {
