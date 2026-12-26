@@ -584,7 +584,7 @@ function toggleHighwayVisualSmoothing() {
 }
 
 window.addEventListener("keydown", (event) => {
-  if ((event.code !== "F9" && event.key !== "F9") || event.repeat) return;
+  if (document.getElementById("shortcutPanel")?.open || (event.code !== "F9" && event.key !== "F9") || event.repeat) return;
 
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -1439,6 +1439,7 @@ function sectionDisplayOffset() {
   return state.importId ? getImportedOffsetDeltaSec() : (Number(state.data?.overrides?.global_offset_ms) || 0) / 1000;
 }
 function selectSectionNotes() {
+  openSelectionAdjustments();
   const course = getActiveCourse();
   const range = selectedSectionRange();
   if (!course || !range || range[1] <= range[0]) return showToast("Select a section first.");
@@ -1501,7 +1502,9 @@ function updateGridUI() {
   const badge = document.getElementById("gridAnchorBadge");
   const resetBtn = document.getElementById("btnResetGrid");
   const hasWarps = Boolean(state.data?.overrides?.barline_times?.length);
-  gridControls.classList.toggle("hidden", state.activeTool !== "grid" && !hasWarps);
+  gridControls.classList.remove("hidden");
+  document.getElementById("btnMovePinToPlayhead").disabled=!state.data||!Number.isInteger(state.gridAnchorIdx);
+  document.getElementById("barMeterSelect").disabled=!getActiveCourse();
 
   if (state.gridAnchorIdx !== null) {
     badge.textContent = `Pin: Bar #${state.gridAnchorIdx} (drag another barline)`;
@@ -1513,8 +1516,19 @@ function updateGridUI() {
   resetBtn.disabled = !hasWarps;
 }
 
+function openSelectionAdjustments() {
+  const panel=document.querySelector(".selection-adjustment-card");
+  if(panel)panel.open=true;
+}
 function updateSelectionUI() {
   const count = state.selectedKeys.size + state.selectedRollKeys.size;
+  // Compare membership, not just count: selecting a different same-sized group is a new selection.
+  const panel=document.querySelector(".selection-adjustment-card");
+  const signature=[...state.selectedKeys].join("|")+";"+[...state.selectedRollKeys].join("|");
+  if(panel){
+    if(count && panel.dataset.selectionSignature!==signature)openSelectionAdjustments();
+    panel.dataset.selectionSignature=signature;
+  }
   const badge = document.getElementById("selectionBadge");
   badge.textContent = `${count} selected`;
   badge.style.borderColor = count > 0 ? "#3ddc84" : "#2a303d";
@@ -1551,6 +1565,7 @@ function updateSelectionUI() {
   if (mDel) mDel.disabled = disabled;
   updateBalloonControl();
   updateGridUI();
+  globalThis.TaikoSidePanels?.refreshSelection();
 }
 
 const DEFAULT_ROLL_DENSITY = { easy: 15, normal: 35, hard: 0, oni: 0, ura: 0 };
@@ -1847,7 +1862,16 @@ function applyChartControlsToOverrides(ov) {
   };
 }
 
-function setEditorTool(value) {
+function cycleEditorTool(direction) {
+  if(state.drag || state.tapArmed || editorBusy || state.rebuildInFlight)return;
+  const tools=[...document.querySelectorAll(".tool-palette .tool-btn[data-tool]:not(:disabled)")];
+  const current=tools.findIndex(btn=>btn.dataset.tool===state.activeTool);
+  if(current<0)return;
+  const next=Math.max(0, Math.min(tools.length-1,current+direction));
+  if(next!==current)setEditorTool(tools[next].dataset.tool,false);
+}
+function setEditorTool(value, revealTiming=true) {
+  if(value==="grid"&&revealTiming)window.TaikoSidePanels?.open("timing",{automatic:true});
   state.activeTool = value;
   document.querySelectorAll(".tool-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tool === value);
@@ -2578,6 +2602,7 @@ function renderSectionList() {
 }
 
 function selectSection(idx) {
+  openSelectionAdjustments();
   state.selectedSectionIdx = idx;
   renderSectionList();
   populateInspector();
@@ -3931,15 +3956,9 @@ function persistUndoHistoryLimit(limitVal) {
   }).catch(() => {});
 }
 
-function applyUiTheme(themeKey) {
-  const validThemes = ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald", "green-dark", "red-dark", "blue-dark"];
-  const normalizedTheme = themeKey === "midnight" ? "taiko-dark" : themeKey;
-  const t = validThemes.includes(normalizedTheme) ? normalizedTheme : "taiko-dark";
-  document.body.dataset.theme = t;
-  const tSel = document.getElementById("uiThemeSelect");
-  const topThemeSelect = document.getElementById("topThemeSelect");
-  if (tSel) tSel.value = t;
-  if (topThemeSelect) topThemeSelect.value = t;
+function applyUiTheme() {
+  document.body.dataset.theme = "taiko-dark";
+  try { localStorage.setItem("taikolab-theme","taiko-dark"); } catch (_e) {}
 }
 
 let editorWebviewZoom = 1.0;
@@ -4023,7 +4042,6 @@ async function loadUiPreferences() {
   const histInp = document.getElementById("undoHistoryLimitInput");
   let val = 0;
   let histLimit = 50;
-  let uiTheme = "midnight";
   let webviewZoom = 1.0;
   try {
     const cached = localStorage.getItem("taikolab-hit-click-offset-ms");
@@ -4043,7 +4061,6 @@ async function loadUiPreferences() {
       if (typeof data.undo_history_limit === "number") {
         histLimit = Math.max(5, Math.min(100, Math.round(data.undo_history_limit)));
       }
-      if (typeof data.ui_theme === "string") uiTheme = data.ui_theme;
       if (typeof (data.ui_editor_webview_zoom ?? data.ui_webview_zoom) === "number") webviewZoom = data.ui_editor_webview_zoom ?? data.ui_webview_zoom;
     }
   } catch (_e) {}
@@ -4052,7 +4069,7 @@ async function loadUiPreferences() {
   state.maxEditHistory = histLimit;
   if (inp) inp.value = String(val);
   if (histInp) histInp.value = String(histLimit);
-  applyUiTheme(uiTheme);
+  applyUiTheme();
   try {
     await applyEditorWebviewZoom(webviewZoom, false);
   } catch (error) {
@@ -4062,13 +4079,6 @@ async function loadUiPreferences() {
   updateUndoButtons();
 }
 
-document.getElementById("uiThemeSelect")?.addEventListener("change", (e) => {
-  const t = e.target.value;
-  applyUiTheme(t);
-  localStorage.setItem("taikolab-theme", t);
-  persistDisplayPreference({ ui_theme: t });
-  showToast(`Theme: ${e.target.options[e.target.selectedIndex].text}`);
-});
 
 // --- Top Menu Bar Wiring ---
 function closeAllMenus() {
@@ -4201,6 +4211,7 @@ async function init() {
     document.getElementById("songSelect").value = preferred;
     await loadSong(preferred);
   }
+  consumeArrangementStudioHandoff();
   requestAnimationFrame(drawLoop);
 }
 
@@ -4468,7 +4479,7 @@ const TAIKOLAB_DEV_FPS = (() => {
   }
 
   window.addEventListener("keydown", (event) => {
-    if (event.code !== "F8" || event.repeat) return;
+    if (document.getElementById("shortcutPanel")?.open || event.code !== "F8" || event.repeat) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     toggle();
@@ -4498,7 +4509,7 @@ function drawLoop(rafTimestamp) {
   const ghostY = Math.round(H * 0.76);
   const laneZoom = parseFloat(document.getElementById("laneZoom").value || String(DEFAULT_LANE_ZOOM));
 
-  const blackHighway = ["taiko-dark","green-dark","red-dark","blue-dark"].includes(document.body.dataset.theme);
+  const blackHighway = true;
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = blackHighway ? "#111111" : "#161a22";
   ctx.fillRect(0, 32, W, H - 48);
@@ -5727,9 +5738,18 @@ function applySelectionRhythm() {
   const amount=Number(document.getElementById("selectionComplexity").value);
   if(amount===50)return showToast("50% is neutral. Move left to simplify or right to enrich.");
   const keys=new Set(selected.map(n=>TaikoSelectionTools.key(course.difficulty,n.mIdx,n.sIdx,n.grid)));
-  const plan=TaikoSelectionTools.complexityPlan(course,keys,amount,m=>TaikoEditorCorrectness.gridSpec(m,choice),state.data.overrides.note_edits);
+  const finer=document.getElementById("selectionFinerGrid").checked;
+  const enrichmentGrids=m=>{
+    const spec=value=>TaikoEditorCorrectness.gridSpec(m,value);
+    if(!finer)return [spec(choice)];
+    const compound=m.denominator===8&&m.numerator>=6&&m.numerator%3===0;
+    const base=choice==="chart"?(compound?24:16):Number(choice);
+    const preferred=choice==="chart"&&m.notes.length>48?spec(String(base)):spec(choice);
+    return [preferred,spec(String(base)),...([base*2,base*4].filter(v=>v<=64).map(v=>spec(String(v))))];
+  };
+  const plan=TaikoSelectionTools.complexityPlan(course,keys,amount,m=>TaikoEditorCorrectness.gridSpec(m,choice),state.data.overrides.note_edits,{enrichmentGrids});
   if(plan.error)return showToast(plan.error);
-  if(!plan.changed)return showToast("No eligible pockets at this grid and strength.");
+  if(!plan.changed)return showToast(amount>50?"No safe gaps between selected notes. Select a wider passage or allow finer subdivisions.":"No removable interior hits at this grid.");
   saveUndoPoint(amount<50?"Simplify selection":"Enrich selection");
   Object.assign(state.data.overrides.note_edits ||= {},plan.patch);
   for(const [i,notes] of plan.arrays)course.measures[i].notes=notes;
@@ -6341,6 +6361,18 @@ function handleCanvasContextMenu(event) {
   const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
   const note=findNoteAt(x,y), roll=note?null:findRollAt(x,y);
   if(note?.identityAmbiguous||roll?.identityAmbiguous)return showToast("Ambiguous note position.");
+  if(event.ctrlKey||event.metaKey){
+    hideLaneContextMenu();
+    if(!note?.key)return;
+    const course=getActiveCourse(),m=course?.measures[note.mIdx];
+    if(!m||![1,2,3,4].includes(m.notes[note.sIdx]))return;
+    saveUndoPoint("Delete Note");
+    (state.data.overrides.note_edits ||= {})[note.key]=0;
+    m.notes[note.sIdx]=0;
+    state.selectedKeys.delete(note.key);
+    finishLocalNoteEdit();
+    return;
+  }
   if(note?.key&&!state.selectedKeys.has(note.key))setSingleNoteSelection(note.key);
   else if(roll?.startKey&&!state.selectedRollKeys.has(roll.startKey))setSingleRollSelection(roll.startKey);
   const menu=document.getElementById("laneContextMenu");
@@ -6363,8 +6395,8 @@ laneContextMenu.addEventListener("click",event=>{
   hideLaneContextMenu();
   const id=button.dataset.laneAction;
   if(id==="selection-adjustments"){
-    const details=document.querySelector(".selection-adjustment-card");details.open=true;
-    document.getElementById("selectionKa").focus();
+    window.TaikoSidePanels?.open("selection");
+    document.getElementById("selectionKa").focus({preventScroll:true});
   }else document.getElementById(id)?.click();
 });
 document.addEventListener("pointerdown",event=>{if(!laneContextMenu.contains(event.target))hideLaneContextMenu();},true);
@@ -6459,6 +6491,23 @@ document.querySelectorAll("select").forEach((sel) => {
   sel.addEventListener("change", () => sel.blur());
 });
 
+document.getElementById("btnTimingGridMode").addEventListener("click",()=>setEditorTool("grid"));
+document.getElementById("btnShowTimingPanel").addEventListener("click",()=>window.TaikoSidePanels?.toggle("timing"));
+document.getElementById("btnShowMixerPanel").addEventListener("click",()=>window.TaikoSidePanels?.toggle("mixer"));
+document.getElementById("btnMovePinToPlayhead").addEventListener("click",()=>{
+  if(!selectionOperationReady()||!timingEditAllowed())return;
+  const course=getActiveCourse(),idx=state.gridAnchorIdx;
+  if(!course?.measures.length||!Number.isInteger(idx))return showToast("Pin a barline first.");
+  const times=timingRawBarlines(course);
+  if(idx<0||idx>=times.length)return showToast("Pin is no longer valid.");
+  const target=getCurrentTimeSec()-sectionDisplayOffset();
+  const shift=document.getElementById("chkShiftFollowing").checked;
+  const result=computeBarlineDragResult(times,course,idx,target,null,shift);
+  if(Math.abs(result.times[idx]-target)>.002)return showToast("Target is outside the safe timing range.");
+  if(Math.abs(times[idx]-target)<.001)return showToast("Pin already matches the playhead.");
+  if(applyTimingBarlines(result.times,"Move Pin to Playhead",{},null,idx===course.measures.length))
+    showToast("Pinned barline moved to playhead. Note slots preserved.");
+});
 document.getElementById("btnResetGrid").addEventListener("click", async () => {
   if (await deriveTimingGrid({barline_times:[]}, "Reset Grid")) {
     state.gridAnchorIdx = null;
@@ -6944,6 +6993,16 @@ async function applyChartBuilder() {
   }
 }
 
+document.getElementById("btnOpenFullStudio").addEventListener("click",()=>{
+  if(!state.data||state.importId)return showToast("Open a generated song first.");
+  if(chartBuilderDraft)return showToast("Apply or discard the current arrangement settings first.");
+  switchEditor(()=>{
+    checkpoint();
+    const link=new URL(editorField("btnBackToBuilder").href,location.href);
+    link.searchParams.set("mode","locked");
+    location.assign(link.href);
+  });
+});
 document.getElementById("btnRebuildWholeChart").addEventListener("click", applyChartBuilder);
 document.getElementById("btnPreviewChartBuilder").addEventListener("click", () => previewChartBuilder("manual"));
 document.getElementById("btnDiscardChartBuilder").addEventListener("click", discardChartBuilderDraft);
@@ -6961,7 +7020,7 @@ document.getElementById("chkChartBuilderLive").addEventListener("change", event 
 // Do not allow editing, switching, saving, or exporting from a candidate preview.
 // Transport and zoom remain usable; the canvas is read-only until Apply/Discard.
 function chartBuilderActionAllowed(target) {
-  if (target?.closest?.("#metronomeMode,#metronomeVol")) return true;
+  if (target?.closest?.("#metronomeMode,#metronomeVol,#btnShowMixerPanel,[data-side-open='mixer'],#btnCloseSidePanel,#btnPinSidePanel,#editorSideResize")) return true;
   if (!target?.closest) return false;
   if (target.closest(".lab-overlay")) return true;
   if (target.closest('#btnToggleChartControls,#menuToggleSliders,[data-menu="menuView"]')) return true;
@@ -7424,6 +7483,7 @@ document.getElementById("btnLoopSec").addEventListener("click", (e) => {
 
 // Capture Space strictly for Play/Pause on both keydown and keyup
 window.addEventListener("keydown", (e) => {
+  if(document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail"))return;
   if (e.target?.closest?.(".lab-overlay")) return;
   if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) {
     // The modal owns keyboard focus. Never route keys to note editing or playback.
@@ -7496,6 +7556,12 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.altKey) return;
 
+  if (!e.shiftKey && (e.code === "Digit1" || e.code === "Digit2")) {
+    if(e.target?.closest?.("input,textarea,select,[contenteditable=true],.modal-backdrop,.lab-overlay"))return;
+    e.preventDefault();
+    cycleEditorTool(e.code === "Digit1" ? -1 : 1);
+    return;
+  }
   if (e.code === "BracketLeft") {
     e.preventDefault();
     nudgeSelection(-1);
@@ -7551,6 +7617,7 @@ window.addEventListener("keydown", (e) => {
 }, { capture: true });
 
 window.addEventListener("keyup", (e) => {
+  if(document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail"))return;
   if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) return;
   if (e.code === "Space" && !isTextInputElement(e.target)) {
     e.preventDefault();
@@ -7560,8 +7627,33 @@ window.addEventListener("keyup", (e) => {
 
 document.getElementById("btnUndo").addEventListener("click", undoEdit);
 document.getElementById("btnRedo").addEventListener("click", redoEdit);
+const shortcutDialog=document.getElementById("shortcutPanel");
+const shortcutSearch=document.getElementById("shortcutSearch");
+function filterShortcuts(){
+  const query=shortcutSearch.value.trim().toLowerCase();
+  let count=0;
+  for(const category of shortcutDialog.querySelectorAll(".shortcut-category")){
+    let shown=0;
+    for(const row of category.querySelectorAll(".shortcut-row")){
+      row.hidden=!row.textContent.toLowerCase().includes(query);
+      if(!row.hidden)shown++;
+    }
+    category.hidden=!shown;count+=shown;
+  }
+  document.getElementById("shortcutNoResults").hidden=count>0;
+}
 document.getElementById("btnHelp").addEventListener("click", () => {
-  document.getElementById("shortcutPanel").classList.toggle("hidden");
+  if(shortcutDialog.open)return;
+  shortcutSearch.value="";filterShortcuts();
+  shortcutDialog.showModal();
+  shortcutSearch.focus();
+});
+document.getElementById("btnCloseShortcuts").addEventListener("click",()=>shortcutDialog.close());
+shortcutSearch.addEventListener("input",filterShortcuts);
+shortcutDialog.addEventListener("click",event=>{
+  if(event.target!==shortcutDialog)return;
+  const r=shortcutDialog.getBoundingClientRect();
+  if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)shortcutDialog.close();
 });
 
 function syncFreePlacementUI() {
@@ -7702,7 +7794,7 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
 document.getElementById("barMeterSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
   e.target.value = "";
-  if (!val || !timingEditAllowed()) return;
+  if (!val || !selectionOperationReady() || !timingEditAllowed()) return;
   const [n,d] = val.split("/").map(Number);
   const course = getActiveCourse();
   if (!course?.measures.length) return;
@@ -9237,21 +9329,253 @@ document.getElementById("tjaFileInput")?.addEventListener("change", async (e) =>
   });
 });
 init();
-// Keep the topbar and Settings theme controls synchronized.
-document.getElementById("topThemeSelect")?.addEventListener("change", (e) => {
-  const t = e.target.value;
-  applyUiTheme(t);
-  localStorage.setItem("taikolab-theme", t);
-  const mSel = document.getElementById("uiThemeSelect");
-  if (mSel && [...mSel.options].some((o) => o.value === t)) mSel.value = t;
-  persistDisplayPreference({ ui_theme: t });
-  showToast(`Theme: ${e.target.options[e.target.selectedIndex].text}`);
-});
-
-// Sync initial theme value from localStorage.
-(function syncTopDisplayControls() {
-  const savedT = localStorage.getItem("taikolab-theme") || "taiko-dark";
-  const tSel = document.getElementById("topThemeSelect");
-  if (tSel && [...tSel.options].some((o) => o.value === savedT)) tSel.value = savedT;
-})();
 bindRhythmSourceChecks();
+
+
+// Section inspector views are presentation only: staged rules survive tab changes.
+(() => {
+  const tabs=[...document.querySelectorAll("#sectionInspectorTabs [role=tab]")];
+  const groups=[...document.querySelectorAll("#inspectorBody [data-inspector-page]")];
+  function select(tab,focus=false){
+    for(const t of tabs){const active=t===tab;t.setAttribute("aria-selected",String(active));t.tabIndex=active?0:-1;}
+    for(const g of groups)g.hidden=g.dataset.inspectorPage!==tab.dataset.page;
+    if(focus)tab.focus();
+  }
+  for(const tab of tabs){
+    tab.addEventListener("click",()=>select(tab));
+    tab.addEventListener("keydown",e=>{
+      const i=tabs.indexOf(tab);
+      const next=e.key==="ArrowRight"?(i+1)%tabs.length:e.key==="ArrowLeft"?(i+tabs.length-1)%tabs.length:e.key==="Home"?0:e.key==="End"?tabs.length-1:-1;
+      if(next<0)return;e.preventDefault();e.stopPropagation();select(tabs[next],true);
+    });
+  }
+  if(tabs.length)select(tabs[0]);
+})();
+
+// Fixed-position action surfaces do not change the highway geometry.
+(() => {
+  const triggers=[...document.querySelectorAll(".lane-popup-trigger")];
+  let active=null;
+  function close(restore=false){
+    if(!active)return;
+    const {trigger,panel}=active;active=null;
+    panel.hidden=true;trigger.setAttribute("aria-expanded","false");
+    if(restore)trigger.focus({preventScroll:true});
+  }
+  function open(trigger,focus){
+    if(active?.trigger===trigger){close(true);return;}
+    close();
+    const panel=document.getElementById(trigger.getAttribute("aria-controls"));
+    panel.hidden=false;trigger.setAttribute("aria-expanded","true");
+    const r=trigger.getBoundingClientRect();
+    panel.style.left="0px";panel.style.top="0px";
+    // Account for browser fallback CSS zoom as well as native WebView zoom.
+    const bounds=panel.getBoundingClientRect(),w=bounds.width,h=bounds.height;
+    const scale=panel.offsetWidth?w/panel.offsetWidth:1;
+    const top=r.bottom+h+4<=window.innerHeight?r.bottom+4:Math.max(4,r.top-h-4);
+    panel.style.left=(Math.max(4,Math.min(r.left,window.innerWidth-w-4))/scale)+"px";
+    panel.style.top=(top/scale)+"px";
+    active={trigger,panel};
+    if(focus)panel.querySelector("button:not(:disabled),select:not(:disabled)")?.focus({preventScroll:true});
+  }
+  for(const trigger of triggers){
+    trigger.addEventListener("click",event=>open(trigger,event.detail===0));
+    const panel=document.getElementById(trigger.getAttribute("aria-controls"));
+    panel.addEventListener("click",event=>{
+      if(event.target.closest("button:not(:disabled)"))close();
+    });
+  }
+  document.addEventListener("pointerdown",event=>{
+    if(active&&!active.panel.contains(event.target)&&!active.trigger.contains(event.target))close();
+  },true);
+  window.addEventListener("resize",()=>close());
+  window.addEventListener("scroll",event=>{if(active&&!active.panel.contains(event.target instanceof Node?event.target:null))close();},true);
+  window.addEventListener("keydown",event=>{
+    if(active&&event.key==="Escape"){event.preventDefault();event.stopImmediatePropagation();close(true);}
+  },true);
+  document.addEventListener("focusin",event=>{
+    if(active&&!active.panel.contains(event.target)&&!active.trigger.contains(event.target))close();
+  });
+  for(const id of ["diffSelect","songSelect"])document.getElementById(id).addEventListener("change",()=>close());
+})();
+
+
+// Workbench side panels: reuse accepted editor controls, never rebuild merely by opening a panel.
+(() => {
+  const panel=document.getElementById("editorSidePanel");
+  const root=document.body;
+  const title=document.getElementById("editorSideTitle");
+  const pin=document.getElementById("btnPinSidePanel");
+  const grip=document.getElementById("editorSideResize");
+  const buttons=[...document.querySelectorAll("[data-side-open]")];
+  const pages=[...panel.querySelectorAll("[data-side-page]")];
+  const labels={selection:"Selection Inspector",timing:"Timing & Alignment",mixer:"Audio Mixer",diagnostics:"Chart Diagnostics"};
+  const defaults={selection:340,timing:365,mixer:300,diagnostics:440};
+  const widths={};
+  let pinned=false;
+  try{
+    const saved=JSON.parse(localStorage.getItem("taikolab-side-panels")||"{}");
+    for(const key of Object.keys(labels)){
+      if(Number.isFinite(saved.widths?.[key]))widths[key]=Math.max(260,Math.min(680,saved.widths[key]));
+    }
+    pinned=typeof saved.pinned==="boolean"?saved.pinned:Object.values(saved.pinned||{}).some(v=>v===true);
+  }catch(_e){}
+  let active=null,drag=null;
+  const persist=()=>{try{localStorage.setItem("taikolab-side-panels",JSON.stringify({widths,pinned}));}catch(_e){}};
+  const zoom=()=>Number.parseFloat(getComputedStyle(document.documentElement).zoom)||1;
+  function limitWidth(w){return Math.max(220,Math.min(680,Math.max(220,window.innerWidth/zoom()-68),w));}
+  function sync(){
+    const visible=Boolean(active);
+    panel.hidden=!visible;
+    const menu=document.querySelector(".menubar");
+    root.style.setProperty("--side-panel-top", Math.max(40,(menu?.getBoundingClientRect().height||0)/zoom()+6)+"px");
+    const docked=visible&&pinned&&window.innerWidth/zoom()>=900;
+    root.classList.toggle("side-panel-docked",docked);
+    root.style.setProperty("--side-panel-width",visible?limitWidth(widths[active]||defaults[active])+"px":"0px");
+    pin.setAttribute("aria-pressed",String(docked));
+    pin.textContent=docked?"Unpin":"Pin";
+    pin.disabled=window.innerWidth/zoom()<900;
+    for(const page of pages)page.hidden=page.dataset.sidePage!==active;
+    for(const button of buttons)button.setAttribute("aria-expanded",String(button.dataset.sideOpen===active));
+    if(active)title.textContent=labels[active];
+  }
+  const selectionActions=[...panel.querySelectorAll("[data-side-action]")];
+  const bigScope=document.getElementById("sideRemoveBigScope");
+  const bigAction=document.getElementById("sideRemoveBig");
+  const bigTarget=()=>document.getElementById(bigScope.value==="selection"?"btnSmallSelection":"btnRemoveBigNotes");
+  function refreshActionStates(){
+    for(const proxy of selectionActions){
+      const original=document.getElementById(proxy.dataset.sideAction);
+      proxy.disabled=original.disabled;
+      proxy.title=original.title;
+    }
+    bigAction.disabled=bigTarget().disabled;
+  }
+  for(const proxy of selectionActions){
+    proxy.type="button";
+    proxy.addEventListener("click",()=>document.getElementById(proxy.dataset.sideAction).click());
+    new MutationObserver(refreshActionStates).observe(document.getElementById(proxy.dataset.sideAction),{attributes:true,attributeFilter:["disabled"]});
+  }
+  new MutationObserver(refreshActionStates).observe(document.getElementById("btnRemoveBigNotes"),{attributes:true,attributeFilter:["disabled"]});
+  bigScope.addEventListener("change",refreshActionStates);
+  bigAction.addEventListener("click",()=>{
+    if(bigScope.value!=="selection")document.getElementById("removeBigScope").value=bigScope.value;
+    bigTarget().click();
+  });
+  refreshActionStates();
+  function refreshSelection(){
+    if(active!=="selection")return;
+    refreshActionStates();
+    const target=document.getElementById("sideSelectionStats");
+    const count=state.selectedKeys.size,rollCount=state.selectedRollKeys.size,course=getActiveCourse();
+    if(!course||!count){target.textContent=rollCount?rollCount+" selected roll(s). No ordinary notes selected.":"No notes selected.";return;}
+    const selected=computeFlattenedEvents(course).notes.filter(n=>state.selectedKeys.has(n.key));
+    const ka=selected.filter(n=>n.code===2||n.code===4).length;
+    const big=selected.filter(n=>n.code===3||n.code===4).length;
+    const bars=new Set(selected.map(n=>n.mIdx)).size;
+    target.textContent=count+" hits · "+rollCount+" rolls · "+bars+" bars | "+(selected.length-ka)+" Don / "+ka+" Ka · "+big+" big hits";
+  }
+  function refreshDiagnostics(){
+    if(active!=="diagnostics")return;
+    document.getElementById("sideDiagnosticSummary").textContent=document.getElementById("diagBar").innerText.trim()||"No accepted chart loaded.";
+  }
+  function open(key,{automatic=false}={}){
+    if(!labels[key])return;
+    if(automatic&&active&&active!==key&&pinned)return;
+    active=key;sync();refreshSelection();refreshDiagnostics();
+  }
+  function close(){active=null;drag=null;sync();}
+  function toggle(key){if(active===key)close();else open(key);}
+  for(const button of buttons)button.addEventListener("click",()=>toggle(button.dataset.sideOpen));
+  document.getElementById("btnCloseSidePanel").addEventListener("click",close);
+  pin.addEventListener("click",()=>{if(!active)return;pinned=!pinned;sync();persist();});
+  grip.addEventListener("pointerdown",event=>{
+    if(!active||event.button!==0)return;
+    event.preventDefault();drag={key:active,start:event.clientX,width:limitWidth(widths[active]||defaults[active])};
+    grip.setPointerCapture(event.pointerId);
+  });
+  grip.addEventListener("pointermove",event=>{
+    if(!drag||drag.key!==active)return;
+    widths[active]=limitWidth(drag.width+(drag.start-event.clientX)/zoom());sync();
+  });
+  for(const type of ["pointerup","pointercancel","lostpointercapture"])grip.addEventListener(type,()=>{if(drag){drag=null;persist();}});
+  grip.addEventListener("keydown",event=>{
+    if(!active||!["ArrowLeft","ArrowRight"].includes(event.key))return;
+    event.preventDefault();widths[active]=limitWidth((widths[active]||defaults[active])+(event.key==="ArrowLeft"?20:-20));sync();persist();
+  });
+  document.addEventListener("pointerdown",event=>{
+    if(!active||root.classList.contains("side-panel-docked")||drag)return;
+    if(event.target.closest(".editor-side-panel,.editor-tool-rail,#btnShowTimingPanel,#btnShowMixerPanel,dialog,.modal-backdrop,.lab-overlay,.lane-context-menu"))return;
+    close();
+  },true);
+  window.addEventListener("resize",sync);
+  const menubar=document.querySelector(".menubar");
+  if(menubar&&window.ResizeObserver)new ResizeObserver(sync).observe(menubar);
+  // A closing panel does not change chart state or selection. Matrices/dialogs retain higher z-order.
+  new MutationObserver(refreshDiagnostics).observe(document.getElementById("diagBar"),{childList:true,characterData:true,subtree:true});
+  window.TaikoSidePanels={open,close,toggle,refreshSelection};
+  sync();
+})();
+
+// Arrangement Studio transfers settings only; the existing editor transaction owns preview and apply.
+function arrangementGridKey(chart) {
+  return JSON.stringify((chart?.courses||[]).map(c=>[c.difficulty,c.measures.map(m=>[
+    m.measure_idx,m.start_sec,m.end_sec,m.bpm,m.numerator,m.denominator
+  ])]));
+}
+function consumeArrangementStudioHandoff(){
+  const url=new URL(location.href);
+  if(!url.searchParams.has("arrangement"))return;
+  url.searchParams.delete("arrangement");
+  history.replaceState(null,"",url);
+  let handoff;
+  try{
+    handoff=JSON.parse(sessionStorage.getItem("taikolab-arrangement-handoff")||"null");
+    sessionStorage.removeItem("taikolab-arrangement-handoff");
+  }catch(_e){}
+  if(!handoff||!state.data||state.importId||handoff.song!==state.songId||
+     (handoff.draft||"")!==(state.activeProjectId||"")||
+     handoff.grid!==arrangementGridKey(state.data.chart)){
+    showToast("Arrangement Studio target or grid changed. Reopen the correct saved chart and try again.");
+    return;
+  }
+  const draft=beginChartBuilderDraft();
+  if(!draft)return;
+  // The handoff contains only changed arrangement fields, never note edits, sections, or timing.
+  const scalar=new Set([
+    "target_highway_speed","big_note_threshold","quiet_guitar_rms_threshold","quiet_guitar_behavior",
+    "groove_phrase_cadence","snare_upbeat_triple_chance","groove_syncopation_variety","groove_don_kat_balance",
+    "kusudama_density","groove_triple_ramp","groove_triple_style","groove_triple_max_hits","groove_triple_max_bpm",
+    "section_phrase_variety","enable_big_notes","fold_blasts_to_rolls","ride_cymbal_mode","hihat_mode",
+    "vocal_min_strength","guitar_min_strength","cymbal_sensitivity","default_blend_style","default_phrasing_lead",
+    "selective_phrase_parts",...Object.keys(TaikoTomUI.defaults||{})
+  ]);
+  const maps=new Set(["fill_roll_density_by_course","groove_triple_density_by_course","groove_double_density_by_course",
+    "groove_quad_density_by_course","groove_stream_density_by_course","groove_triple_complexity_by_course"]);
+  const courses=new Set(["easy","normal","hard","oni"]);
+  for(const [key,value] of Object.entries(handoff.changes||{})){
+    if(scalar.has(key))draft.overrides[key]=value;
+    else if(maps.has(key)){
+      draft.overrides[key]||={};
+      for(const [course,v] of Object.entries(value))if(courses.has(course)){
+        draft.overrides[key][course]=v;
+        // Match existing density staging: remove an obsolete per-course roll count.
+        if(key==="fill_roll_density_by_course"&&draft.overrides.fill_rolls_by_course)
+          delete draft.overrides.fill_rolls_by_course[course];
+      }
+    }else if(key==="difficulty_overrides"){
+      draft.overrides[key]||={};
+      for(const [course,rule] of Object.entries(value))if(courses.has(course)){
+        draft.overrides[key][course]||={};
+        for(const field of ["follow_mode","source_policy","density_scale","phrase_variation"])
+          if(Object.hasOwn(rule,field))draft.overrides[key][course][field]=rule[field];
+      }
+    }
+  }
+  draft.arrangementChanged=true;
+  document.getElementById("chartBuilderLiveScope").value="all";
+  populateChartControls(draft.overrides);
+  invalidateChartBuilderPreview();
+  updateChartBuilderStatus("Arrangement Studio settings staged — grid locked. Preview or Apply rebuild.");
+  showToast("Studio settings loaded. No notes changed yet.");
+}

@@ -33,6 +33,65 @@ let activeWorkspace = "";
 let activeDraft = "";
 let projectMetadataKey = "";
 let wizardReady = false;
+let lockedTarget = null;
+let lockedBaseline = null;
+let fullStudioValues=null,lockedStudioValues=null,lastStudioMode="full";
+const lockedIgnore = new Set(["auto_section_on_build","include_ura","scene_preset"]);
+function arrangementGridKey(chart) {
+  return JSON.stringify((chart?.courses||[]).map(c=>[c.difficulty,c.measures.map(m=>[
+    m.measure_idx,m.start_sec,m.end_sec,m.bpm,m.numerator,m.denominator
+  ])]));
+}
+function updateArrangementMode(){
+  const select=document.getElementById("arrangementBuildMode");
+  const enabled=Boolean(lockedTarget&&activeWorkspace===lockedTarget.song&&(activeDraft||"")===lockedTarget.draft);
+  select.querySelector('[value="locked"]').disabled=!enabled;
+  if(!enabled)select.value="full";
+  const locked=select.value==="locked";
+  if(locked&&lastStudioMode==="full"){
+    fullStudioValues=collectChartControls();
+    if(lockedStudioValues)applyChartControls(lockedStudioValues);
+  }else if(!locked&&lastStudioMode==="locked"){
+    lockedStudioValues=collectChartControls();
+    if(fullStudioValues)applyChartControls(fullStudioValues);
+  }
+  lastStudioMode=locked?"locked":"full";
+  document.body.classList.toggle("grid-locked-mode",locked);
+  document.getElementById("arrangementModeHint").textContent=locked
+    ?"Existing saved grid, audio, sections and course list stay fixed. Source files, title/tag, scene and auto-section settings are ignored. Adjust the course matrix, then review and apply in the editor."
+    :"Full build: analyze input files, align timing and export.";
+  document.getElementById("btnBuildAndLaunch").querySelector("span").textContent=locked?"STAGE GRID-LOCKED REBUILD":">>> BUILD & EXPORT CHART <<<";
+  for(const id of ["chkAutoSection","chkIncludeUra","scenePresetSelect"])document.getElementById(id).disabled=locked;
+  if(locked&&!lockedBaseline){
+    resetStudioControlsToDefaults();
+    applyChartControls(lockedTarget.overrides);
+    lockedBaseline=collectChartControls();
+  }
+}
+function changedStudioValues(before,after){
+  const result={};
+  for(const [key,value] of Object.entries(after)){
+    if(JSON.stringify(value)===JSON.stringify(before?.[key]))continue;
+    if(value&&typeof value==="object"&&!Array.isArray(value)){
+      const nested=changedStudioValues(before?.[key]||{},value);
+      if(Object.keys(nested).length)result[key]=nested;
+    }else result[key]=value;
+  }
+  return result;
+}
+function stageLockedArrangement(){
+  if(!lockedTarget||!lockedBaseline)return labNotice("Open an existing generated chart or saved draft first.");
+  const changes=changedStudioValues(lockedBaseline,collectChartControls());
+  for(const key of lockedIgnore)delete changes[key];
+  const target=lockedTarget.draft?"project:"+lockedTarget.draft:lockedTarget.song;
+  try{
+    sessionStorage.setItem("taikolab-arrangement-handoff",JSON.stringify({
+      song:lockedTarget.song,draft:lockedTarget.draft,grid:lockedTarget.grid,changes
+    }));
+  }catch(_e){return labNotice("Could not stage settings in this browser session.");}
+  saveWizardSession();
+  location.assign("/console?song="+encodeURIComponent(target)+"&arrangement=1");
+}
 
 function rememberWorkspace(songId) {
   activeWorkspace = songId || "";
@@ -84,12 +143,17 @@ async function checkUrlSongParam() {
     const songData = await res.json();
     const summary = songData.analysis_summary;
     let overrides = songData.overrides || {};
+    let chart=songData.chart;
     if (activeDraft) {
       const draftRes = await fetch(`/api/projects/${encodeURIComponent(activeDraft)}/open`, {method:"POST"});
       if (!draftRes.ok) throw new Error("Saved draft unavailable");
       const {project} = await draftRes.json();
       if (project.mode !== "song" || project.song_id !== songParam) throw new Error("Draft workspace mismatch");
       overrides = project.overrides || overrides;
+      chart=project.chart_snapshot;
+    }
+    if(chart?.courses?.length&&chart.courses.every(c=>c.measures?.length)){
+      lockedTarget={song:songParam,draft:activeDraft,grid:arrangementGridKey(chart),overrides};
     }
     const fullTitle = overrides.title || songData.chart?.title || summary.title || "";
     const artist = overrides.artist || summary.artist || "";
@@ -142,19 +206,22 @@ async function initWizard() {
   await loadWizardSettings();
   restoreBuildLog();
   await checkUrlSongParam();
+  if(lockedTarget&&new URLSearchParams(location.search).get("mode")==="locked"){
+    document.getElementById("arrangementBuildMode").querySelector('[value="locked"]').disabled=false;
+    document.getElementById("arrangementBuildMode").value="locked";
+  }
+  updateArrangementMode();
   wizardReady = true;
   saveWizardSession();
   updatePreview();
 }
 
 async function loadDisplayPrefs() {
-  let theme = normalizeTheme(localStorage.getItem("taikolab-theme"));
   let webviewZoom = normalizeWebviewZoom(localStorage.getItem("taikolab-builder-webview-zoom") ?? localStorage.getItem("taikolab-webview-zoom"));
   try {
     const response = await fetch("/api/ui-preferences");
     if (response.ok) {
       const prefs = await response.json();
-      theme = normalizeTheme(prefs.ui_theme);
       if (typeof (prefs.ui_builder_webview_zoom ?? prefs.ui_webview_zoom) === "number") {
         webviewZoom = normalizeWebviewZoom(prefs.ui_builder_webview_zoom ?? prefs.ui_webview_zoom);
       }
@@ -162,10 +229,8 @@ async function loadDisplayPrefs() {
   } catch (error) {
     console.error("Could not load shared display preferences:", error);
   }
-  document.body.dataset.theme = theme;
-  localStorage.setItem("taikolab-theme", theme);
-  const themeSel = document.getElementById("themeSelect");
-  if (themeSel) themeSel.value = theme;
+  document.body.dataset.theme = "taiko-dark";
+  try { localStorage.setItem("taikolab-theme","taiko-dark"); } catch (_e) {}
   try {
     await applyWizardWebviewZoom(webviewZoom, false);
   } catch (error) {
@@ -173,12 +238,6 @@ async function loadDisplayPrefs() {
   }
 }
 
-function normalizeTheme(theme) {
-  if (theme === "midnight") return "taiko-dark";
-  return ["taiko-dark", "taiko-light", "obsidian", "crimson", "emerald", "green-dark", "red-dark", "blue-dark"].includes(theme)
-    ? theme
-    : "taiko-dark";
-}
 
 let wizardWebviewZoom = 1.0;
 const MIN_WEBVIEW_ZOOM = 0.25;
@@ -236,11 +295,6 @@ function persistDisplayPreference(patch) {
   }).catch((error) => console.error("Could not save shared display preferences:", error));
 }
 
-document.getElementById("themeSelect")?.addEventListener("change", (e) => {
-  document.body.dataset.theme = e.target.value;
-  localStorage.setItem("taikolab-theme", e.target.value);
-  persistDisplayPreference({ ui_theme: e.target.value });
-});
 document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
   button.addEventListener("click", async () => {
     const action = button.dataset.webviewZoom;
@@ -766,6 +820,10 @@ function setupEventListeners() {
     }
   });
 
+  document.getElementById("arrangementBuildMode").addEventListener("change",()=>{
+    if(wizardState.building)return;
+    updateArrangementMode();
+  });
   // Navigation Button
   document.getElementById("btnOpenConsole").addEventListener("click", () => {
     saveWizardSession();
@@ -777,7 +835,10 @@ function setupEventListeners() {
     clearWorkspaceFields();
     projectMetadataKey = "";
     activeDraft = "";
+    lockedTarget=null;lockedBaseline=null;lockedStudioValues=null;
     rememberWorkspace("");
+    updateArrangementMode();
+    lockedStudioValues=null;
     const url = new URL(window.location.href);
     url.searchParams.set("new", "1");
     history.replaceState(null, "", url);
@@ -938,7 +999,7 @@ function handleWizardSessionInput(event) {
     control instanceof HTMLInputElement ||
     control instanceof HTMLSelectElement
   ) {
-    if (control.id === "sliderProfileSelect" || control.id === "themeSelect" || control.id === "metaSuggestionsSelect") return;
+    if (control.id === "sliderProfileSelect" || control.id === "metaSuggestionsSelect") return;
     clearTimeout(wizardSessionSaveTimer);
     wizardSessionSaveTimer = setTimeout(saveWizardSession, 150);
   }
@@ -954,7 +1015,7 @@ function saveWizardSession() {
   );
   const selects = Object.fromEntries(
     [...document.querySelectorAll("select[id]")]
-      .filter((el) => !["sliderProfileSelect", "themeSelect", "metaSuggestionsSelect"].includes(el.id))
+      .filter((el) => !["sliderProfileSelect", "metaSuggestionsSelect","arrangementBuildMode"].includes(el.id))
       .map((control) => [control.id, control.value]),
   );
   const checkboxes = Object.fromEntries(
@@ -1089,6 +1150,7 @@ function chooseExistingChartAction(conflict) {
 
 async function startBuild() {
   if (wizardState.building) return;
+  if(document.getElementById("arrangementBuildMode").value==="locked")return stageLockedArrangement();
   const audio = document.getElementById("audioPathInput").value.trim();
   const title = document.getElementById("titleInput").value.trim();
   const artist = document.getElementById("artistInput").value.trim();
@@ -1111,6 +1173,7 @@ async function startBuild() {
   wizardState.building = true;
   const buildBtn = document.getElementById("btnBuildAndLaunch");
   buildBtn.disabled = true;
+  document.getElementById("arrangementBuildMode").disabled=true;
   buildBtn.innerHTML = "<span>BUILDING CHART...</span>";
 
   const spinner = document.getElementById("buildSpinner");
@@ -1154,6 +1217,7 @@ async function startBuild() {
         if (!action) {
           appendBuildLog("[BUILD CANCELLED] Existing workspace and TJA were left unchanged.");
           buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
           buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
           spinner.textContent = "Cancelled";
           spinner.style.borderColor = "var(--muted)";
@@ -1171,6 +1235,7 @@ async function startBuild() {
       } else {
         appendBuildLog(`[BUILD FAILED] ${conflict?.message || conflict || "Build error"}`);
         buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
         buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
         spinner.textContent = "Failed";
         spinner.style.borderColor = "#ff8e96";
@@ -1183,6 +1248,7 @@ async function startBuild() {
       const detail = typeof err.detail === "string" ? err.detail : err.detail?.message || JSON.stringify(err.detail);
       appendBuildLog(`[BUILD FAILED] ${detail || "Build error"}`);
       buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
       buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
       spinner.textContent = "Failed";
       spinner.style.borderColor = "#ff8e96";
@@ -1196,6 +1262,7 @@ async function startBuild() {
       const job = await monitorBackgroundBuild(accepted.job_id, spinner);
       if (job.status === "failed") {
         buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
         buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
         spinner.textContent = "Failed";
         spinner.style.borderColor = "#ff8e96";
@@ -1225,6 +1292,7 @@ async function startBuild() {
   } catch (err) {
     appendBuildLog(`[BUILD MONITOR ERROR] ${err.message}`);
     buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
     buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
     spinner.textContent = "Error";
     wizardState.building = false;

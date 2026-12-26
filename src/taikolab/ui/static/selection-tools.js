@@ -122,9 +122,38 @@
     }
     return notes.map(n=>({...n,newCode:(n.code>2?2:0)+(ka.has(n.key)?2:1)})).filter(n=>n.code!==n.newCode);
   }
-  function complexityPlan(course,selected,amount,gridSpec,ledger){
+  // Find a real musical grid point between two consecutive selected ordinary hits.
+  // Prefer the requested grid; optional alternatives are tried only when it cannot
+  // provide a playable opening. Long deliberate rests remain untouched.
+  function enrichmentPocket(a,b,m,specs,maxResolution=m.notes.length){
+    const dur=m.end_sec-m.start_sec;
+    if(!Number.isFinite(dur)||dur<=0)return null;
+    const left=a.n/a.d,right=b.n/b.d, gap=right-left;
+    const minSec=.055, minFrac=minSec/dur;
+    // Up to one quarter-note pulse (or compound dotted beat); never bridge a long rest.
+    const pulse=m.denominator===8&&m.numerator>=6&&m.numerator%3===0?3/m.numerator:m.denominator/(4*m.numerator);
+    if(gap*dur<2*minSec-EPS||gap>pulse+EPS||gap*dur>.75+EPS)return null;
+    for(const spec of specs){
+      if(!spec||!Number.isInteger(spec.den)||!Number.isInteger(spec.step)||spec.den<1||spec.den>MAX||spec.step<1)continue;
+      const step=spec.step/spec.den;
+      const first=Math.ceil((left+minFrac-EPS)/step),last=Math.floor((right-minFrac+EPS)/step);
+      if(first>last)continue;
+      // Center short gaps; for a wider opening add a pickup by the first hit instead
+      // of filling every rest. Test alternate representable points if needed.
+      const preferred=gap<=3*step+EPS?Math.round((left+right)/(2*step)):first;
+      const indices=Array.from({length:last-first+1},(_,i)=>i+first).sort((x,y)=>Math.abs(x-preferred)-Math.abs(y-preferred)||x-y);
+      for(const k of indices){
+        const n=k*spec.step,d=spec.den;if(n<=0||n>=d)continue;
+        const [p,q]=frac(n,d);
+        if(maxResolution/gcd(maxResolution,q)*q>MAX)continue;
+        return {m:b.m,n:p,d:q,code:a.code>2?a.code-2:a.code};
+      }
+    }
+    return null;
+  }
+  function complexityPlan(course,selected,amount,gridSpec,ledger,options={}){
     const scanResult=scan(course);if(scanResult.error)return scanResult;
-    const candidates=[];
+    const candidates=[], resolutions=new Map();
     const events=scanResult.events;
     const isSelected=p=>p.code>=1&&p.code<=4&&selected.has(p.key);
     for(let i=1;i<events.length;i++){
@@ -137,10 +166,14 @@
         // Thin only interior consecutive hits, preserving both ends and meter beats.
         if(c&&c.m===b.m&&isSelected(c)&&Math.abs(spacing-step)<EPS&&Math.abs(c.u-b.u-step)<EPS&&
            Math.abs(b.n*m.numerator/b.d-Math.round(b.n*m.numerator/b.d))>EPS)candidates.push({...b,code:0});
-      }else if(amount>50&&Math.abs(spacing-2*step)<EPS&&step*(m.end_sec-m.start_sec)>=.075){
-        const n=Math.round((a.u-a.m+step)*spec.den);
-        if(n>=0&&n<spec.den&&Math.abs(n/spec.den-(a.u-a.m+step))<EPS)
-          candidates.push({m:b.m,n,d:spec.den,code:a.code>2?a.code-2:a.code});
+      }else if(amount>50){
+        const specs=options.enrichmentGrids?options.enrichmentGrids(m):[spec];
+        const resolution=resolutions.get(b.m)||m.notes.length;
+        const pocket=enrichmentPocket(a,b,m,specs,resolution);
+        if(pocket){
+          candidates.push(pocket);
+          resolutions.set(b.m,resolution/gcd(resolution,pocket.d)*pocket.d);
+        }
       }
     }
     // Disallow adjacent removals; the resulting group still has playable anchors.
@@ -151,10 +184,10 @@
       safe.push(p);
     }
     const strength=Math.abs(amount-50)/50;
-    const count=Math.round(safe.length*strength);
+    const count=strength>0&&safe.length?Math.max(1,Math.round(safe.length*strength)):0;
     const ranked=[...safe].sort((a,b)=>hash(key(course.difficulty,a.m,a.n,a.d))-hash(key(course.difficulty,b.m,b.n,b.d)));
     const writes=ranked.slice(0,count);
     const p=planWrites(course,writes,ledger);return p.error?p:{...p,changed:writes.length,writes};
   }
-  return {key,unit,scan,timeUnit,inside,planTransfer,planWrites,colorPlan,complexityPlan};
+  return {key,unit,scan,timeUnit,inside,planTransfer,planWrites,colorPlan,complexityPlan,enrichmentPocket};
 });

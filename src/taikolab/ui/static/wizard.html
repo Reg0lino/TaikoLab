@@ -6,7 +6,7 @@
 
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
-  <link rel="stylesheet" href="/static/styles.css?v=mapping-1" />
+  <link rel="stylesheet" href="/static/styles.css?v=editor-workbench-5" />
   <link rel="stylesheet" href="/static/chart-profiles.css?v=1" />
   <link rel="stylesheet" href="/static/tom-controls.css?v=2" />
   <link rel="stylesheet" href="/static/control-mapping.css?v=2" />
@@ -24,18 +24,6 @@
       </div>
       <img src="/static/assets/header_right.png" class="banner-mascot-slot" alt="Kat Mascot" onerror="this.style.visibility='hidden'" />
       <div class="banner-controls">
-        <label>Theme
-          <select id="themeSelect" title="Change the application&#x27;s appearance, not chart colors or timing.">
-            <option value="taiko-dark" selected>Taiko Black</option>
-            <option value="taiko-light">Taiko Light (Washi)</option>
-            <option value="obsidian">Obsidian Slate</option>
-            <option value="crimson">Crimson Arcade</option>
-            <option value="emerald">Emerald Studio</option>
-            <option value="green-dark">Green Dark</option>
-            <option value="red-dark">Red Dark</option>
-            <option value="blue-dark">Blue Dark</option>
-          </select>
-        </label>
         <div class="top-zoom-control" aria-label="WebView zoom controls">
           <span class="label-sm">Zoom</span>
           <button type="button" class="btn-xs" data-webview-zoom="out" title="Zoom out">−</button>
@@ -50,6 +38,15 @@
     <div class="workspace-context" aria-live="polite">
       <span>Current workspace</span><strong id="activeWorkspaceLabel" class="mono">New song</strong>
       <button type="button" id="btnNewWorkspace" class="btn-xs" title="Clear song files and metadata; keep chart controls.">New song</button>
+    </div>
+    <div class="arrangement-mode">
+      <label for="arrangementBuildMode">Build mode
+        <select id="arrangementBuildMode" title="Full build aligns sources and exports. Keep grid uses saved chart timing and cached analysis, then stages a rebuild for review in the editor.">
+          <option value="full">Full build / realign</option>
+          <option value="locked" disabled>Rebuild existing — keep grid</option>
+        </select>
+      </label>
+      <span id="arrangementModeHint">Full build: analyze input files, align timing and export.</span>
     </div>
     <!-- Split Main Row: Widen Left (480px), Right Studio -->
     <div class="wizard-split-row">
@@ -711,7 +708,7 @@
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/wizard.js?v=mapping-1"></script>
+  <script src="/static/wizard.js?v=editor-workbench-5"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
 </body>
