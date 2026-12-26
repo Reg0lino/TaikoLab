@@ -1534,7 +1534,22 @@ function updateBalloonControl() {
   }
 }
 
+function syncShiftAllButton() {
+  const side = document.getElementById("chkShiftFollowing");
+  const button = document.getElementById("btnShiftAll");
+  if (!side || !button) return;
+  const enabled = state.activeTool === "grid" && Boolean(state.data);
+  button.disabled = !enabled;
+  button.setAttribute("aria-pressed", String(side.checked));
+  button.title = enabled
+    ? (side.checked
+      ? "SHIFT ALL ON — Dragging a barline moves all following barlines by the same amount. Click to turn OFF."
+      : "SHIFT ALL OFF — Dragging a barline changes its adjacent timing only. Click to turn ON.")
+    : "Choose Grid (G) to toggle SHIFT ALL. Current setting: " + (side.checked ? "ON" : "OFF") + ".";
+}
+
 function updateGridUI() {
+  syncShiftAllButton();
   const gridControls = document.getElementById("gridControls");
   const badge = document.getElementById("gridAnchorBadge");
   const resetBtn = document.getElementById("btnResetGrid");
@@ -6571,10 +6586,15 @@ document.getElementById("songSelect").addEventListener("change",hideLaneContextM
 
 // --- Event Listeners ---
 const shiftFollowingSide = document.getElementById("chkShiftFollowing");
-const shiftFollowingLane = document.getElementById("chkShiftFollowingLane");
-shiftFollowingLane.checked = shiftFollowingSide.checked;
-shiftFollowingSide.addEventListener("change", () => { shiftFollowingLane.checked = shiftFollowingSide.checked; });
-shiftFollowingLane.addEventListener("change", () => { shiftFollowingSide.checked = shiftFollowingLane.checked; });
+const shiftAllButton = document.getElementById("btnShiftAll");
+shiftFollowingSide.addEventListener("change", syncShiftAllButton);
+shiftAllButton.addEventListener("click", () => {
+  if (shiftAllButton.disabled || state.activeTool !== "grid" || !state.data) return;
+  shiftFollowingSide.checked = !shiftFollowingSide.checked;
+  shiftFollowingSide.dispatchEvent(new Event("change", {bubbles:true}));
+  syncShiftAllButton();
+});
+syncShiftAllButton();
 const taikoCanvas = document.getElementById("taikoCanvas");
 taikoCanvas.addEventListener("pointerdown", handleCanvasPointerDown);
 taikoCanvas.addEventListener("pointermove", handleCanvasPointerMove);

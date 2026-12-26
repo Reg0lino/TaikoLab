@@ -19,6 +19,12 @@
     .lane-courses button { border:1px solid var(--course-color); color:inherit; border-radius:0; padding:4px 11px; }
     .lane-courses button[aria-pressed="true"] { background:var(--course-color); color:#101010; font-weight:700; outline:1px solid var(--course-color); outline-offset:1px; }
     .lane-courses button:disabled { opacity:.45; }
+    /* Sharp, high visibility timing toggle. Disabled always overrides on color. */
+    #btnShiftAll { min-width:90px; padding:4px 11px; border-radius:0; border:1px solid #9a793d; background:#171717; color:#e7c17a; font-weight:700; white-space:nowrap; }
+    #btnShiftAll[aria-pressed="true"]:not(:disabled) { background:#ffbd42; color:#101010; border-color:#ffbd42; outline:1px solid #ffbd42; outline-offset:1px; }
+    #btnShiftAll:not(:disabled):hover { filter:brightness(1.15); }
+    #btnShiftAll:disabled { opacity:1; color:#777; background:#171717; border-color:#444; outline:none; cursor:not-allowed; }
+
     .lane-big-tools { display:inline-flex; flex-wrap:wrap; gap:4px; align-items:center; }
     .mx-note-actions { display:flex; gap:4px; flex-wrap:wrap; }
     .selection-adjustments { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin:4px 0; }
@@ -610,7 +616,6 @@
           </label>
           <button id="btnUndo" title="Undo the most recent chart edit (Ctrl+Z).">Undo</button>
           <button id="btnRedo" title="Redo the last undone chart edit (Ctrl+Y).">Redo</button>
-          <label class="inline-check" title="When dragging a barline, shift all following barlines by the same amount (also available in Timing Tools)."><input type="checkbox" id="chkShiftFollowingLane" /> Shift following</label>
           <button type="button" id="btnShowTimingPanel" title="Open the Timing &amp; Alignment side panel.">Timing Tools</button>
         </div>
       </div>
@@ -681,6 +686,7 @@
           <button type="button" id="btnPasteSelection" title="Paste copied notes and rolls at playhead (Ctrl+V)" disabled>Paste</button>
           <button type="button" id="btnDeleteSelection" class="btn-danger" title="Delete all selected notes and rolls (Delete)" disabled>Delete</button>
           <button type="button" id="btnClearSelection" title="Clear selection (Esc)" disabled>Clear</button>
+          <button type="button" id="btnShiftAll" aria-pressed="false" title="SHIFT ALL is off. Choose Grid (G) to enable this tool. When on, dragging a barline moves every following barline by the same amount." disabled>SHIFT ALL</button>
         </div>
       </div>
 
@@ -1436,7 +1442,7 @@
   <script src="/static/editor-correctness.js?v=1"></script>
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/diagnostics.js?v=8"></script>
-  <script src="/static/app.js?v=editor-workbench-10-preroll"></script>
+  <script src="/static/app.js?v=editor-workbench-10-shift-all"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
