@@ -1,0 +1,118 @@
+/* Shared, bounded local diagnostic history for Auto Builder and Customizer.
+   Never observes the render loop, invokes the arranger, or logs note arrays. */
+(function(){
+  "use strict";
+  const key="taikolab-unified-diagnostics-v1", limit=1200;
+  let entries=[], timer=null, filter="all", follow=true;
+  const page=document.body.classList.contains("wizard-page")?"Builder":"Editor";
+  function read(){
+    try{
+      const stored=JSON.parse(localStorage.getItem(key)||"[]");
+      return Array.isArray(stored)?stored.filter(x=>x&&typeof x.message==="string").slice(-limit):[];
+    }catch(_){return [];}
+  }
+  entries=read();
+  function persist(){try{localStorage.setItem(key,JSON.stringify(entries));}catch(_){}}
+  const categories=["pipeline","groove","rebuild","editor","history","error"];
+  function classify(message,fallback){
+    if(/\b(?:error|failed|failure|exception|traceback|could not|cannot|invalid|unavailable|rejected)\b/i.test(message)&&!/^\[TaikoLab Groove\]/i.test(message))return "error";
+    if(/\[TaikoLab (?:Groove|Section Motifs|Arrangement)|fallback_engine|recognized_bars/i.test(message))return "groove";
+    return fallback;
+  }
+  function log(category,message,context=""){
+    const msg=String(message??"").trim();if(!msg)return;
+    const kind=categories.includes(category)?category:"editor";
+    const now=new Date().toISOString();
+    // Avoid repeated warning/status messages from a single operation.
+    const last=entries.at(-1);
+    if(last&&last.category===kind&&last.message===msg&&last.context===context&&Date.now()-Date.parse(last.time)<1200)return;
+    entries.push({time:now,page,category:kind,context:String(context||"").slice(0,200),message:msg.slice(0,12000)});
+    if(entries.length>limit)entries.splice(0,entries.length-limit);
+    // Keep below normal browser storage quotas even for lengthy groove traces.
+    let chars=0,keep=entries.length;
+    while(keep>0&&chars<1400000){chars+=entries[keep-1].message.length+250;keep--;}
+    if(keep>0)entries.splice(0,keep);
+    schedule();
+  }
+  function schedule(){if(timer!==null)return;timer=setTimeout(()=>{timer=null;persist();render();},100);}
+  function lines(){
+    return entries.filter(e=>filter==="all"||e.category===filter).map(e=>{
+      const stamp=new Date(e.time).toLocaleTimeString([], {hour12:false});
+      return stamp+" ["+e.page+" / "+e.category.toUpperCase()+"]"+(e.context?" ["+e.context+"]":"")+" "+e.message;
+    }).join("\n");
+  }
+  function render(){
+    const text=lines();
+    document.querySelectorAll("[data-diagnostics-log]").forEach(el=>{
+      const top=el.scrollTop;
+      el.textContent=text||"No diagnostic events yet.";
+      if(follow)el.scrollTop=el.scrollHeight;else el.scrollTop=top;
+    });
+    document.querySelectorAll("[data-diagnostics-count]").forEach(el=>el.textContent=entries.length+" events");
+    document.querySelectorAll("[data-diagnostics-filter]").forEach(el=>el.value=filter);
+    document.querySelectorAll("[data-diagnostics-follow]").forEach(el=>el.checked=follow);
+  }
+  async function copy(){
+    const value=lines();
+    try{await navigator.clipboard.writeText(value);}
+    catch(_){
+      const target=[...document.querySelectorAll("[data-diagnostics-log]")].find(x=>x.getClientRects().length);
+      if(target){const range=document.createRange();range.selectNodeContents(target);const sel=window.getSelection();sel?.removeAllRanges();sel?.addRange(range);}
+      // Clipboard unavailable; visible log remains selected for Ctrl+C.
+    }
+  }
+  function download(){
+    const blob=new Blob([lines()+"\n"],{type:"text/plain;charset=utf-8"});
+    const url=URL.createObjectURL(blob),a=document.createElement("a");
+    a.href=url;a.download="TaikoLab-Diagnostics-"+new Date().toISOString().replace(/[:.]/g,"-")+".txt";
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  async function clear(){
+    const approved=typeof window.labConfirm==="function"?await window.labConfirm("Clear diagnostics?","Clear the shared history in both interfaces. No chart changes.","Clear history"):window.confirm("Clear shared diagnostic history? No chart changes.");
+    if(!approved)return;
+    entries=[];persist();render();
+  }
+  function mount(){
+    for(const el of document.querySelectorAll("[data-diagnostics-filter]"))el.addEventListener("change",()=>{filter=el.value;render();});
+    for(const el of document.querySelectorAll("[data-diagnostics-follow]"))el.addEventListener("change",()=>{follow=el.checked;render();});
+    for(const el of document.querySelectorAll("[data-diagnostics-copy]"))el.addEventListener("click",copy);
+    for(const el of document.querySelectorAll("[data-diagnostics-export]"))el.addEventListener("click",download);
+    for(const el of document.querySelectorAll("[data-diagnostics-clear]"))el.addEventListener("click",clear);
+    render();
+  }
+  function report(payload,context,label){
+    // Section splicing drops the whole-candidate report deliberately. The
+    // server returns compact diagnostics, explicitly marked candidate-only.
+    const reports=Array.isArray(payload?.arrangement_diagnostics)?payload.arrangement_diagnostics:
+      (payload?.chart?.courses||[]).filter(c=>c.build_report).map(c=>({
+        difficulty:c.difficulty,scope:"returned course report",engines:c.build_report.engines,
+        groove:c.build_report.groove,section_motifs:c.build_report.section_motifs
+      }));
+    if(!reports.length){log("rebuild",label+": no arrangement trace returned.",context);return;}
+    for(const r of reports){
+      const prefix=label+" · "+String(r.difficulty||"?").toUpperCase()+" ("+(r.scope||"course")+")";
+      const g=r.groove||{},m=r.section_motifs||{};
+      log("groove",prefix+" | Engines: "+JSON.stringify(r.engines||{}),context);
+      if(Object.keys(g).length){
+        const actual=g.fallback_changed;
+        const fallback=actual>0?(g.fallback_engine||"fallback")+" changed "+actual+" bar(s)":
+          actual===0?(g.fallback_engine||"Fallback")+" changed 0 bars": "fallback outcome not reported";
+        log("groove",prefix+" | "+fallback+" | "+JSON.stringify(g),context);
+      }
+      if(Object.keys(m).length)log("groove",prefix+" | Section motifs "+JSON.stringify(m),context);
+    }
+  }
+  window.TaikoDiagnostics={log,classify,report,copy,download,clear,render};
+  window.addEventListener("pagehide",()=>{if(timer!==null)clearTimeout(timer);persist();});
+  window.addEventListener("storage",e=>{if(e.key===key){entries=read();render();}});
+  window.addEventListener("error",e=>log("error",e.message||"JavaScript error"));
+  window.addEventListener("unhandledrejection",e=>log("error",e.reason?.message||String(e.reason||"Unhandled rejection")));
+  // Retain the previously persisted build log once, if no shared log exists.
+  if(!entries.length){
+    try{
+      const old=sessionStorage.getItem("taikolab-build-monitor-log-v1");
+      if(old){for(const line of old.split("\n").slice(-limit))log(classify(line,"pipeline"),line,"Previous build");sessionStorage.removeItem("taikolab-build-monitor-log-v1");}
+    }catch(_){}
+  }
+  mount();
+})();

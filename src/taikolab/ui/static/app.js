@@ -6860,6 +6860,9 @@ async function toggleChartBuilder() {
 document.getElementById("btnToggleChartControls").addEventListener("click", () => {
   void toggleChartBuilder();
 });
+document.getElementById("btnCloseQuickArrangement").addEventListener("click", () => {
+  void toggleChartBuilder();
+});
 
 document.getElementById("btnExpandChartGroups").addEventListener("click", () => {
   document.querySelectorAll(".chart-builder-group").forEach(group => group.open = true);

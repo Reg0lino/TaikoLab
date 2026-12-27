@@ -49,11 +49,24 @@ def _add(name, description, *, modes=("hybrid", "hybrid", "drums", "drums"),
             for c, m, d, v in zip(COURSES, modes, density, variation, strict=True)
         },
     )
-    # Ura inherits the Oni profile when enabled, including zero pattern settings.
+    # Ura gets a deliberately distinct starting point for creative presets.
+    # Fidelity profiles and explicitly disabled pattern families stay faithful.
     for key in tuple(raw):
         if key.endswith("_by_course"):
             raw[key]["ura"] = raw[key]["oni"]
-    raw["difficulty_overrides"]["ura"] = dict(raw["difficulty_overrides"]["oni"])
+    ura = dict(raw["difficulty_overrides"]["oni"])
+    if any(v[-1] > 0 for v in (doubles, triples, quads)):
+        for key, boost in (
+            ("groove_double_density_by_course", .05),
+            ("groove_triple_density_by_course", .10),
+            ("groove_quad_density_by_course", .10),
+            ("groove_triple_complexity_by_course", .10),
+        ):
+            value = raw[key]["oni"]
+            if value > 0:
+                raw[key]["ura"] = round(min(1., value + boost), 3)
+        ura["phrase_variation"] = round(min(1., variation[-1] + .10), 3)
+    raw["difficulty_overrides"]["ura"] = ura
     # Validate at source. Avoid injecting unrelated schema defaults into a profile.
     raw.update(tom_mode="faithful" if name in ("Drum Fidelity", "Odd-Meter Fidelity") else "legacy",
                tom_ka_bias=.5, tom_alternate=False)

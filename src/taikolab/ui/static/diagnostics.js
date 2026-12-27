@@ -13,8 +13,9 @@
   }
   entries=read();
   function persist(){try{localStorage.setItem(key,JSON.stringify(entries));}catch(_){}}
-  const categories=["pipeline","groove","rebuild","editor","history","error"];
+  const categories=["pipeline","groove","rebuild","editor","history","warning","error"];
   function classify(message,fallback){
+    if (/\b(?:SyntaxWarning|RuntimeWarning|DeprecationWarning|FutureWarning|UserWarning|ResourceWarning)\s*:|^\s*\[WARN(?:ING)?\]/i.test(message)) return "warning";
     if(/\b(?:error|failed|failure|exception|traceback|could not|cannot|invalid|unavailable|rejected)\b/i.test(message)&&!/^\[TaikoLab Groove\]/i.test(message))return "error";
     if(/\[TaikoLab (?:Groove|Section Motifs|Arrangement)|fallback_engine|recognized_bars/i.test(message))return "groove";
     return fallback;
@@ -61,11 +62,23 @@
       // Clipboard unavailable; visible log remains selected for Ctrl+C.
     }
   }
-  function download(){
-    const blob=new Blob([lines()+"\n"],{type:"text/plain;charset=utf-8"});
-    const url=URL.createObjectURL(blob),a=document.createElement("a");
-    a.href=url;a.download="TaikoLab-Diagnostics-"+new Date().toISOString().replace(/[:.]/g,"-")+".txt";
-    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+  async function download(){
+    const buttons=[...document.querySelectorAll("[data-diagnostics-export]")];
+    buttons.forEach(el=>el.disabled=true);
+    try {
+      const response=await fetch("/api/diagnostics/export",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({text:lines()+"\n"})
+      });
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.detail||("HTTP "+response.status));
+      log("editor","Diagnostics saved: "+data.path);
+    } catch(error){
+      log("error","Could not save diagnostics: "+error.message);
+    } finally {
+      buttons.forEach(el=>el.disabled=false);
+      persist();render();
+    }
   }
   async function clear(){
     const approved=typeof window.labConfirm==="function"?await window.labConfirm("Clear diagnostics?","Clear the shared history in both interfaces. No chart changes.","Clear history"):window.confirm("Clear shared diagnostic history? No chart changes.");
@@ -86,12 +99,14 @@
     const reports=Array.isArray(payload?.arrangement_diagnostics)?payload.arrangement_diagnostics:
       (payload?.chart?.courses||[]).filter(c=>c.build_report).map(c=>({
         difficulty:c.difficulty,scope:"returned course report",engines:c.build_report.engines,
-        groove:c.build_report.groove,section_motifs:c.build_report.section_motifs
+        groove:c.build_report.groove,section_motifs:c.build_report.section_motifs,effective_limits:c.build_report.effective_limits
       }));
     if(!reports.length){log("rebuild",label+": no arrangement trace returned.",context);return;}
     for(const r of reports){
       const prefix=label+" · "+String(r.difficulty||"?").toUpperCase()+" ("+(r.scope||"course")+")";
       const g=r.groove||{},m=r.section_motifs||{};
+      if(r.effective_limits)log("rebuild",prefix+" | Effective limits: "+JSON.stringify(r.effective_limits),context);
+      if(r.course_unlinked_from)log("rebuild",prefix+" | Now using independent Ura rules (formerly linked to "+r.course_unlinked_from+").",context);
       log("groove",prefix+" | Engines: "+JSON.stringify(r.engines||{}),context);
       if(Object.keys(g).length){
         const actual=g.fallback_changed;

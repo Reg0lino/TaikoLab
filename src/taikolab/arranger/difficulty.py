@@ -785,6 +785,19 @@ def build_course(
     build_report = make_build_report(measures, plans, report_baseline,
                                      report_pattern_notes, report_trace,
                                      groove_stats, pace_stats, protected_fills, classic_motif_stats)
+    # Report actual per-measure targets after course and section settings.
+    # These are arrangement targets, not hard guarantees of peak hit rate.
+    def bounds(field):
+        values = [getattr(plan, field) for plan in plans]
+        return [round(min(values), 3), round(max(values), 3)] if values else []
+    build_report["effective_limits"] = {
+        "rule_course": effective_rule_diff,
+        "hori_base_nps": cfg.hori.max_nps_for(effective_rule_diff),
+        "hori_base_gap_ms": cfg.hori.min_gap_ms_for(effective_rule_diff),
+        "planned_nps_range": bounds("max_nps"),
+        "planned_gap_ms_range": bounds("min_gap_ms"),
+        "phrase_color_variation": variation_intensity,
+    }
     return ChartDifficulty(
         build_report=build_report,
         difficulty=difficulty,

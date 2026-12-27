@@ -105,6 +105,22 @@ def analyze_course(course: ChartDifficulty) -> CourseStats:
     )
 
 
+def _same_note_layout(left, right) -> bool:
+    # Compare non-rest positions on the same bar clock, independent of
+    # redundant grid subdivisions; big notes and roll markers count as codes.
+    from fractions import Fraction
+    if len(left.measures) != len(right.measures):
+        return False
+    for a, b in zip(left.measures, right.measures):
+        if abs(a.start_sec-b.start_sec) > 1e-6 or abs(a.end_sec-b.end_sec) > 1e-6:
+            return False
+        def hits(m):
+            return [(Fraction(i, len(m.notes)), int(n)) for i,n in enumerate(m.notes) if int(n) != 0]
+        if hits(a) != hits(b):
+            return False
+    return left.balloon_counts == right.balloon_counts
+
+
 def format_chart_report(chart: TaikoChart) -> str:
     lines = [
         f"=== TaikoLab Report: {chart.title} ({chart.subtitle}) ===",
@@ -118,4 +134,13 @@ def format_chart_report(chart: TaikoChart) -> str:
             f"NPS avg={s.avg_nps:.1f} peak={s.peak_nps:.1f} | "
             f"BPM={s.min_bpm:.0f}-{s.max_bpm:.0f} | Meters={','.join(s.meters)}"
         )
+        effective = (course.build_report or {}).get("effective_limits")
+        if effective:
+            lines.append(f"    [Arrangement limits] {effective}")
+    courses = {course.difficulty: course for course in chart.courses}
+    if "oni" in courses and "ura" in courses:
+        same = _same_note_layout(courses["oni"], courses["ura"])
+        lines.append("[TaikoLab Arrangement] Oni/Ura note layout: " + (
+            "IDENTICAL — source/layout may legitimately match; inspect rule_course and limits above."
+            if same else "DISTINCT"))
     return "\n".join(lines)

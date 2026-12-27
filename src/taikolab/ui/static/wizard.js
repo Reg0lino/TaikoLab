@@ -71,7 +71,6 @@ function updateArrangementMode(){
   }
   const noExistingUra=locked&&!lockedTarget.overrides.include_ura;
   for(const el of document.querySelectorAll(".course-matrix tbody tr td:last-child input,.course-matrix tbody tr td:last-child select,.course-matrix tbody tr td:last-child button"))el.disabled=noExistingUra;
-  document.getElementById("btnCopyOniToUra").disabled=noExistingUra;
 }
 function changedStudioValues(before,after){
   const result={};
@@ -898,14 +897,6 @@ function setupEventListeners() {
   document.getElementById("workspaceSelect").addEventListener("change",e=>selectWorkspace(e.target.value));
   document.getElementById("btnNewWorkspace").addEventListener("click",()=>selectWorkspace(""));
   document.getElementById("btnRefreshWorkspaces").addEventListener("click",()=>{if(!workspaceLoading&&!wizardState.building)refreshWorkspaceChoices();});
-  document.getElementById("btnCopyOniToUra").addEventListener("click",()=>{
-    for(const prefix of ["density","var","rolls","triples","doubles","quads","streams","comp"]){
-      const from=document.getElementById(prefix+"OniInput"),to=document.getElementById(prefix+"UraInput");
-      to.value=from.value;to.dispatchEvent(new Event("input",{bubbles:true}));
-    }
-    for(const prefix of ["follow","policy"]){const from=document.getElementById(prefix+"OniSelect"),to=document.getElementById(prefix+"UraSelect");to.value=from.value;to.dispatchEvent(new Event("change",{bubbles:true}));}
-    syncRhythmSourceChecks("followUraSelect");
-  });
   window.addEventListener("pagehide", saveWizardSession);
 
   // Version Tag Buttons
@@ -1346,6 +1337,7 @@ function appendBuildLog(message){
 }
 
 async function monitorBackgroundBuild(jobId, spinner) {
+  const started = Date.now();
   let offset = 0;
   while (true) {
     const response = await fetch(
@@ -1357,7 +1349,7 @@ async function monitorBackgroundBuild(jobId, spinner) {
     const job = await response.json();
     for (const line of job.logs || []) appendBuildLog(line);
     offset = job.next_offset;
-    spinner.textContent = job.status === "running" ? `Building... (${offset} log lines)` : job.status;
+    spinner.textContent = job.status === "running" ? `Building... (${Math.floor((Date.now()-started)/1000)}s, ${offset} log lines)` : job.status;
     if (job.status === "complete" || job.status === "failed") return job;
     await new Promise((resolve) => setTimeout(resolve, 350));
   }

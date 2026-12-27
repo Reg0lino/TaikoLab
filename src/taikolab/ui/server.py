@@ -1085,6 +1085,21 @@ def create_app() -> FastAPI:
     def wizard_page():
         return FileResponse(str(STATIC_DIR / "wizard.html"))
 
+    @app.post("/api/diagnostics/export")
+    def export_diagnostics(payload: dict):
+        text = payload.get("text")
+        if not isinstance(text, str) or len(text.encode("utf-8")) > 8_000_000:
+            raise HTTPException(422, "Diagnostic text must be at most 8 MB.")
+        try:
+            folder = load_config().root_dir / "logs"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / (datetime.now().strftime("TaikoLab-Diagnostics-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8] + ".txt")
+            with path.open("x", encoding="utf-8") as stream:
+                stream.write(text)
+        except OSError as exc:
+            raise HTTPException(500, f"Could not save diagnostics: {exc}") from exc
+        return {"path": str(path)}
+
     @app.post("/api/chart-dna")
     def chart_dna_report(course: ChartDifficulty):
         # Analyze the accepted snapshot without writing anything.

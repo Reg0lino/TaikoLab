@@ -250,7 +250,7 @@
             <div id="wizardProfileDetails" class="profile-details" aria-live="polite"></div>
           </div>
 
-<div class="workbench-studio"><div class="matrix-panel"><h2 class="workbench-heading orange">Rhythm &amp; course settings <button id="btnCopyOniToUra" type="button" title="Copy all visible Oni course settings into Ura, without changing the existing chart.">Copy Oni to Ura</button></h2><div class="matrix-scroll"><table class="course-matrix" aria-label="Course settings"><thead><tr><th scope="col">Parameter</th><th scope="col" class="course-easy">Easy</th><th scope="col" class="course-normal">Normal</th><th scope="col" class="course-hard">Hard</th><th scope="col" class="course-oni">Oni</th><th scope="col" class="course-ura"><label title="Include Ura as an independently configured fifth course. Grid-locked mode preserves the existing course list."><input type="checkbox" id="chkIncludeUra"> Ura</label></th></tr></thead><tbody><tr><th scope="row" title="Which rhythmic sources the chart follows">Follow mode</th><td><select title="Easy: choose the rhythm sources for this course. Drums, vocals, instruments or combinations. Use Strict with a specific selection for no unselected-source fallback." aria-label="Easy follow" id="followEasySelect">
+<div class="workbench-studio"><div class="matrix-panel"><h2 class="workbench-heading orange">Rhythm &amp; course settings</h2><div class="matrix-scroll"><table class="course-matrix" aria-label="Course settings"><thead><tr><th scope="col">Parameter</th><th scope="col" class="course-easy">Easy</th><th scope="col" class="course-normal">Normal</th><th scope="col" class="course-hard">Hard</th><th scope="col" class="course-oni">Oni</th><th scope="col" class="course-ura"><label title="Include Ura as an independently configured fifth course. Grid-locked mode preserves the existing course list."><input type="checkbox" id="chkIncludeUra"> Ura</label></th></tr></thead><tbody><tr><th scope="row" title="Which rhythmic sources the chart follows">Follow mode</th><td><select title="Easy: choose the rhythm sources for this course. Drums, vocals, instruments or combinations. Use Strict with a specific selection for no unselected-source fallback." aria-label="Easy follow" id="followEasySelect">
                     <option value="auto" title="Let the arrangement choose rhythm sources automatically.">Automatic</option>
                     <option value="drums" title="Follow drum rhythm.">Drums</option>
                     <option value="hybrid" title="Follow drums and instruments.">Drums + Inst</option>
@@ -391,10 +391,10 @@
                 <div class="slider-row"><input type="range" id="doublesOniInput" aria-label="Oni Doubles" min="0" max="100" step="5" value="35" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
-                  <div class="slider-header-left"><span>Ura Doubles</span><span id="lblDoublesUra" class="slider-badge">35%</span></div>
-                  <button type="button" class="btn-xs" data-reset="doublesUra" data-default="35" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset doublesUra">↺</button>
+                  <div class="slider-header-left"><span>Ura Doubles</span><span id="lblDoublesUra" class="slider-badge">40%</span></div>
+                  <button type="button" class="btn-xs" data-reset="doublesUra" data-default="40" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset doublesUra">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="doublesUraInput" aria-label="Ura Doubles" min="0" max="100" step="5" value="35" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain." /></div>
+                <div class="slider-row"><input type="range" id="doublesUraInput" aria-label="Ura Doubles" min="0" max="100" step="5" value="40" title="Preference for two-hit groove accents. Zero disables this additional phrase family; existing transcribed doubles can remain." /></div>
               </div></td></tr><tr><th scope="row" title="Three-hit cluster preference">Triples</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Triples</span><span id="lblTriplesEasy" class="slider-badge">0%</span></div>
@@ -421,10 +421,10 @@
                 <div class="slider-row"><input type="range" id="triplesOniInput" aria-label="Oni Triples" min="0" max="100" step="5" value="70" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
-                  <div class="slider-header-left"><span>Ura Triples</span><span id="lblTriplesUra" class="slider-badge">70%</span></div>
-                  <button type="button" class="btn-xs" data-reset="triplesUra" data-default="70" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset triplesUra">↺</button>
+                  <div class="slider-header-left"><span>Ura Triples</span><span id="lblTriplesUra" class="slider-badge">80%</span></div>
+                  <button type="button" class="btn-xs" data-reset="triplesUra" data-default="80" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset triplesUra">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="triplesUraInput" aria-label="Ura Triples" min="0" max="100" step="5" value="70" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count." /></div>
+                <div class="slider-row"><input type="range" id="triplesUraInput" aria-label="Ura Triples" min="0" max="100" step="5" value="80" title="Preference for three-hit groove accents. Only eligible measures receive generated phrases; not a guaranteed note count." /></div>
               </div></td></tr><tr><th scope="row" title="Shared quad and stream density; eligibility depends on course, BPM and complexity">Quads / streams</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Quads/Streams</span><span id="lblQuadsEasy" class="slider-badge">0%</span></div>
@@ -469,7 +469,7 @@
                 <div class="slider-header-row"><div class="slider-header-left"><span>Ura Streams</span><span id="lblStreamsUra" class="slider-badge">0%</span></div>
                   <button type="button" class="btn-xs" data-reset="streamsUra" data-default="0" title="Reset stream preference" aria-label="Reset Ura streams">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="streamsUraInput" min="0" max="100" step="5" value="0" title="Source-guided styles: fraction of eligible rapid 5+ hit groups to revoice or prioritize. No extra hits; Ura inherits Ura unless customized." /></div>
+                <div class="slider-row"><input type="range" id="streamsUraInput" min="0" max="100" step="5" value="0" title="Source-guided styles: fraction of eligible rapid 5+ hit groups to revoice or prioritize. No extra hits; Uses this Ura setting independently." /></div>
               </div></td></tr><tr><th scope="row" title="Permitted color combinations and longer phrases">Complexity</th><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Normal Complexity</span><span id="lblCompNormal" class="slider-badge">15%</span></div>
@@ -490,10 +490,10 @@
                 <div class="slider-row"><input type="range" id="compOniInput" aria-label="Oni Complexity" min="0" max="100" step="5" value="80" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
-                  <div class="slider-header-left"><span>Ura Complexity</span><span id="lblCompUra" class="slider-badge">80%</span></div>
-                  <button type="button" class="btn-xs" data-reset="compUra" data-default="80" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset compUra">↺</button>
+                  <div class="slider-header-left"><span>Ura Complexity</span><span id="lblCompUra" class="slider-badge">90%</span></div>
+                  <button type="button" class="btn-xs" data-reset="compUra" data-default="90" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset compUra">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="compUraInput" aria-label="Ura Complexity" min="0" max="100" step="5" value="80" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density." /></div>
+                <div class="slider-row"><input type="range" id="compUraInput" aria-label="Ura Complexity" min="0" max="100" step="5" value="90" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density." /></div>
               </div></td></tr><tr><th scope="row" title="Vary colors in repeated phrases">Color variation</th><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Color Variation</span><span id="lblVarHard" class="slider-badge">0%</span></div>
@@ -508,10 +508,10 @@
                 <div class="slider-row"><input type="range" id="varOniInput" aria-label="Oni Color Variation" min="0" max="100" step="5" value="0" title="Vary Don/Ka colors in repeated phrases for the selected course." /></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
-                  <div class="slider-header-left"><span>Ura Color Variation</span><span id="lblVarUra" class="slider-badge">0%</span></div>
-                  <button type="button" class="btn-xs" data-reset="varUra" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset varUra">↺</button>
+                  <div class="slider-header-left"><span>Ura Color Variation</span><span id="lblVarUra" class="slider-badge">10%</span></div>
+                  <button type="button" class="btn-xs" data-reset="varUra" data-default="10" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset varUra">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="varUraInput" aria-label="Ura Color Variation" min="0" max="100" step="5" value="0" title="Vary Don/Ka colors in repeated phrases for the selected course." /></div>
+                <div class="slider-row"><input type="range" id="varUraInput" aria-label="Ura Color Variation" min="0" max="100" step="5" value="10" title="Vary Don/Ka colors in repeated phrases for the selected course." /></div>
               </div></td></tr><tr><th scope="row" title="Fill-roll and balloon density">Rolls / balloons</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Rolls/Balloons</span><span id="lblRollsEasy" class="slider-badge">15%</span></div>
@@ -744,7 +744,7 @@
           
         </div>
       </div>
-      <details class="monitor-drawer unified-diagnostics-bottom" id="monitorDrawer" open><summary><strong>Diagnostics</strong> <span data-diagnostics-count class="hint"></span></summary><div class="unified-diagnostics-controls"><label>Filter <select data-diagnostics-filter title="Filter the shared history in both views."><option value="all">All events</option><option value="pipeline">Pipeline</option><option value="groove">Grooves / fallback</option><option value="rebuild">Rebuild</option><option value="editor">Editor</option><option value="history">Undo / history</option><option value="error">Errors / warnings</option></select></label><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Download the filtered diagnostic log as a text file.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre id="consoleLog" data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></details>
+      <details class="monitor-drawer unified-diagnostics-bottom" id="monitorDrawer" open><summary><strong>Diagnostics</strong> <span data-diagnostics-count class="hint"></span></summary><div class="unified-diagnostics-controls"><label>Filter <select data-diagnostics-filter title="Filter the shared history in both views."><option value="all">All events</option><option value="pipeline">Pipeline</option><option value="groove">Grooves / fallback</option><option value="rebuild">Rebuild</option><option value="editor">Editor</option><option value="history">Undo / history</option><option value="warning">Warnings</option><option value="error">Errors</option></select></label><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Save the filtered diagnostic log in the TaikoLab logs folder.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre id="consoleLog" data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></details>
     </section>
   </main>
 
@@ -769,8 +769,8 @@
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/diagnostics.js?v=8"></script>
-  <script src="/static/wizard.js?v=editor-workbench-8"></script>
+  <script src="/static/diagnostics.js?v=sprint10"></script>
+  <script src="/static/wizard.js?v=sprint10-ura"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
 </body>

@@ -63,6 +63,14 @@ def rebuild_locked_chart(
     selected = available if difficulties is None else set(difficulties)
     if not selected or not selected <= available or len(available) != len(chart.courses):
         raise ValueError("Select existing chart difficulties to rebuild.")
+    # Copy/move in Course Manager intentionally links the new course to its
+    # source. A whole-course Ura rebuild is an explicit request for Ura rules.
+    # Keep section-only edits and unselected courses on their existing mapping.
+    ura_previous_source = None
+    if section_ranges is None and "ura" in selected:
+        linked = ov.course_sources.get("ura")
+        if linked is not None and linked != "ura":
+            ura_previous_source = ov.course_sources.pop("ura")
     apply_chart_controls_to_config(cfg, ov)
     # Reconstruct the original source-to-bar mapping only, not the output grid.
     base, warped = build_base_and_warped_slots(analysis, ov)
@@ -147,6 +155,8 @@ def rebuild_locked_chart(
                 "engines": report.get("engines", {}),
                 "groove": report.get("groove") or {},
                 "section_motifs": report.get("section_motifs") or {},
+                "effective_limits": report.get("effective_limits"),
+                "course_unlinked_from": ura_previous_source if old.difficulty == "ura" else None,
             })
         if section_ranges is not None:
             rebuilt = _replace_section_measures(old, rebuilt, masks[old.difficulty])

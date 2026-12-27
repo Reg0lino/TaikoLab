@@ -27,11 +27,13 @@ class HoriProfile(BaseModel):
     max_nps_normal: float = Field(default=3.8, gt=0.5)
     max_nps_hard: float = Field(default=6.8, gt=0.5)
     max_nps_oni: float = Field(default=11.5, gt=0.5)
+    max_nps_ura: float | None = Field(default=None, gt=0.5)
 
     min_gap_ms_easy: float = Field(default=240.0, ge=20.0)
     min_gap_ms_normal: float = Field(default=135.0, ge=20.0)
     min_gap_ms_hard: float = Field(default=80.0, ge=20.0)
     min_gap_ms_oni: float = Field(default=55.0, ge=20.0)
+    min_gap_ms_ura: float | None = Field(default=None, ge=20.0)
 
     blast_bpm_threshold: float = Field(default=185.0, gt=60.0)
     min_roll_duration_sec: float = Field(default=0.35, gt=0.05)
@@ -44,7 +46,7 @@ class HoriProfile(BaseModel):
             "normal": self.max_nps_normal,
             "hard": self.max_nps_hard,
             "oni": self.max_nps_oni,
-            "ura": self.max_nps_oni + 2.0,
+            "ura": self.max_nps_ura if self.max_nps_ura is not None else self.max_nps_oni + 2.0,
         }
         return mapping.get(difficulty, self.max_nps_hard)
 
@@ -54,7 +56,7 @@ class HoriProfile(BaseModel):
             "normal": self.min_gap_ms_normal,
             "hard": self.min_gap_ms_hard,
             "oni": self.min_gap_ms_oni,
-            "ura": max(42.0, self.min_gap_ms_oni - 10.0),
+            "ura": self.min_gap_ms_ura if self.min_gap_ms_ura is not None else max(42.0, self.min_gap_ms_oni - 10.0),
         }
         return mapping.get(difficulty, self.min_gap_ms_hard)
 
