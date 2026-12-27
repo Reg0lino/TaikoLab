@@ -281,7 +281,24 @@ class DifficultyRuleOverride(BaseModel):
     phrasing_lead: PhrasingLead | None = None
 
 
+class HoriOverrides(BaseModel):
+    """Song-level overrides of active Hori playability defaults."""
+    max_nps_easy: float | None = Field(default=None, gt=0.5, le=30.0)
+    min_gap_ms_easy: float | None = Field(default=None, ge=20.0, le=2000.0)
+    max_nps_normal: float | None = Field(default=None, gt=0.5, le=30.0)
+    min_gap_ms_normal: float | None = Field(default=None, ge=20.0, le=2000.0)
+    max_nps_hard: float | None = Field(default=None, gt=0.5, le=30.0)
+    min_gap_ms_hard: float | None = Field(default=None, ge=20.0, le=2000.0)
+    max_nps_oni: float | None = Field(default=None, gt=0.5, le=30.0)
+    min_gap_ms_oni: float | None = Field(default=None, ge=20.0, le=2000.0)
+    max_nps_ura: float | None = Field(default=None, gt=0.5, le=30.0)
+    min_gap_ms_ura: float | None = Field(default=None, ge=20.0, le=2000.0)
+    blast_bpm_threshold: float | None = Field(default=None, gt=60.0, le=600.0)
+    min_roll_duration_sec: float | None = Field(default=None, gt=0.05, le=10.0)
+
+
 class ChartControlSettings(BaseModel):
+    hori_overrides: HoriOverrides = Field(default_factory=HoriOverrides)
     tom_mode: TomMode = "legacy"
     tom_ka_bias: float = Field(default=0.5, ge=0.0, le=1.0)
     tom_alternate: bool = False
@@ -384,6 +401,9 @@ class SongOverrides(ChartControlSettings):
     balloon_counts_by_course: dict[DifficultyLevel, list[int]] = Field(default_factory=dict)
     custom_downbeats: list[DownbeatMarker] = Field(default_factory=list)
     barline_times: list[float] = Field(default_factory=list)
+    # Source-aligned 3/4 pairs; retain original source geometry, group only at arrangement.
+    meter_pair_starts: list[int] = Field(default_factory=list)
+    meter_pair_source_count: int | None = Field(default=None, ge=2)
     course_sources: dict[DifficultyLevel, DifficultyLevel] = Field(default_factory=dict)
     disabled_courses: list[DifficultyLevel] = Field(default_factory=list)
     tap_latency_ms: float = Field(default=0.0, ge=-250.0, le=250.0)
@@ -404,6 +424,11 @@ class SongOverrides(ChartControlSettings):
         for difficulty, counts in self.balloon_counts_by_course.items():
             if any(count < 1 or count > 1000 for count in counts):
                 raise ValueError(f"Balloon counts for {difficulty} must be between 1 and 1000")
+        if self.meter_pair_starts:
+            pairs = self.meter_pair_starts
+            if (self.meter_pair_source_count is None or len(set(pairs)) != len(pairs)
+                or any(i < 0 or i+1 >= self.meter_pair_source_count or i+1 in pairs for i in pairs)):
+                raise ValueError("Invalid paired source meter mapping.")
         if self.barline_times:
             if len(self.barline_times) < 2:
                 raise ValueError("barline_times must contain at least 2 timestamps")

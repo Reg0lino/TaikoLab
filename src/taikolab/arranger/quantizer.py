@@ -558,6 +558,10 @@ def build_base_and_warped_slots(
         if slot.musicxml_dense_grid:
             slot.grid_size = lcm(slot.grid_size, 32)
     warped = _apply_section_shifts_to_slots(base, overrides)
+    if overrides and overrides.meter_pair_starts:
+        from taikolab.arranger.meter_pairing import pair_slots
+        base = pair_slots(base, overrides)
+        warped = pair_slots(warped, overrides)
     warped = _apply_barline_times_to_slots(warped, overrides)
     return base, warped
 

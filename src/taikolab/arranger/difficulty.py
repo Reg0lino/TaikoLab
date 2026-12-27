@@ -315,6 +315,9 @@ def build_course(
     repair_manual_rolls: bool = False,
     audit=None,
 ) -> ChartDifficulty:
+    if overrides and overrides.meter_pair_starts:
+        from taikolab.arranger.meter_pairing import paired_analysis
+        analysis = paired_analysis(analysis, overrides, base_slots or slots)
     effective_rule_diff = rule_difficulty or difficulty
     if overrides is not None and overrides.include_ura and effective_rule_diff == "ura":
         # Inherit source selection (strict/preferred and course follow mode)
@@ -794,6 +797,8 @@ def build_course(
         "rule_course": effective_rule_diff,
         "hori_base_nps": cfg.hori.max_nps_for(effective_rule_diff),
         "hori_base_gap_ms": cfg.hori.min_gap_ms_for(effective_rule_diff),
+        "blast_bpm_threshold": cfg.hori.blast_bpm_threshold,
+        "min_roll_duration_sec": cfg.hori.min_roll_duration_sec,
         "planned_nps_range": bounds("max_nps"),
         "planned_gap_ms_range": bounds("min_gap_ms"),
         "phrase_color_variation": variation_intensity,

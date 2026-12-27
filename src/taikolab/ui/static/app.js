@@ -1261,6 +1261,9 @@ function timingRequestCurrent(token) {
 
 async function deriveTimingGrid(patch, label) {
   if (!timingEditAllowed()) return false;
+  if(state.data?.overrides?.meter_pair_starts?.length && Object.hasOwn(patch,"custom_downbeats")){
+    showToast("Tap-derived regridding is unavailable on paired grids. Undo pairing first.");return false;
+  }
   if (state.importId && label !== "Reset Grid") {
     showToast("Tap-derived timing requires cached song analysis.");
     renderRegions(true);
@@ -1679,6 +1682,7 @@ function populateChartControls(overrideValues = null) {
   if (!state.data || state.importId) return;
   state.previewHighwaySpeed = null;
   const ov = overrideValues || state.data.overrides || {};
+  TaikoHoriUI.write(ov.hori_overrides || {});
   const diff = document.getElementById("diffSelect").value;
   document.getElementById("lblCtrlCourseName").textContent = diff.toUpperCase();
 
@@ -3791,6 +3795,7 @@ async function rebuildChart(exportToSim = false, locked = null, startupPreroll =
 
 // --- Numpad-0 Tap Recording Logic ---
 function toggleTapArm() {
+  if(state.data?.overrides?.meter_pair_starts?.length)return showToast("Tap recording is unavailable on paired grids. Undo pairing first.");
   if (!state.tapArmed && (!timingEditAllowed() || state.importId)) return;
   state.tapArmed = !state.tapArmed;
   const btn = document.getElementById("btnArmTap");
@@ -6713,6 +6718,7 @@ document.getElementById("customScenePresetInput")?.addEventListener("change", (e
 });
 
 document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () => {
+  if(state.data?.overrides?.meter_pair_starts?.length)return showToast("Source-index Auto-Sync is unavailable on paired grids. Manual grid movement is supported.");
   if (!state.data || state.importId) {
     showToast("Auto-Sync Between Pins works on workspace songs with audio.");
     return;
@@ -6918,6 +6924,7 @@ function beginChartBuilderDraft() {
 }
 
 function chartBuilderScope() {
+  if (chartBuilderDraft?.horiChanged) return null;
   return document.getElementById("chartBuilderLiveScope").value === "current"
     ? [chartBuilderDraft?.diff || document.getElementById("diffSelect").value] : null;
 }
@@ -6934,6 +6941,10 @@ function updateChartBuilderStatus(message = "") {
   if (laneSpeed && state.data && !state.importId) {
     laneSpeed.disabled = Boolean(draft || state.rebuildInFlight);
   }
+  const scope = document.getElementById("chartBuilderLiveScope");
+  scope.disabled = Boolean(draft?.horiChanged || draft?.applying);
+  if (draft?.horiChanged) scope.value = "all";
+  TaikoHoriUI.disable(Boolean(draft?.applying));
   const status = document.getElementById("chartBuilderPendingStatus");
   if(message)editorDiagnostic(window.TaikoDiagnostics?.classify(message,"rebuild")||"rebuild",message);
   status.textContent = message || (draft ? "Unapplied changes — displaying accepted chart." : "No pending changes.");
@@ -6949,6 +6960,19 @@ function updateChartBuilderStatus(message = "") {
   document.getElementById("btnRebuildWholeChart").textContent =
     draft && !draft.arrangementChanged ? "Apply speed" : "Apply rebuild…";
 }
+
+document.addEventListener("taiko-hori-change", () => {
+  const draft = beginChartBuilderDraft();
+  if (!draft || draft.applying) {
+    populateChartControls(draft?.overrides);
+    return;
+  }
+  draft.overrides.hori_overrides = TaikoHoriUI.read();
+  draft.horiChanged = true;
+  draft.arrangementChanged = true;
+  invalidateChartBuilderPreview();
+  updateChartBuilderStatus("Playability targets staged — all existing difficulties will rebuild.");
+});
 
 function stageChartControl(id) {
   const draft = beginChartBuilderDraft();
@@ -7138,6 +7162,11 @@ async function applyChartBuilder() {
       };
       const scope = addSelect("Difficulties", [["current",draft.diff.toUpperCase()+" only"],["all","All existing difficulties"]],
         "Other course notes remain untouched. Shared settings may affect future rebuilds.", chartBuilderScope() ? "current" : "all");
+      if (draft.horiChanged) {
+        scope.value = "all";
+        scope.disabled = true;
+        scope.title = "Advanced Playability changes rebuild all existing courses to keep settings and notes consistent.";
+      }
       const edits = addSelect("Manual note edits", [["keep","Keep compatible manual edits"],["replace","Replace manual edits"]],
         "Replacing clears manual notes and balloon counts only for rebuilt courses.", "keep");
       const hint = document.createElement("p");
@@ -7453,7 +7482,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     "guitar_min_strength", "default_blend_style", "default_phrasing_lead",
     "selective_phrase_parts", "groove_triple_style", "groove_phrase_cadence",
     "groove_quad_density_by_course", "groove_stream_density_by_course", "snare_upbeat_triple_chance", "groove_syncopation_variety",
-    "groove_don_kat_balance", "kusudama_density", "difficulty_overrides",
+    "groove_don_kat_balance", "kusudama_density", "difficulty_overrides", "hori_overrides",
   ];
   Object.assign(draft.overrides,TaikoTomUI.defaults);
   draft.overrides.hihat_mode = "legacy";
@@ -7472,6 +7501,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
         : JSON.parse(JSON.stringify(profile[key]));
     }
   }
+  if (Object.hasOwn(profile, "hori_overrides")) draft.horiChanged = true;
   draft.arrangementChanged = true;
   populateChartControls(draft.overrides);
   invalidateChartBuilderPreview();
@@ -7959,11 +7989,46 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
   });
 });
 
+// Meter pairing preview is read-only; accept as a single undoable timing edit.
+document.getElementById("btnPreviewMeterPair")?.addEventListener("click", async () => {
+  if (!timingEditAllowed() || state.importId) return showToast("Use a generated workspace with cached analysis.");
+  const range = document.getElementById("meterPairScope").value==="section" ? selectedSectionRange() : null;
+  if (document.getElementById("meterPairScope").value==="section" && !range) return showToast("Select a section first.");
+  const token=timingRequestStamp();
+  const button=document.getElementById("btnPreviewMeterPair");
+  button.disabled=true;
+  try {
+    const res=await fetch(`/api/songs/${encodeURIComponent(state.songId)}/grid/pair-meter`,{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({overrides:state.data.overrides,chart_snapshot:state.data.chart,section_range:range})
+    });
+    const data=await res.json();
+    if(!timingRequestCurrent(token))return;
+    if(!res.ok)throw Error(typeof data.detail==="string"?data.detail:"Meter conversion rejected.");
+    const q=data.summary;
+    const skip=Object.entries(q.skipped||{}).map(([k,v])=>k.replaceAll("_"," ")+": "+v).join(", ");
+    const message=`${q.pairs} pairs: ${q.old_bars} → ${q.new_bars} bars. Maximum note adjustment ${q.max_note_shift_ms} ms. All courses, no regeneration. Skipped candidates: ${skip||"none"}. Source analysis and audio remain unchanged. Undo restores the original grid.`;
+    const accepted=await labDialog("Apply 3/4 → 6/8 meter pairing",message,
+      [["cancel","Cancel"],["apply","Apply paired meter","btn-accent"]]);
+    if(accepted!=="apply"||!timingRequestCurrent(token))return;
+    saveUndoPoint("Pair 3/4 bars into 6/8");
+    clearSelection();
+    state.gridAnchorIdx=null;
+    state.data={...state.data,chart:data.chart,overrides:data.overrides,diagnostics:data.diagnostics};
+    finishTimingEdit();
+    populateChartControls();
+    editorDiagnostic("editor","Meter pairing applied: "+message);
+    showToast(`Paired ${q.pairs} bars. Save/export when ready.`);
+  }catch(error){if(timingRequestCurrent(token))showToast(error.message);}
+  finally{button.disabled=false;}
+});
+
 // Per-Bar Time Signature Switcher: same duration, same slots, new meter/BPM.
 document.getElementById("barMeterSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
   e.target.value = "";
   if (!val || !selectionOperationReady() || !timingEditAllowed()) return;
+  if(state.data.overrides.meter_pair_starts?.length)return showToast("Per-bar meter changes on paired grids are not supported yet. Undo pairing first.");
   const [n,d] = val.split("/").map(Number);
   const course = getActiveCourse();
   if (!course?.measures.length) return;
@@ -9732,7 +9797,10 @@ function consumeArrangementStudioHandoff(){
     "groove_quad_density_by_course","groove_stream_density_by_course","groove_triple_complexity_by_course"]);
   const courses=new Set(["easy","normal","hard","oni","ura"]);
   for(const [key,value] of Object.entries(handoff.changes||{})){
-    if(scalar.has(key))draft.overrides[key]=value;
+    if(key==="hori_overrides"){
+      draft.overrides.hori_overrides=value;
+      draft.horiChanged=true;
+    }else if(scalar.has(key))draft.overrides[key]=value;
     else if(maps.has(key)){
       draft.overrides[key]||={};
       for(const [course,v] of Object.entries(value))if(courses.has(course)){

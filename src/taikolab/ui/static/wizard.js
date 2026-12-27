@@ -76,6 +76,7 @@ function changedStudioValues(before,after){
   const result={};
   for(const [key,value] of Object.entries(after)){
     if(JSON.stringify(value)===JSON.stringify(before?.[key]))continue;
+    if(key==="hori_overrides"){result[key]=value;continue;}
     if(value&&typeof value==="object"&&!Array.isArray(value)){
       const nested=changedStudioValues(before?.[key]||{},value);
       if(Object.keys(nested).length)result[key]=nested;
@@ -464,6 +465,7 @@ function setCheckbox(id, value) {
 }
 
 function resetStudioControlsToDefaults() {
+  TaikoHoriUI.write({});
   document.querySelectorAll("button[data-reset]").forEach((btn) => btn.click());
   setControlValue("blendStyleSelect", "simultaneous");
   setControlValue("leadSourceSelect", "auto");
@@ -498,6 +500,7 @@ function setProfileStatus(msg) {
 function applyChartControls(controls) {
   if (!controls || typeof controls !== "object") return;
   TaikoTomUI.write("wizardTomControls", controls);
+  TaikoHoriUI.write(controls.hori_overrides || {});
   const scalarControls = [
     ["highwaySpeedInput", controls.target_highway_speed],
     ["bigNoteInput", controls.big_note_threshold],
@@ -643,6 +646,7 @@ function collectChartControls() {
     default_phrasing_lead: selectValue("leadSourceSelect", "auto"),
     selective_phrase_parts: document.getElementById("chkSelectivePhrase").checked,
     difficulty_overrides: difficultyOverrides,
+    hori_overrides: TaikoHoriUI.read(),
   };
 }
 
@@ -845,6 +849,7 @@ function setupEventListeners() {
       return;
     }
     const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
+    profile = {...profile, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
     if (starter) {
       // New starter profiles are complete arrangement settings only.
       // Preserve project options, including optional Ura and visual highway speed.
@@ -1018,6 +1023,7 @@ function setupEventListeners() {
   });
   document.addEventListener("input", handleWizardSessionInput);
   document.addEventListener("change", handleWizardSessionInput);
+  document.addEventListener("taiko-hori-change", saveWizardSession);
 
   document.getElementById("btnBuildAndLaunch")?.addEventListener("click", startBuild);
 }
@@ -1056,6 +1062,7 @@ function saveWizardSession() {
   const session = {
     workspaceId: activeWorkspace,
     draftId: activeDraft,
+    hori_overrides: TaikoHoriUI.read(),
     metadataKey: projectMetadataKey,
     sliders,
     selects,
@@ -1084,6 +1091,7 @@ function restoreWizardSession() {
     return;
   }
   if (!session || typeof session !== "object") return;
+  if (session.hori_overrides) TaikoHoriUI.write(session.hori_overrides);
   for (const [id, value] of Object.entries(session.sliders || {})) {
     const control = document.getElementById(id);
     const numericValue = Number(value);

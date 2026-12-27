@@ -506,6 +506,12 @@ class FillGapsRequest(BaseModel):
     taps: list[DownbeatMarker]
 
 
+class MeterPairRequest(BaseModel):
+    overrides: SongOverrides
+    chart_snapshot: TaikoChart
+    section_range: tuple[float, float] | None = None
+
+
 class TimingGridRequest(BaseModel):
     overrides: SongOverrides
     measure_count: int
@@ -1084,6 +1090,14 @@ def create_app() -> FastAPI:
     @app.get("/wizard")
     def wizard_page():
         return FileResponse(str(STATIC_DIR / "wizard.html"))
+
+    @app.get("/api/hori-defaults")
+    def hori_defaults():
+        hori = load_config().hori
+        values = hori.model_dump()
+        values["max_nps_ura"] = hori.max_nps_for("ura")
+        values["min_gap_ms_ura"] = hori.min_gap_ms_for("ura")
+        return values
 
     @app.post("/api/diagnostics/export")
     def export_diagnostics(payload: dict):
@@ -2478,6 +2492,26 @@ def create_app() -> FastAPI:
     def fill_gaps_api(song_id: str, req: FillGapsRequest):
         filled, added = fill_missed_double_gaps(req.taps)
         return {"taps": [m.model_dump() for m in filled], "added_count": added}
+
+    @app.post("/api/songs/{song_id}/grid/pair-meter")
+    def pair_meter_preview(song_id: str, req: MeterPairRequest):
+        from taikolab.arranger.meter_pairing import preview_pairing
+        try:
+            storage_id(song_id)
+            if req.overrides.song_id != song_id:
+                raise ValueError("Meter request does not match the active workspace.")
+            cfg = load_config(req.overrides.preset)
+            path = cfg.song_dir(song_id) / "analysis.json"
+            if not path.is_file():
+                raise HTTPException(404, "Cached analysis not found.")
+            analysis = SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+            if analysis.song_id != song_id:
+                raise ValueError("Cached analysis belongs to another workspace.")
+            chart, ov, summary = preview_pairing(analysis, req.overrides, req.chart_snapshot, req.section_range)
+            _validate_manual_rolls(chart)
+            return {"chart": chart.model_dump(), "overrides": ov.model_dump(), "summary": summary, "diagnostics": [vars(analyze_course(c)) for c in chart.courses]}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/songs/{song_id}/grid/derive-timing")
     def derive_timing_grid(song_id: str, req: TimingGridRequest):

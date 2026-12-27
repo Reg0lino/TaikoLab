@@ -230,6 +230,13 @@ def apply_chart_controls_to_config(cfg: AppConfig, overrides: SongOverrides | No
     """Apply slider/toggle overrides onto AppConfig cleanly (without requiring YAML preset edits)."""
     if overrides is None:
         return cfg
+    explicit_hori = overrides.hori_overrides.model_dump(exclude_none=True)
+    if explicit_hori:
+        inherited = cfg.hori.model_dump()
+        # Preserve Ura's independent base even when reading older YAML files.
+        inherited["max_nps_ura"] = cfg.hori.max_nps_for("ura")
+        inherited["min_gap_ms_ura"] = cfg.hori.min_gap_ms_for("ura")
+        cfg.hori = HoriProfile.model_validate({**inherited, **explicit_hori})
     if overrides.target_highway_speed is not None:
         cfg.settings.target_highway_speed = overrides.target_highway_speed
     if overrides.quiet_guitar_rms_threshold is not None:
