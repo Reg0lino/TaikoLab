@@ -512,6 +512,12 @@ class AlignmentAnchorRequest(BaseModel):
     chart_bar_index: int
 
 
+class GuidedAlignmentRequest(BaseModel):
+    overrides: SongOverrides
+    chart_snapshot: TaikoChart
+    source_bar_index: int
+
+
 class MeterPairRequest(BaseModel):
     overrides: SongOverrides
     chart_snapshot: TaikoChart
@@ -2553,6 +2559,29 @@ def create_app() -> FastAPI:
                 raise ValueError("Cached analysis belongs to another workspace.")
             anchor = make_anchor(analysis, req.overrides, req.chart_snapshot, req.chart_bar_index)
             return {"anchor": anchor.model_dump()}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/songs/{song_id}/alignment/guided-preview")
+    def guided_alignment_api(song_id: str, req: GuidedAlignmentRequest):
+        from taikolab.arranger.guided_alignment import guided_preview
+        try:
+            storage_id(song_id)
+            if req.overrides.song_id != song_id:
+                raise ValueError("Alignment request does not match the workspace.")
+            cfg = load_config(req.overrides.preset)
+            folder = cfg.song_dir(song_id)
+            path = folder / "analysis.json"
+            if not path.is_file():
+                raise HTTPException(404, "Cached MIDI analysis not found.")
+            analysis = SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+            if analysis.song_id != song_id:
+                raise ValueError("Cached analysis belongs to another workspace.")
+            audio = folder / analysis.audio_path
+            if not audio.is_file():
+                raise HTTPException(404, "Original decoded workspace audio not found.")
+            return guided_preview(analysis, req.overrides, req.chart_snapshot,
+                                  req.source_bar_index, audio)
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
 

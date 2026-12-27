@@ -1595,10 +1595,12 @@ function updateAlignmentAnchorUI(){
     anchors.some(a=>alignmentChartIndex(a,ov)===state.gridAnchorIdx);
   for(const id of ["btnJumpAlignmentAnchor","btnRemoveAlignmentAnchor","btnClearAlignmentAnchors"])
     document.getElementById(id).disabled=!anchors.length||alignmentAnchorBusy;
+  document.getElementById("btnGuidedAlignment").disabled=!verified||!anchors.length||alignmentAnchorBusy||
+    anchors.some(a=>a.alignment_id!==summary?.alignment_id);
   document.getElementById("alignmentAnchorStatus").textContent=anchors.some(a=>a.alignment_id!==summary?.alignment_id)
     ?"One or more locks refer to an older source alignment. Unlock before editing or rebuilding."
     :!verified?"Locking requires a workspace with a captured MIDI measure grid."
-    :`${anchors.length} locked source bar(s). Save draft or export to persist. Automatic anchor-guided realignment is the next sprint.`;
+    :`${anchors.length} locked source bar(s). Save draft or export to persist. Select an anchor to realign subsequent bars.`;
 }
 function selectedAlignmentAnchor(){
   const value=document.getElementById("alignmentAnchorList").value;
@@ -1637,6 +1639,46 @@ async function lockAlignmentPin(){
     editorDiagnostic("editor",`Locked MIDI source bar ${data.anchor.source_bar_index+1} at ${data.anchor.audio_time_sec.toFixed(4)}s`);
     showToast("Alignment anchor locked. Save draft/export when ready.");
   }catch(e){if(timingRequestCurrent(token))showToast(e.message);}
+  finally{alignmentAnchorBusy=false;updateAlignmentAnchorUI();}
+}
+async function guidedAlignment(){
+  if(alignmentAnchorBusy||!timingEditAllowed()||state.importId)return;
+  const a=selectedAlignmentAnchor();
+  if(!a)return showToast("Choose a saved alignment anchor first.");
+  const start=alignmentChartIndex(a),first=state.data.chart.courses[0];
+  if(start<0||!first?.measures[start])return showToast("Anchor does not match this chart.");
+  if(wavesurfer?.isPlaying())wavesurfer.pause();
+  const token=timingRequestStamp(),ov=structuredClone(state.data.overrides);
+  ov.barline_times=timingRawBarlines(first);
+  const result=document.getElementById("guidedAlignmentResult");
+  alignmentAnchorBusy=true;updateAlignmentAnchorUI();
+  result.textContent="Analyzing audio from highway #"+start+"…";
+  editorDiagnostic("editor",result.textContent+" Locked intro and existing notes preserved.");
+  try{
+    const res=await fetch(`/api/songs/${encodeURIComponent(state.songId)}/alignment/guided-preview`,{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart,source_bar_index:a.source_bar_index})
+    });
+    const data=await res.json();
+    if(!timingRequestCurrent(token)){result.textContent="Alignment preview discarded: chart changed.";return;}
+    if(!res.ok)throw Error(typeof data.detail==="string"?data.detail:"Guided alignment failed.");
+    const q=data.summary;
+    const stats=q.before==null?"":` Onset score ${q.before.toFixed(3)} → ${q.after.toFixed(3)} (heuristic).`;
+    result.textContent=q.reason+stats;
+    editorDiagnostic("editor","Guided alignment preview: "+result.textContent);
+    if(!data.changed){showToast(q.reason);return;}
+    const msg=`From highway #${start}: ${q.changed_barlines} barline(s) would move, maximum ${q.max_move_ms} ms.
+${q.evidence_bars} bars had kick/snare evidence.${stats}
+
+The opening, saved anchors, meter, note patterns and other difficulties stay intact; all difficulties share the corrected timing. Section boundaries and original analysis are not rewritten. This is a timing edit, not a new audio import. Verify by ear after applying. Undo restores the previous grid. Save/export when ready.`;
+    if(!await labConfirm("Apply guided realignment?",msg,"Apply timing")){result.textContent="Preview discarded. Grid unchanged.";return;}
+    if(!timingRequestCurrent(token)){result.textContent="Alignment preview discarded: chart changed.";return;}
+    if(applyTimingBarlines(data.barline_times,"Guided Alignment from Anchor",{},null,false)){
+      result.textContent=`Applied ${q.changed_barlines} barline moves (max ${q.max_move_ms} ms).`+stats;
+      editorDiagnostic("editor",result.textContent);
+      showToast("Guided timing applied. Listen, undo if needed, then save/export.");
+    }else result.textContent="Grid rejected. Nothing changed.";
+  }catch(e){if(timingRequestCurrent(token)){result.textContent=e.message;showToast(e.message);editorDiagnostic("error",e.message);}}
   finally{alignmentAnchorBusy=false;updateAlignmentAnchorUI();}
 }
 function removeAlignmentAnchor(all=false){
@@ -8099,6 +8141,7 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
 
 document.getElementById("btnPinAlignmentBar")?.addEventListener("click",()=>pinNumberedAlignmentBar(Number(document.getElementById("alignmentBarNumber").value)));
 document.getElementById("btnLockAlignmentAnchor")?.addEventListener("click",lockAlignmentPin);
+document.getElementById("btnGuidedAlignment")?.addEventListener("click",guidedAlignment);
 document.getElementById("btnJumpAlignmentAnchor")?.addEventListener("click",()=>{
   const a=selectedAlignmentAnchor();if(a)pinNumberedAlignmentBar(alignmentChartIndex(a));
 });
