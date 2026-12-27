@@ -284,7 +284,7 @@ function isTextInputElement(el) {
 let globalTransportSpace = false;
 function transportSpaceEvent(e) {
   if (e.code !== "Space" && e.key !== " ") return false;
-  if (e.target?.closest?.(".lab-overlay") ||
+  if (document.getElementById("recoveryDialog")?.open || e.target?.closest?.(".lab-overlay") ||
       !document.getElementById("sectionMatrixModal")?.classList.contains("hidden") ||
       !document.getElementById("saveAsModal")?.classList.contains("hidden") ||
       !document.getElementById("exportDraftModal")?.classList.contains("hidden")) return false;
@@ -4232,6 +4232,11 @@ const wireMenuClick = (menuBtnId, targetBtnId, directFn = null) => {
 wireMenuClick("menuSaveProject", "btnSaveProject");
 wireMenuClick("menuOpenProject", "btnOpenProject");
 wireMenuClick("menuOpenTja", null, () => document.getElementById("tjaFileInput")?.click());
+wireMenuClick("menuRecovery", null, () => {
+  if(editorBusy||state.rebuildInFlight||state.tapArmed)return showToast("Finish the current editor operation first.");
+  wavesurfer?.pause();
+  window.TaikoRecovery.open(()=>refreshSongAndProjectDropdown());
+});
 wireMenuClick("menuExportChart", "btnExport");
 wireMenuClick("menuAttachAudio", "btnAttachTjaAudio");
 wireMenuClick("menuDeleteChart", "btnDeleteSong");
@@ -7697,7 +7702,7 @@ document.getElementById("btnLoopSec").addEventListener("click", (e) => {
 
 // Capture Space strictly for Play/Pause on both keydown and keyup
 window.addEventListener("keydown", (e) => {
-  if(document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail,.unified-diagnostics-bottom"))return;
+  if(document.getElementById("recoveryDialog")?.open || document.getElementById("shortcutPanel")?.open || document.querySelector(".lane-popup-trigger[aria-expanded='true']") || e.target?.closest?.(".lane-action-popup,.lane-popup-trigger,#sectionInspectorTabs,.editor-side-panel,.editor-tool-rail,.unified-diagnostics-bottom"))return;
   if (e.target?.closest?.(".lab-overlay")) return;
   if (!document.getElementById("sectionMatrixModal").classList.contains("hidden")) {
     // The modal owns keyboard focus. Never route keys to note editing or playback.
@@ -9449,7 +9454,7 @@ async function refreshSongAndProjectDropdown(selectValue = null) {
     const base=(tag&&title.endsWith(" "+tag)?title.slice(0,-tag.length-1):title).replace(/\s*--?auto[\s-]*v?\d+(?:[.\-]\d+)*$/i,"").trim();
     const artist=s.artist||s.label?.split(" — ").slice(1).join(" — ")||"";
     const rev=s.song_id.match(/-v(\d+)$/i)?.[1]||"1";
-    opt.textContent=[base,artist].filter(Boolean).join(" — ")+"  ·  v"+rev+(tag&&!/^--?auto/i.test(tag)?"  ·  "+tag:"");
+    opt.textContent=[base,artist].filter(Boolean).join(" — ")+"  ·  v"+rev+(s.recovered?"  ·  Recovered":"")+(tag&&!/^--?auto/i.test(tag)?"  ·  "+tag:"");
     opt.title = s.song_id;
     grpSongs.appendChild(opt);
   });

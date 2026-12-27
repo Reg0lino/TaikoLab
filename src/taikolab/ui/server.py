@@ -2257,7 +2257,8 @@ def create_app() -> FastAPI:
                 if not d.is_dir() or d.name == "saved_projects" or d.name.startswith("_"):
                     continue
                 if (d / "analysis.json").is_file():
-                    item = {"song_id": d.name, "has_overrides": (d / "overrides.json").exists()}
+                    item = {"song_id": d.name, "has_overrides": (d / "overrides.json").exists(),
+                            "recovered": (d / "recovery_provenance.json").is_file()}
                     if labels:
                         try:
                             if item["has_overrides"]:
@@ -2274,6 +2275,31 @@ def create_app() -> FastAPI:
                     if tja_path.is_file()
                 )
         return {"songs": songs, "tja_charts": tja_charts}
+
+    @app.get("/api/recovery/catalog")
+    def recovery_catalog_api():
+        from taikolab.ui.recovery import catalog
+        try:
+            return {"archives": catalog(load_config())}
+        except (OSError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/recovery/inspect")
+    def recovery_inspect_api(archive_id: str):
+        from taikolab.ui.recovery import inspect_archive
+        try:
+            return inspect_archive(load_config(), archive_id, _validate_manual_rolls)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/recovery/restore")
+    def recovery_restore_api(payload: dict):
+        from taikolab.ui.recovery import restore
+        try:
+            return restore(load_config(), str(payload.get("archive_id","")), str(payload.get("token","")),
+                           str(payload.get("mode","")), _validate_manual_rolls)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/api/editor/files/{song_id}")
     def editor_locations(song_id: str):

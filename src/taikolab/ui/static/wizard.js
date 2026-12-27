@@ -139,7 +139,7 @@ function workspaceLabel(item){
   const title=baseSongTitle(item.title||item.label?.split(" — ")[0]||item.song_id,item.tag||"");
   const artist=item.artist||item.label?.split(" — ").slice(1).join(" — ")||"";
   const revision=item.song_id.match(/-v(\d+)$/i)?.[1]||"1";
-  return [title,artist].filter(Boolean).join(" — ")+"  ·  v"+revision+(item.tag&&!/^--?auto/i.test(item.tag)?"  ·  "+item.tag:"");
+  return [title,artist].filter(Boolean).join(" — ")+"  ·  v"+revision+(item.recovered?"  ·  Recovered":"")+(item.tag&&!/^--?auto/i.test(item.tag)?"  ·  "+item.tag:"");
 }
 async function refreshWorkspaceChoices(){
   const select=document.getElementById("workspaceSelect"),previous=activeDraft?"project:"+activeDraft:activeWorkspace;
@@ -902,6 +902,10 @@ function setupEventListeners() {
   document.getElementById("workspaceSelect").addEventListener("change",e=>selectWorkspace(e.target.value));
   document.getElementById("btnNewWorkspace").addEventListener("click",()=>selectWorkspace(""));
   document.getElementById("btnRefreshWorkspaces").addEventListener("click",()=>{if(!workspaceLoading&&!wizardState.building)refreshWorkspaceChoices();});
+  document.getElementById("btnRecoveryManager").addEventListener("click",()=>{
+    if(workspaceLoading||wizardState.building)return labNotice("Finish the current Builder operation first.");
+    window.TaikoRecovery.open(refreshWorkspaceChoices);
+  });
   window.addEventListener("pagehide", saveWizardSession);
 
   // Version Tag Buttons
