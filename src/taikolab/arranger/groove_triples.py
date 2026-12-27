@@ -1164,6 +1164,10 @@ def _compound_12_patterns(
     """Downbeat-anchored 12-slot patterns for 6/8 (beats 0, 6) and 3/4 (beats 0, 4, 8)."""
     p, s = _voice_pair(don_kat_balance, 0)
     specs: list[str] = []
+    # Temporary musical policy: no synthetic isolated pairs in compound/waltz
+    # templates, even if a section explicitly requests double density.
+    if (numerator, denominator) != (4, 4):
+        include_doubles = False
 
     if not include_triples:
         if include_quads:
@@ -1185,7 +1189,7 @@ def _compound_12_patterns(
             "aaa_b_aaa_b_",
             "bbb_a_bbb_a_",
         ])
-        if syncopation >= 0.30 or complexity >= 0.40:
+        if include_doubles and (syncopation >= 0.30 or complexity >= 0.40):
             specs.extend(["a_aa_b_aa_b_", "aaa_b_a_bb_a"])
         if include_quads:
             specs.extend(["a_b_b_aaaab_", "a_b_b_aabba_"])
@@ -1197,7 +1201,7 @@ def _compound_12_patterns(
             "aaa_b_a_aaa_",
             "bbb_a_b_aaa_",
         ])
-        if syncopation >= 0.30 or complexity >= 0.40:
+        if include_doubles and (syncopation >= 0.30 or complexity >= 0.40):
             specs.extend(["a_aa_b_a_aa_", "aaa_a_b_aa_b"])
         if include_quads:
             specs.extend(["a_b_a_b_aaaa", "a_b_a_b_aabb"])

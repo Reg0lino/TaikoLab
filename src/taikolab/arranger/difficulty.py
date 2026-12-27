@@ -381,6 +381,14 @@ def build_course(
         effective_analysis = analysis
 
     plans = build_measure_plans(slots, effective_analysis, effective_rule_diff, cfg, overrides)
+    # Apply after the planner as well so late section overrides cannot re-enable
+    # synthetic double pockets. The actual source hit mapper is untouched.
+    non44 = sum((s.numerator, s.denominator) != (4, 4) for s in slots)
+    if non44:
+        plans = [replace(p, groove_double_density=0.0)
+                 if (s.numerator, s.denominator) != (4, 4) and p.groove_double_density
+                 else p for s,p in zip(slots, plans)]
+        print(f"[TaikoLab Meter Policy] {effective_rule_diff}: generated double families disabled on {non44} non-4/4 bars; source hits retained.")
     if any(p.free_timing for p in plans):
         slots = [
             MeasureSlot(

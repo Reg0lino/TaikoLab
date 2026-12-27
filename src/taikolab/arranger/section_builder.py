@@ -571,7 +571,7 @@ def build_measure_plans(
                 phrasing_lead=sec_lead,
                 groove_triple_style=sec_triple_style,
                 groove_phrase_cadence=sec_phrase_cadence,
-                groove_double_density=(0.0 if sec_free_timing else sec_double_density),
+                groove_double_density=(0.0 if sec_free_timing or (s.numerator, s.denominator) != (4, 4) else sec_double_density),
                 groove_quad_density=(0.0 if sec_free_timing else sec_quad_density),
                 groove_stream_density=(0.0 if sec_free_timing else groove_stream_density),
                 snare_upbeat_triple_chance=sec_snare_upbeat,
