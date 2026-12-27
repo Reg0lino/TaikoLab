@@ -1652,23 +1652,27 @@ async function guidedAlignment(){
   ov.barline_times=timingRawBarlines(first);
   const result=document.getElementById("guidedAlignmentResult");
   alignmentAnchorBusy=true;updateAlignmentAnchorUI();
-  result.textContent="Analyzing audio from highway #"+start+"…";
+  const mode=document.getElementById("guidedAlignmentMode").value;
+  result.textContent=(mode==="raw_midi_reseed"?"Reconstructing raw MIDI timing":"Polishing accepted timing")+" from highway #"+start+" at "+a.audio_time_sec.toFixed(4)+"s…";
   editorDiagnostic("editor",result.textContent+" Locked intro and existing notes preserved.");
   try{
     const res=await fetch(`/api/songs/${encodeURIComponent(state.songId)}/alignment/guided-preview`,{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart,source_bar_index:a.source_bar_index})
+      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart,source_bar_index:a.source_bar_index,mode})
     });
     const data=await res.json();
     if(!timingRequestCurrent(token)){result.textContent="Alignment preview discarded: chart changed.";return;}
     if(!res.ok)throw Error(typeof data.detail==="string"?data.detail:"Guided alignment failed.");
     const q=data.summary;
     const stats=q.before==null?"":` Onset score ${q.before.toFixed(3)} → ${q.after.toFixed(3)} (heuristic).`;
-    result.textContent=q.reason+stats;
+    const details=q.mode==="raw_midi_reseed"&&q.source_seed_end_sec!=null
+      ? ` Raw MIDI seed end ${q.source_seed_end_sec}s; previous end ${q.existing_end_sec}s; candidate end ${q.proposed_end_sec}s. Seed deviation ${q.max_seed_shift_ms}ms; worse evidence bars ${q.worse_evidence_bars??0}.`
+      : "";
+    result.textContent=q.reason+stats+details;
     editorDiagnostic("editor","Guided alignment preview: "+result.textContent);
     if(!data.changed){showToast(q.reason);return;}
     const msg=`From highway #${start}: ${q.changed_barlines} barline(s) would move, maximum ${q.max_move_ms} ms.
-${q.evidence_bars} bars had kick/snare evidence.${stats}
+${q.evidence_bars} bars had kick/snare evidence.${stats}${details}
 
 The opening, saved anchors, meter, note patterns and other difficulties stay intact; all difficulties share the corrected timing. Section boundaries and original analysis are not rewritten. This is a timing edit, not a new audio import. Verify by ear after applying. Undo restores the previous grid. Save/export when ready.`;
     if(!await labConfirm("Apply guided realignment?",msg,"Apply timing")){result.textContent="Preview discarded. Grid unchanged.";return;}

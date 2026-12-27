@@ -138,7 +138,7 @@ def propose(times, templates, meters, start, locks, t, bands, audio_duration, of
     return proposed.tolist(), summary
 
 
-def guided_preview(analysis, overrides, chart, source_index, audio_path):
+def guided_preview(analysis, overrides, chart, source_index, audio_path, *, folder=None, mode="raw_midi_reseed"):
     from taikolab.arranger.alignment_anchors import validate_anchors, verify_chart
     validate_anchors(analysis, overrides, chart)
     mapping, first = verify_chart(analysis, overrides, chart)
@@ -154,11 +154,22 @@ def guided_preview(analysis, overrides, chart, source_index, audio_path):
     if len(first)-start > 600:
         raise ValueError("Guided repair currently supports up to 600 measures after the anchor.")
     times = [m.start_sec for m in first]+[first[-1].end_sec]
-    templates = source_templates(analysis,mapping,len(first))
+    if mode == "raw_midi_reseed":
+        if folder is None:
+            raise ValueError("Raw MIDI reconstruction requires the workspace folder.")
+        templates = raw_templates(analysis,mapping,len(first),folder)
+        solver = rebuild_from_source
+    elif mode == "local_polish":
+        templates = source_templates(analysis,mapping,len(first))
+        solver = propose
+    else:
+        raise ValueError("Unknown anchor alignment mode.")
     t,bands,duration = audio_evidence(audio_path)
-    result, summary = propose(times, templates, [(m.numerator,m.denominator) for m in first],
+    result, summary = solver(times, templates, [(m.numerator,m.denominator) for m in first],
         start, locks, t,bands,duration, (overrides.global_offset_ms or 0)/1000,
         fixed_tail=overrides.trim_end_sec is not None)
+    summary.setdefault("mode",mode)
+    summary["anchor_audio_sec"]=round(times[start]+(overrides.global_offset_ms or 0)/1000,4)
     # Verify the exact future grid before returning. Notes and all course metadata stay intact.
     if result != times:
         ov=overrides.model_copy(deep=True)
@@ -176,3 +187,158 @@ def guided_preview(analysis, overrides, chart, source_index, audio_path):
     summary["start_bar"]=start
     summary["locked_barlines"]=len(locks)
     return {"barline_times":result, "changed":result!=times, "summary":summary}
+
+
+def raw_templates(analysis, mapping, count, folder):
+    """Rebuild duration + hit phases from verified raw MIDI, not its previous audio warp."""
+    import hashlib
+    import mido
+    from taikolab.ingest.alignment.artifact import load_alignment_artifact
+
+    artifact = load_alignment_artifact(folder)
+    if artifact is None:
+        raise ValueError("No verified captured alignment artifact. Cannot reconstruct source timing.")
+    paths = [folder/"input.mid", folder/"input.midi"]
+    path = next((p for p in paths if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest()==artifact.midi_sha256), None)
+    if path is None:
+        raise ValueError("Original staged MIDI is missing or differs from captured alignment.")
+    # Check retained audio geometry against the capture before trusting its source coordinates.
+    outputs = list(artifact.output_bars)
+    spans = analysis.midi_measure_spans
+    resolved=[]
+    j=0
+    for idx,span in enumerate(spans):
+        while j<len(outputs) and outputs[j].audio_end_sec < span.end_sec-.025:
+            j+=1
+        if j>=len(outputs):
+            raise ValueError("Captured output-to-MIDI mapping is incomplete.")
+        b=outputs[j]
+        if (abs(b.audio_start_sec-span.start_sec)>.025 or abs(b.audio_end_sec-span.end_sec)>.025
+            or (b.numerator,b.denominator)!=(span.numerator,span.denominator)
+            or b.source_end_sec<=b.source_start_sec):
+            raise ValueError("Captured source geometry is clipped or differs from analysis. Numbered repair is unsafe.")
+        a,c=float(b.source_start_sec),float(b.source_end_sec)
+        full=float(b.full_audio_end_sec-b.full_audio_start_sec)
+        if full<=0:
+            raise ValueError("Captured raw span duration is invalid.")
+        if abs(b.audio_start_sec-b.full_audio_start_sec)>.001 or abs(b.audio_end_sec-b.full_audio_end_sec)>.001:
+            if idx not in (0,len(spans)-1):
+                raise ValueError("Internal clipped MIDI span; source reconstruction is unsafe.")
+            a,c=(a+(c-a)*(b.audio_start_sec-b.full_audio_start_sec)/full,
+                 a+(c-a)*(b.audio_end_sec-b.full_audio_start_sec)/full)
+        resolved.append((a,c))
+        j+=1
+    if any(abs(a[1]-b[0])>.015 for a,b in zip(resolved,resolved[1:])):
+        raise ValueError("Captured raw source spans are not contiguous.")
+    # Mido iteration integrates the original tempo map into seconds.
+    hits=[]; clock=0.
+    for msg in mido.MidiFile(str(path)):
+        clock+=msg.time
+        if (msg.type=="note_on" and msg.velocity>0 and msg.channel==9
+            and msg.note in (35,36,37,38,40)):
+            hits.append((clock,int(msg.note not in (35,36))))
+    hit_times=np.array([t for t,k in hits])
+    result=[]
+    for group in mapping[:count]:
+        a,b=resolved[group[0]][0],resolved[group[-1]][1]
+        left,right=np.searchsorted(hit_times,[a-1e-7,b-1e-7])
+        events=sorted(set((round(max(0.,(t-a)/(b-a)),6),k) for t,k in hits[left:right]))
+        result.append((b-a,events))
+    if not any(events for _,events in result):
+        raise ValueError("No raw MIDI kick/snare events could be verified.")
+    return result
+
+
+def source_seed(times, templates, start, locks, fixed_tail=False):
+    """Exact selected anchor; subsequent pins partition the raw tempo map."""
+    old=np.asarray(times,dtype=float)
+    seed=old.copy()
+    n=len(templates)
+    fixed=sorted({i for i in locks if start<=i<n}|({n} if fixed_tail else set()))
+    if not fixed or fixed[0]!=start:
+        raise ValueError("Select a locked starting measure.")
+    for left,right in zip(fixed,fixed[1:]+[n]):
+        if left==right:continue
+        cumulative=np.r_[0.,np.cumsum([d for d,_ in templates[left:right]])]
+        ratio=(old[right]-old[left])/cumulative[-1] if right in fixed else 1.
+        if not .65<=ratio<=1.5:
+            raise ValueError("Locked interval is incompatible with the raw MIDI tempo map.")
+        seed[left:right+1]=old[left]+cumulative*ratio
+        if right in fixed:seed[right]=old[right]
+    return seed
+
+
+def rebuild_from_source(times, templates, meters, start, locks, t, bands, audio_duration, offset=0., fixed_tail=False):
+    """Constrained raw-tempo-seeded DP with a free end and independent old-grid comparison."""
+    old=np.asarray(times,dtype=float)
+    seed=source_seed(times,templates,start,locks,fixed_tail)
+    n=len(templates)
+    # 20ms lattice near the raw source forecast. Local step constraints prevent
+    # arbitrary phase jumps, yet successive errors may accumulate over many bars.
+    step=.020
+    radius=3.
+    shifts=np.arange(-round(radius/step),round(radius/step)+1)*step
+    z=len(shifts)//2
+    states=np.arange(len(shifts))
+    prev=np.full(len(shifts),-np.inf);prev[z]=0.
+    end_limit=max(audio_duration,old[-1]+offset)
+    backs=[]; evidence_indices=[]
+    fixed=set(locks)|({n} if fixed_tail else set())
+    for i in range(start,n):
+        dur,events=templates[i]
+        good=len(events)>=2 and len({p for p,k in events})>=2
+        nominal=seed[i+1]-seed[i]
+        limit=min(.40,max(.06,nominal*.18))
+        # predecessor indices for each possible end; restrict per-measure stretch.
+        steps=np.arange(-int(limit/step),int(limit/step)+1)
+        pred=states[:,None]+steps[None,:]
+        valid=(pred>=0)&(pred<len(shifts))
+        pred=np.clip(pred,0,len(shifts)-1)
+        a=seed[i]+shifts[pred]+offset
+        b=seed[i+1]+shifts[:,None]+offset
+        length=b-a
+        pulse=240*meters[i][0]/meters[i][1]
+        valid &= (length>=.12)&(pulse/np.maximum(length,.001)>25)&(pulse/np.maximum(length,.001)<480)
+        valid &= (a>=0)&(b<=end_limit+1e-8)
+        if i+1 in fixed:valid &= states[:,None]==z
+        if not good:valid &= steps[None,:]==0
+        evidence=score_bar(a,b,events,t,bands) if good else np.zeros_like(length)
+        if good:evidence_indices.append(i)
+        # Favor consistent durations and discourage unsupported drift.
+        penalty=.14*np.abs(length-nominal)/max(limit,.001)+.015*np.abs(shifts[:,None])/radius
+        values=np.where(valid,prev[pred]+evidence-penalty,-np.inf)
+        best=np.argmax(values,axis=1)
+        prev=values[states,best]
+        backs.append(pred[states,best])
+    if not np.isfinite(prev).any() or len(evidence_indices)<3:
+        return list(times),{"reason":"Raw MIDI search found no safe path or insufficient drum evidence. Existing grid unchanged.","evidence_bars":len(evidence_indices)}
+    j=int(np.argmax(prev));path=[j]
+    for back in reversed(backs):
+        j=int(back[j]);path.append(j)
+    path.reverse()
+    proposal=seed.copy();proposal[start:]+=shifts[path]
+    proposal[:start+1]=old[:start+1]
+    for i in fixed:proposal[i]=old[i]
+    def scores(grid):
+        return np.array([float(score_bar(grid[i]+offset,grid[i+1]+offset,templates[i][1],t,bands)) for i in evidence_indices])
+    before,after=scores(old),scores(proposal)
+    gain=float(np.mean(after-before))
+    summary={"evidence_bars":len(evidence_indices),"before":round(float(before.mean()),3),
+             "after":round(float(after.mean()),3),"gain":round(gain,3),"mode":"raw_midi_reseed",
+             "source_seed_end_sec":round(float(seed[-1]+offset),3),
+             "existing_end_sec":round(float(old[-1]+offset),3),
+             "proposed_end_sec":round(float(proposal[-1]+offset),3),
+             "max_seed_shift_ms":round(float(np.max(np.abs(seed-old)))*1000)}
+    # Evaluate against existing chart, not seed. Require gains across the range
+    # rather than allowing a few dramatic wins to mask many degraded bars.
+    worse=int(np.sum(after<before-.12))
+    summary["worse_evidence_bars"]=worse
+    if gain<.035 or worse>len(before)*.20 or float(after.mean())<.25:
+        return list(times),{**summary,"reason":"Raw-source reconstruction did not improve enough over the existing grid. No change made."}
+    # If the search runs into its radius limit, don't present a truncated solution.
+    if any(abs(shifts[k])>=radius-step for k in path):
+        return list(times),{**summary,"reason":"Raw-source search reached its drift limit. Add a later lock and retry; no change made."}
+    summary.update(changed_barlines=int(np.sum(np.abs(proposal-old)>.001)),
+                   max_move_ms=round(float(np.max(np.abs(proposal-old)))*1000),
+                   reason="Reconstructed from raw MIDI tempo and locked audio anchor. Onset agreement improved; verify by ear.")
+    return proposal.tolist(),summary
