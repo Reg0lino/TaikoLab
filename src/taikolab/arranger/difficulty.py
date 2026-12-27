@@ -526,7 +526,9 @@ def build_course(
     report_trace = {}
     groove_stats = {}
     pace_stats = {}
-    legacy_protected = protected_fills | source_pattern_bars | evidence_bars | groove_aware_bars
+    from .odd_meter_pockets import compound_claims
+    compound_reserved = compound_claims(measures, plans, effective_rule_diff)
+    legacy_protected = protected_fills | source_pattern_bars | evidence_bars | groove_aware_bars | compound_reserved
     from .section_motifs import SectionMotifs
     classic_motif_stats = {}
     if any(p.groove_triple_style=="hybrid" for p in plans):
@@ -585,10 +587,19 @@ def build_course(
     if groove_aware_bars:
         measures, groove_stats = apply_groove_with_fallback(
             analysis, measures, plans, fused, overrides,
-            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()) | compound_reserved,
             warped=warped, drum_candidates=drum_cands, difficulty=difficulty, trace=report_trace,
         )
         print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
+    from .odd_meter_pockets import apply_meter_pockets
+    meter_stats = apply_meter_pockets(
+        measures, slots, plans, fused, overrides, effective_rule_diff,
+        protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+        report_baseline, report_trace,
+    )
+    if meter_stats["eligible"] or meter_stats.get("compound_claimed"):
+        groove_stats["meter_pockets"] = meter_stats
+        print(f"[TaikoLab Meter Pockets] {effective_rule_diff}: {meter_stats}")
     if audit is not None:
         audit.measures("patterns", measures)
 
