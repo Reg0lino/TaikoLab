@@ -1261,7 +1261,7 @@ function timingRequestCurrent(token) {
 
 async function deriveTimingGrid(patch, label) {
   if (!timingEditAllowed()) return false;
-  if(state.data?.overrides?.meter_pair_starts?.length && Object.hasOwn(patch,"custom_downbeats")){
+  if((state.data?.overrides?.meter_pair_starts?.length || state.data?.overrides?.meter_pair_singletons?.length) && Object.hasOwn(patch,"custom_downbeats")){
     showToast("Tap-derived regridding is unavailable on paired grids. Undo pairing first.");return false;
   }
   if (state.importId && label !== "Reset Grid") {
@@ -3795,7 +3795,7 @@ async function rebuildChart(exportToSim = false, locked = null, startupPreroll =
 
 // --- Numpad-0 Tap Recording Logic ---
 function toggleTapArm() {
-  if(state.data?.overrides?.meter_pair_starts?.length)return showToast("Tap recording is unavailable on paired grids. Undo pairing first.");
+  if((state.data?.overrides?.meter_pair_starts?.length || state.data?.overrides?.meter_pair_singletons?.length))return showToast("Tap recording is unavailable on paired grids. Undo pairing first.");
   if (!state.tapArmed && (!timingEditAllowed() || state.importId)) return;
   state.tapArmed = !state.tapArmed;
   const btn = document.getElementById("btnArmTap");
@@ -6718,7 +6718,7 @@ document.getElementById("customScenePresetInput")?.addEventListener("change", (e
 });
 
 document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () => {
-  if(state.data?.overrides?.meter_pair_starts?.length)return showToast("Source-index Auto-Sync is unavailable on paired grids. Manual grid movement is supported.");
+  if((state.data?.overrides?.meter_pair_starts?.length || state.data?.overrides?.meter_pair_singletons?.length))return showToast("Source-index Auto-Sync is unavailable on paired grids. Manual grid movement is supported.");
   if (!state.data || state.importId) {
     showToast("Auto-Sync Between Pins works on workspace songs with audio.");
     return;
@@ -7996,19 +7996,23 @@ document.getElementById("btnPreviewMeterPair")?.addEventListener("click", async 
   if (document.getElementById("meterPairScope").value==="section" && !range) return showToast("Select a section first.");
   const token=timingRequestStamp();
   const button=document.getElementById("btnPreviewMeterPair");
+  const repair=document.getElementById("meterPairLegacyScroll");
+  const repairLegacy=!!repair?.checked;
   button.disabled=true;
   try {
     const res=await fetch(`/api/songs/${encodeURIComponent(state.songId)}/grid/pair-meter`,{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({overrides:state.data.overrides,chart_snapshot:state.data.chart,section_range:range})
+      body:JSON.stringify({overrides:state.data.overrides,chart_snapshot:state.data.chart,section_range:range,repair_legacy_scroll:repairLegacy})
     });
     const data=await res.json();
     if(!timingRequestCurrent(token))return;
     if(!res.ok)throw Error(typeof data.detail==="string"?data.detail:"Meter conversion rejected.");
     const q=data.summary;
-    const skip=Object.entries(q.skipped||{}).map(([k,v])=>k.replaceAll("_"," ")+": "+v).join(", ");
-    const message=`${q.pairs} pairs: ${q.old_bars} → ${q.new_bars} bars. Maximum note adjustment ${q.max_note_shift_ms} ms. All courses, no regeneration. Skipped candidates: ${skip||"none"}. Source analysis and audio remain unchanged. Undo restores the original grid.`;
-    const accepted=await labDialog("Apply 3/4 → 6/8 meter pairing",message,
+    const detail=rows=>(rows||[]).map(r=>"#"+r.bar+" ("+r.reason.replaceAll("_"," ")+")").join(", ");
+    const kept=detail(q.retained_bars);
+    const legacyNote=q.legacy_scroll_bars ? ` One-time correction: halve the current scroll multiplier in ${q.legacy_scroll_bars} previously paired bars. Only apply if those bars are visibly doubled; deliberate later scroll changes will also be halved.` : "";
+    const message=`${q.pairs} new 6/8 pairs; ${q.singletons} remaining bars converted to 3/8. ${q.old_bars} → ${q.new_bars} bars. Maximum note adjustment ${q.max_note_shift_ms} ms. Existing scroll multipliers preserved except explicit legacy correction.${legacyNote} Retained 3/4 bars: ${kept||"none in scope"}. All courses; no regeneration. Undo restores prior grid.`;
+    const accepted=await labDialog("Apply 3/4 → 6/8 / 3/8",message,
       [["cancel","Cancel"],["apply","Apply paired meter","btn-accent"]]);
     if(accepted!=="apply"||!timingRequestCurrent(token))return;
     saveUndoPoint("Pair 3/4 bars into 6/8");
@@ -8017,8 +8021,9 @@ document.getElementById("btnPreviewMeterPair")?.addEventListener("click", async 
     state.data={...state.data,chart:data.chart,overrides:data.overrides,diagnostics:data.diagnostics};
     finishTimingEdit();
     populateChartControls();
-    editorDiagnostic("editor","Meter pairing applied: "+message);
-    showToast(`Paired ${q.pairs} bars. Save/export when ready.`);
+    if(repair)repair.checked=false;
+    editorDiagnostic("editor","Meter conversion applied: "+message+" Remainder source bars: "+(detail(q.singleton_bars)||"none"));
+    showToast(`${q.pairs} pairs, ${q.singletons} remainders, ${q.legacy_scroll_bars} scroll repairs. Save/export when ready.`);
   }catch(error){if(timingRequestCurrent(token))showToast(error.message);}
   finally{button.disabled=false;}
 });
@@ -8028,7 +8033,7 @@ document.getElementById("barMeterSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
   e.target.value = "";
   if (!val || !selectionOperationReady() || !timingEditAllowed()) return;
-  if(state.data.overrides.meter_pair_starts?.length)return showToast("Per-bar meter changes on paired grids are not supported yet. Undo pairing first.");
+  if((state.data.overrides.meter_pair_starts?.length || state.data.overrides.meter_pair_singletons?.length))return showToast("Per-bar meter changes on paired grids are not supported yet. Undo pairing first.");
   const [n,d] = val.split("/").map(Number);
   const course = getActiveCourse();
   if (!course?.measures.length) return;

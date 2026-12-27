@@ -315,7 +315,7 @@ def build_course(
     repair_manual_rolls: bool = False,
     audit=None,
 ) -> ChartDifficulty:
-    if overrides and overrides.meter_pair_starts:
+    if overrides and (overrides.meter_pair_starts or overrides.meter_pair_singletons):
         from taikolab.arranger.meter_pairing import paired_analysis
         analysis = paired_analysis(analysis, overrides, base_slots or slots)
     effective_rule_diff = rule_difficulty or difficulty

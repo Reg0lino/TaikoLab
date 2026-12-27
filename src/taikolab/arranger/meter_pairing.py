@@ -19,7 +19,7 @@ def groups(count, starts):
         i += 2 if pair else 1
 
 def pair_slots(slots, ov):
-    if not ov or not ov.meter_pair_starts:
+    if not ov or not (ov.meter_pair_starts or ov.meter_pair_singletons):
         return slots
     if len(slots) != ov.meter_pair_source_count:
         raise ValueError("Source grid changed since meter pairing. Undo pairing or restore its original source grid.")
@@ -27,7 +27,13 @@ def pair_slots(slots, ov):
     for group in groups(len(slots), ov.meter_pair_starts):
         a = slots[group[0]]
         if len(group) == 1:
-            out.append(replace(a, measure_idx=len(out)))
+            if group[0] in ov.meter_pair_singletons:
+                if (a.numerator,a.denominator)!=(3,4):
+                    raise ValueError("A reinterpreted source bar is no longer 3/4.")
+                out.append(replace(a, measure_idx=len(out), numerator=3, denominator=8,
+                                   bpm=90/(a.end_sec-a.start_sec)))
+            else:
+                out.append(replace(a, measure_idx=len(out)))
             continue
         b = slots[group[1]]
         if (a.numerator,a.denominator,b.numerator,b.denominator)!=(3,4,3,4) or abs(a.end_sec-b.start_sec)>EPS:
@@ -42,7 +48,7 @@ def pair_slots(slots, ov):
 
 def paired_analysis(analysis, ov, base_slots=None):
     """Remap bar-indexed hints for arranger consumers; never write source analysis."""
-    if not ov or not ov.meter_pair_starts:
+    if not ov or not (ov.meter_pair_starts or ov.meter_pair_singletons):
         return analysis
     mapping={}
     gs=list(groups(ov.meter_pair_source_count,ov.meter_pair_starts))
@@ -53,8 +59,8 @@ def paired_analysis(analysis, ov, base_slots=None):
         changes={}
         for key in ("accent_bars","tremolo_bars","palm_mute_bars"):
             changes[key]=sorted({mapping[x] for x in getattr(hints,key) if x in mapping})
-        changes["bar_meters"]={i:(6,8) if len(g)==2 else hints.bar_meters[g[0]]
-            for i,g in enumerate(gs) if len(g)==2 or g[0] in hints.bar_meters}
+        changes["bar_meters"]={i:((6,8) if len(g)==2 else (3,8) if g[0] in ov.meter_pair_singletons else hints.bar_meters[g[0]])
+            for i,g in enumerate(gs) if len(g)==2 or g[0] in ov.meter_pair_singletons or g[0] in hints.bar_meters}
         changes["sections"]=[m.model_copy(update={"bar_idx":mapping[m.bar_idx]})
             for m in hints.sections if m.bar_idx in mapping]
         hints=hints.model_copy(update=changes)
@@ -63,8 +69,11 @@ def paired_analysis(analysis, ov, base_slots=None):
         if len(spans)!=ov.meter_pair_source_count:
             spans=None
         else:
-            spans=tuple(spans[g[0]] if len(g)==1 else spans[g[0]].model_copy(update={
-                "end_sec":spans[g[1]].end_sec,"numerator":6,"denominator":8,"musicxml_dense_grid":False})
+            spans=tuple(
+                spans[g[0]].model_copy(update={"end_sec":spans[g[1]].end_sec,"numerator":6,"denominator":8,"musicxml_dense_grid":False})
+                if len(g)==2 else
+                spans[g[0]].model_copy(update={"numerator":3,"denominator":8})
+                if g[0] in ov.meter_pair_singletons else spans[g[0]]
                 for g in gs)
     changes={"gp_hints":hints,"midi_measure_spans":spans}
     if base_slots:
@@ -86,7 +95,7 @@ def join_notes(a,b):
     events=[(m.start_sec+(m.end_sec-m.start_sec)*i/len(m.notes),int(n))
             for m in (a,b) for i,n in enumerate(m.notes) if n]
     natural=lcm(2*len(a.notes),2*len(b.notes))
-    for size in sorted({natural,48,96,120,192,240,384,480,720,960}):
+    for size in dict.fromkeys([natural,48,96,120,192,240,384,480,720,960]):
         if size>960: continue
         notes=[0]*size
         worst=0.
@@ -100,11 +109,13 @@ def join_notes(a,b):
             return notes,worst
     return None
 
-def preview_pairing(analysis, ov, chart, scope=None):
+def preview_pairing(analysis, ov, chart, scope=None, repair_legacy_scroll=False):
     """Return a complete candidate; no file writes or arrangement generation."""
     from taikolab.arranger.quantizer import build_base_and_warped_slots
-    if ov.meter_pair_starts:
-        raise ValueError("This workspace already uses paired meter. Undo to the original grid before converting another range.")
+    existing = bool(ov.meter_pair_starts or ov.meter_pair_singletons)
+    legacy = bool(ov.meter_pair_starts and not ov.meter_pair_scroll_fixed)
+    if repair_legacy_scroll and (not legacy or scope is not None):
+        raise ValueError("Legacy scroll correction requires an old paired workspace and Whole song scope.")
     if ov.trim_end_sec is not None:
         raise ValueError("Meter pairing currently requires an untrimmed workspace. Keep your existing cutoff until the next sprint.")
     if not chart.courses or not chart.courses[0].measures:
@@ -135,8 +146,14 @@ def preview_pairing(analysis, ov, chart, scope=None):
     gp_boundary={m.bar_idx for m in markers}
     source_bounds=[m.time_sec for m in markers if m.time_sec is not None]
     chart_bounds=[t for sec in ov.sections for t in (sec.start_sec,sec.end_sec)]
-    starts=[];merged={};skipped=Counter();worst=0.;i=0
-    while i+1<count:
+    # Existing conversions retain their accepted mapping, even after manual grid edits.
+    current_groups=list(groups(ov.meter_pair_source_count,ov.meter_pair_starts)) if existing else [(i,) for i in range(count)]
+    if len(current_groups)!=count:
+        raise ValueError("Existing source mapping does not match the chart.")
+    starts=list(ov.meter_pair_starts); merged={}; skipped=Counter(); reasons={}; worst=0.;i=0
+    # Only join unconverted charts. Existing leftovers can be repaired in place
+    # without remapping the current edit ledger or discarding corrected barlines.
+    while not existing and i+1<count:
         a,b=first[i:i+2]
         if (a.numerator,a.denominator,b.numerator,b.denominator)!=(3,4,3,4):
             i+=1;continue
@@ -148,7 +165,7 @@ def preview_pairing(analysis, ov, chart, scope=None):
         if i in protected or i+1 in protected: reason="manual_edits"
         elif i+1 in gp_boundary or any(a.start_sec+EPS<t<b.end_sec-EPS for t in chart_bounds) or any(sa.start_sec+EPS<t<sb.end_sec-EPS for t in source_bounds):
             reason="section_boundary"
-        elif not 25<180/dur<480: reason="bpm"
+        elif not 25<180/dur<480 or not 25<180/(sb.end_sec-sa.start_sec)<480: reason="bpm"
         elif abs((a.end_sec-a.start_sec) - dur*(sa.end_sec-sa.start_sec)/(sb.end_sec-sa.start_sec))>0.004:
             reason="source_warp"
         else:
@@ -158,10 +175,11 @@ def preview_pairing(analysis, ov, chart, scope=None):
                 if (x.free_timing or y.free_timing or x.gogo!=y.gogo or x.barline_off!=y.barline_off):
                     reason="chart_effects";break
                 # Preserve approximate visual velocity. Do not absorb genuine scroll jumps.
-                sx,sy=x.bpm*x.scroll,y.bpm*y.scroll
-                if abs(sx-sy)>0.08*max(sx,sy):
+                # Generated chart scroll is a multiplier of the target highway
+                # speed, not BPM. Keep authored scroll changes as separate bars.
+                if abs(x.scroll-y.scroll)>max(.003,.002*max(x.scroll,y.scroll)):
                     reason="scroll_change";break
-                scroll=(sx*(x.end_sec-x.start_sec)+sy*(y.end_sec-y.start_sec))/(dur*(180/dur))
+                scroll=(x.scroll*(x.end_sec-x.start_sec)+y.scroll*(y.end_sec-y.start_sec))/dur
                 if not 0<scroll<=10:
                     reason="scroll_limit";break
                 result=join_notes(x,y)
@@ -173,20 +191,56 @@ def preview_pairing(analysis, ov, chart, scope=None):
             if not reason:
                 starts.append(i);merged[i]=candidate
                 worst=max(worst,max(e for _,e in candidate.values()));i+=2;continue
-        skipped[reason]+=1;i+=1
-    if not starts:
-        raise ValueError("No safe adjacent 3/4 pairs found. "+str(dict(skipped)))
-    gs=list(groups(count,starts));mapping={old:j for j,g in enumerate(gs) for old in g}
+        skipped[reason]+=1
+        reasons.setdefault(i,reason);reasons.setdefault(i+1,reason)
+        i+=1
+    joined={i for start in merged for i in (start,start+1)}
+    singletons=set(ov.meter_pair_singletons)
+    singles=[]; retained=[]; repaired=[]
+    for i,m in enumerate(first):
+        if (m.numerator,m.denominator)!=(3,4) or i in joined:
+            continue
+        if scope and (m.start_sec<scope[0]-1e-6 or m.end_sec>scope[1]+1e-6):
+            continue
+        # One bar at half quarter-BPM is a 3/8, not a new 6/8 bar.
+        # Keep all edit identities, section boundaries, effects and note slots.
+        if any(c.measures[i].free_timing for c in chart.courses):
+            retained.append({"bar":i+1,"reason":"free_timing"});continue
+        if not 25<90/(m.end_sec-m.start_sec)<480 or not 25<90/(prior_base[i].end_sec-prior_base[i].start_sec)<480:
+            retained.append({"bar":i+1,"reason":"bpm_limit"});continue
+        if len(current_groups[i])!=1:
+            retained.append({"bar":i+1,"reason":"source_mapping"});continue
+        singletons.add(current_groups[i][0]);singles.append(i)
+    if repair_legacy_scroll:
+        repaired=[i for i,g in enumerate(current_groups) if len(g)==2]
+        if any(not .1 <= c.measures[i].scroll <= 10 for c in chart.courses for i in repaired):
+            raise ValueError("Legacy scroll correction would exceed supported scroll limits.")
+    if not merged and not singles and not repaired:
+        raise ValueError("No eligible 3/4 bars or requested legacy scroll correction. Retained: "+str(retained))
+    # On an existing paired chart all current bar indices remain stable.
+    current_output=list(groups(count,starts)) if not existing else [(i,) for i in range(count)]
+    mapping={old:j for j,g in enumerate(current_output) for old in g}
     out=chart.model_copy(deep=True)
     for c in out.courses:
         old=c.measures
-        c.measures=[(merged[g[0]][c.difficulty][0] if len(g)==2 else old[g[0]]).model_copy(update={"measure_idx":j})
-                    for j,g in enumerate(gs)]
+        updated=[]
+        for j,g in enumerate(current_output):
+            i=g[0]; m=old[i]
+            if len(g)==2:
+                m=merged[i][c.difficulty][0]
+            elif i in singles:
+                m=m.model_copy(update={"numerator":3,"denominator":8,"bpm":90/(m.end_sec-m.start_sec)})
+            elif i in repaired:
+                m=m.model_copy(update={"scroll":m.scroll/2})
+            updated.append(m.model_copy(update={"measure_idx":j}))
+        c.measures=updated
         c.build_report=None
     out.base_bpm=median(m.bpm for m in out.courses[0].measures)
     result=ov.model_copy(deep=True)
     result.meter_pair_starts=starts
-    result.meter_pair_source_count=count
+    result.meter_pair_singletons=sorted(singletons)
+    result.meter_pair_scroll_fixed=not legacy or repair_legacy_scroll
+    result.meter_pair_source_count=ov.meter_pair_source_count if existing else count
     result.barline_times=[m.start_sec for m in out.courses[0].measures]+[out.courses[0].measures[-1].end_sec]
     result.note_edits={f"{parts[0]}:{mapping[int(parts[1])]}:{parts[2]}":v
                        for k,v in ov.note_edits.items() for parts in [k.split(":")] if len(parts)==3 and int(parts[1]) in mapping}
@@ -194,8 +248,11 @@ def preview_pairing(analysis, ov, chart, scope=None):
         raise ValueError("Manual note index cannot be mapped. No changes.")
     # Verify the same mapping is reproducible for later grid-locked rebuilds.
     _,slots=build_base_and_warped_slots(analysis,result)
-    if len(slots)!=len(gs) or any(
+    if len(slots)!=len(current_output) or any(
         (s.numerator,s.denominator)!=(m.numerator,m.denominator) or abs(s.start_sec-m.start_sec)>1e-6 or abs(s.end_sec-m.end_sec)>1e-6
         for s,m in zip(slots,out.courses[0].measures)):
         raise ValueError("Paired grid could not be reproduced. No changes.")
-    return out,result,{"pairs":len(starts),"old_bars":count,"new_bars":len(gs),"max_note_shift_ms":round(worst*1000,3),"skipped":dict(skipped)}
+    return out,result,{"pairs":len(merged),"singletons":len(singles),
+        "singleton_bars":[{"bar":i+1,"reason":reasons.get(i,"unpaired")} for i in singles],
+        "retained_bars":retained,"legacy_scroll_bars":len(repaired),
+        "old_bars":count,"new_bars":len(current_output),"max_note_shift_ms":round(worst*1000,3),"skipped":dict(skipped)}

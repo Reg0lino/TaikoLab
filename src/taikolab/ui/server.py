@@ -510,6 +510,7 @@ class MeterPairRequest(BaseModel):
     overrides: SongOverrides
     chart_snapshot: TaikoChart
     section_range: tuple[float, float] | None = None
+    repair_legacy_scroll: bool = False
 
 
 class TimingGridRequest(BaseModel):
@@ -2507,7 +2508,7 @@ def create_app() -> FastAPI:
             analysis = SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
             if analysis.song_id != song_id:
                 raise ValueError("Cached analysis belongs to another workspace.")
-            chart, ov, summary = preview_pairing(analysis, req.overrides, req.chart_snapshot, req.section_range)
+            chart, ov, summary = preview_pairing(analysis, req.overrides, req.chart_snapshot, req.section_range, req.repair_legacy_scroll)
             _validate_manual_rolls(chart)
             return {"chart": chart.model_dump(), "overrides": ov.model_dump(), "summary": summary, "diagnostics": [vars(analyze_course(c)) for c in chart.courses]}
         except (ValueError, OSError) as exc:

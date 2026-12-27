@@ -1203,8 +1203,9 @@
           </div>
           <div class="timing-workbench-row" style="flex-wrap:wrap">
             <strong title="Combine adjacent 3/4 measures into a single 6/8 measure at half BPM, preserving the audio clock. All difficulties.">Meter / pulse</strong>
-            <select id="meterPairScope" title="Choose whole workspace or selected section. Only complete adjacent 3/4 bars are eligible."><option value="all">Whole song</option><option value="section">Selected section</option></select>
-            <button type="button" id="btnPreviewMeterPair" class="btn-accent" title="Preview 3/4 pairs as 6/8. No notes regenerated, original analysis unchanged; Undo restores old bars.">3/4 pairs → 6/8</button>
+            <select id="meterPairScope" title="Choose whole workspace or selected section. Complete 3/4 bars are paired where safe. Remainders become 3/8 at half BPM."><option value="all">Whole song</option><option value="section">Selected section</option></select>
+            <button type="button" id="btnPreviewMeterPair" class="btn-accent" title="Preview 3/4 as 6/8 pairs and 3/8 remainders. Preserve highway speed and source timing; no regeneration. Undo restores previous bars.">3/4 → 6/8 + 3/8</button>
+            <label title="Optional one-time repair for a workspace converted by Sprint 11A whose paired bars are visibly twice as fast. Halves only previously paired scroll multipliers. Leave unchecked if already rebuilt or manually corrected. Whole song only."><input type="checkbox" id="meterPairLegacyScroll"> Fix doubled legacy scroll</label>
           </div>
           <label title="Change the meter of the bar under the playhead on all difficulties. Duration and note slots remain fixed; BPM is recalculated."><select aria-label="Change playhead bar meter" id="barMeterSelect"><option value="">Change bar meter…</option><option value="2/4">2/4</option><option value="3/4">3/4</option><option value="4/4">4/4</option><option value="5/4">5/4</option><option value="6/4">6/4</option><option value="7/4">7/4</option><option value="3/8">3/8</option><option value="5/8">5/8</option><option value="6/8">6/8</option><option value="7/8">7/8</option><option value="9/8">9/8</option><option value="11/8">11/8</option><option value="12/8">12/8</option><option value="13/8">13/8</option><option value="15/8">15/8</option><option value="17/8">17/8</option><option value="19/8">19/8</option></select></label>
         </div>
@@ -1453,7 +1454,7 @@
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint11a"></script>
+  <script src="/static/app.js?v=sprint11c"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

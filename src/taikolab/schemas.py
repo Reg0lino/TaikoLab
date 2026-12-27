@@ -403,7 +403,11 @@ class SongOverrides(ChartControlSettings):
     barline_times: list[float] = Field(default_factory=list)
     # Source-aligned 3/4 pairs; retain original source geometry, group only at arrangement.
     meter_pair_starts: list[int] = Field(default_factory=list)
-    meter_pair_source_count: int | None = Field(default=None, ge=2)
+    meter_pair_source_count: int | None = Field(default=None, ge=1)
+    # Unpaired original 3/4 bars use 3/8 at half quarter-note BPM.
+    meter_pair_singletons: list[int] = Field(default_factory=list)
+    # True for new conversions or explicitly repaired legacy scroll.
+    meter_pair_scroll_fixed: bool = False
     course_sources: dict[DifficultyLevel, DifficultyLevel] = Field(default_factory=dict)
     disabled_courses: list[DifficultyLevel] = Field(default_factory=list)
     tap_latency_ms: float = Field(default=0.0, ge=-250.0, le=250.0)
@@ -424,10 +428,14 @@ class SongOverrides(ChartControlSettings):
         for difficulty, counts in self.balloon_counts_by_course.items():
             if any(count < 1 or count > 1000 for count in counts):
                 raise ValueError(f"Balloon counts for {difficulty} must be between 1 and 1000")
-        if self.meter_pair_starts:
-            pairs = self.meter_pair_starts
-            if (self.meter_pair_source_count is None or len(set(pairs)) != len(pairs)
-                or any(i < 0 or i+1 >= self.meter_pair_source_count or i+1 in pairs for i in pairs)):
+        if self.meter_pair_starts or self.meter_pair_singletons:
+            pairs = set(self.meter_pair_starts)
+            singles = set(self.meter_pair_singletons)
+            count = self.meter_pair_source_count
+            if (count is None or len(pairs)!=len(self.meter_pair_starts)
+                or len(singles)!=len(self.meter_pair_singletons)
+                or any(i<0 or i+1>=count or i+1 in pairs for i in pairs)
+                or any(i<0 or i>=count or i in pairs or i-1 in pairs for i in singles)):
                 raise ValueError("Invalid paired source meter mapping.")
         if self.barline_times:
             if len(self.barline_times) < 2:
