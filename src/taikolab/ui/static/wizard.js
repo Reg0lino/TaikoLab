@@ -1209,7 +1209,7 @@ async function startBuild() {
     return;
   }
 
-  if(activeWorkspace&&!(await labConfirm("Full realignment — new grid","This build calculates new barlines instead of retaining your edited grid. Choose a separate version to keep the original. Continue?","Continue to full build")))return;
+  if(activeWorkspace&&!(await labConfirm("Full realignment — new grid","This build calculates new barlines instead of retaining your edited grid. "+(lockedTarget?.overrides?.alignment_anchors?.length?"Saved alignment anchors will NOT be used by this full build. Use Keep Grid to preserve them. ":"")+"Choose a separate version to keep the original. Continue?","Continue to full build")))return;
   const drawer = document.getElementById("monitorDrawer");
   if (drawer) drawer.open = true;
   wizardState.building = true;

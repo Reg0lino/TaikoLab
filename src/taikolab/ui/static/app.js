@@ -1161,6 +1161,8 @@ function applyTimingBarlines(times, label = "Adjust Grid", patch = {}, meters = 
     showToast("Grid change rejected: the new bar count or timing is invalid. Notes unchanged.");
     return false;
   }
+  const lockError=alignmentLocksMatch(times,ov);
+  if(lockError){showToast(lockError);return false;}
   const requested = (ov.global_offset_ms || 0) / 1000;
   const resetting = label === "Reset Grid" || label === "Clear Taps";
   const sourceOffset = Number(state.data.analysis_summary?.source_offset_sec);
@@ -1229,6 +1231,7 @@ function applyTimingOffset(value) {
     return false;
   }
   if (value === before) return true;
+  if(alignmentAnchors().length){if(input)input.value=String(before);showToast("Global offset would move locked alignment anchors. Unlock them first.");return false;}
   const chart = structuredClone(state.data.chart);
   const ov = {...state.data.overrides, global_offset_ms:value};
   if (state.importId) {
@@ -1261,6 +1264,7 @@ function timingRequestCurrent(token) {
 
 async function deriveTimingGrid(patch, label) {
   if (!timingEditAllowed()) return false;
+  if(alignmentAnchors().length){showToast("Unlock alignment anchors before resetting or deriving a different source grid.");return false;}
   if((state.data?.overrides?.meter_pair_starts?.length || state.data?.overrides?.meter_pair_singletons?.length) && Object.hasOwn(patch,"custom_downbeats")){
     showToast("Tap-derived regridding is unavailable on paired grids. Undo pairing first.");return false;
   }
@@ -1551,6 +1555,101 @@ function syncShiftAllButton() {
     : "Choose Grid (G) to toggle SHIFT ALL. Current setting: " + (side.checked ? "ON" : "OFF") + ".";
 }
 
+
+// Persistent alignment anchors are separate from the transient Grid pin.
+let alignmentAnchorBusy=false;
+function alignmentAnchors(ov=state.data?.overrides){return ov?.alignment_anchors||[];}
+function alignmentChartIndex(anchor,ov=state.data?.overrides){
+  const pairs=ov?.meter_pair_starts||[],source=anchor.source_bar_index;
+  if(pairs.includes(source-1))return -1;
+  return source-pairs.filter(i=>i<source).length;
+}
+function alignmentLocksMatch(times,ov=state.data?.overrides){
+  const off=(Number(ov?.global_offset_ms)||0)/1000;
+  for(const a of alignmentAnchors(ov)){
+    const i=alignmentChartIndex(a,ov);
+    if(i<0||i>=times.length-1||Math.abs(times[i]+off-a.audio_time_sec)>.001)
+      return "Locked MIDI source bar "+(a.source_bar_index+1)+" would move. Unlock it first.";
+  }
+  return "";
+}
+function updateAlignmentAnchorUI(){
+  const list=document.getElementById("alignmentAnchorList");
+  if(!list)return;
+  const course=getActiveCourse(),ov=state.data?.overrides,anchors=alignmentAnchors(ov);
+  const summary=state.data?.analysis_summary,verified=!state.importId&&Boolean(summary?.alignment_id&&summary?.source_grid_count);
+  const previous=list.value;
+  list.replaceChildren(...anchors.map(a=>{
+    const i=alignmentChartIndex(a,ov),stale=a.alignment_id!==summary?.alignment_id;
+    const o=new Option(`Source ${a.source_bar_index+1} · Highway #${i} · ${fmtTime(a.audio_time_sec)}${stale?" · STALE":""}`,String(a.source_bar_index));
+    o.title=`Retained MIDI source bar ${a.source_bar_index+1}; solver index ${a.solver_bar_index}; exact audio ${a.audio_time_sec.toFixed(4)} s`;
+    return o;
+  }));
+  if(anchors.some(a=>String(a.source_bar_index)===previous))list.value=previous;
+  else if(anchors.length)list.selectedIndex=0;
+  document.getElementById("alignmentBarNumber").max=String(Math.max(0,(course?.measures?.length||1)-1));
+  const canPin=!!course&&!state.importId;
+  document.getElementById("btnPinAlignmentBar").disabled=!canPin||alignmentAnchorBusy;
+  document.getElementById("btnLockAlignmentAnchor").disabled=!verified||!course||alignmentAnchorBusy||
+    !Number.isInteger(state.gridAnchorIdx)||state.gridAnchorIdx<0||state.gridAnchorIdx>=course.measures.length||
+    anchors.some(a=>alignmentChartIndex(a,ov)===state.gridAnchorIdx);
+  for(const id of ["btnJumpAlignmentAnchor","btnRemoveAlignmentAnchor","btnClearAlignmentAnchors"])
+    document.getElementById(id).disabled=!anchors.length||alignmentAnchorBusy;
+  document.getElementById("alignmentAnchorStatus").textContent=anchors.some(a=>a.alignment_id!==summary?.alignment_id)
+    ?"One or more locks refer to an older source alignment. Unlock before editing or rebuilding."
+    :!verified?"Locking requires a workspace with a captured MIDI measure grid."
+    :`${anchors.length} locked source bar(s). Save draft or export to persist. Automatic anchor-guided realignment is the next sprint.`;
+}
+function selectedAlignmentAnchor(){
+  const value=document.getElementById("alignmentAnchorList").value;
+  return alignmentAnchors().find(a=>String(a.source_bar_index)===value);
+}
+function pinNumberedAlignmentBar(i){
+  const course=getActiveCourse();
+  if(!timingEditAllowed()||state.importId||!Number.isInteger(i)||!course?.measures[i])
+    return showToast("Choose an existing numbered measure (not the final barline).");
+  state.gridAnchorIdx=i;
+  document.getElementById("alignmentBarNumber").value=String(i);
+  if(wavesurfer?.isPlaying())wavesurfer.pause();
+  seekToSec(course.measures[i].start_sec+(Number(state.data.overrides.global_offset_ms)||0)/1000);
+  updateGridUI();
+}
+async function lockAlignmentPin(){
+  if(alignmentAnchorBusy||!timingEditAllowed()||state.importId)return;
+  const i=state.gridAnchorIdx,first=state.data.chart.courses[0];
+  if(!Number.isInteger(i)||!first?.measures[i])return showToast("Pin a numbered measure first.");
+  const token=timingRequestStamp(),ov=structuredClone(state.data.overrides);
+  ov.barline_times=timingRawBarlines(first);
+  alignmentAnchorBusy=true;updateAlignmentAnchorUI();
+  try{
+    const res=await fetch(`/api/songs/${encodeURIComponent(state.songId)}/alignment/anchor`,{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart,chart_bar_index:i})
+    });
+    const data=await res.json();
+    if(!timingRequestCurrent(token)||state.gridAnchorIdx!==i)return;
+    if(!res.ok)throw Error(typeof data.detail==="string"?data.detail:"Anchor rejected.");
+    saveUndoPoint("Lock alignment anchor");
+    ov.alignment_anchors=[...alignmentAnchors(ov),data.anchor].sort((a,b)=>a.source_bar_index-b.source_bar_index);
+    state.data.overrides=ov;
+    finishLocalNoteEdit();updateGridUI();
+    document.getElementById("alignmentAnchorList").value=String(data.anchor.source_bar_index);
+    editorDiagnostic("editor",`Locked MIDI source bar ${data.anchor.source_bar_index+1} at ${data.anchor.audio_time_sec.toFixed(4)}s`);
+    showToast("Alignment anchor locked. Save draft/export when ready.");
+  }catch(e){if(timingRequestCurrent(token))showToast(e.message);}
+  finally{alignmentAnchorBusy=false;updateAlignmentAnchorUI();}
+}
+function removeAlignmentAnchor(all=false){
+  if(alignmentAnchorBusy||!timingEditAllowed())return;
+  const current=alignmentAnchors(),a=selectedAlignmentAnchor();
+  if(!current.length||(!all&&!a))return;
+  saveUndoPoint(all?"Clear alignment anchors":"Unlock alignment anchor");
+  state.data.overrides.alignment_anchors=all?[]:current.filter(x=>x.source_bar_index!==a.source_bar_index);
+  finishLocalNoteEdit();updateGridUI();
+  editorDiagnostic("editor",all?"Cleared alignment locks":`Unlocked MIDI source bar ${a.source_bar_index+1}`);
+  showToast("Alignment lock removed. Timing unchanged.");
+}
+
 function updateGridUI() {
   syncShiftAllButton();
   const gridControls = document.getElementById("gridControls");
@@ -1569,6 +1668,7 @@ function updateGridUI() {
     badge.style.borderColor = "#2a303d";
   }
   resetBtn.disabled = !hasWarps;
+  updateAlignmentAnchorUI();
 }
 
 function openSelectionAdjustments() {
@@ -4768,6 +4868,7 @@ function drawLoop(rafTimestamp) {
     );
     const screenMeasures = new Map();
     let lastBarLabelEnd = -Infinity;
+    const lockedAnchorBars=new Set(alignmentAnchors().map(a=>alignmentChartIndex(a)));
 
     for (let idx = 0; idx < course.measures.length; idx++) {
       const m = course.measures[idx];
@@ -4837,8 +4938,9 @@ function drawLoop(rafTimestamp) {
         ctx.fillRect(Math.min(xBar, xEnd), 32, Math.max(1, Math.abs(xEnd - xBar)), ghostY - 72);
       }
       const isPinned = state.gridAnchorIdx === idx;
+      const isLocked = lockedAnchorBars.has(idx);
       const isGridTool = state.activeTool === "grid";
-      ctx.strokeStyle = isPinned
+      ctx.strokeStyle = isLocked ? "#76d5f1" : isPinned
         ? "#3ddc84"
         : isGridTool
           ? "#ffd06b"
@@ -4847,8 +4949,8 @@ function drawLoop(rafTimestamp) {
             : (state.data.overrides.custom_downbeats?.length >= 2 || state.data.overrides.barline_times?.length)
               ? "#8a6d29"
               : (blackHighway ? "#4c4c4c" : "#3a4254");
-      ctx.lineWidth = isPinned ? 3 : 2;
-      if (m.barline_off && !isPinned && !isGridTool) ctx.setLineDash([4, 6]);
+      ctx.lineWidth = isPinned || isLocked ? 3 : 2;
+      if (m.barline_off && !isPinned && !isLocked && !isGridTool) ctx.setLineDash([4, 6]);
       ctx.beginPath();
       ctx.moveTo(xBar, 32);
       ctx.lineTo(xBar, H - 12);
@@ -4864,12 +4966,12 @@ function drawLoop(rafTimestamp) {
       const displayBpm = previewTimes
         ? (240.0 * m.numerator) / (m.denominator * Math.max(0.05, mDur))
         : m.bpm;
-      ctx.fillStyle = isPinned ? "#3ddc84" : "#8b95a8";
+      ctx.fillStyle = isLocked ? "#76d5f1" : isPinned ? "#3ddc84" : "#8b95a8";
       ctx.font = "11px monospace";
       const barLabel = Math.abs(xEnd-xBar) < 115
-        ? `#${m.measure_idx}${isPinned ? " [PIN]" : ""}`
-        : `#${m.measure_idx} ${m.free_timing ? "FREE (OFF-GRID)" : `${Math.round(displayBpm)}bpm ${m.numerator}/${m.denominator}`}${isPinned ? " [PIN]" : ""}`;
-      if (xBar + 6 >= lastBarLabelEnd || isPinned) {
+        ? `#${m.measure_idx}${isLocked ? " [LOCK]" : isPinned ? " [PIN]" : ""}`
+        : `#${m.measure_idx} ${m.free_timing ? "FREE (OFF-GRID)" : `${Math.round(displayBpm)}bpm ${m.numerator}/${m.denominator}`}${isLocked ? " [LOCK]" : isPinned ? " [PIN]" : ""}`;
+      if (xBar + 6 >= lastBarLabelEnd || isPinned || isLocked) {
         ctx.fillText(barLabel,xBar+6,18);
         lastBarLabelEnd = xBar+6+ctx.measureText(barLabel).width+8;
       }
@@ -6209,6 +6311,7 @@ function finishCanvasEdit(event) {
     state.gridStatusText = "";
     if (!drag.moved) {
       state.gridAnchorIdx = state.gridAnchorIdx === drag.barIdx ? null : drag.barIdx;
+      if(state.gridAnchorIdx!==null)document.getElementById("alignmentBarNumber").value=String(state.gridAnchorIdx);
       updateGridUI();
       if (state.gridAnchorIdx !== null) {
         const time = getBaseBarlinesForCourse(getActiveCourse())[state.gridAnchorIdx];
@@ -7994,9 +8097,18 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
   });
 });
 
+document.getElementById("btnPinAlignmentBar")?.addEventListener("click",()=>pinNumberedAlignmentBar(Number(document.getElementById("alignmentBarNumber").value)));
+document.getElementById("btnLockAlignmentAnchor")?.addEventListener("click",lockAlignmentPin);
+document.getElementById("btnJumpAlignmentAnchor")?.addEventListener("click",()=>{
+  const a=selectedAlignmentAnchor();if(a)pinNumberedAlignmentBar(alignmentChartIndex(a));
+});
+document.getElementById("btnRemoveAlignmentAnchor")?.addEventListener("click",()=>removeAlignmentAnchor());
+document.getElementById("btnClearAlignmentAnchors")?.addEventListener("click",()=>removeAlignmentAnchor(true));
+
 // Meter pairing preview is read-only; accept as a single undoable timing edit.
 document.getElementById("btnPreviewMeterPair")?.addEventListener("click", async () => {
   if (!timingEditAllowed() || state.importId) return showToast("Use a generated workspace with cached analysis.");
+  if(alignmentAnchors().length)return showToast("Unlock alignment anchors before converting meter.");
   const range = document.getElementById("meterPairScope").value==="section" ? selectedSectionRange() : null;
   if (document.getElementById("meterPairScope").value==="section" && !range) return showToast("Select a section first.");
   const token=timingRequestStamp();
@@ -8038,6 +8150,7 @@ document.getElementById("barMeterSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
   e.target.value = "";
   if (!val || !selectionOperationReady() || !timingEditAllowed()) return;
+  if(alignmentAnchors().length)return showToast("Unlock alignment anchors before changing meter.");
   if((state.data.overrides.meter_pair_starts?.length || state.data.overrides.meter_pair_singletons?.length))return showToast("Per-bar meter changes on paired grids are not supported yet. Undo pairing first.");
   const [n,d] = val.split("/").map(Number);
   const course = getActiveCourse();
@@ -8237,6 +8350,7 @@ document.getElementById("btnConfirmApplySection").addEventListener("click", asyn
     .some(k => (sec[k] ?? null) !== (old[k] ?? null));
   document.getElementById("sectionApplyModal").classList.add("hidden");
   if (changedTiming) {
+    if(alignmentAnchors().length)return showToast("Unlock alignment anchors before changing section timing.");
     // Existing timing-altering workflow is intentional, not a scoped arrangement operation.
     if (!await labConfirm("Apply timing changes?", "The section timing settings changed. This uses the existing whole-chart timing rebuild rather than a grid-locked replacement. Other notes may change. Undo is available.", "Apply timing")) return;
     if (state.data?.overrides !== accepted || state.editSeq !== acceptedSeq || state.rebuildInFlight || chartBuilderDraft) return;
@@ -8278,6 +8392,8 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
     showToast("Choose a barline shared by every difficulty.");
     return;
   }
+  if(alignmentAnchors().some(a=>a.audio_time_sec-(Number(state.data.overrides.global_offset_ms)||0)/1000>=cutoffSec-.001))
+    return showToast("Tail cutoff would remove a locked alignment anchor. Unlock it first.");
   const info = getTailTrimInfo(cutoffSec);
   const fadeDurationSec = document.getElementById("chkTrimFade").checked
     ? Number(document.getElementById("trimFadeDurationSec").value)

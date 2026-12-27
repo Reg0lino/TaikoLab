@@ -506,6 +506,12 @@ class FillGapsRequest(BaseModel):
     taps: list[DownbeatMarker]
 
 
+class AlignmentAnchorRequest(BaseModel):
+    overrides: SongOverrides
+    chart_snapshot: TaikoChart
+    chart_bar_index: int
+
+
 class MeterPairRequest(BaseModel):
     overrides: SongOverrides
     chart_snapshot: TaikoChart
@@ -907,6 +913,12 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             if course.difficulty in overrides.balloon_counts_by_course:
                 overrides.balloon_counts_by_course[course.difficulty] = list(course.balloon_counts)
     _validate_manual_rolls(chart)
+    if not loading_existing and overrides.alignment_anchors:
+        from taikolab.arranger.alignment_anchors import validate_anchors
+        try:
+            validate_anchors(analysis, overrides, chart)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     tja_path = song_dir / f"{song_id}.tja"
     audio_file = song_dir / analysis.audio_path
     if not loading_existing and audio_file.is_file() and (
@@ -1041,6 +1053,8 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "source_gp_path": source_gp_path,
             "source_musicxml_path": source_musicxml_path,
             "chart_source": chart_source,
+            "alignment_id": analysis.alignment_id,
+            "source_grid_count": len(analysis.midi_measure_spans or ()),
             "startup_preroll_saved_sec": saved_preroll,
             "startup_preroll_exported_sec": exported_preroll,
             "background": background,
@@ -2392,6 +2406,9 @@ def create_app() -> FastAPI:
                 diagnostic_events=arrangement_diagnostics,
             )
             _validate_manual_rolls(chart)
+            if overrides.alignment_anchors:
+                from taikolab.arranger.alignment_anchors import validate_anchors
+                validate_anchors(analysis, overrides, chart)
             recovery_path = None
             if req.recovery:
                 backup = folder.parent / "_backups" / "chart-rebuilds" / song_id
@@ -2520,6 +2537,25 @@ def create_app() -> FastAPI:
         filled, added = fill_missed_double_gaps(req.taps)
         return {"taps": [m.model_dump() for m in filled], "added_count": added}
 
+    @app.post("/api/songs/{song_id}/alignment/anchor")
+    def alignment_anchor_api(song_id: str, req: AlignmentAnchorRequest):
+        from taikolab.arranger.alignment_anchors import make_anchor
+        try:
+            storage_id(song_id)
+            if req.overrides.song_id != song_id:
+                raise ValueError("Anchor request does not match the workspace.")
+            cfg = load_config(req.overrides.preset)
+            path = cfg.song_dir(song_id) / "analysis.json"
+            if not path.is_file():
+                raise HTTPException(404, "Cached MIDI analysis not found.")
+            analysis = SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+            if analysis.song_id != song_id:
+                raise ValueError("Cached analysis belongs to another workspace.")
+            anchor = make_anchor(analysis, req.overrides, req.chart_snapshot, req.chart_bar_index)
+            return {"anchor": anchor.model_dump()}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.post("/api/songs/{song_id}/grid/pair-meter")
     def pair_meter_preview(song_id: str, req: MeterPairRequest):
         from taikolab.arranger.meter_pairing import preview_pairing
@@ -2534,6 +2570,8 @@ def create_app() -> FastAPI:
             analysis = SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
             if analysis.song_id != song_id:
                 raise ValueError("Cached analysis belongs to another workspace.")
+            if req.overrides.alignment_anchors:
+                raise ValueError("Unlock alignment anchors before changing source meter mapping.")
             chart, ov, summary = preview_pairing(analysis, req.overrides, req.chart_snapshot, req.section_range, req.repair_legacy_scroll)
             _validate_manual_rolls(chart)
             return {"chart": chart.model_dump(), "overrides": ov.model_dump(), "summary": summary, "diagnostics": [vars(analyze_course(c)) for c in chart.courses]}

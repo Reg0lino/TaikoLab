@@ -1202,6 +1202,21 @@
             <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM without regenerating notes.">Straighten Range</button>
             <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines and BPMs without regenerating notes; rejected if the bar count changes.">Reset Grid</button>
           </div>
+          <details id="alignmentAnchorPanel" open style="border:1px solid #3b6576;padding:8px;margin:6px 0">
+            <summary style="color:#76d5f1;font-weight:bold" title="Permanent, source-numbered locks for future guided realignment. Temporary grid pins still work normally.">Alignment anchors</summary>
+            <div class="timing-workbench-row" style="flex-wrap:wrap">
+              <label title="The numbered highway bar, exactly as shown above the lane (starts at #0).">Pin bar # <input type="number" id="alignmentBarNumber" min="0" step="1" value="0" style="width:70px"></label>
+              <button type="button" id="btnPinAlignmentBar" title="Jump to this numbered highway bar and set the normal temporary grid pin.">Pin / Jump</button>
+              <button type="button" id="btnLockAlignmentAnchor" class="btn-accent" disabled title="Lock the currently pinned bar to its present audio position. Saves verified MIDI source identity; does not move notes.">Lock Pin as Anchor</button>
+            </div>
+            <select id="alignmentAnchorList" size="4" aria-label="Saved alignment anchors" style="width:100%;margin:4px 0"></select>
+            <div class="timing-workbench-row" style="flex-wrap:wrap">
+              <button type="button" id="btnJumpAlignmentAnchor" title="Seek to the selected locked audio point.">Jump to Anchor</button>
+              <button type="button" id="btnRemoveAlignmentAnchor" class="btn-warn" title="Unlock the selected source bar without changing notes or timing.">Unlock Selected</button>
+              <button type="button" id="btnClearAlignmentAnchors" title="Remove all persistent locks. Undo restores them.">Clear All Locks</button>
+            </div>
+            <div id="alignmentAnchorStatus" role="status" class="hint"></div>
+          </details>
           <div class="timing-workbench-row" style="flex-wrap:wrap">
             <strong title="Combine adjacent 3/4 measures into a single 6/8 measure at half BPM, preserving the audio clock. All difficulties.">Meter / pulse</strong>
             <select id="meterPairScope" title="Choose whole workspace or selected section. Complete 3/4 bars are paired where safe. Remainders become 3/8 at half BPM."><option value="all">Whole song</option><option value="section">Selected section</option></select>
@@ -1455,7 +1470,7 @@
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint11d"></script>
+  <script src="/static/app.js?v=sprint11e"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

@@ -269,6 +269,14 @@ class DownbeatMarker(BaseModel):
     locked: bool = True
 
 
+class AlignmentAnchor(BaseModel):
+    # Zero-based retained MIDI span and stable solver identity, not GP written numbering.
+    source_bar_index: int = Field(ge=0)
+    solver_bar_index: int = Field(ge=0)
+    alignment_id: str = Field(min_length=1, max_length=200)
+    audio_time_sec: float = Field(ge=0.0, allow_inf_nan=False)
+
+
 class DifficultyRuleOverride(BaseModel):
     follow_mode: FollowMode | None = None
     source_policy: RhythmSourcePolicy | None = None
@@ -401,6 +409,7 @@ class SongOverrides(ChartControlSettings):
     balloon_counts_by_course: dict[DifficultyLevel, list[int]] = Field(default_factory=dict)
     custom_downbeats: list[DownbeatMarker] = Field(default_factory=list)
     barline_times: list[float] = Field(default_factory=list)
+    alignment_anchors: list[AlignmentAnchor] = Field(default_factory=list)
     # Source-aligned 3/4 pairs; retain original source geometry, group only at arrangement.
     meter_pair_starts: list[int] = Field(default_factory=list)
     meter_pair_source_count: int | None = Field(default=None, ge=1)
@@ -437,6 +446,12 @@ class SongOverrides(ChartControlSettings):
                 or any(i<0 or i+1>=count or i+1 in pairs for i in pairs)
                 or any(i<0 or i>=count or i in pairs or i-1 in pairs for i in singles)):
                 raise ValueError("Invalid paired source meter mapping.")
+        anchors = sorted(self.alignment_anchors, key=lambda a:a.source_bar_index)
+        if any(b.source_bar_index<=a.source_bar_index or b.solver_bar_index<=a.solver_bar_index
+               or b.audio_time_sec<=a.audio_time_sec or b.alignment_id!=a.alignment_id
+               for a,b in zip(anchors,anchors[1:])):
+            raise ValueError("Alignment anchors must be unique, ordered, and belong to one captured source.")
+        self.alignment_anchors = anchors
         if self.barline_times:
             if len(self.barline_times) < 2:
                 raise ValueError("barline_times must contain at least 2 timestamps")
