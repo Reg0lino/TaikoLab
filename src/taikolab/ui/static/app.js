@@ -6935,6 +6935,13 @@ for(const [id,kind] of [["btnFitSelection","selection"],["btnFitSection","sectio
   document.getElementById(id).addEventListener("click",()=>fitEditorLane(kind));
 document.getElementById("btnAdvancedSelect").addEventListener("click",()=>applyAdvancedSelection(false));
 var comparisonCache=null;
+function comparisonSelectionSignature(){
+  return JSON.stringify([[...(state.selectedKeys||[])].sort(),[...(state.selectedRollKeys||[])].sort()]);
+}
+function comparisonSelectionRange(course){
+  return typeof getOverwriteRange==="function"?getOverwriteRange(course):null;
+}
+
 function refreshComparisonControls(){
   const select=document.getElementById("difficultyGhost");
   if(!select)return;
@@ -6949,7 +6956,7 @@ function refreshComparisonControls(){
   }
   select.disabled=!courses.length;
   const result=document.getElementById("selectionDnaResult");
-  const stamp=signature+"/"+state.editSeq+"/"+overwriteSelectionSignature()+"/"+document.getElementById("advancedSelectionSubdivision").value;
+  const stamp=signature+"/"+state.editSeq+"/"+comparisonSelectionSignature()+"/"+document.getElementById("advancedSelectionSubdivision").value;
   if(result.dataset.stamp!==stamp){result.textContent="Analyze selected notes and rolls.";result.dataset.stamp=stamp;}
 }
 function drawDifficultyGhost(ctx,xForTime,W,H,ghostY){
@@ -6976,7 +6983,7 @@ function drawDifficultyGhost(ctx,xForTime,W,H,ghostY){
 function analyzeSelectionDna(){
   const course=getActiveCourse();if(!course)return;
   const {notes,rolls}=computeFlattenedEvents(course);
-  const exact=getOverwriteRange(course);
+  const exact=comparisonSelectionRange(course);
   const offset=state.importId?0:(state.data?.overrides?.global_offset_ms||0)/1000;
   let seconds=null;
   if(exact){
@@ -6994,11 +7001,13 @@ function analyzeSelectionDna(){
 }
 async function repeatSelectedMotif(){
   if(!selectionOperationReady())return;
+  if(!globalThis.TaikoSelectionTools?.planWrites||!globalThis.TaikoComparison?.motifPlan)return showToast("Exact selection tools unavailable; motif repetition disabled.");
   if(state.selectedRollKeys.size)return showToast("Motif repetition currently supports ordinary hits only.");
+  if(typeof activeSelectedNotes!=="function")return showToast("Selection editing helper unavailable.");
   const active=activeSelectedNotes();if(!active||!active.selected.length)return showToast("Select ordinary notes first.");
-  const {course,selected}=active, data=state.data, seq=state.editSeq, signature=overwriteSelectionSignature();
+  const {course,selected}=active, data=state.data, seq=state.editSeq, signature=comparisonSelectionSignature();
   const keys=new Set(selected.map(n=>TaikoSelectionTools.key(course.difficulty,n.mIdx,n.sIdx,n.grid)));
-  const range=getOverwriteRange(course);
+  const range=comparisonSelectionRange(course);
   const dest=document.getElementById("motifDestination").value.trim();
   const after=range?(range.inclusive?Math.floor(range.hi)+1:Math.ceil(range.hi-1e-8)):Math.max(...selected.map(n=>n.mIdx))+1;
   const plan=TaikoComparison.motifPlan(TaikoSelectionTools,course,keys,range,dest===""?after:Number(dest)-1,
@@ -7008,7 +7017,7 @@ async function repeatSelectedMotif(){
   if(!await labConfirm("Repeat selected motif?",
     "Source bars "+(plan.first+1)+"–"+plan.last+" → destination bars "+(plan.target+1)+"–"+plan.stop+
     ". Copy "+plan.copied+" hits ("+plan.flipped+" recolored); remove "+plan.removed+" existing destination hits. Whole destination bars are replaced, including rests. Source and other difficulties remain unchanged. One undo step.","Repeat motif"))return;
-  if(state.data!==data||state.editSeq!==seq||getActiveCourse()!==course||signature!==overwriteSelectionSignature()||!selectionOperationReady())return;
+  if(state.data!==data||state.editSeq!==seq||getActiveCourse()!==course||signature!==comparisonSelectionSignature()||!selectionOperationReady())return;
   saveUndoPoint("Repeat selected motif");
   Object.assign(data.overrides.note_edits ||= {},plan.patch);
   for(const [i,notes] of plan.arrays)course.measures[i].notes=notes;

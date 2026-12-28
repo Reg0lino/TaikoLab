@@ -74,8 +74,11 @@ def _pulse_pockets(measure, slot, plan, evidence, difficulty, phase, preferred=(
         if j*length%slot.grid_size==0 and int(c.note_type) in (1,2,3,4):
             k=j*length//slot.grid_size
             core[k]=1 if int(c.note_type) in (1,3) else 2
-    cap=min(plan.groove_triple_max_hits//3,1 if difficulty=="hard" else 2)
     density=plan.groove_triple_density or 0
+    # High requested Ura complexity allows one extra anchored pocket,
+    # provided the normal hit budget and separation checks still pass.
+    advanced_ura=difficulty=="ura" and density>=.85 and plan.groove_triple_complexity>=.65
+    cap=min(plan.groove_triple_max_hits//3,1 if difficulty=="hard" else 3 if advanced_ura else 2)
     if density<.70:cap=min(cap,1)
     budget=int(plan.max_nps*duration+1e-8)-sum(bool(c) for c in notes)
     if cap<1 or budget<1:return None,0,(),0
@@ -101,7 +104,12 @@ def _pulse_pockets(measure, slot, plan, evidence, difficulty, phase, preferred=(
                 if any(j%(width*stride)==0 and j not in core for j in missing):
                     continue
                 if len(anchored)+sum(j in core for j in missing)<2:
-                    continue
+                    # A real kick/snare anchor and two already-playable hits
+                    # suffice for a single insertion on high-density Ura.
+                    # Never relocate/recolor existing or source-backed hits.
+                    if not (advanced_ura and len(missing)==1 and len(anchored)==1
+                            and sum(c in (1,2,3,4) for c in codes)==2):
+                        continue
                 # Require real breathing room before and after the three-hit run,
                 # also on finer/ternary chart grids.
                 left=max(0,ix[0]-stride);right=min(length,ix[-1]+stride+1)
@@ -148,7 +156,17 @@ def apply_meter_pockets(measures, slots, plans, fused, overrides, difficulty, pr
                  recovery_bars=0,compound_bars=[],meter_rejections={},
                  motif_matches=0,motifs_reused=0,motif_fallbacks=0,motif_colors_varied=0,
                  motif_entries=0,gp_motif_bars=0,motif_reused_bars=[])
-    if not claims:return stats
+    # An additive second chance on ordinary 4/4 only if the legacy
+    # pockets/hybrid pass left the bar untouched. Do not claim these bars
+    # ahead of the legacy engine; preserve its successful phrases.
+    ura_extra={i for i,(m,p) in enumerate(zip(measures,plans))
+               if difficulty=="ura" and (m.numerator,m.denominator)==(4,4)
+               and p.groove_triple_style in ("pockets","hybrid")
+               and (p.groove_triple_density or 0)>=.85
+               and p.groove_triple_complexity>=.65}
+    stats.update(ura_extra_candidates=len(ura_extra),ura_extra_changed=0,ura_extra_added=0,
+                 ura_extra_bars=[],ura_extra_rejections={})
+    if not claims and not ura_extra:return stats
     blocked=set(protected)
     if overrides:
         bounds={t for sec in overrides.sections for t in (sec.start_sec,sec.end_sec)}
@@ -235,4 +253,39 @@ def apply_meter_pockets(measures, slots, plans, fused, overrides, difficulty, pr
         stats["changed"]+=1;stats["bars"].append(i+1)
         stats["compound_changed"]+=1;stats["compound_added"]+=added
         stats["compound_bars"].append(i+1)
+    # Secondary Ura pass: fixed two response positions per local four-bar
+    # group. Preserve recovery and never replace notes or change grids of
+    # other bars. Source/section and manual-edit protections are shared.
+    extra_phase=0
+    previous=None
+    def extra_reject(reason):
+        reasons=stats["ura_extra_rejections"]
+        reasons[reason]=reasons.get(reason,0)+1
+    for i,(m,s,p) in enumerate(zip(measures,slots,plans)):
+        gp=gp_sections.get(i)
+        key=(id(p.source_section),gp[0] if gp else None,m.numerator,m.denominator,
+             p.groove_phrase_cadence,i in ura_extra)
+        extra_phase=extra_phase+1 if key==previous else 0
+        previous=key
+        if i not in ura_extra:continue
+        if extra_phase%4 not in (1,3):
+            extra_reject("recovery");continue
+        if (i in blocked or m.free_timing or p.free_timing or p.is_blast_zone
+            or p.gp_tremolo or p.gp_accent or p.low_energy_guitar
+            or p.follow_mode not in ("drums","hybrid") or m.bpm>p.groove_triple_max_bpm
+            or tuple(m.notes)!=baseline[i]
+            or strict_source_at((m.start_sec+m.end_sec)/2,p,overrides)):
+            extra_reject("protected_or_existing_phrase");continue
+        notes,added,_,_=_pulse_pockets(m,s,p,evidence.get(i,[]),difficulty,extra_phase)
+        if notes is None:
+            extra_reject("no_safe_anchored_pocket");continue
+        m.notes=notes
+        trace.setdefault(i,{})["engine"]="ura_anchored_extra_pockets"
+        stats["ura_extra_changed"]+=1
+        stats["ura_extra_added"]+=added
+        stats["ura_extra_bars"].append(i+1)
+        stats["changed"]+=1
+        stats["bars"].append(i+1)
+    # Existing caller logs only when eligible is nonzero.
+    stats["eligible"]+=len(ura_extra)
     return stats
