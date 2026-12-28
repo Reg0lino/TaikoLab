@@ -677,12 +677,19 @@ def build_course(
             protected_fills | phrase_guard.get("protected_phrase_bars", set()) | paced_bars,
             strict_at=strict_source_at, allowed_at=source_allowed_at_time,
             section_at=_find_section_override, min_roll=cfg.hori.min_roll_duration_sec,
+            tail_protected=((protected_fills | phrase_guard.get("protected_phrase_bars", set())) - refined_bars)
+                | {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence}
+                | locked_tom_bars | paced_bars,
         )
     except Exception as exc:
         for m, notes in zip(measures, recovery_snapshot):
             m.notes = notes
         active_recovery = {"status": "error_rolled_back", "error": str(exc)}
     print(f"[TaikoLab Breathing Room] {difficulty}: {active_recovery}", flush=True)
+    # Sprint 14D: final generated roll spacing. Before manual edits.
+    from .roll_spacing import enforce as enforce_roll_spacing, assess as audit_roll_spacing
+    roll_spacing = enforce_roll_spacing(measures, difficulty, overrides,
+                                        min_roll=cfg.hori.min_roll_duration_sec)
     manual_roll_codes = {
         TaikoNote.DRUMROLL.value, TaikoNote.BIG_DRUMROLL.value,
         TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value, TaikoNote.END.value,
@@ -839,6 +846,9 @@ def build_course(
     # existing API validator can reject invalid input instead of discarding it.
     if repair_manual_rolls or not applied_manual_roll_marker:
         prune_invalid_rolls(measures)
+    # Do not alter intentional edits; flag remaining gaps after manual insertion.
+    roll_spacing["final_after_manual"] = audit_roll_spacing(measures, difficulty)
+    print(f"[TaikoLab Roll Spacing] {difficulty}: {roll_spacing}", flush=True)
     final_big = sum(n in big_codes for m in measures for n in m.notes)
     print(f"[TaikoLab Big Notes] {difficulty}: global={'ON' if master_big else 'OFF'}; "
           f"candidate_sources={dict(big_source_counts)}; generated={generated_big_before}; "
@@ -903,6 +913,7 @@ def build_course(
         values = [getattr(plan, field) for plan in plans]
         return [round(min(values), 3), round(max(values), 3)] if values else []
     build_report["active_recovery"] = active_recovery
+    build_report["roll_spacing"] = roll_spacing
     build_report["effective_limits"] = {
         "rule_course": effective_rule_diff,
         "hori_base_nps": cfg.hori.max_nps_for(effective_rule_diff),

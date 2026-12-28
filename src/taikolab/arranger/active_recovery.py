@@ -3,6 +3,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from math import isfinite
 from .phrase_recovery import _chart_events, _pulse, _pacing
+from .roll_spacing import required_gap
 
 HITS = {1, 2, 3, 4}
 VOCAL_MODES = {"vocals", "vocals_guitar", "drums_vocals", "all_balanced", "hybrid"}
@@ -17,7 +18,7 @@ def duration_summary(events):
             "longest_ms": round(ds[-1]*1000) if ds else 0}
 
 def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, *,
-                   strict_at, allowed_at, section_at, min_roll=.35):
+                   strict_at, allowed_at, section_at, min_roll=.35, tail_protected=None):
     report = {"status": "disabled", "vocal_durations": duration_summary(analysis.vocal_events),
               "phrase_tails": 0, "vocal_rolls": 0, "quiet_rolls": 0, "removed_hits": 0,
               "bars": [], "examples": [], "rejections": {}}
@@ -40,16 +41,19 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         return report
     report["status"] = "active"
     protected = set(protected)
+    tail_protected = set(protected if tail_protected is None else tail_protected)
     for key in getattr(overrides, "note_edits", {}) or {}:
         parts = key.split(":")
         if len(parts)==3 and parts[0]==difficulty:
-            try: protected.add(int(parts[1]))
+            try:
+                protected.add(int(parts[1]));tail_protected.add(int(parts[1]))
             except ValueError: pass
     before_hits, before_rolls, malformed = _chart_events(measures)
     if malformed:
         report["status"] = "invalid_existing_rolls"
         return report
     report["before"] = _pacing(measures, before_hits, before_rolls, difficulty)
+    baseline_recovery=report["before"]["interior_recovery_seconds"]
     rolls = [(a,b) for a,b,_ in before_rolls]
     rejects = Counter()
     changed = set()
@@ -72,6 +76,10 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         m,p=measures[i],plans[i]
         return strengths[i]>0 and i not in protected and not (m.free_timing or getattr(p,"free_timing",False)
             or getattr(p,"is_blast_zone",False) or getattr(p,"gp_tremolo",False))
+    def safe_tail_bar(i):
+        m,p=measures[i],plans[i]
+        return strengths[i]>0 and i not in tail_protected and not (m.free_timing or getattr(p,"free_timing",False)
+            or getattr(p,"is_blast_zone",False) or getattr(p,"gp_tremolo",False))
     def blocked(a,b):
         return any(x<=b+1e-7 and y>=a-1e-7 for x,y in rolls)
     def accent(a,b):
@@ -80,6 +88,24 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         p=plans[i]
         mode=getattr(p,"follow_mode","")
         return mode in VOCAL_MODES and (mode in ("vocals","vocals_guitar") or getattr(p,"phrasing_lead","")=="vocals")
+    def roll_strength(i):
+        p=plans[i]
+        value=getattr(p,"fill_roll_density",None)
+        if value is None:
+            value=(getattr(overrides,"fill_roll_density_by_course",{}) or {}).get(difficulty,0)
+        return max(0.,min(1.,float(value or 0)))
+    def vocal_eligible(i):
+        p=plans[i]
+        mode=getattr(p,"follow_mode","")
+        # Drum-led hybrids can use a sustained vocal accent; pure drums never do.
+        return mode in VOCAL_MODES
+    def next_activity(t):
+        for k in range(idx(t),len(measures)):
+            for l,code in enumerate(measures[k].notes):
+                when=t_at(k,l)
+                if when>=t-1e-7 and code in HITS|{5,6,7,9}:
+                    return when
+        return float("inf")
     def example(kind,i,a,b,n):
         changed.add(i)
         if len(report["examples"])<16:
@@ -100,13 +126,17 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
                (kind=="vocal_rolls" and not allowed_at("vocals",t_at(k,l),plans[k],overrides))
                for k,l in ((i,j),(ei,ej))):
             rejects["roll_source_policy"]+=1; return False
+        following=next_activity(b)
+        clearance=required_gap(measures[ei],difficulty)
+        if following-b+1e-7<clearance:
+            rejects["post_roll_clearance"]+=1; return False
         if measures[ei].notes[ej] != 0 or accent(a+.06,b):
             rejects["roll_accent_or_end_collision"]+=1; return False
         interior=[]
         for k in range(i,ei+1):
             for l,code in enumerate(measures[k].notes):
                 if (i,j)<(k,l)<(ei,ej) and code:
-                    if code not in (1,2):
+                    if code not in (1,2) or l==0:
                         rejects["roll_special_note"]+=1; return False
                     if strict_at(t_at(k,l),plans[k],overrides):
                         rejects["roll_source_policy"]+=1; return False
@@ -126,6 +156,13 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         # just before that hit. Roll markers need not share the ordinary grid.
         original = {}
         a=t_at(i,j)
+        following=next_activity(end)
+        clearance=required_gap(measures[idx(end)],difficulty)
+        if following-end<clearance:
+            cap=following-clearance
+            if end-cap>min(.35,(end-a)*.35) or cap-a<min_roll:
+                rejects["post_roll_clearance"]+=1;return False
+            end=cap
         ei,ej=nearest(end)
         if measures[ei].notes[ej] or abs(t_at(ei,ej)-end)>.10:
             target=ei-1 if ej==0 and ei>i and measures[ei].notes[ej] else ei
@@ -146,33 +183,6 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         if not ok:
             for k,old in original.items():measures[k].notes=old
         return ok
-    # Use actual durations, not inferred gaps. Prefer notes near phrase tails;
-    # at high strength permit long isolated sustains anywhere in vocal-led bars.
-    for v in vocals:
-        a=v.time_sec; i,j=nearest(a); m=measures[i]; strength=strengths[i]; pulse=_pulse(m)
-        dur=float(v.duration_sec)
-        if not safe_bar(i) or not vocal_led(i) or not allowed_at("vocals",a,plans[i],overrides):
-            if dur>=min_roll: rejects["vocal_not_led_or_protected"]+=1
-            continue
-        if not isfinite(dur) or dur<max(min_roll, pulse*(1.8-.8*strength)): continue
-        report["sustained_vocal_candidates"]=report.get("sustained_vocal_candidates",0)+1
-        if strength<.5 and a<m.start_sec+(m.end_sec-m.start_sec)*.5:
-            rejects["vocal_not_near_tail"]+=1; continue
-        end=min(a+dur,measures[-1].end_sec)
-        nxt=bisect_right(times,a+.04)
-        if nxt<len(times) and times[nxt]<end-.035:
-            rejects["vocal_overlap_or_rearticulation"]+=1; continue
-        if abs(t_at(i,j)-a)>min(.10,max(.045,pulse*.26)):
-            rejects["vocal_onset_off_grid"]+=1; continue
-        make_roll(i,j,end,"vocal_rolls")
-    # Quiet guitar passages: convert an existing lone downbeat to a small roll,
-    # never create hits in wholly silent bars or replace a vocal phrase.
-    for i,(m,p) in enumerate(zip(measures,plans)):
-        if strengths[i]<.5 or not safe_bar(i) or not getattr(p,"low_energy_guitar",False): continue
-        if vocal_led(i) or strict_at(m.start_sec,p,overrides): continue
-        nonzero=[j for j,n in enumerate(m.notes) if n]
-        if nonzero==[0] and m.notes[0] in (1,2):
-            make_roll(i,0,m.start_sec+(m.end_sec-m.start_sec)*.65,"quiet_rolls")
     # Cadence resets at sections and meter changes. Always leave the start of a
     # measure intact. 4-bar tails are only enabled toward the top of the slider.
     phase=0
@@ -185,8 +195,10 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         cadence=(16 if phase%16==0 else 8 if phase%8==0 else 4 if phase%4==0 else 0)
         if not (section_end and s>=.1 or cadence==16 and s>=.15 or cadence==8 and s>=.35 or cadence==4 and s>=.7): continue
         report["cadence_candidates"]=report.get("cadence_candidates",0)+1
-        if not safe_bar(i):
-            rejects["tail_protected"]+=1; continue
+        if not safe_tail_bar(i):
+            if i in tail_protected: rejects["tail_protected_bar"]+=1
+            else: rejects["tail_free_timing_or_fill"]+=1
+            continue
         span=m.end_sec-m.start_sec; pulse=_pulse(m)
         factor={"easy":2.5,"normal":2.,"hard":1.5,"oni":1.,"ura":1.}.get(difficulty,1.5)
         a=max(m.start_sec+span*.5,m.end_sec-pulse*factor*(.5+.5*s))
@@ -196,23 +208,95 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         for ra,rb in rolls:
             if ra<b and rb>a:
                 a=max(a,rb+.0001)
-        if a>=b-.08 or blocked(a,b-1e-5) or accent(a,b-1e-5):
+        # Do not discard an entire opportunity because of an earlier accent.
+        # Keep the accent and, where there is room, recover only after it.
+        strong=[d.time_sec for d in drums[bisect_left(dt,a-.025):bisect_right(dt,b-.00001)]
+                if d.drum_class in ("crash","tom") and d.velocity>=.7]
+        strong.extend(t_at(i,j) for j,n in enumerate(m.notes) if n in (3,4) and a<=t_at(i,j)<b)
+        if strong:a=max(a,max(strong)+.035)
+        if a>=b-.08 or blocked(a,b-1e-5):
             rejects["tail_roll_or_accent"]+=1; continue
         # Do not cut an active vocal or an important vocal onset. A gap after
         # the real release is eligible, even if drums continue underneath.
         if vocal_led(i):
-            active=[v.time_sec+v.duration_sec for v in vocals[bisect_left(times,a-12):bisect_left(times,b)] if v.time_sec+v.duration_sec>a]
-            if active: a=max(a,max(active)+.035)
+            # Only protect actual selected chart onsets inside the tail, not
+            # every overlapping backing vocal duration.
+            voiced=[t_at(i,j) for j,n in enumerate(m.notes) if n in HITS
+                    and a<=t_at(i,j)<b and any(abs(t_at(i,j)-v.time_sec)<=.06
+                    for v in vocals[bisect_left(times,t_at(i,j)-.06):bisect_right(times,t_at(i,j)+.06)])]
+            if voiced:a=max(a,max(voiced)+.035)
             if a>=b-.08:
                 rejects["tail_vocal_active"]+=1; continue
         remove=[j for j,n in enumerate(m.notes) if n in (1,2) and a<=t_at(i,j)<b and not strict_at(t_at(i,j),p,overrides)]
-        if not remove or any(n not in (0,1,2) and a<=t_at(i,j)<b for j,n in enumerate(m.notes)):
-            rejects["tail_already_sparse_or_special"]+=1; continue
+        if not remove:
+            report["existing_phrase_rests"]=report.get("existing_phrase_rests",0)+1
+            continue
+        if any(n not in (0,1,2) and a<=t_at(i,j)<b for j,n in enumerate(m.notes)):
+            rejects["tail_special_note"]+=1; continue
         if not any(n in HITS|{5,6,7,9} and t_at(i,j)<a for j,n in enumerate(m.notes)):
             rejects["tail_no_earlier_hit"]+=1; continue
         for j in remove: m.notes[j]=0
         report["phrase_tails"]+=1; report["removed_hits"]+=len(remove)
         example("section_tail" if section_end else f"{cadence}_bar_tail",i,a,b,len(remove))
+    hh,rr,bad=_chart_events(measures)
+    report["after_phrase_tails"]=_pacing(measures,hh,rr,difficulty)
+    report["roll_density_range_pct"]=[round(100*min(roll_strength(i) for i in range(len(measures)))),
+        round(100*max(roll_strength(i) for i in range(len(measures))))]
+    # Use actual durations, not inferred gaps. Prefer notes near phrase tails;
+    # at high strength permit long isolated sustains anywhere in vocal-led bars.
+    # Roll density is separate from the breathing-room intensity. At zero,
+    # the cadence pass still creates rests without introducing any rolls.
+    # Limit conversions to a small number per section-relative 4/8-bar group.
+    last_roll_bar=-100
+    for v in vocals:
+        a=v.time_sec; i,j=nearest(a); m=measures[i]; strength=strengths[i]; pulse=_pulse(m)
+        dur=float(v.duration_sec)
+        rs=roll_strength(i)
+        if rs<=0:continue
+        if not safe_bar(i) or not vocal_eligible(i) or not allowed_at("vocals",a,plans[i],overrides):
+            if dur>=min_roll: rejects["vocal_not_led_or_protected"]+=1
+            continue
+        if not isfinite(dur) or dur<max(min_roll, pulse*(1.8-.8*strength)): continue
+        report["sustained_vocal_candidates"]=report.get("sustained_vocal_candidates",0)+1
+        if i-last_roll_bar < (4 if rs>=.5 else 8):
+            rejects["vocal_roll_frequency"]+=1; continue
+        if a<m.start_sec+(m.end_sec-m.start_sec)*.5 and not vocal_led(i):
+            rejects["vocal_not_near_tail"]+=1; continue
+        end=min(a+dur,measures[-1].end_sec)
+        if not vocal_led(i):
+            core=[d for d in drums[bisect_left(dt,a+.055):bisect_left(dt,end-.025)]
+                  if d.drum_class in ("kick","snare") and d.velocity>=.65]
+            if len(core)>=2:
+                rejects["vocal_roll_preserve_drum_groove"]+=1;continue
+        nxt=bisect_right(times,a+.04)
+        if nxt<len(times) and times[nxt]<end-.035:
+            rejects["vocal_overlap_or_rearticulation"]+=1; continue
+        if abs(t_at(i,j)-a)>min(.10,max(.045,pulse*.26)):
+            rejects["vocal_onset_off_grid"]+=1; continue
+        # A roll is activity, not rest. Commit only if it fits the pacing
+        # budget established by the phrase-tail pass. Revert exactly otherwise.
+        snapshot=[list(x.notes) for x in measures]
+        saved_rolls=list(rolls); saved_changed=set(changed)
+        saved_examples=list(report["examples"]); saved_count=report["removed_hits"]
+        if make_roll(i,j,end,"vocal_rolls"):
+            hh,rr,bad=_chart_events(measures)
+            current=_pacing(measures,hh,rr,difficulty) if not bad else {}
+            if current.get("interior_recovery_seconds",-1)<baseline_recovery-.10:
+                for x,notes in zip(measures,snapshot):x.notes=notes
+                rolls[:]=saved_rolls;changed.clear();changed.update(saved_changed)
+                report["examples"]=saved_examples;report["removed_hits"]=saved_count
+                report["vocal_rolls"]-=1;rejects["vocal_roll_recovery_budget"]+=1
+            else:last_roll_bar=i
+    # Quiet guitar passages: convert an existing lone downbeat to a small roll,
+    # never create hits in wholly silent bars or replace a vocal phrase.
+    for i,(m,p) in enumerate(zip(measures,plans)):
+        if strengths[i]<.5 or roll_strength(i)<=0 or not safe_bar(i) or not getattr(p,"low_energy_guitar",False): continue
+        if vocal_led(i) or strict_at(m.start_sec,p,overrides): continue
+        nonzero=[j for j,n in enumerate(m.notes) if n]
+        if nonzero==[0] and m.notes[0] in (1,2):
+            quiet_end=min(m.start_sec+(m.end_sec-m.start_sec)*.55,m.end_sec-required_gap(m,difficulty))
+            if quiet_end-m.start_sec>=min_roll:
+                make_roll(i,0,quiet_end,"quiet_rolls")
     hits,spans,malformed=_chart_events(measures)
     report["after"]=_pacing(measures,hits,spans,difficulty)
     report["bars"]=[i+1 for i in sorted(changed)]

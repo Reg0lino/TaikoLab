@@ -265,3 +265,29 @@ _recovery_test("Vocal Recovery B - Maximum", "Identical A/B control with maximum
 _recovery_test("Vocal Recovery C - Playable", "Vocal-led recovery tuned for lower difficulties, restrained Oni/Ura.", (.9,.8,.55,.15,.05))
 _recovery_test("Drum Phrase Recovery", "Drum-led comparison: phrase-end rests with simple burst generation.", (.8,.65,.5,.15,0),mode="drums",lead="drums",groove=True)
 _recovery_test("Quiet Passage Rolls", "Guitar-led quiet sections; downbeat becomes a roll only when eligible.", (1,1,.8,.25,.1),mode="guitar",lead="instruments")
+
+# 14D: matched breathing-room experiments and focused roll clearance stress.
+def _pacing_profile(name, description, levels, *, mode="drums", roll=(0,0,0,0),
+                    blend="simultaneous", lead="drums", quiet="empty", stress=False):
+    test="Rhythm Test - "+name
+    _add(test, description, modes=(mode,)*4, density=(.85,.95,1.05,1.15),
+         doubles=(0,0,.10,.15), triples=(0,.05,.30,.50),
+         quads=(0,0,0,.15), complexity=(0,0,.10,.25),
+         rolls=roll, variation=(0,0,0,.05), policy="preferred",
+         style="hybrid", cadence="classic_4bar", blend=blend, lead=lead,
+         hats="ignore", ride="ignore", cymbals=.60, sync=.15, snare=.10,
+         kusu=0., quiet=quiet, vocal=.40, guitar=.53)
+    raw=BUILTIN_PROFILES[test]
+    raw["breathing_room_by_course"]=dict(zip(("easy","normal","hard","oni","ura"),levels,strict=True))
+    raw["target_highway_speed_by_course"]={"easy":115,"normal":140,"hard":175,"oni":210,"ura":210}
+    raw["enable_big_notes"]=False
+    if stress:raw["fold_blasts_to_rolls"]=True
+    ChartControlSettings.model_validate(raw)
+
+_pacing_profile("Drum Recovery A - Off","Control: drum-led with no recovery tails or generated fill rolls.", (0,0,0,0,0))
+_pacing_profile("Drum Recovery B - Strong","Same as Drum Recovery A, with phrase-tail recovery enabled; roll density remains zero.", (.9,.85,.75,.3,.15))
+_pacing_profile("Balanced Recovery A - Off","Control: simultaneous hybrid sources, drums lead, no new recovery.", (0,0,0,0,0),mode="hybrid")
+_pacing_profile("Balanced Recovery B - Strong","Same as Balanced Recovery A with recovery at phrase endings. No generated fill rolls.", (.9,.85,.75,.3,.15),mode="hybrid")
+_pacing_profile("Vocal Accents & Recovery","Drum-led vocal blend. Moderate roll eligibility, preferential vocal sustain accents, lower-course recovery.", (.9,.85,.75,.2,.1),mode="drums_vocals",roll=(.5,.5,.35,.10))
+_pacing_profile("Roll Clearance Stress","High roll density and fold blasts, recovery off. Test clearance independently of breathing room.", (0,0,0,0,0),roll=(1.,1.,1.,1.),stress=True)
+_pacing_profile("Quiet Roll Recovery","Guitar-led preferred source; quiet downbeats can become rolls with a rest afterward.", (.9,.85,.75,.25,.1),mode="guitar",lead="instruments",quiet="downbeat",roll=(.8,.7,.6,.15))
