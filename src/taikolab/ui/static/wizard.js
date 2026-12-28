@@ -546,6 +546,7 @@ function resetStudioControlsToDefaults() {
   setCheckbox("chkSelectivePhrase", false);
   setControlValue("tripleStyleSelect", "pockets");
   setControlValue("phraseCadenceSelect", "classic_4bar");
+  for(const cap of ["Easy","Normal","Hard","Oni","Ura"])setControlValue("recovery"+cap+"Select","adaptive");
   setControlValue("quietBehaviorSelect", "downbeat");
   setControlValue("rideModeSelect", "accents_and_solo");
   setControlValue("hihatModeSelect", "legacy");
@@ -613,6 +614,7 @@ function applyChartControls(controls, legacyEqual=false) {
   ];
   scalarControls.forEach(([id, value, multiplier = 1]) => setControlValue(id, value, multiplier));
   setWizardCourseSpeeds(controls,legacyEqual);
+  for(const cap of ["Easy","Normal","Hard","Oni","Ura"])setControlValue("recovery"+cap+"Select",controls.recovery_cadence_by_course?.[cap.toLowerCase()]||"adaptive");
 
   setCheckbox("chkAutoSection", controls.auto_section_on_build);
   setCheckbox("chkIncludeUra", controls.include_ura ?? false);
@@ -711,6 +713,7 @@ function collectChartControls() {
     quiet_guitar_behavior: selectValue("quietBehaviorSelect", "downbeat"),
     fill_roll_density_by_course: byCourse("rolls", ["easy", "normal", "hard", "oni", "ura"]),
     breathing_room_by_course: byCourse("breath", ["easy", "normal", "hard", "oni", "ura"]),
+    recovery_cadence_by_course:Object.fromEntries(["Easy","Normal","Hard","Oni","Ura"].map(cap=>[cap.toLowerCase(),selectValue("recovery"+cap+"Select","adaptive")])),
     groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni", "ura"]),
     groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni", "ura"]),
     groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni", "ura"]),

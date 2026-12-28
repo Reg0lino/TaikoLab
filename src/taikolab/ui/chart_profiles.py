@@ -316,3 +316,14 @@ _extended_test("Fast Punk Recovery","Lower-course dense-fill roll conversion wit
 # 14E3 matched test profiles: fold blasts is retired; only roll density differs.
 _extended_test("Protected Groove A - Off","Drum-led recovery control; no automatic fill rolls.",(.9,.85,.75,0,0),(0,0,0,0),False)
 _extended_test("Protected Groove B - Fills","Same arrangement, source-qualified fill and sustained-percussion rolls only.",(.9,.85,.75,0,0),(1,1,.8,0),False)
+
+# 14E4: matched cadence tests. All settings identical except cadence or rolls.
+def _cadence_test(label,mode,rolls):
+    _extended_test(label,"Lower-course phrase recovery; "+mode+" cadence. Roll density is independent.",(.9,.85,.75,0,0),rolls,False)
+    raw=BUILTIN_PROFILES["Rhythm Test - "+label]
+    raw["recovery_cadence_by_course"]=dict(zip(("easy","normal","hard","oni","ura"),(mode,mode,mode,"adaptive","adaptive"),strict=True))
+    ChartControlSettings.model_validate(raw)
+_cadence_test("Recovery Cadence A - 4 Bars","4",(0,0,0,0))
+_cadence_test("Recovery Cadence B - 8 Bars","8",(0,0,0,0))
+_cadence_test("Recovery Cadence C - 16 Bars","16",(0,0,0,0))
+_cadence_test("Recovery Cadence D - 16 Bars + Fills","16",(1,1,.8,0))

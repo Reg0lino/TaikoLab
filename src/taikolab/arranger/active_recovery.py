@@ -4,6 +4,8 @@ from collections import Counter
 from math import isfinite
 from .phrase_recovery import _chart_events, _pulse, _pacing
 from .roll_spacing import required_gap
+from .recovery_cadence import choose_cadence, rest_duration
+from .roll_evidence import RollEvidence
 
 HITS = {1, 2, 3, 4}
 VOCAL_MODES = {"vocals", "vocals_guitar", "drums_vocals", "all_balanced", "hybrid"}
@@ -20,7 +22,7 @@ def duration_summary(events):
 def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, *,
                    strict_at, allowed_at, section_at, min_roll=.35, tail_protected=None):
     report = {"status": "disabled", "vocal_durations": duration_summary(analysis.vocal_events),
-              "phrase_tails": 0, "vocal_rolls": 0, "quiet_rolls": 0, "removed_hits": 0,
+              "phrase_tails": 0, "phrase_rolls": 0, "vocal_rolls": 0, "quiet_rolls": 0, "removed_hits": 0,
               "bars": [], "examples": [], "rejections": {}}
     if not measures or len(measures) != len(plans):
         return report
@@ -28,6 +30,8 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
     base = float(cfg.get(difficulty, 0))
     strengths = []
     sections = []
+    cadences = []
+    base_cadence=(getattr(overrides,"recovery_cadence_by_course",{}) or {}).get(difficulty,"adaptive")
     for m in measures:
         sec = section_at((m.start_sec+m.end_sec)/2, overrides)
         sections.append(sec)
@@ -36,7 +40,9 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         if value is None:
             value = getattr(sec, "breathing_room", None)
         strengths.append(max(0., min(1., base if value is None else value)))
+        cadences.append(getattr(rule,"recovery_cadence",None) or getattr(sec,"recovery_cadence",None) or base_cadence)
     report["strength_range_pct"] = [round(100*min(strengths)), round(100*max(strengths))]
+    report["cadence_modes"]=dict(Counter(cadences))
     if not any(strengths):
         return report
     report["status"] = "active"
@@ -57,6 +63,8 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
     rolls = [(a,b) for a,b,_ in before_rolls]
     rejects = Counter()
     changed = set()
+    source_evidence=RollEvidence(measures,analysis)
+    rank_counts=Counter()
     vocals = sorted(analysis.vocal_events, key=lambda v:v.time_sec)
     times = [v.time_sec for v in vocals]
     drums = sorted(analysis.drum_hits, key=lambda d:d.time_sec)
@@ -79,7 +87,7 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
     def safe_tail_bar(i):
         m,p=measures[i],plans[i]
         return strengths[i]>0 and i not in tail_protected and not (m.free_timing or getattr(p,"free_timing",False)
-            or getattr(p,"is_blast_zone",False) or getattr(p,"gp_tremolo",False))
+            or getattr(p,"gp_tremolo",False))
     def blocked(a,b):
         return any(x<=b+1e-7 and y>=a-1e-7 for x,y in rolls)
     def accent(a,b):
@@ -116,7 +124,7 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         # A roll may end on the next barline only if that slot was free.
         # Never move the next ordinary hit to make room.
         b=t_at(ei,ej)
-        if b-a<min_roll or b-a>12 or ei-i>4:
+        if b-a<min_roll or b> end+.04:
             rejects["roll_duration_or_resolution"]+=1; return False
         if not all(safe_bar(k) and sections[k] is sections[i] for k in range(i,ei+1)):
             rejects["roll_protected_or_section"]+=1; return False
@@ -164,7 +172,7 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
                 rejects["post_roll_clearance"]+=1;return False
             end=cap
         ei,ej=nearest(end)
-        if measures[ei].notes[ej] or abs(t_at(ei,ej)-end)>.10:
+        if measures[ei].notes[ej] or abs(t_at(ei,ej)-end)>.04:
             target=ei-1 if ej==0 and ei>i and measures[ei].notes[ej] else ei
             if safe_bar(target) and len(measures[target].notes)*4<=4096:
                 old=measures[target].notes
@@ -183,7 +191,50 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         if not ok:
             for k,old in original.items():measures[k].notes=old
         return ok
-    # Cadence resets at sections and meter changes. Always leave the start of a
+    def phrase_roll(i, rest_start, rank):
+        # Only use a real local fill or isolated sustained vocal onset.
+        # Regular kick/snare grooves never become phrase-ending rolls.
+        m=measures[i];p=plans[i];strength=strengths[i]
+        rs=roll_strength(i)
+        if difficulty not in ("easy","normal","hard") or rank=="4" or strength<.5 or rs<=0 or not safe_bar(i):
+            return
+        if rs<.5 and rank not in ("16","section"):return
+        pulse=_pulse(m)
+        # Prefer a roll preceding the reserved rest, not a roll which fills it.
+        pure_rest=m.end_sec-rest_start
+        # A roll is relaxed play, not silence. Reserve at least half the
+        # target rest (and the course clearance) after the roll itself.
+        rest_floor=max(required_gap(m,difficulty),pure_rest*.50)
+        cap=m.end_sec-rest_floor
+        earliest=max(m.start_sec+.10*max(.05,m.end_sec-m.start_sec),cap-max(1.1,3*pulse))
+        for j,code in enumerate(m.notes):
+            a=t_at(i,j)
+            if code not in (1,2) or not earliest<=a<=cap-min_roll:continue
+            if strict_at(a,p,overrides):continue
+            drum_ok=False;vocal_ok=False;drum_end=cap
+            if allowed_at("drums",a,p,overrides):
+                drum_ok,_=source_evidence.window(i,a,cap)
+                if drum_ok:
+                    # An onset must actually belong to the qualified strand.
+                    strand=[h for h in source_evidence.events[i] if a-.035<=h.time_sec<=cap+.035 and h.drum_class in ("snare","tom")]
+                    drum_ok=any(abs(h.time_sec-a)<=min(.09,max(.035,pulse*.20)) for h in strand)
+                    if strand:drum_end=min(cap,strand[-1].time_sec+min(.08,pulse*.2))
+            if vocal_eligible(i) and allowed_at("vocals",a,p,overrides) and source_evidence.kinds[i] not in ("repeating_groove","mixed_blast"):
+                vocal_ok=any(abs(v.time_sec-a)<=.07 and v.time_sec+v.duration_sec>=cap-.05 for v in vocals[bisect_left(times,a-.07):bisect_right(times,a+.07)])
+                # Do not replace an active drum groove with a vocal roll.
+                if any(h.drum_class in ("kick","snare") and a+.07<h.time_sec<cap-.03 for h in source_evidence.events[i]):vocal_ok=False
+            if not (drum_ok or vocal_ok):continue
+            end=drum_end if drum_ok else cap
+            if end-a<min_roll or blocked(a,end) or accent(a+.06,end):continue
+            src="drums" if drum_ok else "vocals"
+            if any(not allowed_at(src,t_at(i,k),p,overrides) for k in range(j,len(m.notes)) if a<=t_at(i,k)<=end):continue
+            if not allowed_at(src,end,p,overrides):continue
+            if make_roll(i,j,end,"phrase_rolls"):
+                report["phrase_roll_sources"]=report.get("phrase_roll_sources",{})
+                report["phrase_roll_sources"][src]=report["phrase_roll_sources"].get(src,0)+1
+                return
+        rejects["phrase_roll_no_safe_evidence"]+=1
+    # Sprint 14E4: hierarchical cadence. Always leave the start of a
     # measure intact. 4-bar tails are only enabled toward the top of the slider.
     phase=0
     for i,(m,p) in enumerate(zip(measures,plans)):
@@ -192,16 +243,21 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         phase+=1
         s=strengths[i]
         section_end=i+1<len(measures) and sections[i] is not sections[i+1]
-        cadence=(16 if phase%16==0 else 8 if phase%8==0 else 4 if phase%4==0 else 0)
-        if not (section_end and s>=.1 or cadence==16 and s>=.15 or cadence==8 and s>=.35 or cadence==4 and s>=.7): continue
+        # The last bar is not a recovery opportunity; preserve song closure.
+        if i==len(measures)-1:continue
+        rank=choose_cadence(cadences[i],phase,section_end,s)
+        if rank is None:continue
+        rank_counts[rank]+=1
         report["cadence_candidates"]=report.get("cadence_candidates",0)+1
         if not safe_tail_bar(i):
             if i in tail_protected: rejects["tail_protected_bar"]+=1
             else: rejects["tail_free_timing_or_fill"]+=1
             continue
         span=m.end_sec-m.start_sec; pulse=_pulse(m)
-        factor={"easy":2.5,"normal":2.,"hard":1.5,"oni":1.,"ura":1.}.get(difficulty,1.5)
-        a=max(m.start_sec+span*.5,m.end_sec-pulse*factor*(.5+.5*s))
+        # Look at the surrounding chart activity, not a fixed BPM cutoff.
+        recent=measures[max(0,i-3):i+1]
+        nps=sum(sum(n in HITS for n in x.notes) for x in recent)/max(.05,sum(x.end_sec-x.start_sec for x in recent))
+        a=m.end_sec-rest_duration(rank,difficulty,s,pulse,span,nps)
         b=m.end_sec
         if strict_at(a,p,overrides) or strict_at(b-1e-5,p,overrides) or any(a<t<b-1e-5 for t in section_edges):
             rejects["tail_source_or_boundary"]+=1; continue
@@ -230,6 +286,7 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
         remove=[j for j,n in enumerate(m.notes) if n in (1,2) and a<=t_at(i,j)<b and not strict_at(t_at(i,j),p,overrides)]
         if not remove:
             report["existing_phrase_rests"]=report.get("existing_phrase_rests",0)+1
+            phrase_roll(i,a,rank)
             continue
         if any(n not in (0,1,2) and a<=t_at(i,j)<b for j,n in enumerate(m.notes)):
             rejects["tail_special_note"]+=1; continue
@@ -237,7 +294,9 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
             rejects["tail_no_earlier_hit"]+=1; continue
         for j in remove: m.notes[j]=0
         report["phrase_tails"]+=1; report["removed_hits"]+=len(remove)
-        example("section_tail" if section_end else f"{cadence}_bar_tail",i,a,b,len(remove))
+        example("section_tail" if rank=="section" else f"{rank}_bar_tail",i,a,b,len(remove))
+        phrase_roll(i,a,rank)
+    report["cadence_ranks"]=dict(rank_counts)
     hh,rr,bad=_chart_events(measures)
     report["after_phrase_tails"]=_pacing(measures,hh,rr,difficulty)
     report["roll_density_range_pct"]=[round(100*min(roll_strength(i) for i in range(len(measures)))),

@@ -550,7 +550,7 @@
         <input type="checkbox" id="ctrlFoldBlasts" hidden disabled style="display:none" /></div>
         <div class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlBreathingRoom">Breathing room</label><span id="lblCtrlBreath" class="cb-value">0%</span></div>
-          <div class="ctrl-row"><input type="range" id="ctrlBreathingRoom" min="0" max="100" step="5" value="0" title="Active course: intentional phrase-end gaps. Roll density governs eligible recovery rolls. Roll spacing safety is always enforced." /><button type="button" class="btn-xs" id="btnResetCtrlBreath">Reset</button></div>
+          <div class="ctrl-row"><input type="range" id="ctrlBreathingRoom" min="0" max="100" step="5" value="0" title="Active course: intentional phrase-end gaps. Roll density governs eligible recovery rolls. Roll spacing safety is always enforced." /><button type="button" class="btn-xs" id="btnResetCtrlBreath">Reset</button></div><select id="ctrlRecoveryCadence" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select>
         </div>
         <div title="Shared: share of eligible balloons converted to shaking balls." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlKusudamaDensity">Shaking ball (9)</label><span id="lblCtrlKusudama" class="cb-value">0%</span></div>
@@ -958,7 +958,7 @@
                   <input type="range" id="secDensityScale" min="30" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." />
                 </div>
                 <div class="slider-field"><div class="slider-header-row"><span>Breathing room</span><span id="lblSecBreath" class="slider-badge">Auto</span></div>
-                  <input type="range" id="secBreathingRoom" min="-5" max="100" step="5" value="-5" title="Auto inherits course. 0% disables recovery for this section. Higher values favor phrase-end rests. Roll density governs eligible recovery rolls." /></div>
+                  <input type="range" id="secBreathingRoom" min="-5" max="100" step="5" value="-5" title="Auto inherits course. 0% disables recovery for this section. Higher values favor phrase-end rests. Roll density governs eligible recovery rolls." /><select id="secRecoveryCadence" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="">Inherit course</option><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select></div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Fill-Roll %</span>
@@ -1595,7 +1595,7 @@
   <script src="/static/editor-comparison.js?v=editorselection14"></script>
   <script src="/static/diagnostics.js?v=sprint14e3"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint14e3"></script>
+  <script src="/static/app.js?v=sprint14e4"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

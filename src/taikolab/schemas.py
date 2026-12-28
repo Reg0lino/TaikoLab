@@ -166,6 +166,7 @@ class TempoAnchor(BaseModel):
 
 
 class SectionDifficultyRule(BaseModel):
+    recovery_cadence: Literal["adaptive","4","8","16","sections"] | None = None
     breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
     tom_ka_bias: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -208,6 +209,7 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    recovery_cadence: Literal["adaptive","4","8","16","sections"] | None = None
     breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
     tom_ka_bias: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -308,6 +310,7 @@ class HoriOverrides(BaseModel):
 
 
 class ChartControlSettings(BaseModel):
+    recovery_cadence_by_course: dict[DifficultyLevel, Literal["adaptive","4","8","16","sections"]] = Field(default_factory=dict)
     breathing_room_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
     hori_overrides: HoriOverrides = Field(default_factory=HoriOverrides)
     tom_mode: TomMode = "legacy"
