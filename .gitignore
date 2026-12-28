@@ -73,3 +73,7 @@ src/taikolab/ui/static/assets/mario.png
 # Local one-off maintenance scripts
 /Audit_TaikoLab_*
 /Migrate_TaikoLab_*
+/_patch_backups/
+/logs/alignment-research/
+/TaikoLab_Alignment_Research_*.py
+/Apply_TaikoLab_*.py

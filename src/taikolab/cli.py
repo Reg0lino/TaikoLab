@@ -57,6 +57,13 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
     except AudioDecodeError as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from None
+    # Experimental alignment is invoked only after an explicit MIDI import.
+    if getattr(args, "alignment_engine", "legacy") != "legacy":
+        try:
+            from taikolab.ingest.alignment.experimental_alignment import run_pipeline_alignment
+            run_pipeline_alignment(song_dir, cfg.root_dir, args.alignment_engine)
+        except Exception as exc:
+            print(f"[TaikoLab Experimental Alignment] Fallback: {exc}", flush=True)
     _cmd_arrange(args)
 
 
@@ -193,6 +200,9 @@ def main() -> None:
     p_tab.add_argument("--musicxml", default=None, help="Optional matching MusicXML score for structural protection")
     p_tab.add_argument("--edge-refine", action="store_true",
                        help="Experimental pitched-onset refinement of the intro and outro")
+    p_tab.add_argument("--alignment-engine", default="legacy",
+                       choices=("legacy", "adaptive", "combined", "harmonic", "percussion", "compare"),
+                       help="Opt-in continuous alignment research; existing importer remains fallback")
     p_tab.set_defaults(func=_cmd_import_tab)
 
     p_ar = sub.add_parser("arrange", help="Generate .tja quickly from cached analysis.json")

@@ -1263,6 +1263,7 @@ async function startBuild() {
     title,
     artist,
     songs_dir: songsDir,
+    alignment_engine: document.getElementById("alignmentEngineSelect")?.value || "legacy",
     ingest_mode: wizardState.edition === "ML"
       ? document.getElementById("ingestModeSelect").value
       : "cpu_hpss",

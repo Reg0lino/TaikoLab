@@ -1605,6 +1605,9 @@ def create_app() -> FastAPI:
                 cmd.extend(("--gp", str(song_dir / f"input{gp_src.suffix.lower()}")))
             if musicxml_src is not None:
                 cmd.extend(("--musicxml", str(song_dir / f"input{musicxml_src.suffix.lower()}")))
+            alignment_engine = str(payload.get("alignment_engine", "legacy"))
+            if alignment_engine in ("adaptive", "combined", "harmonic", "percussion", "compare"):
+                cmd.extend(("--alignment-engine", alignment_engine))
             if ingest_mode == "gpu_full":
                 cmd.append("--use-stems")
         else:
