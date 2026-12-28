@@ -327,3 +327,69 @@ _cadence_test("Recovery Cadence A - 4 Bars","4",(0,0,0,0))
 _cadence_test("Recovery Cadence B - 8 Bars","8",(0,0,0,0))
 _cadence_test("Recovery Cadence C - 16 Bars","16",(0,0,0,0))
 _cadence_test("Recovery Cadence D - 16 Bars + Fills","16",(1,1,.8,0))
+
+def _quiet_test(label,rolls):
+    name="Rhythm Test - "+label
+    _add(name,"Hybrid guitar/vocal-led quiet sections with source-backed recovery; normal groove retained.",modes=("hybrid",)*4,density=(.80,.95,1.05,1.15),
+         doubles=(0,0,.10,.15),triples=(0,.05,.25,.45),quads=(0,0,0,.1),complexity=(0,0,.10,.25),
+         rolls=rolls,variation=(0,0,0,.05),policy="preferred",style="hybrid",cadence="classic_4bar",
+         blend="adaptive",lead="instruments",hats="ignore",ride="accents_and_solo",cymbals=.65,kusu=0,quiet="downbeat")
+    raw=BUILTIN_PROFILES[name]
+    raw["breathing_room_by_course"]={"easy":.9,"normal":.85,"hard":.7,"oni":0,"ura":0}
+    raw["recovery_cadence_by_course"]={c:"adaptive" for c in ("easy","normal","hard","oni","ura")}
+    raw["target_highway_speed_by_course"]={"easy":115,"normal":140,"hard":175,"oni":210,"ura":210}
+    ChartControlSettings.model_validate(raw)
+_quiet_test("Quiet Sustain A - Off",(0,0,0,0))
+_quiet_test("Quiet Sustain B - Rolls",(1,.85,.70,0))
+
+# 14G: production starters consolidate the focused experiments while
+# preserving their A/B controls. These are editable presets, not hard rules.
+def _production(name,description,breath,speed=(115,140,175,210,220),recovery=("adaptive",)*5,ura_stream=0,ura_scale=None,**kwargs):
+    _add(name,description,**kwargs)
+    raw=BUILTIN_PROFILES[name]
+    courses=("easy","normal","hard","oni","ura")
+    raw["breathing_room_by_course"]=dict(zip(courses,breath,strict=True))
+    raw["recovery_cadence_by_course"]=dict(zip(courses,recovery,strict=True))
+    raw["target_highway_speed_by_course"]=dict(zip(courses,speed,strict=True))
+    raw["groove_stream_density_by_course"]["ura"]=ura_stream
+    if ura_scale is not None:raw["difficulty_overrides"]["ura"]["density_scale"]=ura_scale
+    raw["enable_big_notes"]=False
+    raw["fold_blasts_to_rolls"]=False
+    ChartControlSettings.model_validate(raw)
+_production("Arcade Rock - Balanced Recovery","Everyday rock: drum-led hybrid accents, measured lower-course pauses, source-qualified rolls, modest Oni recovery.",
+    (.75,.65,.45,.10,0),modes=("hybrid",)*4,density=(.8,.95,1.05,1.25),policy="preferred",
+    style="hybrid",cadence="classic_4bar",blend="adaptive",lead="drums",hats="ignore",ride="accents_and_solo",
+    rolls=(.65,.50,.25,.05),doubles=(0,.05,.12,.20),triples=(0,.10,.40,.65),quads=(0,0,0,.25),
+    complexity=(0,.05,.10,.35),variation=(0,0,0,.05),quiet="downbeat",kusu=0,ura_stream=.30,ura_scale=1.5)
+_production("Fast Punk - Groove Calls","Fast repeated gallops alternate with eligible multi-measure burst calls. Source groove remains the anchor; low color variation and sparse doubles.",
+    (.80,.70,.55,.10,0),modes=("drums",)*4,density=(.8,.95,1.05,1.30),policy="preferred",
+    style="groove_blocks",cadence="call_resp_8bar",blend="adaptive",lead="drums",hats="ignore",ride="ignore",
+    rolls=(.65,.5,.30,0),doubles=(0,0,.05,.10),triples=(0,.10,.55,.75),quads=(0,0,0,.15),
+    complexity=(0,0,.05,.20),variation=(0,0,0,.05),max_bpm=300,max_hits=10,sync=.25,snare=.20,
+    quiet="empty",kusu=0,ura_stream=.35,ura_scale=1.5)
+_production("Technical Drums - Fill Recovery","Dense percussion simplified on lower courses; genuine hand fills become rolls. Oni and Ura favor increasingly challenging source-led hits and streams.",
+    (.85,.80,.55,.10,0),modes=("drums",)*4,density=(.8,.95,1.05,1.45),policy="preferred",
+    style="hybrid",cadence="classic_4bar",blend="simultaneous",lead="drums",hats="ignore",ride="accents_and_solo",
+    rolls=(.90,.80,.65,0),doubles=(0,.05,.15,.25),triples=(0,.10,.40,.65),quads=(0,0,0,.35),
+    complexity=(0,.05,.10,.40),variation=(0,0,0,.10),max_bpm=300,max_hits=10,
+    quiet="empty",kusu=0,ura_stream=.60,ura_scale=1.7)
+_production("Melodic Rock - Quiet Sustains","Hybrid instrumental and vocal accents with genuine sustained-note rolls and pauses in quiet passages. Avoids a vocals-only arrangement.",
+    (.85,.80,.60,.10,0),modes=("hybrid",)*4,density=(.80,.90,1.05,1.25),policy="preferred",
+    style="hybrid",cadence="classic_4bar",blend="adaptive",lead="instruments",hats="ignore",ride="accents_and_solo",
+    rolls=(.80,.65,.40,0),doubles=(0,.05,.10,.15),triples=(0,.05,.30,.55),quads=(0,0,0,.20),
+    complexity=(0,0,.10,.30),variation=(0,0,0,.05),quiet="downbeat",kusu=0,ura_stream=.20,ura_scale=1.45)
+_production("Endurance - Source Led","Faster technical courses with stronger Oni/Ura stream targets. Lower difficulties retain distinct pacing and small recovery rests.",
+    (.80,.65,.45,.05,0),modes=("drums",)*4,density=(.85,1.,1.15,1.55),policy="preferred",
+    style="groove_expanded",cadence="escalate_4bar",blend="simultaneous",lead="drums",hats="ignore",ride="accents_and_solo",
+    rolls=(.70,.55,.25,0),doubles=(0,.05,.15,.30),triples=(0,.10,.45,.85),quads=(0,0,.05,.55),
+    complexity=(0,.05,.10,.45),variation=(0,0,.05,.10),max_bpm=300,max_hits=10,
+    quiet="empty",kusu=0,ura_stream=.75,ura_scale=1.85)
+
+# No automatic blast folding or big notes in any built-in profile. Legacy
+# saved user data remains readable; saved user profiles are not rewritten.
+for _name,_raw in BUILTIN_PROFILES.items():
+    _raw["fold_blasts_to_rolls"]=False
+    _raw["enable_big_notes"]=False
+    ChartControlSettings.model_validate(_raw)
+if "Rhythm Test - Roll Clearance Stress" in PROFILE_INFO:
+    PROFILE_INFO["Rhythm Test - Roll Clearance Stress"]["description"]="High qualified-roll density, recovery off. Tests clearance without automatic blast folding."

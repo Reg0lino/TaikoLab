@@ -358,7 +358,7 @@ def build_course(
             OnsetEvent(
                 time_sec=_warp_time_between_slots(g.time_sec, source_slots, slots),
                 strength=g.strength,
-                duration_sec=g.duration_sec,
+                duration_sec=max(0.0, _warp_time_between_slots(g.time_sec + g.duration_sec, source_slots, slots) - _warp_time_between_slots(g.time_sec, source_slots, slots)),
             )
             for g in analysis.guitar_events
         ]
@@ -931,6 +931,12 @@ def build_course(
     build_report["extended_rolls"] = extended_rolls
     roll_evidence_report["requested_density"] = (getattr(overrides,"fill_roll_density_by_course",{}) or {}).get(difficulty)
     build_report["roll_evidence"] = roll_evidence_report
+    from .effective_controls import effective_controls
+    try:
+        build_report["effective_controls"] = effective_controls(overrides,plans,difficulty,effective_rule_diff,active_recovery,roll_evidence_report,measures)
+    except Exception as exc:
+        build_report["effective_controls"]={"status":"unavailable","error":str(exc)}
+    print(f"[TaikoLab Effective Controls] {difficulty}: {build_report['effective_controls']}",flush=True)
     build_report["effective_limits"] = {
         "rule_course": effective_rule_diff,
         "hori_base_nps": cfg.hori.max_nps_for(effective_rule_diff),

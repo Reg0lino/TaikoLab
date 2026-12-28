@@ -9,9 +9,9 @@
     const prev = select.value;
     select.replaceChildren(new Option(placeholder, ""));
     for (const [label, names, builtin] of [
-      ["Starter profiles", Object.keys(builtins).filter(n => info[n]), true],
+      ["Production profiles", Object.keys(builtins).filter(n => info[n] && !n.startsWith("Rhythm Test - ")), true],
+      ["Rhythm test profiles", Object.keys(builtins).filter(n => n.startsWith("Rhythm Test - ")), true],
       ["My saved profiles", Object.keys(saved).sort(), false],
-      ["Legacy presets", Object.keys(builtins).filter(n => !info[n]), true],
     ]) {
       if (!names.length) continue;
       const group = document.createElement("optgroup");
@@ -41,7 +41,8 @@
       " · " + (rule.source_policy || "legacy") + " · Density " + pct(rule.density_scale) +
       " · Dbl " + pct(by("groove_double_density_by_course")) + " / Trp " + pct(by("groove_triple_density_by_course")) +
       " / Quad " + pct(by("groove_quad_density_by_course")) +
-      " · " + (profile.groove_phrase_cadence || "inherit").replaceAll("_", " ");
+      " · " + (profile.groove_phrase_cadence || "inherit").replaceAll("_", " ") +
+      " · Rolls "+pct(by("fill_roll_density_by_course"))+" · Recovery "+pct(by("breathing_room_by_course"))+" ("+(by("recovery_cadence_by_course")||"adaptive")+")";
     host.append(stats);
     if (meta?.motifs?.length) {
       const strip = document.createElement("div");
@@ -85,6 +86,7 @@
       groove_quad_density:"groove_quad_density_by_course",
       groove_triple_complexity:"groove_triple_complexity_by_course",
       fill_roll_density:"fill_roll_density_by_course",
+      breathing_room:"breathing_room_by_course", recovery_cadence:"recovery_cadence_by_course",
     })) copy(local, courseValue(profile[global], diff));
     for (const k of ["groove_triple_style","groove_phrase_cadence","groove_triple_max_bpm",
       "groove_triple_max_hits","groove_syncopation_variety","snare_upbeat_triple_chance",

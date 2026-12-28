@@ -346,16 +346,12 @@ def apply_recovery(measures, plans, analysis, overrides, difficulty, protected, 
                 report["examples"]=saved_examples;report["removed_hits"]=saved_count
                 report["vocal_rolls"]-=1;rejects["vocal_roll_recovery_budget"]+=1
             else:last_roll_bar=i
-    # Quiet guitar passages: convert an existing lone downbeat to a small roll,
-    # never create hits in wholly silent bars or replace a vocal phrase.
-    for i,(m,p) in enumerate(zip(measures,plans)):
-        if strengths[i]<.5 or roll_strength(i)<=0 or not safe_bar(i) or not getattr(p,"low_energy_guitar",False): continue
-        if vocal_led(i) or strict_at(m.start_sec,p,overrides): continue
-        nonzero=[j for j,n in enumerate(m.notes) if n]
-        if nonzero==[0] and m.notes[0] in (1,2):
-            quiet_end=min(m.start_sec+(m.end_sec-m.start_sec)*.55,m.end_sec-required_gap(m,difficulty))
-            if quiet_end-m.start_sec>=min_roll:
-                make_roll(i,0,quiet_end,"quiet_rolls")
+    # Sprint 14E5: real quiet sustains (not bare chart density).
+    from .quiet_recovery import apply_quiet_rolls
+    apply_quiet_rolls(measures,plans,analysis,overrides,difficulty,
+        strengths=strengths,sections=sections,safe_bar=safe_bar,roll_strength=roll_strength,
+        strict_at=strict_at,allowed_at=allowed_at,blocked=blocked,make_roll=make_roll,
+        report=report,rejects=rejects)
     hits,spans,malformed=_chart_events(measures)
     report["after"]=_pacing(measures,hits,spans,difficulty)
     report["bars"]=[i+1 for i in sorted(changed)]

@@ -353,13 +353,14 @@ def _parse_midi_unified(
                     )
                 )
         elif is_guitar_track:
-            raw_guitars.append(OnsetEvent(time_sec=round(s_sec, 4), strength=round(vel, 3)))
+            raw_guitars.append(OnsetEvent(time_sec=round(s_sec, 4), strength=round(vel, 3), duration_sec=round(max(0.0,e_sec-s_sec),4)))
 
     raw_guitars.sort(key=lambda e: e.time_sec)
     guitars: list[OnsetEvent] = []
     for g in raw_guitars:
         if guitars and abs(g.time_sec - guitars[-1].time_sec) <= 0.025:
             guitars[-1].strength = max(guitars[-1].strength, g.strength)
+            guitars[-1].duration_sec = max(guitars[-1].duration_sec, g.time_sec+g.duration_sec-guitars[-1].time_sec)
         else:
             guitars.append(g)
 
@@ -3328,7 +3329,7 @@ def import_midi_aligned(
         if 0.0 <= (wt := warp(v.time_sec)) <= duration
     ]
     warped_guitars = [
-        OnsetEvent(time_sec=round(wt, 4), strength=g.strength)
+        OnsetEvent(time_sec=round(wt, 4), strength=g.strength, duration_sec=round(max(0.0,min(duration,warp(g.time_sec+g.duration_sec))-wt),4))
         for g in guitars
         if 0.0 <= (wt := warp(g.time_sec)) <= duration
     ]
