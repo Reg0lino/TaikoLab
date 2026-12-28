@@ -1701,7 +1701,103 @@ function removeAlignmentAnchor(all=false){
   showToast("Alignment lock removed. Timing unchanged.");
 }
 
+var timingReviewState=null;
+var timingReviewBusy=false;
+function timingReviewCurrent(){
+  const r=timingReviewState;
+  return !!r&&r.data===state.data&&r.seq===state.editSeq&&r.song===state.songId&&!state.importId;
+}
+const timingReviewNames={weak:"Weak match",review:"Review",offset_candidate:"Offset candidate",supported:"Supported",low_evidence:"Low evidence"};
+function timingReviewRows(){
+  if(!timingReviewCurrent())return [];
+  const filter=document.getElementById("timingReviewFilter")?.value;
+  return timingReviewState.report.windows.filter(w=>filter==="all"||
+    (filter==="issues"&&["weak","review","offset_candidate"].includes(w.status))||filter===w.status);
+}
+function refreshTimingReview(rebuild=false){
+  const list=document.getElementById("timingReviewList");
+  if(!list)return;
+  const status=document.getElementById("timingReviewStatus");
+  const btn=document.getElementById("btnScanTimingReview");
+  btn.disabled=timingReviewBusy||!state.data||!!state.importId;
+  if(!timingReviewCurrent()){
+    list.replaceChildren();
+    if(!timingReviewBusy)status.textContent=timingReviewState?"Review stale after chart edit or song change. Scan again.":"Scan the current workspace grid against its audio. No edits.";
+  }else if(rebuild){
+    const prev=list.value,rows=timingReviewRows();
+    list.replaceChildren(...rows.map(w=>new Option(
+      "#"+w.first+"–"+w.last+" · "+timingReviewNames[w.status]+" · "+(w.recall===null?"—":Math.round(w.recall*100)+"%")+
+      (w.alternative_ms!==null?" · "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms":""),String(w.first))));
+    if(rows.some(w=>String(w.first)===prev))list.value=prev;
+    else if(rows.length)list.selectedIndex=0;
+    const report=timingReviewState.report;
+    status.textContent=rows.length+"/"+report.windows.length+" windows · "+report.source+"\n"+report.method+(report.note?"\n"+report.note:"");
+  }
+  const enabled=timingReviewCurrent()&&list.options.length>0;
+  for(const id of ["btnTimingReviewPrev","btnTimingReviewNext","btnTimingReviewJump","btnTimingReviewPin"])
+    document.getElementById(id).disabled=!enabled;
+  const w=enabled?timingReviewRows().find(w=>String(w.first)===list.value):null;
+  document.getElementById("timingReviewDetail").textContent=w?
+    "Highway #"+w.first+"–"+w.last+" · "+w.matched+"/"+w.expected+" matches (±35ms)."+
+    (w.alternative_ms!==null?" Local "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms candidate: "+w.alternative_matches+"/"+w.expected+" matches. Review only.":""):"";
+}
+async function scanTimingReview(){
+  if(timingReviewBusy||state.importId||!timingEditAllowed())return;
+  const first=state.data?.chart?.courses?.[0];if(!first?.measures?.length)return;
+  const token=timingRequestStamp(),ov=structuredClone(state.data.overrides);
+  ov.barline_times=timingRawBarlines(first);
+  const status=document.getElementById("timingReviewStatus");
+  timingReviewBusy=true;timingReviewState=null;refreshTimingReview();
+  status.textContent="Scanning audio onset evidence…";
+  try{
+    const res=await fetch("/api/songs/"+encodeURIComponent(state.songId)+"/alignment/review",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart})
+    });
+    const report=await res.json();
+    if(!timingRequestCurrent(token)){status.textContent="Scan discarded: chart or workspace changed.";return;}
+    if(!res.ok)throw Error(typeof report.detail==="string"?report.detail:"Timing review failed.");
+    timingReviewState={data:state.data,seq:state.editSeq,song:state.songId,report};
+    refreshTimingReview(true);
+    editorDiagnostic("editor","Timing review: "+report.windows.length+" windows; "+report.windows.filter(w=>["weak","review","offset_candidate"].includes(w.status)).length+" to review. "+report.source+". No edits.");
+  }catch(e){
+    if(timingRequestCurrent(token)){status.textContent=e.message;editorDiagnostic("error",e.message);}
+  }finally{
+    timingReviewBusy=false;
+    // Preserve the meaningful scan failure/discard message.
+    const msg=status.textContent;
+    refreshTimingReview(!!timingReviewState);
+    if(!timingReviewState)status.textContent=msg;
+  }
+}
+function jumpTimingReview(step=0,pin=false){
+  if(!timingReviewCurrent()){refreshTimingReview();return showToast("Scan again before navigating timing issues.");}
+  const list=document.getElementById("timingReviewList");
+  const rows=timingReviewRows();
+  if(!rows.length)return;
+  if(step)list.selectedIndex=Math.max(0,Math.min(rows.length-1,list.selectedIndex+step));
+  const w=rows.find(w=>String(w.first)===list.value);
+  if(!w)return;
+  if(pin){pinNumberedAlignmentBar(w.first);}
+  else {if(wavesurfer?.isPlaying())wavesurfer.pause();seekToSec(w.start_sec);}
+  refreshTimingReview();
+}
+function drawTimingReview(ctx,xForTime,W,ghostY){
+  if(!timingReviewCurrent()||!document.getElementById("timingReviewOverlay")?.checked||
+      getVisibleChartBuilderPreview()||state.gridPreviewTimes)return;
+  ctx.save();
+  for(const w of timingReviewState.report.windows){
+    const a=xForTime(w.start_sec),b=xForTime(w.end_sec);
+    if(Math.max(a,b)<0||Math.min(a,b)>W)continue;
+    const fill={weak:"#e35c61",review:"#dca94d",offset_candidate:"#e89b40",supported:"#4fbc90",low_evidence:"#707b8d"}[w.status];
+    ctx.globalAlpha=.75;ctx.fillStyle=fill;
+    ctx.fillRect(Math.max(0,Math.min(a,b)),ghostY-46,Math.max(0,Math.min(W,Math.max(a,b))-Math.max(0,Math.min(a,b))),3);
+  }
+  ctx.restore();
+}
+
 function updateGridUI() {
+  refreshTimingReview();
   syncShiftAllButton();
   const gridControls = document.getElementById("gridControls");
   const badge = document.getElementById("gridAnchorBadge");
@@ -5021,6 +5117,7 @@ function drawLoop(rafTimestamp) {
     state.laneTimeMap.hitX = hitX;
     state.laneTimeMap.originDistance = laneDistanceAtTime(highwayT, state.laneTimeMap);
     const xForTime = (time) => laneScreenXForTime(time, state.laneTimeMap);
+    drawTimingReview(ctx,xForTime,W,ghostY);
     const isVisibleX = (x, margin = 30) => x >= -margin && x <= W + margin;
     const isVisibleSpan = (x1, x2, margin = 30) => (
       Math.max(x1, x2) >= -margin && Math.min(x1, x2) <= W + margin
@@ -8383,6 +8480,14 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
 document.getElementById("btnPinAlignmentBar")?.addEventListener("click",()=>pinNumberedAlignmentBar(Number(document.getElementById("alignmentBarNumber").value)));
 document.getElementById("btnLockAlignmentAnchor")?.addEventListener("click",lockAlignmentPin);
 document.getElementById("btnGuidedAlignment")?.addEventListener("click",guidedAlignment);
+document.getElementById("btnScanTimingReview")?.addEventListener("click",scanTimingReview);
+document.getElementById("timingReviewFilter")?.addEventListener("change",()=>refreshTimingReview(true));
+document.getElementById("timingReviewList")?.addEventListener("change",()=>refreshTimingReview());
+document.getElementById("btnTimingReviewPrev")?.addEventListener("click",()=>jumpTimingReview(-1));
+document.getElementById("btnTimingReviewNext")?.addEventListener("click",()=>jumpTimingReview(1));
+document.getElementById("btnTimingReviewJump")?.addEventListener("click",()=>jumpTimingReview());
+document.getElementById("btnTimingReviewPin")?.addEventListener("click",()=>jumpTimingReview(0,true));
+
 document.getElementById("btnJumpAlignmentAnchor")?.addEventListener("click",()=>{
   const a=selectedAlignmentAnchor();if(a)pinNumberedAlignmentBar(alignmentChartIndex(a));
 });

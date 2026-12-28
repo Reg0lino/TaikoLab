@@ -1259,6 +1259,23 @@
             <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM without regenerating notes.">Straighten Range</button>
             <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines and BPMs without regenerating notes; rejected if the bar count changes.">Reset Grid</button>
           </div>
+          <details id="timingReviewPanel" open style="border:1px solid #806238;padding:8px;margin:6px 0">
+            <summary style="color:#ecb65c;font-weight:bold" title="Read-only review of the current numbered grid using kick/snare onset proxies.">Timing issue review</summary>
+            <div class="timing-workbench-row" style="flex-wrap:wrap">
+              <button id="btnScanTimingReview" type="button" class="btn-accent" title="Analyze current audio and grid only on request; no arrangement or file writes.">Scan Timing</button>
+              <select id="timingReviewFilter" title="Filter four-bar windows. Low evidence is not a timing failure."><option value="issues">Review issues</option><option value="all">All windows</option><option value="weak">Weak match</option><option value="offset_candidate">Offset candidate</option><option value="review">Review</option><option value="low_evidence">Low evidence</option><option value="supported">Supported</option></select>
+              <label class="inline-check" title="Display a colored confidence strip on the highway: red weak, amber review/candidate, green supported, gray low evidence."><input id="timingReviewOverlay" type="checkbox" checked/> Highway strip</label>
+            </div>
+            <div id="timingReviewStatus" class="hint" role="status" style="white-space:pre-line"></div>
+            <select id="timingReviewList" size="6" aria-label="Reviewed timing windows" style="width:100%;margin:4px 0"></select>
+            <div class="timing-workbench-row" style="flex-wrap:wrap">
+              <button id="btnTimingReviewPrev" type="button" title="Jump to the previous filtered four-bar window." disabled>Previous</button>
+              <button id="btnTimingReviewNext" type="button" title="Jump to the next filtered four-bar window." disabled>Next</button>
+              <button id="btnTimingReviewJump" type="button" title="Seek to the start of the selected window without changing existing pins." disabled>Jump</button>
+              <button id="btnTimingReviewPin" type="button" title="Seek and set a temporary grid pin at the selected window; does not lock or realign." disabled>Jump &amp; Pin</button>
+            </div>
+            <div id="timingReviewDetail" class="hint" role="status"></div>
+          </details>
           <details id="alignmentAnchorPanel" open style="border:1px solid #3b6576;padding:8px;margin:6px 0">
             <summary style="color:#76d5f1;font-weight:bold" title="Permanent, source-numbered locks for future guided realignment. Temporary grid pins still work normally.">Alignment anchors</summary>
             <div class="timing-workbench-row" style="flex-wrap:wrap">
@@ -1541,7 +1558,7 @@
   <script src="/static/editor-comparison.js?v=13c2"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint13c2fix"></script>
+  <script src="/static/app.js?v=sprint13c3"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
