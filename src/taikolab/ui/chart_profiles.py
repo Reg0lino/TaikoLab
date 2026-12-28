@@ -121,3 +121,111 @@ _add("Dense Streams & Endurance", "Higher Oni/Ura density, frequent eligible qua
      doubles=(0, .05, .25, .45), triples=(0, .15, .55, .90), quads=(0, 0, 0, .90),
      complexity=(0, .10, .15, .85), cadence="escalate_4bar", max_hits=10,
      max_bpm=290, ramp=.75, cymbals=.65, motifs=("DDDD", "DDKK", "DDKKDDKK"))
+
+# Rhythm test starters: matched baseline, explicit five-course values.
+# Existing presets and saved user profiles are deliberately unchanged.
+def _rhythm_test(name, description, *, style, cadence="classic_4bar",
+                 triples=(0,0,0,0,0), doubles=(0,0,0,0,0),
+                 quads=(0,0,0,0,0), streams=(0,0,0,0,0),
+                 complexity=(0,0,0,0,0), variation=(0,0,0,0,0),
+                 policy="preferred", density=(.85,1.,1.,1.15,1.25),
+                 sync=.20, snare=.15, balance=.35, ramp=.55, max_bpm=250,
+                 max_hits=8, motifs=()):
+    courses=("easy","normal","hard","oni","ura")
+    # All sliders are explicit, including zero. Avoid old caps and automatic
+    # Ura boosts affecting this repeatable comparison.
+    raw={
+        "target_highway_speed":210,
+        "big_note_threshold":.90,
+        "quiet_guitar_rms_threshold":.25,
+        "quiet_guitar_behavior":"empty",
+        "enable_big_notes":False,
+        "fold_blasts_to_rolls":False,
+        "hihat_mode":"ignore",
+        "ride_cymbal_mode":"ignore",
+        "tom_mode":"faithful",
+        "tom_ka_bias":.5,
+        "tom_alternate":False,
+        "cymbal_sensitivity":.65,
+        "vocal_min_strength":.36,
+        "guitar_min_strength":.53,
+        "default_blend_style":"adaptive",
+        "default_phrasing_lead":"drums",
+        "selective_phrase_parts":True,
+        "section_phrase_variety":0.,
+        "auto_section_on_build":True,
+        "groove_triple_style":style,
+        "groove_phrase_cadence":cadence,
+        "groove_triple_max_bpm":max_bpm,
+        "groove_triple_max_hits":max_hits,
+        "groove_triple_ramp":ramp,
+        "groove_syncopation_variety":sync,
+        "snare_upbeat_triple_chance":snare,
+        "groove_don_kat_balance":balance,
+        "kusudama_density":0.,
+        "fill_roll_density_by_course":dict.fromkeys(courses,0.),
+        "groove_double_density_by_course":dict(zip(courses,doubles,strict=True)),
+        "groove_triple_density_by_course":dict(zip(courses,triples,strict=True)),
+        "groove_quad_density_by_course":dict(zip(courses,quads,strict=True)),
+        "groove_stream_density_by_course":dict(zip(courses,streams,strict=True)),
+        "groove_triple_complexity_by_course":dict(zip(courses,complexity,strict=True)),
+        "difficulty_overrides":{
+            course:{"follow_mode":"drums","source_policy":policy,
+                    "density_scale":d,"phrase_variation":v}
+            for course,d,v in zip(courses,density,variation,strict=True)
+        },
+        "hori_overrides":{
+            "max_nps_easy":2.2,"min_gap_ms_easy":240,
+            "max_nps_normal":3.8,"min_gap_ms_normal":135,
+            "max_nps_hard":9.0,"min_gap_ms_hard":65,
+            "max_nps_oni":11.5,"min_gap_ms_oni":55,
+            "max_nps_ura":13.5,"min_gap_ms_ura":45,
+            "blast_bpm_threshold":215,"min_roll_duration_sec":.35,
+        },
+    }
+    ChartControlSettings.model_validate(raw)
+    BUILTIN_PROFILES[name]=raw
+    PROFILE_INFO[name]={"description":description,"motifs":list(motifs)}
+
+
+_rhythm_test("Rhythm Test - Drum Reference",
+    "Control chart: strict kick/snare-led drums, no synthetic bursts, hi-hat/ride off. Test the grid and source alignment before comparing creative charts.",
+    style="pockets",policy="strict",sync=0,snare=0)
+
+_rhythm_test("Rhythm Test - Classic Motifs",
+    "Phrases + Pockets: compare matching verse/chorus phases, connected middle triples and ordinary 4/4 doubles. In mixed meter, verify doubles are suppressed outside 4/4. Check Section Motifs and Meter Pockets logs.",
+    style="hybrid",triples=(0,.08,.50,.70,.85),doubles=(0,0,.10,.18,.23),
+    quads=(0,0,0,.22,.38),streams=(0,0,0,.12,.20),
+    complexity=(0,.05,.20,.50,.70),variation=(0,0,0,.03,.08),
+    motifs=("DDD","DDK","KKK","DDKK"))
+
+_rhythm_test("Rhythm Test - Connected Bursts",
+    "Groove-Aware Add Bursts: anchored midtempo triples, connected pockets, fewer orphan doubles, breathing room. Compare native changes and fallback activity against Classic Motifs.",
+    style="groove_expanded",triples=(0,0,.55,.72,.86),doubles=(0,0,.08,.15,.22),
+    quads=(0,0,0,.27,.42),streams=(0,0,0,.10,.22),
+    complexity=(0,0,.20,.50,.70),variation=(0,0,0,.03,.08),
+    motifs=("DDD","KKK","DDK","DDKK"))
+
+_rhythm_test("Rhythm Test - Fast Punk Short Calls",
+    "Multi-Measure Calls: moderate triple density requests two-bar calls with two-bar responses. Hard mostly single-color; Oni/Ura add controlled color contrast. Best for comparing breathing room and playable fast gallops.",
+    style="groove_blocks",cadence="call_resp_8bar",triples=(0,0,.45,.55,.65),
+    complexity=(0,0,.20,.55,.70),max_bpm=245,
+    motifs=("DDD","KKK","DDK"))
+
+_rhythm_test("Rhythm Test - Fast Punk Long Calls",
+    "Multi-Measure Calls: high triple density requests four-bar calls and four-bar unchanged responses, including recognized logical double-pace grooves. Check committed calls, motif reuse and rejected bars. Doubles/quads/streams are intentionally off.",
+    style="groove_blocks",cadence="call_resp_8bar",triples=(0,0,.75,.85,.95),
+    complexity=(0,0,.20,.55,.75),max_bpm=245,
+    motifs=("DDD","KKK","DDK"))
+
+_rhythm_test("Rhythm Test - Compound Pulse 4-Bar",
+    "Compound pocket test: generated triple pockets on selected second/fourth bars in eligible 3/4, 6/8, 9/8 and 12/8. Other bars retain source rhythm. Check Meter Pockets motif reuse and recovery bars; unsupported meters stay conservative.",
+    style="pockets",triples=(0,0,.65,.78,.92),
+    complexity=(0,0,.20,.50,.75),max_bpm=280,sync=.10,snare=.10,
+    motifs=("DDD","KKK","DDK"))
+
+_rhythm_test("Rhythm Test - Compound Pulse 8-Bar",
+    "Multi-Measure Calls: compound triple pocket calls plus source recovery, and fast 4/4 triple chains where recognized. Useful for mixed-meter songs and repeated GP sections. Compare Meter Pockets and Groove logs.",
+    style="groove_blocks",cadence="call_resp_8bar",triples=(0,0,.75,.85,.95),
+    complexity=(0,0,.20,.55,.75),max_bpm=280,sync=.10,snare=.10,
+    motifs=("DDD","KKK","DDK"))
