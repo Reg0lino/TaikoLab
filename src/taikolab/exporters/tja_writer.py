@@ -266,7 +266,8 @@ def write_tja_file(
         except FileExistsError:
             return output_path  # Another process owns the chart/snapshot.
     else:
-        output_path.write_text(text, encoding="utf-8")
+        from taikolab.exporters.publish_guard import atomic_write_bytes
+        atomic_write_bytes(output_path,text.encode("utf-8"))
     from taikolab.exporters.chart_snapshot import write_workspace_snapshot
     write_workspace_snapshot(chart, output_path)
     return output_path
@@ -533,12 +534,13 @@ def export_to_opentaiko(
     box_root = resolve_opentaiko_box_dir(opentaiko_songs_dir)
     if box_root is None:
         return None
+    if audio_path is not None and not audio_path.is_file():
+        raise ValueError(f"Simulator export requires the source audio: {audio_path}")
     box_root.mkdir(parents=True, exist_ok=True)
     box_def = box_root / "box.def"
     if not box_def.exists():
         box_def.write_text(DEFAULT_BOX_DEF, encoding="utf-8")
-    dest_tja = (export_target_tja(opentaiko_songs_dir, folder_name or tja_path.stem, tja_path.name)
-                if audio_path is not None else box_root / (folder_name or tja_path.stem) / tja_path.name)
+    dest_tja = export_target_tja(opentaiko_songs_dir, folder_name or tja_path.stem, tja_path.name)
     assert dest_tja is not None
     dest_dir = dest_tja.parent
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -572,25 +574,31 @@ def export_to_opentaiko(
             else:
                 print("[TaikoLab Audio] Startup preroll disabled for this workspace.")
             # If the TJA cannot be committed, restore the previous WAV.
-            old_audio = stage / ".previous-audio"
-            if dest_audio.exists():
-                shutil.copy2(dest_audio, old_audio)
-            staged_audio.replace(dest_audio)
+            rollback_dir = Path(tempfile.mkdtemp(prefix=".taikolab-export-rollback-",dir=dest_dir))
+            old_audio = rollback_dir / dest_audio.name
+            keep_rollback = False
             try:
-                staged_tja.replace(dest_tja)
-            except OSError:
-                if old_audio.exists():
-                    old_audio.replace(dest_audio)
-                else:
-                    dest_audio.unlink(missing_ok=True)
-                raise
-        # Remove legacy simulator filenames from folders exported by earlier builds.
-        legacy_audio = dest_dir / "audio.wav"
-        if legacy_audio != dest_audio:
-            legacy_audio.unlink(missing_ok=True)
-        legacy_clean_audio = dest_dir / "audio_clean.wav"
-        if legacy_clean_audio != dest_audio:
-            legacy_clean_audio.unlink(missing_ok=True)
+                if dest_audio.exists():
+                    shutil.copy2(dest_audio, old_audio)
+                staged_audio.replace(dest_audio)
+                try:
+                    staged_tja.replace(dest_tja)
+                except OSError as exc:
+                    try:
+                        if old_audio.exists():
+                            old_audio.replace(dest_audio)
+                        else:
+                            dest_audio.unlink(missing_ok=True)
+                    except OSError as rollback_exc:
+                        keep_rollback = True
+                        raise OSError(f"Simulator export rollback failed. Backup retained at {rollback_dir}: {rollback_exc}") from exc
+                    raise
+            finally:
+                if not keep_rollback:
+                    shutil.rmtree(rollback_dir,ignore_errors=True)
+        # Keep earlier audio names: another asset may reference them. An
+        # optional cleanup must never turn a completed export into a failure.
     else:
-        dest_tja.write_bytes(incoming)
+        from taikolab.exporters.publish_guard import atomic_write_bytes
+        atomic_write_bytes(dest_tja,incoming)
     return dest_tja

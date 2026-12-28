@@ -959,28 +959,34 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             targets += [target_tja, dest / export_audio_name(chart.subtitle or "", chart.title, song_id),
                         dest / "audio.wav", dest / "audio_clean.wav"]
         backup_files(confirm_files(targets, confirmation, note=f"Export {chart.title} — {chart.subtitle or ''}. Backups will be kept."))
-    # Opening or previewing never publishes or regenerates a missing chart.
-    if not preview_only:
-        if persist_overrides and overrides is not None:
-            overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
-        write_tja_file(
-            chart,
-            tja_path,
-            outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
-            startup_preroll_sec=overrides.startup_preroll_sec,
-            bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
-            normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
-            target_highway_speed=cfg.settings.target_highway_speed,
-        )
+    from taikolab.exporters.publish_guard import workspace_publish_guard, atomic_write_bytes
+    try:
+        with workspace_publish_guard((tja_path, overrides_path, song_dir / "chart_snapshot.json"),
+                                     enabled=not preview_only):
+            # Opening or previewing never publishes or regenerates a missing chart.
+            if not preview_only:
+                if persist_overrides and overrides is not None:
+                    atomic_write_bytes(overrides_path, overrides.model_dump_json(indent=2).encode("utf-8"))
+                write_tja_file(
+                    chart,
+                    tja_path,
+                    outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
+                    startup_preroll_sec=overrides.startup_preroll_sec,
+                    bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
+                    normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
+                    target_highway_speed=cfg.settings.target_highway_speed,
+                )
 
-    exported_str = None
-    if export_sim:
-        try:
-            copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
-                                         folder_name=song_id, startup_preroll_sec=overrides.startup_preroll_sec)
-        except (OSError, ValueError) as exc:
-            raise HTTPException(422, str(exc)) from exc
-        exported_str = str(copied) if copied else None
+            exported_str = None
+            if export_sim:
+                try:
+                    copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
+                                                 folder_name=song_id, startup_preroll_sec=overrides.startup_preroll_sec)
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                exported_str = str(copied) if copied else None
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     exported_preroll = None
     saved_preroll = None
     try:
