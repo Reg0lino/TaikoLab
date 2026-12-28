@@ -110,6 +110,144 @@ def unverified_review(first,overrides,note):
             "tolerance_ms":35,"can_pin":False,"method":"Unverified grid navigation; not an audio alignment assessment."}
 
 
+def source_geometry_flags(times, templates, measures):
+    """Compare current bar stretch to neighbouring source-relative stretch.
+    Raw MIDI's written tempo changes are divided out, not treated as errors.
+    """
+    from statistics import median
+    ratios = []
+    for i, (duration, _) in enumerate(templates):
+        m = measures[i]
+        ratios.append((times[i+1]-times[i])/duration
+                      if duration > .05 and not m.free_timing else None)
+    flags = {}
+    for i, ratio in enumerate(ratios):
+        if ratio is None:
+            continue
+        neighbours = [r for j, r in enumerate(ratios[max(0,i-5):i+6],max(0,i-5))
+                      if j!=i and r is not None]
+        if len(neighbours)<3:
+            continue
+        relative = ratio / median(neighbours)
+        if relative < .72 or relative > 1.35:
+            flags[i] = {"bar":i,"relative":round(relative,3),
+                        "bpm":round(240*measures[i].numerator/measures[i].denominator/
+                                    (times[i+1]-times[i]),1),
+                        "source_bpm":round(240*measures[i].numerator/measures[i].denominator/
+                                           templates[i][0],1)}
+    return flags
+
+
+def captured_phase_windows(analysis, mapping, times, offset, audio_path, folder):
+    """Use the original detector audit only for its exact audio and unchanged windows.
+    Never assume cached results describe a moved grid or a different recording.
+    """
+    from hashlib import sha256
+    from taikolab.ingest.alignment.artifact import load_alignment_artifact
+    artifact = load_alignment_artifact(folder)
+    if artifact is None or artifact.alignment_id != analysis.alignment_id:
+        return {}, "No matching captured detector audit."
+    report = getattr(artifact,"phase_audit",None)
+    if report is None:
+        return {}, "No captured detector audit."
+    if hasattr(report,"model_dump"):
+        report = report.model_dump()
+    if not isinstance(report,dict):
+        return {}, "Unsupported captured detector audit."
+    spans = analysis.midi_measure_spans
+    outputs = artifact.output_bars
+    if (len(outputs)!=len(spans) or any(
+        abs(b.audio_start_sec-s.start_sec)>.002 or abs(b.audio_end_sec-s.end_sec)>.002
+        or (b.numerator,b.denominator)!=(s.numerator,s.denominator)
+        for b,s in zip(outputs,spans))):
+        return {}, "Captured detector audit uses a different source grid."
+    # Current chart numbering must still correspond directly to source output.
+    if len(mapping)<len(times)-1 or any(list(g)!=[i] for i,g in enumerate(mapping[:len(times)-1])):
+        return {}, "Meter pairing/reindexing prevents reuse of captured detector windows."
+    if abs(offset)>.005:
+        return {}, "Global offset changed; captured detector windows not reused."
+    digest=sha256()
+    with audio_path.open("rb") as f:
+        for chunk in iter(lambda:f.read(1024*1024),b""):
+            digest.update(chunk)
+    if digest.hexdigest()!=artifact.audio_sha256:
+        return {}, "Audio differs from captured detector audit."
+    windows={}
+    for row in report.get("windows",[]):
+        a,b=row.get("start"),row.get("end")
+        if not isinstance(a,int) or not isinstance(b,int) or not 0<=a<b<len(times):
+            continue
+        if any(abs(times[i]-spans[i].start_sec)>.005 or
+               abs(times[i+1]-spans[i].end_sec)>.005 for i in range(a,b)):
+            continue
+        windows[(a,b)]=row
+    return windows,f"Captured detector evidence reused in {len(windows)} unchanged windows."
+
+
+def combine_review_evidence(rows, captured, flags):
+    """Retain actual detector evidence; permissive flux cannot veto a weak audit."""
+    from collections import Counter
+    for row in rows:
+        a,b=row["first"],row["last"]+1
+        row["flux_recall"]=row["recall"]
+        row["flux_alternative_ms"]=row["alternative_ms"]
+        row["evidence"]="flux proxy"
+        row["detail"]=""
+        phase=captured.get((a,b))
+        if phase is None and row["status"]=="supported":
+            row["status"]="proxy_only"
+            row["detail"]="High flux recall alone does not verify drum alignment. "
+        if phase is not None:
+            status=phase.get("status")
+            baseline=phase.get("baseline")
+            row["captured_status"]=status
+            row["evidence"]="captured class detector"
+            row["detail"]="Captured detector: "+str(status)+". "
+            if baseline and baseline.get("expected",0)>0:
+                total=int(baseline["expected"])
+                matched=int(baseline["matched35"])
+                observed=int(baseline.get("observed",0))
+                row.update(expected=total,matched=matched,recall=round(matched/total,3))
+                row["detail"]+=f"Matched {matched}/{total} MIDI hits; {observed} detected attacks. "
+            else:
+                row.update(expected=0,matched=0,recall=None)
+            # Flux offsets and class detector counts are separate measurements.
+            row["alternative_ms"]=None
+            row["alternative_matches"]=None
+            if status=="alternative":
+                row["status"]="phase_candidate"
+                row["detail"]+=f"Whole-bar alternative {phase.get('shift',0):+d} bars (review only). "
+            elif status=="weak":
+                row["status"]="weak"
+            elif status in ("ambiguous","unsearchable"):
+                row["status"]="review"
+                row["detail"]+="Phase not independently confirmed. "
+            elif status=="low_evidence":
+                row["status"]="low_evidence"
+            elif status=="supported":
+                if row["flux_alternative_ms"] is not None:
+                    row["status"]="offset_candidate"
+                elif row["recall"] is not None and row["recall"]<.60:
+                    row["status"]="weak"
+                elif row["recall"] is not None and row["recall"]<.75:
+                    row["status"]="review"
+                else:
+                    row["status"]="supported"
+            else:
+                row["status"]="unverified"
+            if row["flux_recall"] is not None:
+                row["detail"]+=f"Separate flux proxy recall {row['flux_recall']:.0%}. "
+            if row["flux_alternative_ms"] is not None:
+                row["detail"]+=f"Flux offset candidate {row['flux_alternative_ms']:+d}ms. "
+        row["geometry"]=[flags[i] for i in range(a,b) if i in flags]
+        if row["geometry"]:
+            row["status"]="geometry"
+            row["detail"]+="Source-relative bar stretch: "+", ".join(
+                f"#{g['bar']} {g['relative']:.2f}x ({g['bpm']:.0f} BPM; source {g['source_bpm']:.0f})"
+                for g in row["geometry"])+"."
+    return dict(Counter(row["status"] for row in rows))
+
+
 def timing_review(analysis, overrides, chart, audio_path, folder):
     from .quantizer import midi_grid_problem
     legacy=midi_grid_problem(analysis)=="no captured MIDI measure grid"
@@ -147,5 +285,26 @@ def timing_review(analysis, overrides, chart, audio_path, folder):
         raise ValueError("Decoded audio duration differs from cached analysis. Verify the recording.")
     offset=(overrides.global_offset_ms or 0)/1000
     rows=review_windows(times,templates,_class_peaks(t,bands),offset,duration)
+    captured = {}
+    # Cache only original detector results, after exact score/audio identity checks.
+    if not legacy and source=="verified raw MIDI":
+        flags = source_geometry_flags(times,templates,first)
+        if overrides.trim_end_sec is not None:flags.pop(len(first)-1,None)
+        try:
+            captured,capture_note=captured_phase_windows(analysis,mapping,times,offset,audio_path,folder)
+        except (OSError,ValueError,TypeError,AttributeError,IndexError) as exc:
+            capture_note="Captured detector audit unavailable: "+str(exc)
+        captured={key:val for key,val in captured.items()
+                  if not any(first[i].free_timing for i in range(*key))
+                  and not (overrides.trim_end_sec is not None and key[1]==len(first))}
+        note=(note+" "+capture_note).strip()
+    else:
+        flags={}
+    stats=combine_review_evidence(rows,captured,flags)
+    print(f"[TaikoLab Timing Review] {stats}; captured={len(captured)}/{len(rows)}; "
+          f"geometry bars={sorted(flags)}; no edits.")
+    if flags:
+        print("[TaikoLab Timing Review] Source-relative bar geometry: "+str(list(flags.values())))
     return {"windows":rows,"source":source,"note":note,"tolerance_ms":35,"can_pin":not legacy,
-            "method":"Class-band flux peak proxy; review by ear. Not independent ground truth."}
+            "status_counts":stats,"captured_windows":len(captured),"geometry_bars":sorted(flags),
+            "method":"Captured class-aware detector audit where valid; fresh flux proxy and raw source geometry. No score proves alignment. Verify by ear."}

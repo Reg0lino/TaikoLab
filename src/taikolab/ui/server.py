@@ -687,6 +687,29 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             source_warnings.append(f"{kind}: original unavailable; " + ("using staged copy" if resolved else "no staged file found"))
         elif kind == "Audio" and not resolved:
             source_warnings.append("Audio source unavailable")
+    # Read-only reference geometry for selection filters. Never alter the chart.
+    selection_source_spans = []
+    selection_source_kind = "unavailable"
+    if any(hit.source == "tab" for hit in analysis.drum_hits):
+        try:
+            from taikolab.arranger.quantizer import midi_grid_problem, _build_unwarped_measure_slots
+            problem = midi_grid_problem(analysis)
+            if problem is None:
+                slots = analysis.midi_measure_spans
+                selection_source_kind = "captured"
+            elif problem == "no captured MIDI measure grid":
+                slots = _build_unwarped_measure_slots(analysis, None)
+                selection_source_kind = "legacy reconstructed"
+            else:
+                slots = []
+            selection_source_spans = [
+                {"start_sec": m.start_sec, "end_sec": m.end_sec,
+                 "numerator": m.numerator, "denominator": m.denominator}
+                for m in slots
+            ]
+        except Exception:
+            selection_source_spans = []
+            selection_source_kind = "unavailable"
     return ArrangeResponse(
         song_id=song_id,
         analysis_summary={
@@ -702,6 +725,8 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "chart_source": chart_source,
             "alignment_id": analysis.alignment_id,
             "source_grid_count": len(analysis.midi_measure_spans or ()),
+            "selection_source_spans": selection_source_spans,
+            "selection_source_kind": selection_source_kind,
             "startup_preroll_saved_sec": saved_preroll,
             "startup_preroll_exported_sec": exported_preroll,
             "background": background,
@@ -1057,6 +1082,32 @@ def create_app() -> FastAPI:
         ))
         workspace_dir = cfg.song_dir(base_song_id).parent
         next_version = detect_next_version(base_song_id, workspace_dir, simulator_roots)
+        live_next_version = next_version
+        def _historical_next_version(base_song_id, workspace_dir, songs_dir, simulator_roots, live_next):
+            """Consider archived version names without renaming/deleting any outputs."""
+            import re
+            name = re.escape(base_song_id)
+            live_pattern = re.compile(rf"^{name}-v([0-9]+)$", re.IGNORECASE)
+            archive_pattern = re.compile(rf"^{name}-v([0-9]+)(?:_[0-9]{{8}}_[0-9]{{6}}(?:_[0-9]+)?|_deleted_[a-f0-9]+)?$", re.IGNORECASE)
+            # Workspace archives have timestamp suffixes; simulator archive root is
+            # keyed by the exact original song ID.
+            seen = []
+            folders=[(workspace_dir,live_pattern),
+                     (workspace_dir/"_backups",archive_pattern),
+                     (songs_dir.parent/"_TaikoLabBackups",live_pattern)]
+            folders.extend((root,live_pattern) for root in simulator_roots)
+            for folder,pattern in folders:
+                try:
+                    for child in folder.iterdir():
+                        m=pattern.fullmatch(child.name)
+                        if m and child.is_dir():
+                            seen.append(int(m.group(1)))
+                except OSError:
+                    continue
+            return max(2,live_next,max(seen,default=1)+1)
+        
+        next_version = _historical_next_version(base_song_id, workspace_dir, songs_dir,
+                                                 simulator_roots, live_next_version)
 
         def output_exists(candidate_id: str) -> bool:
             return cfg.song_dir(candidate_id).exists() or any(
@@ -1360,6 +1411,9 @@ def create_app() -> FastAPI:
                     append_build_log(
                         f"[TaikoLab] Archived simulator output from {original} to {backup}."
                     )
+                append_build_log(f"[TaikoLab Version] base={base_song_id}; action={existing_action or 'new'}; "
+                                 f"live_next={live_next_version}; historical_next={next_version}; selected={song_id}; "
+                                 f"display_append={version_tag if append_version else '(none)'}.")
                 append_build_log(f"[TaikoLab] Inputs staged in {song_dir}.")
                 append_build_log("[TaikoLab] Starting pipeline; live output follows.")
                 process = None

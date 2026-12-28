@@ -600,6 +600,10 @@
         <div class="lane-tools">
           <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="0.25" max="1240" step="0.25" value="340" title="Magnify or compress the editor lane without changing chart timing. Low zoom shows many bars with smaller note markers. Ctrl+Wheel or +/- changes zoom proportionally." /></label>
           <button type="button" id="btnFitSongQuick" class="btn-xs" title="Fit the whole chart in the highway. Changes editor zoom and playhead only.">Fit</button>
+          <span style="display:inline-flex;gap:3px;align-items:center;white-space:nowrap">
+            <button type="button" id="btnDifficultyGhostQuick" class="btn-xs" aria-pressed="false" title="Toggle the chosen difficulty ghost.">GHOST</button>
+            <select id="difficultyGhostQuick" style="width:76px;max-width:76px" aria-label="Ghost difficulty" title="Compare this difficulty (including the active course)."></select>
+          </span>
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
           <label title="Adjust active difficulty in-game highway scroll speed (#SCROLL). Updates immediately while dragging; release commits one undoable speed change. No chart rebuild. Unavailable while a Chart Rebuilder draft is pending.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="chartBuilderLaneState" class="badge mono" hidden role="status"></span>
@@ -1183,30 +1187,43 @@
               <option value="small">Small notes</option><option value="big">Big notes</option>
               <option value="smallDon">Small Don</option><option value="smallKa">Small Ka</option>
               <option value="bigDon">Big Don</option><option value="bigKa">Big Ka</option>
+              <option value="addedHits">Added Hits (MIDI comparison)</option>
+              <option value="addedBursts">Added Bursts (MIDI comparison)</option>
+              <option value="sourceHits">Source Hits (MIDI comparison)</option>
+              <option value="allBursts">All Bursts</option>
               <option value="double">Doubles</option><option value="triple">Triples</option>
               <option value="quad">Quads</option><option value="stream">Streams (5+)</option>
               <option value="rolls">Rolls / balloons</option><option value="nth">Every Nth hit</option>
             </select></label>
             <label>Burst grid<select id="advancedSelectionSubdivision" title="Spacing used to identify consecutive burst groups. Does not change placement or quantization.">
-              <option value="8">1/8</option><option value="12">1/12</option><option value="16" selected>1/16</option>
+              <option value="auto" selected>Auto Detect</option>
+              <option value="8">1/8</option><option value="12">1/12</option><option value="16">1/16</option>
               <option value="24">1/24</option><option value="32">1/32</option><option value="48">1/48</option><option value="64">1/64</option>
             </select></label>
+            <label title="Include ordinary eighth-note spacing in Auto Detect. Manual subdivisions are exact."><input type="checkbox" id="advancedSelectionEighth"/> Include 1/8 in Auto</label>
             <label>N<input id="advancedSelectionNth" type="number" min="2" max="64" step="1" value="2" title="Every Nth ordinary hit in chronological order within the scope." /></label>
             <button id="btnAdvancedSelect" class="btn-accent" type="button" title="Replace selection with matching items. Does not modify chart data.">Select Matching</button>
             <button id="btnAdvancedInvert" type="button" title="Select the unselected hits and rolls within the chosen course, section or visible range.">Invert Scope</button>
           </div>
           <h4>Compare difficulties</h4>
-          <label>Course ghost<select id="difficultyGhost" title="Display another difficulty as a read-only row below the MIDI reference. Off during staged arrangement preview."><option value="">Off</option></select></label>
+          <div style="display:flex;gap:5px;align-items:center">
+            <button type="button" id="btnDifficultyGhost" aria-pressed="false" title="Toggle read-only difficulty ghost.">GHOST</button>
+            <select id="difficultyGhost" style="width:85px" aria-label="Ghost difficulty" title="Select a difficulty, even the active course. Hidden during staged preview."></select>
+          </div>
           <h4>Selection DNA</h4>
           <button type="button" id="btnSelectionDna" title="Analyze selected hits, rolls, color balance, density and complete burst groups using the Burst grid above.">Analyze Selection</button>
           <div id="selectionDnaResult" class="side-selection-stats" role="status" style="white-space:pre-line">Analyze selected notes and rolls.</div>
           <h4>Repeat motif</h4>
           <div class="side-action-grid">
-            <label>First target bar (1-based)<input type="number" id="motifDestination" min="1" step="1" placeholder="Next bar" title="Leave blank to begin immediately after the selected source bars. Uses one-based bar numbers."/></label>
+            <label>Destination<select id="motifDestinationMode" title="Choose where the first copy starts.">
+              <option value="next">Next bar after source</option><option value="playhead">At playhead</option><option value="specific">Specific highway bar</option>
+            </select></label>
+            <label>Highway bar #<input type="number" id="motifDestination" min="0" step="1" placeholder="#0" disabled title="Use the exact number printed above the highway; bar numbering starts at #0." /></label>
             <label>Copies<input type="number" id="motifCopies" min="1" max="8" step="1" value="1" title="Number of consecutive copies of the source bar span."/></label>
             <label>Color variation %<input type="number" id="motifVariation" min="0" max="100" step="5" value="0" title="Deterministic percentage of copied hits that flip Don/Ka; size, timing and density stay unchanged."/></label>
             <label><input type="checkbox" id="motifOverwrite" title="Allow the complete destination bars to be replaced, including rests. A confirmation is always shown."/> Replace target bars</label>
-            <button id="btnRepeatMotif" type="button" class="btn-accent" title="Copy selected ordinary hits into matching-meter bars; no rolls or free timing. One undo step.">Repeat Motif…</button>
+            <div id="motifPreview" role="status" class="side-selection-stats" style="grid-column:1/-1;white-space:normal">Select ordinary notes to define the source bars.</div>
+            <button id="btnRepeatMotif" type="button" class="btn-accent" disabled title="Copy selected ordinary hits into matching-meter bars; no rolls or free timing. One undo step.">Repeat Motif…</button>
           </div>
           <h4>Note colors &amp; size</h4>
           <div class="side-action-grid">
@@ -1263,7 +1280,7 @@
             <summary style="color:#ecb65c;font-weight:bold" title="Read-only review of the current numbered grid using kick/snare onset proxies.">Timing issue review</summary>
             <div class="timing-workbench-row" style="flex-wrap:wrap">
               <button id="btnScanTimingReview" type="button" class="btn-accent" title="Analyze current audio and grid only on request; no arrangement or file writes.">Scan Timing</button>
-              <select id="timingReviewFilter" title="Filter four-bar windows. Low evidence is not a timing failure."><option value="issues">Review issues</option><option value="all">All windows</option><option value="weak">Weak match</option><option value="offset_candidate">Offset candidate</option><option value="review">Review</option><option value="low_evidence">Low evidence</option><option value="supported">Supported</option></select>
+              <select id="timingReviewFilter" title="Filter four-bar windows. Low evidence is not a timing failure."><option value="issues">Review issues</option><option value="all">All windows</option><option value="weak">Weak match</option><option value="geometry">Bar distortion</option><option value="phase_candidate">Phase candidate</option><option value="proxy_only">Flux only</option><option value="offset_candidate">Offset candidate</option><option value="review">Review</option><option value="low_evidence">Low evidence</option><option value="supported">Supported</option></select>
               <label class="inline-check" title="Display a colored confidence strip on the highway: red weak, amber review/candidate, green supported, gray low evidence."><input id="timingReviewOverlay" type="checkbox" checked/> Highway strip</label>
             </div>
             <div id="timingReviewStatus" class="hint" role="status" style="white-space:pre-line"></div>
@@ -1554,11 +1571,11 @@
   <script src="/static/chart-metronome.js?v=2"></script>
   <script src="/static/editor-correctness.js?v=1"></script>
   <script src="/static/selection-tools.js?v=2"></script>
-  <script src="/static/editor-navigation.js?v=13c1"></script>
-  <script src="/static/editor-comparison.js?v=13c2"></script>
+  <script src="/static/editor-navigation.js?v=editorselection14"></script>
+  <script src="/static/editor-comparison.js?v=editorselection14"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=timingreviewlegacy1"></script>
+  <script src="/static/app.js?v=timingreviewevidence2"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

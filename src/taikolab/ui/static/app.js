@@ -649,6 +649,7 @@ function seekToSec(t) {
     scroll.max = String(dur || 1);
     scroll.value = String(clamped);
   }
+  if(document.getElementById("motifDestinationMode")?.value==="playhead")refreshMotifPreview();
 }
 
 function courseHighwayTarget(ov,diff=document.getElementById("diffSelect").value){
@@ -1714,12 +1715,18 @@ function timingReviewCurrent(){
   const r=timingReviewState;
   return !!r&&r.data===state.data&&r.seq===state.editSeq&&r.song===state.songId&&!state.importId;
 }
-const timingReviewNames={weak:"Weak match",review:"Review",offset_candidate:"Offset candidate",supported:"Supported",low_evidence:"Low evidence",unverified:"Unverified"};
+const timingReviewNames={weak:"Weak match",review:"Review",offset_candidate:"Offset candidate",supported:"Supported",low_evidence:"Low evidence",unverified:"Unverified",geometry:"Bar distortion",phase_candidate:"Phase candidate",proxy_only:"Flux only"};
+const timingReviewIssues=new Set(["weak","review","offset_candidate","unverified","geometry","phase_candidate"]);
+function timingReviewMatches(w,filter){
+  return filter==="all"||(filter==="issues"&&timingReviewIssues.has(w.status))||
+    filter===w.status||(filter==="weak"&&w.captured_status==="weak")||
+    (filter==="offset_candidate"&&w.flux_alternative_ms!=null)||
+    (filter==="phase_candidate"&&w.captured_status==="alternative");
+}
 function timingReviewRows(){
   if(!timingReviewCurrent())return [];
   const filter=document.getElementById("timingReviewFilter")?.value;
-  return timingReviewState.report.windows.filter(w=>filter==="all"||
-    (filter==="issues"&&["weak","review","offset_candidate","unverified"].includes(w.status))||filter===w.status);
+  return timingReviewState.report.windows.filter(w=>timingReviewMatches(w,filter));
 }
 function refreshTimingReview(rebuild=false){
   const list=document.getElementById("timingReviewList");
@@ -1734,7 +1741,7 @@ function refreshTimingReview(rebuild=false){
     const prev=list.value,rows=timingReviewRows();
     list.replaceChildren(...rows.map(w=>new Option(
       "#"+w.first+"–"+w.last+" · "+timingReviewNames[w.status]+" · "+(w.recall===null?"—":Math.round(w.recall*100)+"%")+
-      (w.alternative_ms!==null?" · "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms":""),String(w.first))));
+      (w.alternative_ms!==null?" · "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms":"")+(w.geometry?.length?" · "+w.geometry.map(g=>"#"+g.bar).join(", "):""),String(w.first))));
     if(rows.some(w=>String(w.first)===prev))list.value=prev;
     else if(rows.length)list.selectedIndex=0;
     const report=timingReviewState.report;
@@ -1752,7 +1759,7 @@ function refreshTimingReview(rebuild=false){
   const w=enabled?timingReviewRows().find(w=>String(w.first)===list.value):null;
   document.getElementById("timingReviewDetail").textContent=w?
     "Highway #"+w.first+"–"+w.last+" · "+(w.status==="unverified"?"Unverified source mapping. Navigation only.":w.matched+"/"+w.expected+" matches (±35ms).")+
-    (w.alternative_ms!==null?" Local "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms candidate: "+w.alternative_matches+"/"+w.expected+" matches. Review only.":""):"";
+    (w.alternative_ms!==null?" Local "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms candidate: "+w.alternative_matches+"/"+w.expected+" matches. Review only.":"")+(w.detail?" "+w.detail:""):"";
 }
 async function scanTimingReview(){
   if(timingReviewBusy||state.importId||!timingEditAllowed())return;
@@ -1772,7 +1779,7 @@ async function scanTimingReview(){
     if(!res.ok)throw Error(typeof report.detail==="string"?report.detail:"Timing review failed.");
     timingReviewState={data:state.data,seq:state.editSeq,song:state.songId,report};
     refreshTimingReview(true);
-    editorDiagnostic("editor","Timing review: "+report.windows.length+" windows; "+report.windows.filter(w=>["weak","review","offset_candidate","unverified"].includes(w.status)).length+" to review. "+report.source+". No edits.");
+    editorDiagnostic("editor","Timing review: "+report.windows.length+" windows; "+report.windows.filter(w=>timingReviewIssues.has(w.status)).length+" to review. "+report.source+". Captured detector windows="+(report.captured_windows??0)+"; geometry bars="+(report.geometry_bars||[]).join(",")+"; "+JSON.stringify(report.status_counts||{})+". No edits.");
   }catch(e){
     if(timingRequestCurrent(token)){status.textContent=e.message;editorDiagnostic("error",e.message);}
   }finally{
@@ -1802,7 +1809,7 @@ function drawTimingReview(ctx,xForTime,W,ghostY){
   for(const w of timingReviewState.report.windows){
     const a=xForTime(w.start_sec),b=xForTime(w.end_sec);
     if(Math.max(a,b)<0||Math.min(a,b)>W)continue;
-    const fill={weak:"#e35c61",review:"#dca94d",offset_candidate:"#e89b40",supported:"#4fbc90",low_evidence:"#707b8d",unverified:"#707b8d"}[w.status];
+    const fill={weak:"#e35c61",review:"#dca94d",offset_candidate:"#e89b40",supported:"#4fbc90",low_evidence:"#707b8d",unverified:"#707b8d",geometry:"#f45f98",phase_candidate:"#f1bc58",proxy_only:"#707b8d"}[w.status];
     ctx.globalAlpha=.75;ctx.fillStyle=fill;
     ctx.fillRect(Math.max(0,Math.min(a,b)),ghostY-46,Math.max(0,Math.min(W,Math.max(a,b))-Math.max(0,Math.min(a,b))),3);
   }
@@ -4546,16 +4553,23 @@ function applyAdvancedSelection(invert=false){
   if(!scope)return showToast("Choose a valid selection range.");
   const {notes,rolls}=computeFlattenedEvents(course);
   const kind=document.getElementById("advancedSelectionKind").value;
-  const subdivision=Number(document.getElementById("advancedSelectionSubdivision").value)||16;
+  const subdivision=burstSelectionGrid();
   const nth=Number(document.getElementById("advancedSelectionNth").value)||2;
+  const sourceFilter=!invert&&["addedHits","addedBursts","sourceHits"].includes(kind);
+  let reference=null;
+  if(sourceFilter){
+    reference=TaikoNavigation.referenceClassification(notes,course.measures,state.data?.analysis_summary?.selection_source_spans,state.referenceHits,state.data?.overrides||{});
+    if(reference.error)return showToast(reference.error+" Selection unchanged.");
+    if(!reference.source.size)return showToast("No matching MIDI source anchors; classification unreliable. Selection unchanged.");
+  }
   const matched=invert?notes.filter(n=>n.key&&!n.identityAmbiguous&&scope.note(n)&&!state.selectedKeys.has(n.key)):
-    TaikoNavigation.matchingNotes(notes,scope.note,course.measures,rolls,kind,subdivision,nth);
+    TaikoNavigation.matchingNotes(notes,scope.note,course.measures,rolls,kind,subdivision,nth,includeEighthBursts(),reference);
   const rollMatches=(invert||kind==="rolls"||kind==="all")?rolls.filter(r=>r.startKey&&!r.identityAmbiguous&&scope.roll(r)&&(!invert||!state.selectedRollKeys.has(r.startKey))):[];
-  overwriteSelectionRange=null; // A filter is not a continuous overwrite span.
+  selectionOverwriteRange=null; // A filter is not a continuous overwrite span.
   state.selectedKeys=new Set(matched.map(n=>n.key));
   state.selectedRollKeys=new Set(rollMatches.map(r=>r.startKey));
   updateSelectionUI();
-  showToast(`${state.selectedKeys.size} hit(s), ${state.selectedRollKeys.size} roll(s) selected. Chart unchanged.`);
+  showToast(`${state.selectedKeys.size} hit(s), ${state.selectedRollKeys.size} roll(s) selected. Chart unchanged.`+(sourceFilter?" Approximate MIDI comparison"+(reference.unknown?"; "+reference.unknown+" unclassified hits":"")+".":""));
 }
 function fitEditorLane(kind){
   if(!selectionOperationReady())return;
@@ -7045,34 +7059,126 @@ for(const [id,kind] of [["btnFitSelection","selection"],["btnFitSection","sectio
   document.getElementById(id).addEventListener("click",()=>fitEditorLane(kind));
 document.getElementById("btnAdvancedSelect").addEventListener("click",()=>applyAdvancedSelection(false));
 var comparisonCache=null;
+var comparisonGhosts=new Map();
+var motifPreviewStamp="";
+var motifPreviewData=null,motifPreviewCourse=null;
+var motifSourceStamp="";
 function comparisonSelectionSignature(){
   return JSON.stringify([[...(state.selectedKeys||[])].sort(),[...(state.selectedRollKeys||[])].sort()]);
 }
 function comparisonSelectionRange(course){
   return typeof getOverwriteRange==="function"?getOverwriteRange(course):null;
 }
-
-function refreshComparisonControls(){
-  const select=document.getElementById("difficultyGhost");
-  if(!select)return;
-  const active=getActiveCourse(),courses=(state.data?.chart?.courses||[]).filter(c=>c!==active&&c.difficulty!==active?.difficulty);
-  const signature=JSON.stringify([state.songId,state.importId,active?.difficulty,courses.map(c=>c.difficulty)]);
-  if(select.dataset.signature!==signature){
-    const previous=select.value;
-    select.replaceChildren(new Option("Off",""),...courses.map(c=>new Option(COURSE_LABELS[c.difficulty]||c.difficulty,c.difficulty)));
-    if(courses.some(c=>c.difficulty===previous)&&select.dataset.song===String(state.songId)+"/"+String(state.importId))select.value=previous;
-    select.dataset.song=String(state.songId)+"/"+String(state.importId);
-    select.dataset.signature=signature;
+function burstSelectionGrid(){
+  return document.getElementById("advancedSelectionSubdivision")?.value||"auto";
+}
+function includeEighthBursts(){
+  return !!document.getElementById("advancedSelectionEighth")?.checked;
+}
+function ghostChoice(){
+  const key=String(state.songId||"")+"/"+String(state.importId||"");
+  if(!comparisonGhosts)comparisonGhosts=new Map();
+  if(!comparisonGhosts.has(key))comparisonGhosts.set(key,{course:null,enabled:false});
+  return comparisonGhosts.get(key);
+}
+function refreshGhostControls(){
+  const courses=state.data?.chart?.courses||[],choice=ghostChoice(),active=getActiveCourse();
+  if(!courses.some(c=>c.difficulty===choice.course)){
+    choice.course=courses.find(c=>c.difficulty!==active?.difficulty)?.difficulty||courses[0]?.difficulty||null;
+    if(!choice.course)choice.enabled=false;
   }
-  select.disabled=!courses.length;
-  const result=document.getElementById("selectionDnaResult");
-  const stamp=signature+"/"+state.editSeq+"/"+comparisonSelectionSignature()+"/"+document.getElementById("advancedSelectionSubdivision").value;
+  const signature=courses.map(c=>c.difficulty).join("/");
+  for(const id of ["difficultyGhost","difficultyGhostQuick"]){
+    const select=document.getElementById(id);if(!select)continue;
+    if(select.dataset.signature!==signature||!select.options.length){
+      select.replaceChildren(...courses.map(c=>new Option(c.difficulty==="ura"?"Ura":COURSE_LABELS[c.difficulty]||c.difficulty,c.difficulty)));
+      select.dataset.signature=signature;
+    }
+    select.value=choice.course||"";select.disabled=!courses.length;
+  }
+  for(const id of ["btnDifficultyGhost","btnDifficultyGhostQuick"]){
+    const button=document.getElementById(id);if(!button)continue;
+    button.disabled=!courses.length;button.setAttribute("aria-pressed",String(choice.enabled));
+    button.style.background=choice.enabled?"#245967":"";
+    button.style.borderColor=choice.enabled?"#61b8cb":"";
+    button.style.color=choice.enabled?"#b3f3ff":"";
+    button.title=choice.enabled?"Ghost ON — click to hide. The same difficulty can be displayed.":"Ghost OFF — click to show the selected course.";
+  }
+}
+function selectGhostCourse(value){
+  const choice=ghostChoice();
+  if(!state.data?.chart?.courses?.some(c=>c.difficulty===value))return;
+  choice.course=value;choice.enabled=true;refreshGhostControls();
+}
+function toggleDifficultyGhost(){
+  const choice=ghostChoice();if(!choice.course)return;
+  choice.enabled=!choice.enabled;refreshGhostControls();
+}
+function motifPlayheadBar(course){
+  const times=getBaseBarlinesForCourse(course);
+  if(times.length<2)return -1;
+  const t=getCurrentTimeSec()-sectionDisplayOffset();
+  if(t<times[0]-.001||t>=times.at(-1)-1e-7)return -1;
+  return Math.floor(TaikoSelectionTools.timeUnit(times,t)+1e-7);
+}
+function motifInputs(course,selected){
+  const range=comparisonSelectionRange(course);
+  const bounds=TaikoComparison.motifBounds(selected.map(n=>n.mIdx),range,course.measures.length);
+  if(bounds.error)return bounds;
+  const mode=document.getElementById("motifDestinationMode").value;
+  const field=document.getElementById("motifDestination");
+  const target=mode==="playhead"?motifPlayheadBar(course):mode==="specific"?(field.value.trim()===""?NaN:Number(field.value)):bounds.last;
+  const count=Number(document.getElementById("motifCopies").value);
+  return {...TaikoComparison.motifDestination(bounds,target,count,course.measures.length),range,count,
+    variation:Number(document.getElementById("motifVariation").value),overwrite:document.getElementById("motifOverwrite").checked};
+}
+function refreshMotifPreview(){
+  const label=document.getElementById("motifPreview"),button=document.getElementById("btnRepeatMotif"),mode=document.getElementById("motifDestinationMode"),field=document.getElementById("motifDestination");
+  if(!label||!button||!mode||!field)return;
+  const course=getActiveCourse(),source=JSON.stringify([state.songId,state.importId,course?.difficulty,comparisonSelectionSignature()]);
+  if(source!==motifSourceStamp){
+    if(mode.value==="specific"){mode.value="next";field.value="";}
+    motifSourceStamp=source;
+  }
+  field.disabled=mode.value!=="specific";field.max=String(Math.max(0,(course?.measures.length||1)-1));
+  const stamp=JSON.stringify([source,state.editSeq,comparisonSelectionRange(course),mode.value,field.value,
+    document.getElementById("motifCopies").value,document.getElementById("motifVariation").value,document.getElementById("motifOverwrite").checked,
+    course&&mode.value==="playhead"?motifPlayheadBar(course):null]);
+  if(stamp===motifPreviewStamp&&motifPreviewData===state.data&&motifPreviewCourse===course)return;
+  motifPreviewStamp=stamp;motifPreviewData=state.data;motifPreviewCourse=course;button.disabled=true;
+  const fail=m=>{label.textContent=m;label.style.color="#d9a167";};
+  if(!course||!state.selectedKeys?.size)return fail("Select ordinary notes to define the source bars.");
+  if(state.selectedRollKeys?.size)return fail("Motif repetition supports ordinary hits only.");
+  const {notes,rolls}=computeFlattenedEvents(course);
+  const selected=notes.filter(n=>state.selectedKeys.has(n.key));
+  if(selected.length!==state.selectedKeys.size||selected.some(n=>n.identityAmbiguous||!n.key))return fail("Selection contains stale or ambiguous note positions.");
+  const plan=motifInputs(course,selected);
+  if(plan.error)return fail(plan.error);
+  const {first,last,width,target,stop}=plan;
+  const text="Source #"+first+"–#"+(last-1)+" ("+width+" bars) → Target #"+target+"–#"+(stop-1)+". ";
+  for(let i=0;i<stop-target;i++){
+    const a=course.measures[first+i%width],b=course.measures[target+i];
+    if(a.free_timing||b.free_timing||a.numerator!==b.numerator||a.denominator!==b.denominator)return fail(text+"Meter mismatch or free timing at #"+(target+i)+".");
+  }
+  const overlaps=(a,z)=>rolls.some(r=>r.mIdx<z&&r.endMIdx>=a);
+  if(overlaps(first,last)||overlaps(target,stop))return fail(text+"A roll/balloon touches source or target.");
+  const old=notes.filter(n=>n.mIdx>=target&&n.mIdx<stop).length;
+  if(old&&!plan.overwrite)return fail(text+old+" existing hits; enable Replace target bars.");
+  label.textContent=text+selected.length*plan.count+" copied hits; "+old+" replaced. Exact grid checked on Apply.";
+  label.style.color="#8fd1a1";button.disabled=false;
+}
+function refreshComparisonControls(){
+  refreshGhostControls();refreshMotifPreview();
+  const result=document.getElementById("selectionDnaResult");if(!result)return;
+  const active=getActiveCourse();
+  const stamp=JSON.stringify([state.songId,state.importId,active?.difficulty,state.editSeq,comparisonSelectionSignature(),burstSelectionGrid(),includeEighthBursts()]);
   if(result.dataset.stamp!==stamp){result.textContent="Analyze selected notes and rolls.";result.dataset.stamp=stamp;}
 }
 function drawDifficultyGhost(ctx,xForTime,W,H,ghostY){
-  const difficulty=document.getElementById("difficultyGhost")?.value;
+  const choice=ghostChoice();if(!choice.enabled)return;
+  const difficulty=choice.course;
   const course=state.data?.chart?.courses?.find(c=>c.difficulty===difficulty);
-  if(!course||course===getActiveCourse()||getVisibleChartBuilderPreview())return;
+  if(!course||getVisibleChartBuilderPreview())return;
   const offset=state.importId?0:(state.data?.overrides?.global_offset_ms||0)/1000;
   if(!comparisonCache||comparisonCache.course!==course||comparisonCache.seq!==state.editSeq||comparisonCache.offset!==offset)
     comparisonCache={course,seq:state.editSeq,offset,...TaikoComparison.ghostEvents(course,offset)};
@@ -7101,12 +7207,12 @@ function analyzeSelectionDna(){
     const at=u=>{const i=Math.floor(u);return i>=times.length-1?times.at(-1):times[i]+(u-i)*(times[i+1]-times[i]);};
     const a=at(exact.lo),b=at(exact.hi);if(Number.isFinite(a)&&Number.isFinite(b)&&b>a)seconds=[a+offset,b+offset];
   }
-  const den=Number(document.getElementById("advancedSelectionSubdivision").value);
-  const d=TaikoComparison.dna(notes,rolls,state.selectedKeys,state.selectedRollKeys,course.measures,den,TaikoNavigation,seconds);
+  const den=burstSelectionGrid();
+  const d=TaikoComparison.dna(notes,rolls,state.selectedKeys,state.selectedRollKeys,course.measures,den,TaikoNavigation,seconds,includeEighthBursts());
   document.getElementById("selectionDnaResult").textContent=!d.hits&&!d.rolls?"No notes or rolls selected.":
     d.hits+" hits · "+d.rolls+" rolls · "+d.big+" big · "+(d.hits?Math.round(d.ka/d.hits*100):0)+"% Ka\n"+
     d.duration.toFixed(2)+" s · Avg NPS "+(d.avg===null?"—":d.avg.toFixed(2))+" · Peak 1s "+d.peak+"\n"+
-    "1/"+den+" groups: "+d.groups[2]+" doubles · "+d.groups[3]+" triples · "+d.groups[4]+" quads · "+d.groups[5]+" streams"+
+    (den==="auto"?"Auto":"1/"+den)+" groups: "+d.groups[2]+" doubles · "+d.groups[3]+" triples · "+d.groups[4]+" quads · "+d.groups[5]+" streams"+
     (d.partial?" · "+d.partial+" partial groups excluded":"");
 }
 async function repeatSelectedMotif(){
@@ -7117,21 +7223,19 @@ async function repeatSelectedMotif(){
   const active=activeSelectedNotes();if(!active||!active.selected.length)return showToast("Select ordinary notes first.");
   const {course,selected}=active, data=state.data, seq=state.editSeq, signature=comparisonSelectionSignature();
   const keys=new Set(selected.map(n=>TaikoSelectionTools.key(course.difficulty,n.mIdx,n.sIdx,n.grid)));
-  const range=comparisonSelectionRange(course);
-  const dest=document.getElementById("motifDestination").value.trim();
-  const after=range?(range.inclusive?Math.floor(range.hi)+1:Math.ceil(range.hi-1e-8)):Math.max(...selected.map(n=>n.mIdx))+1;
-  const plan=TaikoComparison.motifPlan(TaikoSelectionTools,course,keys,range,dest===""?after:Number(dest)-1,
-    Number(document.getElementById("motifCopies").value),Number(document.getElementById("motifVariation").value),
-    document.getElementById("motifOverwrite").checked,data.overrides.note_edits);
+  const options=motifInputs(course,selected);if(options.error)return showToast(options.error);
+  const range=options.range;
+  const plan=TaikoComparison.motifPlan(TaikoSelectionTools,course,keys,range,options.target,options.count,options.variation,options.overwrite,data.overrides.note_edits);
   if(plan.error)return showToast(plan.error);
   if(!await labConfirm("Repeat selected motif?",
-    "Source bars "+(plan.first+1)+"–"+plan.last+" → destination bars "+(plan.target+1)+"–"+plan.stop+
+    "Source #"+plan.first+"–#"+(plan.last-1)+" → target #"+plan.target+"–#"+(plan.stop-1)+
     ". Copy "+plan.copied+" hits ("+plan.flipped+" recolored); remove "+plan.removed+" existing destination hits. Whole destination bars are replaced, including rests. Source and other difficulties remain unchanged. One undo step.","Repeat motif"))return;
   if(state.data!==data||state.editSeq!==seq||getActiveCourse()!==course||signature!==comparisonSelectionSignature()||!selectionOperationReady())return;
   saveUndoPoint("Repeat selected motif");
   Object.assign(data.overrides.note_edits ||= {},plan.patch);
   for(const [i,notes] of plan.arrays)course.measures[i].notes=notes;
   finishLocalNoteEdit();
+  if(range){rememberOverwriteRange(range,course);updateSelectionUI();}
   showToast("Repeated motif: "+plan.copied+" hits, "+plan.flipped+" recolored.");
 }
 
@@ -7139,6 +7243,15 @@ document.getElementById("btnAdvancedInvert").addEventListener("click",()=>applyA
 document.getElementById("btnSelectionDna").addEventListener("click",analyzeSelectionDna);
 document.getElementById("btnRepeatMotif").addEventListener("click",repeatSelectedMotif);
 document.getElementById("advancedSelectionSubdivision").addEventListener("change",refreshComparisonControls);
+document.getElementById("advancedSelectionEighth").addEventListener("change",refreshComparisonControls);
+for(const id of ["difficultyGhost","difficultyGhostQuick"])
+  document.getElementById(id).addEventListener("change",e=>selectGhostCourse(e.target.value));
+for(const id of ["btnDifficultyGhost","btnDifficultyGhostQuick"])
+  document.getElementById(id).addEventListener("click",toggleDifficultyGhost);
+for(const id of ["motifDestinationMode","motifDestination","motifCopies","motifVariation","motifOverwrite"]){
+  document.getElementById(id).addEventListener("change",refreshMotifPreview);
+  document.getElementById(id).addEventListener("input",refreshMotifPreview);
+}
 const laneScroll = document.getElementById("laneScroll");
 laneScroll.addEventListener("pointerdown", () => { state.scrubbingLane = true; });
 laneScroll.addEventListener("input", (e) => {

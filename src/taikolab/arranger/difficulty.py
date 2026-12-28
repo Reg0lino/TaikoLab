@@ -603,6 +603,28 @@ def build_course(
     if audit is not None:
         audit.measures("patterns", measures)
 
+    # Last generated-hit pass, after every source and phrase engine, before
+    # manual edits. Global OFF is authoritative across every source.
+    master_big = (overrides.enable_big_notes if overrides and overrides.enable_big_notes is not None
+                  else cfg.preset.enable_big_notes)
+    big_codes = (TaikoNote.BIG_DON.value, TaikoNote.BIG_KAT.value)
+    from collections import Counter
+    big_source_counts = Counter(str(c.source) for c in fused.values()
+                                if c.note_type in big_codes)
+    generated_big_before = sum(n in big_codes for m in measures for n in m.notes)
+    flattened_big = 0
+    for m, plan in zip(measures, plans):
+        span = m.end_sec-m.start_sec
+        mid = (m.start_sec+m.end_sec)/2
+        for j,n in enumerate(m.notes):
+            if n not in big_codes:
+                continue
+            t=m.start_sec+j*span/max(1,len(m.notes))
+            _,_,_,allowed=resolve_section_context_at_time(t,plan,overrides,measure_mid_sec=mid)
+            if not master_big or not allowed:
+                m.notes[j]=n-2
+                flattened_big+=1
+    generated_big_after = generated_big_before-flattened_big
     report_pattern_notes = [tuple(m.notes) for m in measures]
     _color_flip = {
         TaikoNote.DON.value: TaikoNote.KAT.value,
@@ -789,6 +811,14 @@ def build_course(
     # existing API validator can reject invalid input instead of discarding it.
     if repair_manual_rolls or not applied_manual_roll_marker:
         prune_invalid_rolls(measures)
+    final_big = sum(n in big_codes for m in measures for n in m.notes)
+    print(f"[TaikoLab Big Notes] {difficulty}: global={'ON' if master_big else 'OFF'}; "
+          f"candidate_sources={dict(big_source_counts)}; generated={generated_big_before}; "
+          f"flattened={flattened_big}; generated_retained={generated_big_after}; "
+          f"final={final_big}; manual_net_change={final_big-generated_big_after}.")
+    if not master_big and final_big:
+        print(f"[TaikoLab Big Notes] {difficulty}: remaining big hits are after manual edits; "
+              "intentional editor placements retained.")
     stars = estimate_star_rating(effective_rule_diff, measures)
     if overrides and difficulty in overrides.difficulty_overrides:
         ov_star = overrides.difficulty_overrides[difficulty].star_rating
