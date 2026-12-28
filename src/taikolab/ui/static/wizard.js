@@ -142,7 +142,19 @@ function renderSourceNotes(){
 function closeSourceRecovery(){
   sourceSearchToken++;
   sourceSearchKind="";
+  document.getElementById("btnUseSource").disabled=true;
   document.getElementById("sourceRecoveryPanel").hidden=true;
+}
+
+function sourceFindLog(level,message){
+  console.log("[Sources] "+message);
+  window.TaikoDiagnostics?.log(level,message,activeWorkspace);
+}
+async function sourceFindJson(res){
+  let data;
+  try{data=await res.json();}catch(e){throw Error("HTTP "+res.status+" (invalid response)");}
+  if(!res.ok)throw Error(typeof data.detail==="string"?data.detail:"HTTP "+res.status);
+  return data;
 }
 async function searchSourceCandidates(kind,directory=""){
   if(!activeWorkspace||workspaceLoading||wizardState.building)return;
@@ -152,19 +164,23 @@ async function searchSourceCandidates(kind,directory=""){
   panel.hidden=false;
   document.getElementById("sourceRecoveryTitle").textContent="Find "+sourceFields[kind]+" source";
   select.replaceChildren();
+  document.getElementById("btnUseSource").disabled=true;
+  document.getElementById("sourceFolderPath").value=directory||"";
+  sourceFindLog("editor","Find "+kind+" source: "+(directory||"remembered folders"));
   status.textContent="Searching local files…";
   try{
-    const res=await fetch("/api/wizard/source-candidates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({song_id:song,kind,directory})});
+    const res=await fetch("/api/wizard/source-candidates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({song_id:song,kind,directory,title:baseSongTitle(document.getElementById("titleInput").value),artist:document.getElementById("artistInput").value})});
     if(token!==sourceSearchToken||activeWorkspace!==song)return;
-    if(!res.ok)throw Error("HTTP "+res.status);
-    const data=await res.json();
+    const data=await sourceFindJson(res);
     for(const row of data.results||[]){
       const name=row.path.split(/[\\/]/).pop();
       const label=[name,row.artist&&row.title?row.artist+" — "+row.title:"",row.duration?row.duration+"s":"",row.difference!=null?"duration Δ "+row.difference+"s":"",row.version_warning?"VERSION CHECK":""].filter(Boolean).join(" · ");
       const option=new Option(label,row.path);option.title=row.path;select.append(option);
     }
     status.textContent=(select.options.length?select.options.length+" candidate(s). Select and verify the recording.":"No likely candidates. Try Search folder or Browse.")+" "+data.scanned+" entries checked."+(data.limited?" Search capped; choose a narrower folder.":"");
-  }catch(error){if(token===sourceSearchToken)status.textContent="Search failed: "+error.message;}
+    document.getElementById("btnUseSource").disabled=!select.value;
+    sourceFindLog("editor",status.textContent);
+  }catch(error){if(token===sourceSearchToken){status.textContent="Search failed: "+error.message;sourceFindLog("error",status.textContent);}}
 }
 async function chooseReplacement(kind,path){
   const song=activeWorkspace;
@@ -604,10 +620,15 @@ function applyChartControls(controls, legacyEqual=false) {
 
   const courseInputs = [
     ["easy", "rollsEasyInput", controls.fill_roll_density_by_course],
+    ["easy", "breathEasyInput", controls.breathing_room_by_course],
     ["normal", "rollsNormalInput", controls.fill_roll_density_by_course],
+    ["normal", "breathNormalInput", controls.breathing_room_by_course],
     ["hard", "rollsHardInput", controls.fill_roll_density_by_course],
+    ["hard", "breathHardInput", controls.breathing_room_by_course],
     ["oni", "rollsOniInput", controls.fill_roll_density_by_course],
+    ["oni", "breathOniInput", controls.breathing_room_by_course],
     ["ura", "rollsUraInput", controls.fill_roll_density_by_course],
+    ["ura", "breathUraInput", controls.breathing_room_by_course],
     ["easy", "triplesEasyInput", controls.groove_triple_density_by_course],
     ["normal", "triplesNormalInput", controls.groove_triple_density_by_course],
     ["hard", "triplesHardInput", controls.groove_triple_density_by_course],
@@ -637,6 +658,7 @@ function applyChartControls(controls, legacyEqual=false) {
       value = Math.min(100, Number(controls.fill_rolls_by_course[difficulty] || 0) * 15) / 100;
     }
     if (id.startsWith("streams") && value == null) value = 0;
+    if (id.startsWith("breath") && value == null) value = 0;
     setControlValue(id, value, 100);
   });
 
@@ -686,6 +708,7 @@ function collectChartControls() {
     quiet_guitar_rms_threshold: number("quietThreshInput"),
     quiet_guitar_behavior: selectValue("quietBehaviorSelect", "downbeat"),
     fill_roll_density_by_course: byCourse("rolls", ["easy", "normal", "hard", "oni", "ura"]),
+    breathing_room_by_course: byCourse("breath", ["easy", "normal", "hard", "oni", "ura"]),
     groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni", "ura"]),
     groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni", "ura"]),
     groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni", "ura"]),
@@ -758,10 +781,15 @@ function setupEventListeners() {
   bindSlider("varUraInput", "lblVarUra", (v) => `${v}%`);
   bindSlider("kusudamaInput", "lblKusudama", (v) => `${v}%`);
   bindSlider("rollsEasyInput", "lblRollsEasy", (v) => `${v}%`);
+  bindSlider("breathEasyInput", "lblBreathEasy", (v) => `${v}%`);
   bindSlider("rollsNormalInput", "lblRollsNormal", (v) => `${v}%`);
+  bindSlider("breathNormalInput", "lblBreathNormal", (v) => `${v}%`);
   bindSlider("rollsHardInput", "lblRollsHard", (v) => `${v}%`);
+  bindSlider("breathHardInput", "lblBreathHard", (v) => `${v}%`);
   bindSlider("rollsOniInput", "lblRollsOni", (v) => `${v}%`);
+  bindSlider("breathOniInput", "lblBreathOni", (v) => `${v}%`);
   bindSlider("rollsUraInput", "lblRollsUra", (v) => `${v}%`);
+  bindSlider("breathUraInput", "lblBreathUra", (v) => `${v}%`);
   bindSlider("triplesEasyInput", "lblTriplesEasy", (v) => `${v}%`);
   bindSlider("triplesNormalInput", "lblTriplesNormal", (v) => `${v}%`);
   bindSlider("triplesHardInput", "lblTriplesHard", (v) => `${v}%`);
@@ -824,10 +852,15 @@ function setupEventListeners() {
         varUra: ["varUraInput", "lblVarUra", (v) => `${v}%`],
         kusudama: ["kusudamaInput", "lblKusudama", (v) => `${v}%`],
         rollsEasy: ["rollsEasyInput", "lblRollsEasy", (v) => `${v}%`],
+        breathEasy: ["breathEasyInput", "lblBreathEasy", (v) => `${v}%`],
         rollsNormal: ["rollsNormalInput", "lblRollsNormal", (v) => `${v}%`],
+        breathNormal: ["breathNormalInput", "lblBreathNormal", (v) => `${v}%`],
         rollsHard: ["rollsHardInput", "lblRollsHard", (v) => `${v}%`],
+        breathHard: ["breathHardInput", "lblBreathHard", (v) => `${v}%`],
         rollsOni: ["rollsOniInput", "lblRollsOni", (v) => `${v}%`],
+        breathOni: ["breathOniInput", "lblBreathOni", (v) => `${v}%`],
         rollsUra: ["rollsUraInput", "lblRollsUra", (v) => `${v}%`],
+        breathUra: ["breathUraInput", "lblBreathUra", (v) => `${v}%`],
         triplesEasy: ["triplesEasyInput", "lblTriplesEasy", (v) => `${v}%`],
         triplesNormal: ["triplesNormalInput", "lblTriplesNormal", (v) => `${v}%`],
         triplesHard: ["triplesHardInput", "lblTriplesHard", (v) => `${v}%`],
@@ -1110,16 +1143,42 @@ function setupEventListeners() {
     document.getElementById("btnFind"+name).addEventListener("click",()=>searchSourceCandidates(kind));
     sourceInput(kind).addEventListener("input",renderSourceNotes);
   }
-  document.getElementById("btnCloseSourceRecovery").addEventListener("click",closeSourceRecovery);
+  document.getElementById("btnCloseSourceRecovery").addEventListener("click",()=>{
+    sourceFindLog("editor","Source finder closed; staged files unchanged.");closeSourceRecovery();
+  });
+  document.getElementById("sourceCandidateSelect").addEventListener("change",e=>{
+    document.getElementById("btnUseSource").disabled=!e.target.value;
+  });
   document.getElementById("btnUseSource").addEventListener("click",async()=>{
     const path=document.getElementById("sourceCandidateSelect").value;
-    if(path&&sourceSearchKind&&await chooseReplacement(sourceSearchKind,path))closeSourceRecovery();
+    if(!path||!sourceSearchKind)return;
+    try{
+      if(await chooseReplacement(sourceSearchKind,path)){
+        sourceFindLog("editor","Source replacement selected for next full build: "+path);
+        closeSourceRecovery();
+      }else sourceFindLog("editor","Source replacement cancelled.");
+    }catch(e){sourceFindLog("error","Source replacement failed: "+e.message);}
+  });
+  document.getElementById("btnScanSourcePath").addEventListener("click",()=>{
+    const path=document.getElementById("sourceFolderPath").value.trim().replace(/^"|"$/g,"");
+    if(!sourceSearchKind||!path){document.getElementById("sourceRecoveryStatus").textContent="Enter a folder first.";return;}
+    searchSourceCandidates(sourceSearchKind,path);
   });
   document.getElementById("btnSearchSourceFolder").addEventListener("click",async()=>{
-    const kind=sourceSearchKind, song=activeWorkspace, token=sourceSearchToken;
-    if(!kind)return;
-    const res=await fetch("/api/wizard/browse?kind=source_folder&initialdir="+encodeURIComponent(wizardState.directories[kind]||""));
-    if(res.ok){const data=await res.json();if(data.path&&song===activeWorkspace&&token===sourceSearchToken)searchSourceCandidates(kind,data.path);}
+    const kind=sourceSearchKind,song=activeWorkspace,token=sourceSearchToken;
+    const btn=document.getElementById("btnSearchSourceFolder");
+    const status=document.getElementById("sourceRecoveryStatus");
+    if(!kind){status.textContent="Click Find next to a source first.";sourceFindLog("error",status.textContent);return;}
+    btn.disabled=true;status.textContent="Waiting for folder picker…";
+    sourceFindLog("editor","Opening source folder picker for "+kind);
+    try{
+      const res=await fetch("/api/wizard/browse?kind=source_folder&initialdir="+encodeURIComponent(wizardState.directories[kind]||""));
+      const data=await sourceFindJson(res);
+      if(song!==activeWorkspace||token!==sourceSearchToken)return;
+      if(data.path)await searchSourceCandidates(kind,data.path);
+      else{status.textContent="Folder selection cancelled.";sourceFindLog("editor",status.textContent);}
+    }catch(e){if(token===sourceSearchToken){status.textContent="Folder picker failed: "+e.message+". Paste a folder path above.";sourceFindLog("error",status.textContent);}}
+    finally{btn.disabled=false;}
   });
   renderSourceNotes();
   wireBrowse("btnBrowseAudio", "audioPathInput", "audio");

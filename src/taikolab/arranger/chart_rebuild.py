@@ -156,6 +156,7 @@ def rebuild_locked_chart(
                 "groove": report.get("groove") or {},
                 "section_motifs": report.get("section_motifs") or {},
                 "effective_limits": report.get("effective_limits"),
+                "active_recovery": report.get("active_recovery"),
                 "course_unlinked_from": ura_previous_source if old.difficulty == "ura" else None,
             })
         if section_ranges is not None:

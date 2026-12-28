@@ -152,7 +152,7 @@ def find_candidates(kind, roots, artist, title, duration=0, workspace=None):
             continue
     paths.sort(key=lambda item: (-item[0], str(item[1]).casefold()))
     results = []
-    for score, path, name in paths[:100 if kind == "audio" else 60]:
+    for score, path, name in paths[:400 if kind == "audio" else 60]:
         a, t, seconds = metadata(path) if kind == "audio" else ("", "", 0)
         if t:
             tag_score = max(similarity(target, normalize(f"{a} {t}")), 0.88 * similarity(song, normalize(t)))
@@ -170,4 +170,4 @@ def find_candidates(kind, roots, artist, title, duration=0, workspace=None):
                             "difference": difference, "version_warning": version_difference,
                             "score": round(max(0, score), 3)})
     results.sort(key=lambda item: (-item["score"], item["path"].casefold()))
-    return {"results": results[:12], "scanned": count, "limited": limited or len(paths) > 100}
+    return {"results": results[:12], "scanned": count, "limited": limited or len(paths) > (400 if kind == "audio" else 60)}

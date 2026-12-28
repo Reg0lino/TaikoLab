@@ -166,6 +166,7 @@ class TempoAnchor(BaseModel):
 
 
 class SectionDifficultyRule(BaseModel):
+    breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
     tom_ka_bias: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_alternate: bool | None = None
@@ -207,6 +208,7 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
     tom_ka_bias: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_alternate: bool | None = None
@@ -306,6 +308,7 @@ class HoriOverrides(BaseModel):
 
 
 class ChartControlSettings(BaseModel):
+    breathing_room_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
     hori_overrides: HoriOverrides = Field(default_factory=HoriOverrides)
     tom_mode: TomMode = "legacy"
     tom_ka_bias: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -354,6 +357,9 @@ class ChartControlSettings(BaseModel):
 
     @model_validator(mode="after")
     def _validate_course_roll_caps(self) -> ChartControlSettings:
+        for difficulty, strength in self.breathing_room_by_course.items():
+            if not 0.0 <= strength <= 1.0:
+                raise ValueError(f"Breathing room for {difficulty} must be between 0 and 1")
         for difficulty, speed in self.target_highway_speed_by_course.items():
             if not 70.0 <= speed <= 280.0:
                 raise ValueError(f"Highway speed for {difficulty} must be between 70 and 280")

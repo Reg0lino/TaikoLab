@@ -891,7 +891,15 @@ def create_app() -> FastAPI:
                 initialdir=start_dir,
             )
         elif kind == "source_folder":
-            path_str = filedialog.askdirectory(title="Search local source files", initialdir=start_dir)
+            print(f"[TaikoLab Sources] Opening folder picker: {start_dir}", flush=True)
+            try:
+                path_str = filedialog.askdirectory(parent=root, title="Search local source files",
+                                                  initialdir=start_dir or str(Path.home()), mustexist=True)
+            except Exception as exc:
+                root.destroy()
+                print(f"[TaikoLab Sources] Folder picker failed: {exc}", flush=True)
+                raise HTTPException(status_code=500, detail=f"Folder picker failed: {exc}")
+            print(f"[TaikoLab Sources] Folder picker: {path_str or 'cancelled'}", flush=True)
         elif kind == "folder":
             path_str = filedialog.askdirectory(title="Choose OpenTaiko / YataiDON Songs folder")
         elif kind == "exe":
@@ -939,8 +947,14 @@ def create_app() -> FastAPI:
         from taikolab.ui.source_folders import remembered_folder
         roots = [directory] if directory else [str(Path(original).parent) if original else "",
                                                remembered_folder(cfg.root_dir, workspace, kind, prefs)]
-        return find_candidates(kind, roots, analysis.get("artist"), analysis.get("title"),
-                               float(analysis.get("duration_sec") or 0), workspace)
+        if directory and not Path(directory).is_dir():
+            raise HTTPException(status_code=422, detail="Folder does not exist or is inaccessible.")
+        artist = str(payload.get("artist") or analysis.get("artist") or "")
+        title = str(payload.get("title") or analysis.get("title") or "")
+        print(f"[TaikoLab Sources] {song_id} {kind}: searching {roots!r} for {artist} - {title}", flush=True)
+        result = find_candidates(kind, roots, artist, title, float(analysis.get("duration_sec") or 0), workspace)
+        print(f"[TaikoLab Sources] {song_id} {kind}: {len(result['results'])} candidates; {result['scanned']} entries; capped={result['limited']}", flush=True)
+        return result
 
     @app.post("/api/wizard/search-metadata")
     def search_metadata_api(payload: dict):

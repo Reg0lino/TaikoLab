@@ -349,7 +349,7 @@ def build_course(
             OnsetEvent(
                 time_sec=_warp_time_between_slots(v.time_sec, source_slots, slots),
                 strength=v.strength,
-                duration_sec=v.duration_sec,
+                duration_sec=max(0.0, _warp_time_between_slots(v.time_sec + v.duration_sec, source_slots, slots) - _warp_time_between_slots(v.time_sec, source_slots, slots)),
                 pitch_hz=v.pitch_hz,
             )
             for v in analysis.vocal_events
@@ -668,6 +668,21 @@ def build_course(
 
     # First clean generated markers, before any intentional manual placements.
     prune_invalid_rolls(measures)
+    # Sprint 14C: opt-in recovery before any manual edits.
+    from .active_recovery import apply_recovery
+    recovery_snapshot = [list(m.notes) for m in measures]
+    try:
+        active_recovery = apply_recovery(
+            measures, plans, effective_analysis, overrides, difficulty,
+            protected_fills | phrase_guard.get("protected_phrase_bars", set()) | paced_bars,
+            strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+            section_at=_find_section_override, min_roll=cfg.hori.min_roll_duration_sec,
+        )
+    except Exception as exc:
+        for m, notes in zip(measures, recovery_snapshot):
+            m.notes = notes
+        active_recovery = {"status": "error_rolled_back", "error": str(exc)}
+    print(f"[TaikoLab Breathing Room] {difficulty}: {active_recovery}", flush=True)
     manual_roll_codes = {
         TaikoNote.DRUMROLL.value, TaikoNote.BIG_DRUMROLL.value,
         TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value, TaikoNote.END.value,
@@ -850,11 +865,44 @@ def build_course(
     build_report = make_build_report(measures, plans, report_baseline,
                                      report_pattern_notes, report_trace,
                                      groove_stats, pace_stats, protected_fills, classic_motif_stats)
+    # Sprint 14B: diagnostic only. Run after the final notes/rolls are settled.
+    try:
+        from .phrase_recovery import analyze_recovery
+        recovery_report = analyze_recovery(
+            measures, plans, effective_analysis, overrides, difficulty,
+            protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
+            source_pattern_bars | paced_bars,
+            warped=warped, strict_at=strict_source_at,
+        )
+        build_report["phrase_recovery"] = recovery_report
+        pacing = recovery_report.get("pacing", {})
+        print(f"[TaikoLab Phrase Recovery] {difficulty}: status={recovery_report['status']}; "
+              f"gaps={pacing.get('interior_recovery_gaps', 0)}; "
+              f"longest_chain={pacing.get('longest_continuous_passage_sec', 0)}s; "
+              f"recovery={pacing.get('interior_recovery_pct', 0)}%; "
+              f"roll_then_rest={pacing.get('rolls_followed_by_recovery', 0)}; "
+              f"candidates={recovery_report.get('candidate_counts', {})}; "
+              f"reasons={recovery_report.get('reason_counts', {})}. No edits.", flush=True)
+        examples = sorted(
+            (c for c in recovery_report.get("candidates", [])
+             if c["status"] in ("strong_candidate", "review_candidate")),
+            key=lambda c: (-c["score"], c["bar"]),
+        )[:6]
+        if examples:
+            print(f"[TaikoLab Phrase Recovery] {difficulty} review: " + "; ".join(
+                f"bar {c['bar']} {c['start_sec']:.2f}-{c['end_sec']:.2f}s "
+                f"({c['meter']}, {c['status']}, hits={c['ordinary_hits_in_window']}: "
+                f"{', '.join(c['reasons'])})" for c in examples), flush=True)
+    except Exception as recovery_error:
+        # Experimental reporting must never prevent a chart from being built.
+        build_report["phrase_recovery"] = {"status": "unavailable", "error": str(recovery_error)}
+        print(f"[TaikoLab Phrase Recovery] {difficulty}: unavailable: {recovery_error}", flush=True)
     # Report actual per-measure targets after course and section settings.
     # These are arrangement targets, not hard guarantees of peak hit rate.
     def bounds(field):
         values = [getattr(plan, field) for plan in plans]
         return [round(min(values), 3), round(max(values), 3)] if values else []
+    build_report["active_recovery"] = active_recovery
     build_report["effective_limits"] = {
         "rule_course": effective_rule_diff,
         "hori_base_nps": cfg.hori.max_nps_for(effective_rule_diff),

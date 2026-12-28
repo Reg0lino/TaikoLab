@@ -3323,7 +3323,7 @@ def import_midi_aligned(
         if 0.0 <= (wt := warp(h.time_sec)) <= duration
     ]
     warped_vocals = [
-        OnsetEvent(time_sec=round(wt, 4), strength=v.strength, duration_sec=v.duration_sec, pitch_hz=v.pitch_hz)
+        OnsetEvent(time_sec=round(wt, 4), strength=v.strength, duration_sec=round(max(0.0, min(duration, warp(v.time_sec + v.duration_sec)) - wt), 4), pitch_hz=v.pitch_hz)
         for v in vocals
         if 0.0 <= (wt := warp(v.time_sec)) <= duration
     ]

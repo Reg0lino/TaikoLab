@@ -238,3 +238,30 @@ for _name,_profile in BUILTIN_PROFILES.items():
         _profile["hihat_mode"]="ignore"
         _profile["ride_cymbal_mode"]="ignore"
     ChartControlSettings.model_validate(_profile)
+
+# Temporary, matched A/B profiles. All controls except recovery are identical
+# between Vocal Control and Vocal Maximum.
+def _recovery_test(name, desc, levels, *, mode="drums_vocals", lead="vocals",
+                   quiet="downbeat", groove=False):
+    from copy import deepcopy
+    test="Rhythm Test - "+name
+    _add(test,desc, modes=(mode,)*4, density=(.85,.9,1.,1.15),
+         doubles=(0,0,.10,.20) if groove else (0,)*4,
+         triples=(0,.05,.25,.50) if groove else (0,)*4,
+         quads=(0,0,0,.15) if groove else (0,)*4,
+         complexity=(0,0,.10,.20) if groove else (0,)*4,
+         rolls=(0,)*4, variation=(0,)*4, policy="preferred",
+         style="hybrid" if groove else "pockets", cadence="classic_4bar",
+         blend="adaptive", lead=lead, hats="ignore", ride="ignore",
+         sync=0,snare=0,kusu=0,quiet=quiet,vocal=.2)
+    raw=BUILTIN_PROFILES[test]
+    raw["breathing_room_by_course"]=dict(zip(("easy","normal","hard","oni","ura"),levels,strict=True))
+    raw["target_highway_speed_by_course"]={"easy":115,"normal":140,"hard":175,"oni":210,"ura":210}
+    raw["enable_big_notes"]=False
+    ChartControlSettings.model_validate(raw)
+
+_recovery_test("Vocal Recovery A - Off", "Control: vocals lead, no added bursts, no existing fill rolls, breathing room off.", (0,0,0,0,0))
+_recovery_test("Vocal Recovery B - Maximum", "Identical A/B control with maximum recovery on every course.", (1,1,1,1,1))
+_recovery_test("Vocal Recovery C - Playable", "Vocal-led recovery tuned for lower difficulties, restrained Oni/Ura.", (.9,.8,.55,.15,.05))
+_recovery_test("Drum Phrase Recovery", "Drum-led comparison: phrase-end rests with simple burst generation.", (.8,.65,.5,.15,0),mode="drums",lead="drums",groove=True)
+_recovery_test("Quiet Passage Rolls", "Guitar-led quiet sections; downbeat becomes a roll only when eligible.", (1,1,.8,.25,.1),mode="guitar",lead="instruments")
