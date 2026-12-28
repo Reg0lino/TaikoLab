@@ -2967,6 +2967,9 @@ def import_midi_aligned(
     raw_main_audio, stems = discover_song_files(song_dir)
     main_audio = _ensure_clean_simulator_audio(song_dir, raw_main_audio)
     duration = get_audio_duration(main_audio)
+    # Verify the decoded duration before any alignment or arrangement starts.
+    from taikolab.exporters.audio_duration_guard import check_decoded_duration
+    check_decoded_duration(raw_main_audio, main_audio, duration)
 
     effective_device = device
     if manual_offset_sec is None and effective_mode == "gpu_full" and not stems.drums and duration >= 15.0:

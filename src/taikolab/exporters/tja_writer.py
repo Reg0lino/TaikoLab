@@ -529,6 +529,8 @@ def export_to_opentaiko(
     folder_name: str | None = None,
     *,
     startup_preroll_sec: int = 2,
+    protect_audio_tail: bool = False,
+    duration_report: dict | None = None,
 ) -> Path | None:
     if startup_preroll_sec not in (0, 2):
         raise ValueError("Startup preroll must be 0 or 2 seconds.")
@@ -574,6 +576,23 @@ def export_to_opentaiko(
                 export_preroll(staged_tja, staged_audio, strict=True)
             else:
                 print("[TaikoLab Audio] Startup preroll disabled for this workspace.")
+            # Verify the real staged output before replacing anything in the simulator.
+            from taikolab.exporters.audio_duration_guard import verify_export_duration, generated_playback_tail
+            export_seconds = verify_export_duration(audio_path, staged_audio, startup_preroll_sec)
+            if duration_report is not None:
+                duration_report["exported_audio_sec"] = round(export_seconds,3)
+                duration_report["preroll_sec"] = startup_preroll_sec
+            if protect_audio_tail:
+                # This is an export-only playback envelope. The workspace grid,
+                # note layout, tempo mapping, and published snapshot stay intact.
+                text, encoding = _decode_tja(staged_tja.read_bytes())
+                protected, tail_rows = generated_playback_tail(text, export_seconds, label="simulator")
+                if protected != text:
+                    staged_tja.write_bytes(protected.encode(encoding))
+                if duration_report is not None:
+                    duration_report["courses"] = tail_rows
+            elif duration_report is not None:
+                duration_report["tail_protection"] = "disabled for explicit fade"
             # If the TJA cannot be committed, restore the previous WAV.
             rollback_dir = Path(tempfile.mkdtemp(prefix=".taikolab-export-rollback-",dir=dest_dir))
             old_audio = rollback_dir / dest_audio.name

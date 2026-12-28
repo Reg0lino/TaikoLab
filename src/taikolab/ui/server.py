@@ -592,6 +592,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             targets += [target_tja, dest / export_audio_name(chart.subtitle or "", chart.title, song_id),
                         dest / "audio.wav", dest / "audio_clean.wav"]
         backup_files(confirm_files(targets, confirmation, note=f"Export {chart.title} — {chart.subtitle or ''}. Backups will be kept."))
+    audio_duration_report = None
     from taikolab.exporters.publish_guard import workspace_publish_guard, atomic_write_bytes
     try:
         with workspace_publish_guard((tja_path, overrides_path, song_dir / "chart_snapshot.json"),
@@ -614,8 +615,14 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             exported_str = None
             if export_sim:
                 try:
+                    from taikolab.exporters.audio_duration_guard import workspace_full_duration
+                    audio_duration_report = workspace_full_duration(song_dir, song_dir / analysis.audio_path,
+                                                                   analysis.duration_sec)
+                    audio_duration_report["explicit_fade"] = overrides.audio_fade_duration_sec is not None
                     copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
-                                                 folder_name=song_id, startup_preroll_sec=overrides.startup_preroll_sec)
+                                                 folder_name=song_id, startup_preroll_sec=overrides.startup_preroll_sec,
+                                                 protect_audio_tail=overrides.audio_fade_duration_sec is None,
+                                                 duration_report=audio_duration_report)
                 except (OSError, ValueError) as exc:
                     raise HTTPException(422, str(exc)) from exc
                 exported_str = str(copied) if copied else None
@@ -727,6 +734,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "source_grid_count": len(analysis.midi_measure_spans or ()),
             "selection_source_spans": selection_source_spans,
             "selection_source_kind": selection_source_kind,
+            "audio_duration_report": audio_duration_report,
             "startup_preroll_saved_sec": saved_preroll,
             "startup_preroll_exported_sec": exported_preroll,
             "background": background,

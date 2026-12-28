@@ -4010,6 +4010,8 @@ async function rebuildChart(exportToSim = false, locked = null, startupPreroll =
     if(!exportToSim)window.TaikoDiagnostics?.report(payload,state.songId,locked?"Locked rebuild candidate":"Arrangement result");
     if (sentSeq === state.editSeq) {
       editorDiagnostic("rebuild",exportToSim?"Export response accepted":"Rebuild response accepted");
+      const audioDuration=payload.analysis_summary?.audio_duration_report;
+      if(exportToSim&&audioDuration)editorDiagnostic("editor","Audio duration guard: "+JSON.stringify(audioDuration));
       if (locked && !state.importId) {
         if (prior) pushUndoSnapshot(prior);
         state.data = {...state.data, chart:payload.chart, overrides:payload.overrides,

@@ -147,8 +147,11 @@ def _cmd_arrange(args: argparse.Namespace) -> None:
     print(f"\n[TaikoLab] Wrote chart -> {tja_path}")
 
     audio_file = song_dir / analysis.audio_path
+    from taikolab.exporters.audio_duration_guard import workspace_full_duration
+    duration_report = workspace_full_duration(song_dir, audio_file, analysis.duration_sec)
     copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
-                                 folder_name=args.song, startup_preroll_sec=overrides.startup_preroll_sec)
+                                 folder_name=args.song, startup_preroll_sec=overrides.startup_preroll_sec,
+                                 protect_audio_tail=True, duration_report=duration_report)
     if copied:
         print(f"[TaikoLab] Exported to Simulator -> {copied}")
 
