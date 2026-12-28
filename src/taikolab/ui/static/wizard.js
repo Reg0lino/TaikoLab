@@ -470,6 +470,8 @@ async function loadWizardSettings() {
     if (data.scene_preset) document.getElementById("scenePresetSelect").value = data.scene_preset;
     if (data.ingest_mode) document.getElementById("ingestModeSelect").value = data.ingest_mode;
     if (data.demucs_model) document.getElementById("demucsModelSelect").value = data.demucs_model;
+    document.getElementById("musicLibraryRoot").value=data.source_libraries?.music||"";
+    document.getElementById("scoreLibraryRoot").value=data.source_libraries?.scores||"";
     wizardState.directories = {
       audio: data.audio_directory || "",
       midi: data.midi_directory || "",
@@ -1181,6 +1183,20 @@ function setupEventListeners() {
     finally{btn.disabled=false;}
   });
   renderSourceNotes();
+  document.getElementById("btnSaveSourceLibraries").addEventListener("click",async()=>{
+    const status=document.getElementById("sourceLibraryStatus"),button=document.getElementById("btnSaveSourceLibraries");
+    button.disabled=true;status.textContent="Saving library folders…";
+    try{
+      const response=await fetch("/api/wizard/source-libraries",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({music:document.getElementById("musicLibraryRoot").value,scores:document.getElementById("scoreLibraryRoot").value})});
+      const data=await sourceFindJson(response);
+      document.getElementById("musicLibraryRoot").value=data.music||"";
+      document.getElementById("scoreLibraryRoot").value=data.scores||"";
+      status.textContent="Saved. Reopen the workspace to refresh source paths.";
+      sourceFindLog("editor",status.textContent);
+    }catch(e){status.textContent="Unable to save: "+e.message;sourceFindLog("error",status.textContent);}
+    finally{button.disabled=false;}
+  });
   wireBrowse("btnBrowseAudio", "audioPathInput", "audio");
   wireBrowse("btnBrowseMidi", "midiPathInput", "midi");
   wireBrowse("btnBrowseGp", "gpPathInput", "gp");

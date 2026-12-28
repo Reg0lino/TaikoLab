@@ -668,6 +668,17 @@ def build_course(
 
     # First clean generated markers, before any intentional manual placements.
     prune_invalid_rolls(measures)
+    # Sprint 14E: extended percussion before phrase-tail recovery.
+    from .extended_rolls import apply_extended_rolls
+    extended_snapshot = [list(m.notes) for m in measures]
+    try:
+        extended_rolls = apply_extended_rolls(measures, plans, effective_analysis, overrides, difficulty,
+            strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+            section_at=_find_section_override,min_roll=cfg.hori.min_roll_duration_sec)
+    except Exception as exc:
+        for m, notes in zip(measures, extended_snapshot):m.notes=notes
+        extended_rolls={"status":"error_rolled_back","error":str(exc)}
+    print(f"[TaikoLab Extended Rolls] {difficulty}: {extended_rolls}",flush=True)
     # Sprint 14C: opt-in recovery before any manual edits.
     from .active_recovery import apply_recovery
     recovery_snapshot = [list(m.notes) for m in measures]
@@ -914,6 +925,7 @@ def build_course(
         return [round(min(values), 3), round(max(values), 3)] if values else []
     build_report["active_recovery"] = active_recovery
     build_report["roll_spacing"] = roll_spacing
+    build_report["extended_rolls"] = extended_rolls
     build_report["effective_limits"] = {
         "rule_course": effective_rule_diff,
         "hori_base_nps": cfg.hori.max_nps_for(effective_rule_diff),

@@ -158,6 +158,7 @@ def rebuild_locked_chart(
                 "effective_limits": report.get("effective_limits"),
                 "active_recovery": report.get("active_recovery"),
                 "roll_spacing": report.get("roll_spacing"),
+                "extended_rolls": report.get("extended_rolls"),
                 "course_unlinked_from": ura_previous_source if old.difficulty == "ura" else None,
             })
         if section_ranges is not None:

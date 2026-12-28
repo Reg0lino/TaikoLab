@@ -653,7 +653,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         stems_avail.append("instruments")
 
     from taikolab.ui.source_recovery import resolve_sources, LABELS
-    source_details = resolve_sources(song_dir, analysis.audio_path)
+    source_details = resolve_sources(song_dir, analysis.audio_path, root=cfg.root_dir, legacy=load_wizard_preferences(cfg.root_dir))
     source_audio_path = source_details["audio"]["path"]
     source_midi_path = source_details["midi"]["path"]
     source_gp_path = source_details["gp"]["path"]
@@ -798,6 +798,7 @@ def create_app() -> FastAPI:
         from taikolab.metadata import get_saved_audiometa_api_key
         return {
             "songs_dir": cfg.settings.opentaiko_songs_dir,
+            "source_libraries": __import__("taikolab.ui.source_recovery", fromlist=["library_roots"]).library_roots(cfg.root_dir),
             "audiometa_key_saved": bool(get_saved_audiometa_api_key()),
             "audio_directory": remembered_folder(cfg.root_dir, workspace_root, "audio", prefs),
             "midi_directory": remembered_folder(cfg.root_dir, workspace_root, "midi", prefs),
@@ -814,6 +815,17 @@ def create_app() -> FastAPI:
             "builtin_profiles": BUILTIN_SLIDER_PROFILES,
             "builtin_profile_info": PROFILE_INFO,
         }
+
+    @app.post("/api/wizard/source-libraries")
+    def save_source_libraries(payload: dict):
+        from taikolab.ui.source_recovery import save_library_roots
+        cfg=load_config()
+        try:
+            roots=save_library_roots(cfg.root_dir,cfg.song_dir("placeholder").parent,payload)
+        except (ValueError,OSError) as exc:
+            raise HTTPException(status_code=422,detail=str(exc)) from exc
+        print(f"[TaikoLab Sources] Library folders saved: {roots}",flush=True)
+        return roots
 
     @app.post("/api/wizard/settings")
     def save_wizard_settings(payload: dict):
@@ -945,8 +957,8 @@ def create_app() -> FastAPI:
         prefs = load_wizard_preferences(cfg.root_dir)
         directory = str(payload.get("directory") or "")
         from taikolab.ui.source_folders import remembered_folder
-        roots = [directory] if directory else [str(Path(original).parent) if original else "",
-                                               remembered_folder(cfg.root_dir, workspace, kind, prefs)]
+        from taikolab.ui.source_recovery import search_roots
+        roots = [directory] if directory else search_roots(cfg.root_dir, workspace, kind, prefs, original)
         if directory and not Path(directory).is_dir():
             raise HTTPException(status_code=422, detail="Folder does not exist or is inaccessible.")
         artist = str(payload.get("artist") or analysis.get("artist") or "")

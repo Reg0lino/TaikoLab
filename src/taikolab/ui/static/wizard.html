@@ -107,6 +107,13 @@
               <span class="hint">Requires matching MIDI; structural verification.</span>
             </div>
 
+            <details class="dropzone-box">
+              <summary>Source libraries</summary>
+              <label>Music library <input type="text" id="musicLibraryRoot" placeholder="External music root" title="Optional machine-local music folder; includes subfolders." /></label>
+              <label>Score library <input type="text" id="scoreLibraryRoot" placeholder="External MIDI / GP / MusicXML root" title="Optional machine-local score folder; includes subfolders." /></label>
+              <button type="button" id="btnSaveSourceLibraries" title="Save library roots independently of remembered Browse folders. Reopen a workspace to refresh its sources.">Save library folders</button>
+              <span id="sourceLibraryStatus" class="hint" role="status">Reopen the workspace after saving to refresh sources.</span>
+            </details>
             <div class="dropzone-box" id="sourceRecoveryPanel" hidden>
               <strong id="sourceRecoveryTitle">Find source</strong>
               <div class="hint" id="sourceRecoveryStatus" role="status"></div>
@@ -859,9 +866,9 @@
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/diagnostics.js?v=sprint14d"></script>
+  <script src="/static/diagnostics.js?v=sprint14e2"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/wizard.js?v=sprint14c-sources"></script>
+  <script src="/static/wizard.js?v=sprint14e1"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
   <script src="/static/recovery.js?v=1"></script>

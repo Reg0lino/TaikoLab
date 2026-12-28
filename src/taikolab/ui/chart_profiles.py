@@ -291,3 +291,24 @@ _pacing_profile("Balanced Recovery B - Strong","Same as Balanced Recovery A with
 _pacing_profile("Vocal Accents & Recovery","Drum-led vocal blend. Moderate roll eligibility, preferential vocal sustain accents, lower-course recovery.", (.9,.85,.75,.2,.1),mode="drums_vocals",roll=(.5,.5,.35,.10))
 _pacing_profile("Roll Clearance Stress","High roll density and fold blasts, recovery off. Test clearance independently of breathing room.", (0,0,0,0,0),roll=(1.,1.,1.,1.),stress=True)
 _pacing_profile("Quiet Roll Recovery","Guitar-led preferred source; quiet downbeats can become rolls with a rest afterward.", (.9,.85,.75,.25,.1),mode="guitar",lead="instruments",quiet="downbeat",roll=(.8,.7,.6,.15))
+
+# 14E.2: extended-roll benchmarks. A/B uses matched source/density settings;
+# roll eligibility remains tied to existing density and fold-blasts/recovery controls.
+def _extended_test(name, description, levels, rolls, fold):
+    test="Rhythm Test - "+name
+    _add(test, description, modes=("drums",)*4, density=(.85,.95,1.05,1.15),
+         doubles=(0,0,.10,.15), triples=(0,.05,.30,.50), quads=(0,0,0,.15),
+         complexity=(0,0,.10,.25), rolls=rolls, variation=(0,0,0,.05),
+         policy="preferred", style="hybrid", cadence="classic_4bar", blend="simultaneous",
+         lead="drums", hats="ignore", ride="ignore", cymbals=.6, kusu=0, quiet="empty")
+    raw=BUILTIN_PROFILES[test]
+    raw["breathing_room_by_course"]=dict(zip(("easy","normal","hard","oni","ura"),levels,strict=True))
+    raw["target_highway_speed_by_course"]={"easy":115,"normal":140,"hard":175,"oni":210,"ura":210}
+    raw["fold_blasts_to_rolls"]=fold
+    raw["enable_big_notes"]=False
+    ChartControlSettings.model_validate(raw)
+
+_extended_test("Extended Rolls - Control","Matched existing-roll generation without extended roll opt-in.",(0,0,0,0,0),(1,1,.75,0),False)
+_extended_test("Extended Rolls - Lower Difficulties","Dense percussion and isolated intro sustains; maximum lower-course roll density.",(0,0,0,0,0),(1,1,.75,0),True)
+_extended_test("Technical Fill Simplification","Extended source-backed rolls on lower courses plus phrase-tail rests.",(.9,.85,.75,.15,0),(1,1,.8,0),True)
+_extended_test("Fast Punk Recovery","Lower-course dense-fill roll conversion with phrase-end breathing room.",(.9,.85,.75,.25,0),(.85,.8,.65,0),True)
