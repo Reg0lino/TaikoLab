@@ -129,6 +129,7 @@ def _cmd_arrange(args: argparse.Namespace) -> None:
         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
         target_highway_speed=cfg.settings.target_highway_speed,
+        target_highway_speed_by_course=cfg.settings.target_highway_speed_by_course,
         startup_preroll_sec=overrides.startup_preroll_sec,
     )
     print(format_chart_report(chart))

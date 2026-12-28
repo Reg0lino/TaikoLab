@@ -31,6 +31,22 @@ def _is_on_strong_subdivision(s_idx: int, grid_size: int, numerator: int = 4, de
     return (s_idx % step) == 0
 
 
+def _rhythm_priority(slot, plan, difficulty, s_idx):
+    if plan.free_timing:
+        return 0.0
+    if difficulty not in ("easy", "normal"):
+        return 0.50 if _is_on_strong_subdivision(s_idx, slot.grid_size, slot.numerator, slot.denominator) else 0.0
+    if s_idx == 0:
+        return 2.5 if difficulty == "easy" else 1.5
+    # Exact pulse positions. 6/8, 9/8, 12/8 use dotted-quarter
+    # pulses; irregular meters retain quarter/eighth pulse geometry.
+    n,d=slot.numerator,slot.denominator
+    pulses=n//3 if d==8 and n>=6 and n%3==0 else n
+    if (s_idx*pulses)%max(1,slot.grid_size)==0:
+        return 0.95 if difficulty=="easy" else 0.70
+    return 0.0
+
+
 def _find_fill_roll_span(
     bar_dict: dict[int, PlacedCandidate],
     slot: MeasureSlot,
@@ -237,6 +253,9 @@ def build_ergonomic_measures_with_balloons(
             if bar_dur >= cfg.hori.min_roll_duration_sec * 0.8 and len(by_measure[m_idx]) >= 4:
                 roll_measures.add(m_idx)
 
+    lower_downbeat_candidates={i for i,(slot,plan) in enumerate(zip(slots,plans))
+                              if not plan.free_timing and i not in roll_measures and 0 in by_measure[i]}
+    recovery_downbeats=0
     if difficulty == "easy":
         active_streak = 0
         for m_idx in range(len(slots)):
@@ -246,7 +265,15 @@ def build_ergonomic_measures_with_balloons(
             if len(by_measure[m_idx]) > 0:
                 active_streak += 1
                 if active_streak > 2:
-                    by_measure[m_idx] = {}
+                    # Keep the real downbeat if the selected source already
+                    # supplied one, but leave the rest of this recovery bar empty.
+                    hit=by_measure[m_idx].get(0)
+                    if (hit is not None and not plans[m_idx].free_timing
+                            and m_idx not in roll_measures):
+                        by_measure[m_idx]={0:hit}
+                        recovery_downbeats+=1
+                    else:
+                        by_measure[m_idx] = {}
                     active_streak = 0
             else:
                 active_streak = 0
@@ -437,7 +464,7 @@ def build_ergonomic_measures_with_balloons(
         num_m, den_m = slots[m_idx].numerator, slots[m_idx].denominator
         for s_idx, cand in bar_dict.items():
             t = _slot_time(slots[m_idx], s_idx)
-            beat_bonus = 0.0 if plans[m_idx].free_timing else (0.50 if _is_on_strong_subdivision(s_idx, grid_sz, num_m, den_m) else 0.0)
+            beat_bonus = _rhythm_priority(slots[m_idx], plans[m_idx], difficulty, s_idx)
             items.append((cand.priority + beat_bonus, t, m_idx, s_idx, cand))
 
     items.sort(key=lambda x: (-x[0], x[1]))
@@ -501,7 +528,7 @@ def build_ergonomic_measures_with_balloons(
         while len(bar_dict) > max_notes:
             worst_key = min(
                 bar_dict.keys(),
-                key=lambda s: bar_dict[s].priority + (0.0 if plan.free_timing else (0.5 if _is_on_strong_subdivision(s, slot.grid_size, slot.numerator, slot.denominator) else 0.0)),
+                key=lambda s: bar_dict[s].priority + _rhythm_priority(slot, plan, difficulty, s),
             )
             del bar_dict[worst_key]
 
@@ -515,6 +542,11 @@ def build_ergonomic_measures_with_balloons(
 
     if audit is not None:
         audit.pool("phrase_priority", filtered_by_measure, roll_measures)
+    if difficulty in ("easy","normal"):
+        available=lower_downbeat_candidates-roll_measures-set(fill_roll_types)
+        kept_downbeats=sum(0 in filtered_by_measure[i] for i in available)
+        print(f"[TaikoLab Pulse Priority] {difficulty}: retained {kept_downbeats}/{len(available)} "
+              f"eligible source downbeats; Easy recovery downbeats={recovery_downbeats}; no synthetic hits")
     measures: list[ChartMeasure] = []
     for m_idx, slot in enumerate(slots):
         grid = [TaikoNote.REST.value] * slot.grid_size

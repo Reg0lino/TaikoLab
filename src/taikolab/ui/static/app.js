@@ -651,11 +651,18 @@ function seekToSec(t) {
   }
 }
 
+function courseHighwayTarget(ov,diff=document.getElementById("diffSelect").value){
+  return ov?.target_highway_speed_by_course?.[diff]??ov?.target_highway_speed??DEFAULT_HIGHWAY_SPEED;
+}
+function setCourseHighwayTarget(ov,diff,speed){
+  ov.target_highway_speed_by_course||={};
+  ov.target_highway_speed_by_course[diff]=speed;
+}
 function currentGlobalHighwaySpeed() {
   const speed = Number(
     state.previewHighwaySpeed
-      ?? (getVisibleChartBuilderPreview() ? chartBuilderDraft.overrides.target_highway_speed : null)
-      ?? state.data?.overrides?.target_highway_speed
+      ?? (getVisibleChartBuilderPreview() ? courseHighwayTarget(chartBuilderDraft.overrides) : null)
+      ?? courseHighwayTarget(state.data?.overrides)
       ?? DEFAULT_HIGHWAY_SPEED
   );
   return Number.isFinite(speed) && speed > 0 ? speed : DEFAULT_HIGHWAY_SPEED;
@@ -1938,7 +1945,7 @@ function populateChartControls(overrideValues = null) {
   const diff = document.getElementById("diffSelect").value;
   document.getElementById("lblCtrlCourseName").textContent = diff.toUpperCase();
 
-  const speed = ov.target_highway_speed ?? 101.343;
+  const speed = courseHighwayTarget(ov,diff);
   document.getElementById("ctrlHighwaySpeed").value = String(speed);
   document.getElementById("lblCtrlSpeed").textContent = Number(speed).toFixed(0);
   const laneSpeedInp = document.getElementById("laneHighwaySpeed");
@@ -7470,7 +7477,7 @@ function stageChartControl(id) {
   }
   if (id === "ctrlHighwaySpeed") {
     const speed = Number(document.getElementById("ctrlHighwaySpeed").value);
-    draft.overrides.target_highway_speed = speed;
+    setCourseHighwayTarget(draft.overrides,draft.diff,speed);
   } else {
     // Read the existing controls into a copy, then stage only the field actually edited.
     const values = JSON.parse(JSON.stringify(draft.overrides));
@@ -7619,6 +7626,7 @@ async function applyChartBuilder() {
   if (!draft.arrangementChanged) {
     pushUndoSnapshot(draft.snapshot);
     state.data.overrides.target_highway_speed = draft.overrides.target_highway_speed;
+    state.data.overrides.target_highway_speed_by_course = {...draft.overrides.target_highway_speed_by_course};
     chartBuilderDraft = null;
     setChartBuilderLiveEnabled(false);
     state.previewHighwaySpeed = null;
@@ -7808,7 +7816,7 @@ function syncLaneSpeedControls(speed) {
 function cancelLaneSpeedAdjustment() {
   state.previewHighwaySpeed = null;
   if (!state.data || state.importId) return;
-  const speed = Number((chartBuilderDraft?.overrides || state.data.overrides).target_highway_speed ?? DEFAULT_HIGHWAY_SPEED);
+  const speed = Number(courseHighwayTarget(chartBuilderDraft?.overrides || state.data.overrides));
   syncLaneSpeedControls(speed);
 }
 
@@ -7831,11 +7839,11 @@ function commitLaneSpeed(input) {
   const speed = readLaneSpeed(input);
   state.previewHighwaySpeed = null;
   if (!laneSpeedEditable() || speed === null) return cancelLaneSpeedAdjustment();
-  const prior = Number(state.data.overrides.target_highway_speed ?? DEFAULT_HIGHWAY_SPEED);
+  const prior = Number(courseHighwayTarget(state.data.overrides));
   if (speed !== Math.round(prior)) {
     saveUndoPoint("Highway speed");
     // #SCROLL target only. No arrangement endpoint, measure or note mutation.
-    state.data.overrides.target_highway_speed = speed;
+    setCourseHighwayTarget(state.data.overrides,document.getElementById("diffSelect").value,speed);
     state.editSeq += 1;
     state.pendingRebuild = null;
   }
@@ -7960,7 +7968,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   setChartBuilderLiveEnabled(false);
   const starter = TaikoProfiles.isBuiltin(key) && Boolean(cachedProfileInfo[name]);
   const profileFields = [
-    "target_highway_speed", "big_note_threshold", "quiet_guitar_rms_threshold",
+    "target_highway_speed", "target_highway_speed_by_course", "big_note_threshold", "quiet_guitar_rms_threshold",
     "quiet_guitar_behavior", "fill_rolls_by_course", "fill_roll_density_by_course",
     "fill_rolls_per_course", "groove_triple_density_by_course", "groove_double_density_by_course",
     "groove_triples_by_course", "groove_triple_complexity_by_course", "groove_triple_complexity",
@@ -7988,6 +7996,11 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
         ? TaikoProfiles.mergeCourseRules(draft.overrides[key], profile[key], starter)
         : JSON.parse(JSON.stringify(profile[key]));
     }
+  }
+  if(!Object.keys(profile.target_highway_speed_by_course||{}).length&&profile.target_highway_speed!=null){
+    const master=Number(profile.target_highway_speed);
+    const factors=TaikoProfiles.isBuiltin(key)?{easy:.70,normal:.82,hard:.93,oni:1,ura:1}:{easy:1,normal:1,hard:1,oni:1,ura:1};
+    draft.overrides.target_highway_speed_by_course=Object.fromEntries(Object.entries(factors).map(([d,f])=>[d,Math.round(Math.max(70,Math.min(280,master*f)))]));
   }
   if (Object.hasOwn(profile, "hori_overrides")) draft.horiChanged = true;
   draft.arrangementChanged = true;
@@ -10309,7 +10322,7 @@ function consumeArrangementStudioHandoff(){
     "vocal_min_strength","guitar_min_strength","cymbal_sensitivity","default_blend_style","default_phrasing_lead",
     "selective_phrase_parts",...Object.keys(TaikoTomUI.defaults||{})
   ]);
-  const maps=new Set(["fill_roll_density_by_course","groove_triple_density_by_course","groove_double_density_by_course",
+  const maps=new Set(["target_highway_speed_by_course","fill_roll_density_by_course","groove_triple_density_by_course","groove_double_density_by_course",
     "groove_quad_density_by_course","groove_stream_density_by_course","groove_triple_complexity_by_course"]);
   const courses=new Set(["easy","normal","hard","oni","ura"]);
   for(const [key,value] of Object.entries(handoff.changes||{})){
@@ -10334,7 +10347,7 @@ function consumeArrangementStudioHandoff(){
       }
     }
   }
-  draft.arrangementChanged=true;
+  draft.arrangementChanged=Object.keys(handoff.changes||{}).some(k=>!["target_highway_speed","target_highway_speed_by_course"].includes(k));
   document.getElementById("chartBuilderLiveScope").value="all";
   populateChartControls(draft.overrides);
   invalidateChartBuilderPreview();

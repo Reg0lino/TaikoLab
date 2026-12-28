@@ -312,6 +312,7 @@ class ChartControlSettings(BaseModel):
     tom_alternate: bool = False
     hihat_mode: Literal["legacy", "full", "adaptive", "accents", "ignore"] = "legacy"
     target_highway_speed: float | None = Field(default=None, ge=70.0, le=280.0)
+    target_highway_speed_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
     big_note_threshold: float | None = Field(default=None, ge=0.6, le=0.98)
     quiet_guitar_rms_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     quiet_guitar_behavior: Literal["downbeat", "empty"] | None = None
@@ -353,6 +354,9 @@ class ChartControlSettings(BaseModel):
 
     @model_validator(mode="after")
     def _validate_course_roll_caps(self) -> ChartControlSettings:
+        for difficulty, speed in self.target_highway_speed_by_course.items():
+            if not 70.0 <= speed <= 280.0:
+                raise ValueError(f"Highway speed for {difficulty} must be between 70 and 280")
         for difficulty, cap in self.fill_rolls_by_course.items():
             if not 0 <= cap <= 12:
                 raise ValueError(

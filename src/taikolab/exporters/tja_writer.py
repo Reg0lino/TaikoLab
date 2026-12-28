@@ -226,7 +226,7 @@ def render_tja_text(
                 base_scroll=base_scroll,
                 bpm_deadzone=bpm_deadzone,
                 normalize_scroll=normalize_scroll,
-                target_highway_speed=target_highway_speed,
+                target_highway_speed=(kwargs.get("target_highway_speed_by_course") or {}).get(course.difficulty, target_highway_speed),
             )
         )
         bars = kwargs.get("outro_bars", 0)
@@ -253,6 +253,7 @@ def write_tja_file(
         bpm_deadzone=bpm_deadzone,
         normalize_scroll=normalize_scroll,
         target_highway_speed=target_highway_speed,
+        target_highway_speed_by_course=kwargs.get("target_highway_speed_by_course"),
         outro_bars=kwargs.get("outro_bars", 0),
     )
     # Keep the workspace TJA playable against its original audio. Persist an

@@ -981,6 +981,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
                     bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
                     normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
                     target_highway_speed=cfg.settings.target_highway_speed,
+                    target_highway_speed_by_course=cfg.settings.target_highway_speed_by_course,
                 )
 
             exported_str = None
@@ -2210,6 +2211,7 @@ def create_app() -> FastAPI:
                         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
                         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
                         target_highway_speed=cfg.settings.target_highway_speed,
+                        target_highway_speed_by_course=cfg.settings.target_highway_speed_by_course,
                     )
         except Exception:
             pass  # Project JSON is already safely saved

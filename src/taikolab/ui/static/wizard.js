@@ -66,7 +66,7 @@ function updateArrangementMode(){
   for(const id of ["chkAutoSection","chkIncludeUra","scenePresetSelect"])document.getElementById(id).disabled=locked;
   if(locked&&!lockedBaseline){
     resetStudioControlsToDefaults();
-    applyChartControls(lockedTarget.overrides);
+    applyChartControls(lockedTarget.overrides,true);
     lockedBaseline=collectChartControls();
   }
   const noExistingUra=locked&&!lockedTarget.overrides.include_ura;
@@ -195,7 +195,7 @@ async function selectWorkspace(value,{initial=false,explicitDraft=""}={}){
       document.getElementById("titleInput").value=baseSongTitle(fullTitle,overrides.editor_append_tag);
       document.getElementById("artistInput").value=overrides.artist||summary.artist||"";
       for(const [field,key] of [["audioPathInput","source_audio_path"],["midiPathInput","source_midi_path"],["gpPathInput","source_gp_path"],["musicxmlPathInput","source_musicxml_path"]])document.getElementById(field).value=summary[key]||"";
-      applyChartControls({...overrides,include_ura:chart?.courses?.some(c=>c.difficulty==="ura")||false});
+      applyChartControls({...overrides,include_ura:chart?.courses?.some(c=>c.difficulty==="ura")||false},true);
       projectMetadataKey=JSON.stringify([fullTitle,overrides.artist||summary.artist||"",overrides.editor_append_tag||""]);
       const warnings=summary.source_warnings||[];
       if(!summary.source_audio_path&&!warnings.length)warnings.push("Audio not found.");
@@ -497,7 +497,19 @@ function setProfileStatus(msg) {
   appendBuildLog(`[Profile] ${msg}`);
 }
 
-function applyChartControls(controls) {
+const COURSE_SPEED_FACTORS={Easy:.70,Normal:.82,Hard:.93,Oni:1,Ura:1};
+function defaultCourseSpeed(cap, master){
+  return Math.round(Math.max(70,Math.min(280,Number(master||101.343)*COURSE_SPEED_FACTORS[cap])));
+}
+function setWizardCourseSpeeds(controls, legacyEqual=false){
+  const master=controls.target_highway_speed??Number(document.getElementById("highwaySpeedInput").value);
+  for(const cap of Object.keys(COURSE_SPEED_FACTORS)){
+    const value=controls.target_highway_speed_by_course?.[cap.toLowerCase()] ??
+      (legacyEqual?master:defaultCourseSpeed(cap,master));
+    setControlValue("speed"+cap+"Input",value);
+  }
+}
+function applyChartControls(controls, legacyEqual=false) {
   if (!controls || typeof controls !== "object") return;
   TaikoTomUI.write("wizardTomControls", controls);
   TaikoHoriUI.write(controls.hori_overrides || {});
@@ -526,6 +538,7 @@ function applyChartControls(controls) {
     ["scenePresetSelect", controls.scene_preset],
   ];
   scalarControls.forEach(([id, value, multiplier = 1]) => setControlValue(id, value, multiplier));
+  setWizardCourseSpeeds(controls,legacyEqual);
 
   setCheckbox("chkAutoSection", controls.auto_section_on_build);
   setCheckbox("chkIncludeUra", controls.include_ura ?? false);
@@ -612,6 +625,7 @@ function collectChartControls() {
   );
   return {
     target_highway_speed: number("highwaySpeedInput"),
+    target_highway_speed_by_course: Object.fromEntries(Object.keys(COURSE_SPEED_FACTORS).map(cap=>[cap.toLowerCase(),number("speed"+cap+"Input")])) ,
     big_note_threshold: number("bigNoteInput"),
     quiet_guitar_rms_threshold: number("quietThreshInput"),
     quiet_guitar_behavior: selectValue("quietBehaviorSelect", "downbeat"),
@@ -671,6 +685,12 @@ function setupEventListeners() {
   };
   bindSlider("secVarietyInput", "lblSecVariety", (v) => `${v}%`);
   bindSlider("highwaySpeedInput", "lblSpeed", (v) => Number(v).toFixed(0));
+  for(const cap of Object.keys(COURSE_SPEED_FACTORS))bindSlider("speed"+cap+"Input","lblSpeed"+cap,v=>Number(v).toFixed(0));
+  document.getElementById("highwaySpeedInput").addEventListener("input",e=>{
+    // Genuine user master changes set all; applying a saved profile/workspace
+    // updates individual values separately and must not overwrite them.
+    if(e.isTrusted)for(const cap of Object.keys(COURSE_SPEED_FACTORS))setControlValue("speed"+cap+"Input",Number(e.target.value));
+  });
   bindSlider("bigNoteInput", "lblBig", (v) => TaikoControlUI.format("bigNoteInput", v));
   bindSlider("densityEasyInput", "lblDensityEasy", (v) => `${v}%`);
   bindSlider("densityNormalInput", "lblDensityNormal", (v) => `${v}%`);
@@ -724,6 +744,16 @@ function setupEventListeners() {
     btn.addEventListener("click", () => {
       const resetKey = btn.dataset.reset;
       const defVal = btn.dataset.default;
+      if(resetKey==="highwaySpeed"){
+        setControlValue("highwaySpeedInput",Number(defVal));
+        setWizardCourseSpeeds({target_highway_speed:Number(defVal)});
+        return;
+      }
+      if(resetKey.startsWith("speed")&&Object.hasOwn(COURSE_SPEED_FACTORS,resetKey.slice(5))){
+        const cap=resetKey.slice(5);
+        setControlValue("speed"+cap+"Input",defaultCourseSpeed(cap,document.getElementById("highwaySpeedInput").value));
+        return;
+      }
       const inputMap = {
         secVariety: ["secVarietyInput", "lblSecVariety", (v) => `${v}%`],
         highwaySpeed: ["highwaySpeedInput", "lblSpeed", (v) => Number(v).toFixed(0)],
@@ -856,7 +886,7 @@ function setupEventListeners() {
       applyChartControls({...profile, include_ura: document.getElementById("chkIncludeUra").checked});
     } else {
       resetStudioControlsToDefaults();
-      applyChartControls(profile);
+      applyChartControls(profile,!TaikoProfiles.isBuiltin(val));
     }
     updateWizardProfileDetails();
     saveWizardSession();
@@ -1103,6 +1133,8 @@ function restoreWizardSession() {
     control.value = String(Math.max(Number(control.min), Math.min(Number(control.max), TaikoControlUI.display(id, numericValue))));
     control.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  if(!Object.keys(session.sliders||{}).some(id=>/^speed(Easy|Normal|Hard|Oni|Ura)Input$/.test(id)))
+    setWizardCourseSpeeds({target_highway_speed:Number(document.getElementById("highwaySpeedInput").value)},Boolean(session.workspaceId));
   for (const [id, value] of Object.entries(session.selects || {})) {
     const control = document.getElementById(id);
     if (control instanceof HTMLSelectElement && typeof value === "string" && [...control.options].some((o) => o.value === value)) {
