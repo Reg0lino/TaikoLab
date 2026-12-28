@@ -1775,6 +1775,7 @@ function updateSelectionUI() {
   if (mDel) mDel.disabled = disabled;
   updateBalloonControl();
   updateGridUI();
+  refreshComparisonControls();
   globalThis.TaikoSidePanels?.refreshSelection();
 }
 
@@ -5292,6 +5293,7 @@ function drawLoop(rafTimestamp) {
     }
     ctx.fillStyle = "#8895a8";
     ctx.fillText("MIDI GHOST REFERENCE", 12, ghostY - 30);
+    drawDifficultyGhost(ctx,xForTime,W,H,ghostY);
     for (const hit of state.referenceHits) {
       const x = xForTime(hit.time_sec);
       if (!isVisibleX(x, 10)) continue;
@@ -6932,7 +6934,92 @@ taikoCanvas.addEventListener("wheel", (e) => {
 for(const [id,kind] of [["btnFitSelection","selection"],["btnFitSection","section"],["btnFitSong","song"],["btnFitSongQuick","song"]])
   document.getElementById(id).addEventListener("click",()=>fitEditorLane(kind));
 document.getElementById("btnAdvancedSelect").addEventListener("click",()=>applyAdvancedSelection(false));
+var comparisonCache=null;
+function refreshComparisonControls(){
+  const select=document.getElementById("difficultyGhost");
+  if(!select)return;
+  const active=getActiveCourse(),courses=(state.data?.chart?.courses||[]).filter(c=>c!==active&&c.difficulty!==active?.difficulty);
+  const signature=JSON.stringify([state.songId,state.importId,active?.difficulty,courses.map(c=>c.difficulty)]);
+  if(select.dataset.signature!==signature){
+    const previous=select.value;
+    select.replaceChildren(new Option("Off",""),...courses.map(c=>new Option(COURSE_LABELS[c.difficulty]||c.difficulty,c.difficulty)));
+    if(courses.some(c=>c.difficulty===previous)&&select.dataset.song===String(state.songId)+"/"+String(state.importId))select.value=previous;
+    select.dataset.song=String(state.songId)+"/"+String(state.importId);
+    select.dataset.signature=signature;
+  }
+  select.disabled=!courses.length;
+  const result=document.getElementById("selectionDnaResult");
+  const stamp=signature+"/"+state.editSeq+"/"+overwriteSelectionSignature()+"/"+document.getElementById("advancedSelectionSubdivision").value;
+  if(result.dataset.stamp!==stamp){result.textContent="Analyze selected notes and rolls.";result.dataset.stamp=stamp;}
+}
+function drawDifficultyGhost(ctx,xForTime,W,H,ghostY){
+  const difficulty=document.getElementById("difficultyGhost")?.value;
+  const course=state.data?.chart?.courses?.find(c=>c.difficulty===difficulty);
+  if(!course||course===getActiveCourse()||getVisibleChartBuilderPreview())return;
+  const offset=state.importId?0:(state.data?.overrides?.global_offset_ms||0)/1000;
+  if(!comparisonCache||comparisonCache.course!==course||comparisonCache.seq!==state.editSeq||comparisonCache.offset!==offset)
+    comparisonCache={course,seq:state.editSeq,offset,...TaikoComparison.ghostEvents(course,offset)};
+  const y=Math.min(H-19,ghostY+19);
+  ctx.save();ctx.globalAlpha=.8;ctx.lineWidth=1;
+  for(const r of comparisonCache.rolls){
+    const a=xForTime(r.start),b=xForTime(r.end);if(Math.max(a,b)<0||Math.min(a,b)>W)continue;
+    ctx.strokeStyle="#d6b454";ctx.beginPath();ctx.moveTo(a,y);ctx.lineTo(b,y);ctx.stroke();
+  }
+  for(const n of comparisonCache.hits){
+    const x=xForTime(n.time);if(x<-5||x>W+5)continue;
+    ctx.strokeStyle=n.code%2?"#f47761":"#64b5f6";
+    ctx.beginPath();ctx.arc(x,y,n.code>=3?4:2.5,0,Math.PI*2);ctx.stroke();
+  }
+  ctx.fillStyle="#a5b9d0";ctx.font="10px sans-serif";ctx.fillText((COURSE_LABELS[difficulty]||difficulty).toUpperCase()+" · COURSE GHOST (READ ONLY)",12,Math.min(H-4,y+13));
+  ctx.restore();
+}
+function analyzeSelectionDna(){
+  const course=getActiveCourse();if(!course)return;
+  const {notes,rolls}=computeFlattenedEvents(course);
+  const exact=getOverwriteRange(course);
+  const offset=state.importId?0:(state.data?.overrides?.global_offset_ms||0)/1000;
+  let seconds=null;
+  if(exact){
+    const times=getBaseBarlinesForCourse(course);
+    const at=u=>{const i=Math.floor(u);return i>=times.length-1?times.at(-1):times[i]+(u-i)*(times[i+1]-times[i]);};
+    const a=at(exact.lo),b=at(exact.hi);if(Number.isFinite(a)&&Number.isFinite(b)&&b>a)seconds=[a+offset,b+offset];
+  }
+  const den=Number(document.getElementById("advancedSelectionSubdivision").value);
+  const d=TaikoComparison.dna(notes,rolls,state.selectedKeys,state.selectedRollKeys,course.measures,den,TaikoNavigation,seconds);
+  document.getElementById("selectionDnaResult").textContent=!d.hits&&!d.rolls?"No notes or rolls selected.":
+    d.hits+" hits · "+d.rolls+" rolls · "+d.big+" big · "+(d.hits?Math.round(d.ka/d.hits*100):0)+"% Ka\n"+
+    d.duration.toFixed(2)+" s · Avg NPS "+(d.avg===null?"—":d.avg.toFixed(2))+" · Peak 1s "+d.peak+"\n"+
+    "1/"+den+" groups: "+d.groups[2]+" doubles · "+d.groups[3]+" triples · "+d.groups[4]+" quads · "+d.groups[5]+" streams"+
+    (d.partial?" · "+d.partial+" partial groups excluded":"");
+}
+async function repeatSelectedMotif(){
+  if(!selectionOperationReady())return;
+  if(state.selectedRollKeys.size)return showToast("Motif repetition currently supports ordinary hits only.");
+  const active=activeSelectedNotes();if(!active||!active.selected.length)return showToast("Select ordinary notes first.");
+  const {course,selected}=active, data=state.data, seq=state.editSeq, signature=overwriteSelectionSignature();
+  const keys=new Set(selected.map(n=>TaikoSelectionTools.key(course.difficulty,n.mIdx,n.sIdx,n.grid)));
+  const range=getOverwriteRange(course);
+  const dest=document.getElementById("motifDestination").value.trim();
+  const after=range?(range.inclusive?Math.floor(range.hi)+1:Math.ceil(range.hi-1e-8)):Math.max(...selected.map(n=>n.mIdx))+1;
+  const plan=TaikoComparison.motifPlan(TaikoSelectionTools,course,keys,range,dest===""?after:Number(dest)-1,
+    Number(document.getElementById("motifCopies").value),Number(document.getElementById("motifVariation").value),
+    document.getElementById("motifOverwrite").checked,data.overrides.note_edits);
+  if(plan.error)return showToast(plan.error);
+  if(!await labConfirm("Repeat selected motif?",
+    "Source bars "+(plan.first+1)+"–"+plan.last+" → destination bars "+(plan.target+1)+"–"+plan.stop+
+    ". Copy "+plan.copied+" hits ("+plan.flipped+" recolored); remove "+plan.removed+" existing destination hits. Whole destination bars are replaced, including rests. Source and other difficulties remain unchanged. One undo step.","Repeat motif"))return;
+  if(state.data!==data||state.editSeq!==seq||getActiveCourse()!==course||signature!==overwriteSelectionSignature()||!selectionOperationReady())return;
+  saveUndoPoint("Repeat selected motif");
+  Object.assign(data.overrides.note_edits ||= {},plan.patch);
+  for(const [i,notes] of plan.arrays)course.measures[i].notes=notes;
+  finishLocalNoteEdit();
+  showToast("Repeated motif: "+plan.copied+" hits, "+plan.flipped+" recolored.");
+}
+
 document.getElementById("btnAdvancedInvert").addEventListener("click",()=>applyAdvancedSelection(true));
+document.getElementById("btnSelectionDna").addEventListener("click",analyzeSelectionDna);
+document.getElementById("btnRepeatMotif").addEventListener("click",repeatSelectedMotif);
+document.getElementById("advancedSelectionSubdivision").addEventListener("change",refreshComparisonControls);
 const laneScroll = document.getElementById("laneScroll");
 laneScroll.addEventListener("pointerdown", () => { state.scrubbingLane = true; });
 laneScroll.addEventListener("input", (e) => {
@@ -10022,6 +10109,7 @@ bindRhythmSourceChecks();
   refreshActionStates();
   function refreshSelection(){
     if(active!=="selection")return;
+    refreshComparisonControls();
     refreshActionStates();
     const target=document.getElementById("sideSelectionStats");
     const count=state.selectedKeys.size,rollCount=state.selectedRollKeys.size,course=getActiveCourse();

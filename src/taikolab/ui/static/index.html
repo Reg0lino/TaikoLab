@@ -1195,6 +1195,19 @@
             <button id="btnAdvancedSelect" class="btn-accent" type="button" title="Replace selection with matching items. Does not modify chart data.">Select Matching</button>
             <button id="btnAdvancedInvert" type="button" title="Select the unselected hits and rolls within the chosen course, section or visible range.">Invert Scope</button>
           </div>
+          <h4>Compare difficulties</h4>
+          <label>Course ghost<select id="difficultyGhost" title="Display another difficulty as a read-only row below the MIDI reference. Off during staged arrangement preview."><option value="">Off</option></select></label>
+          <h4>Selection DNA</h4>
+          <button type="button" id="btnSelectionDna" title="Analyze selected hits, rolls, color balance, density and complete burst groups using the Burst grid above.">Analyze Selection</button>
+          <div id="selectionDnaResult" class="side-selection-stats" role="status" style="white-space:pre-line">Analyze selected notes and rolls.</div>
+          <h4>Repeat motif</h4>
+          <div class="side-action-grid">
+            <label>First target bar (1-based)<input type="number" id="motifDestination" min="1" step="1" placeholder="Next bar" title="Leave blank to begin immediately after the selected source bars. Uses one-based bar numbers."/></label>
+            <label>Copies<input type="number" id="motifCopies" min="1" max="8" step="1" value="1" title="Number of consecutive copies of the source bar span."/></label>
+            <label>Color variation %<input type="number" id="motifVariation" min="0" max="100" step="5" value="0" title="Deterministic percentage of copied hits that flip Don/Ka; size, timing and density stay unchanged."/></label>
+            <label><input type="checkbox" id="motifOverwrite" title="Allow the complete destination bars to be replaced, including rests. A confirmation is always shown."/> Replace target bars</label>
+            <button id="btnRepeatMotif" type="button" class="btn-accent" title="Copy selected ordinary hits into matching-meter bars; no rolls or free timing. One undo step.">Repeat Motif…</button>
+          </div>
           <h4>Note colors &amp; size</h4>
           <div class="side-action-grid">
             <button data-side-action="btnSetDonSelection" class="dna-fill-don">Set Don</button>
@@ -1525,9 +1538,10 @@
   <script src="/static/editor-correctness.js?v=1"></script>
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/editor-navigation.js?v=13c1"></script>
+  <script src="/static/editor-comparison.js?v=13c2"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint13c1"></script>
+  <script src="/static/app.js?v=sprint13c2"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
