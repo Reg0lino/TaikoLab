@@ -128,7 +128,7 @@ def resolve_section_context_at_time(
         explicit_mode or eff_mode,
         rule_obj.drum_sensitivity,
         rule_obj.vocal_sensitivity,
-        rule_obj.enable_big_notes,
+        rule_obj.enable_big_notes and not (overrides and overrides.enable_big_notes is False),
     )
 
 
@@ -436,7 +436,7 @@ def build_measure_plans(
                 mode = rule_obj.follow_mode
             drum_sens = rule_obj.drum_sensitivity
             vocal_sens = rule_obj.vocal_sensitivity
-            enable_big = rule_obj.enable_big_notes
+            enable_big = bool(base_big and rule_obj.enable_big_notes)
             if rule_obj.fold_blasts_to_rolls is not None:
                 fold_blasts = rule_obj.fold_blasts_to_rolls
             if rule_obj.max_nps is not None:

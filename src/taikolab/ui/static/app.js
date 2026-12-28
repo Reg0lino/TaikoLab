@@ -7929,7 +7929,8 @@ let cachedSliderProfiles = {};
 let cachedBuiltinProfiles = {};
 let cachedProfileInfo = {};
 function selectedProfile(key) {
-  return TaikoProfiles.resolve(key, cachedBuiltinProfiles, cachedSliderProfiles);
+  const profile=TaikoProfiles.resolve(key, cachedBuiltinProfiles, cachedSliderProfiles);
+  return profile ? {...profile, enable_big_notes:false} : profile;
 }
 function renderProfileDetails(selectId, hostId) {
   const key = document.getElementById(selectId).value;

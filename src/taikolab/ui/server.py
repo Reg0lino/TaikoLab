@@ -65,380 +65,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 from taikolab.ui.chart_profiles import BUILTIN_PROFILES, PROFILE_INFO
 
-LEGACY_SLIDER_PROFILES: dict[str, dict[str, object]] = {
-    "Pure Drums - Zero Triples - Fast Scroll": {
-        "target_highway_speed": 180.0,
-        "big_note_threshold": 0.94,
-        "quiet_guitar_rms_threshold": 0.35,
-        "quiet_guitar_behavior": "empty",
-        "fill_roll_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "classic_4bar",
-        "snare_upbeat_triple_chance": 0.0,
-        "groove_syncopation_variety": 0.0,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.0,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 0.80,
-        "ride_cymbal_mode": "ignore",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-        },
-    },
-    "1. Raw Transcription - 1:1 Drum Hits (Zero Phrasing)": {
-        "target_highway_speed": 180.0,
-        "big_note_threshold": 0.94,
-        "quiet_guitar_rms_threshold": 0.35,
-        "quiet_guitar_behavior": "empty",
-        "fill_roll_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "classic_4bar",
-        "snare_upbeat_triple_chance": 0.0,
-        "groove_syncopation_variety": 0.0,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.0,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 0.80,
-        "ride_cymbal_mode": "ignore",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-        },
-    },
-    "2. Classic Arcade - Clean 4-Bar Call & Response": {
-        "target_highway_speed": 165.0,
-        "big_note_threshold": 0.88,
-        "quiet_guitar_rms_threshold": 0.25,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.35, "normal": 0.25, "hard": 0.0, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.40, "oni": 0.60},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.10},
-        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.25, "oni": 0.45},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "classic_4bar",
-        "snare_upbeat_triple_chance": 0.15,
-        "groove_syncopation_variety": 0.20,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.15,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.0,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.00, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums", "density_scale": 1.10, "phrase_variation": 0.05},
-        },
-    },
-    "3. Mid-Tempo Surf & Skate Punk (Don Triples + Upbeat Snares)": {
-        "target_highway_speed": 175.0,
-        "big_note_threshold": 0.90,
-        "quiet_guitar_rms_threshold": 0.30,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.35, "hard": 0.10, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.20, "hard": 0.50, "oni": 0.70},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.20},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.15},
-        "groove_triple_complexity_by_course": {"normal": 0.05, "hard": 0.15, "oni": 0.30},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "escalate_4bar",
-        "snare_upbeat_triple_chance": 0.55,
-        "groove_syncopation_variety": 0.25,
-        "groove_don_kat_balance": 0.20,
-        "groove_triple_max_bpm": 250.0,
-        "groove_triple_ramp": 0.60,
-        "groove_triple_max_hits": 6,
-        "kusudama_density": 0.15,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 0.90,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.00, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
-        },
-    },
-    "4. Fast Punk / Melodic Hardcore (High Speed & Breathable Verses)": {
-        "target_highway_speed": 215.0,
-        "big_note_threshold": 0.94,
-        "quiet_guitar_rms_threshold": 0.35,
-        "quiet_guitar_behavior": "empty",
-        "fill_roll_density_by_course": {"easy": 0.60, "normal": 0.45, "hard": 0.10, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.45, "oni": 0.65},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.30},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.25, "oni": 0.50},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "turnaround",
-        "snare_upbeat_triple_chance": 0.20,
-        "groove_syncopation_variety": 0.30,
-        "groove_don_kat_balance": 0.30,
-        "groove_triple_max_bpm": 280.0,
-        "groove_triple_ramp": 0.70,
-        "groove_triple_max_hits": 7,
-        "kusudama_density": 0.20,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": True,
-        "cymbal_sensitivity": 0.95,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.85, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 0.90, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.00, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "drums", "density_scale": 1.10, "phrase_variation": 0.10},
-        },
-    },
-    "5. Technical Mathcore & Extreme Metal (Asymmetric Chains & Quads)": {
-        "target_highway_speed": 195.0,
-        "big_note_threshold": 0.92,
-        "cymbal_sensitivity": 1.25,
-        "ride_cymbal_mode": "full_kat",
-        "vocal_min_strength": 0.40,
-        "guitar_min_strength": 0.45,
-        "fill_roll_density_by_course": {"easy": 0.40, "normal": 0.35, "hard": 0.10, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.25, "hard": 0.65, "oni": 0.90},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.20, "oni": 0.45},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.35, "oni": 0.70},
-        "groove_triple_complexity_by_course": {"normal": 0.25, "hard": 0.55, "oni": 0.85},
-        "groove_triple_style": "full_phrases",
-        "groove_phrase_cadence": "asymmetric",
-        "snare_upbeat_triple_chance": 0.25,
-        "groove_syncopation_variety": 0.80,
-        "groove_don_kat_balance": 0.45,
-        "groove_triple_max_hits": 10,
-        "groove_triple_max_bpm": 290.0,
-        "kusudama_density": 0.30,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 1.00, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums_vocals", "density_scale": 1.05, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.25, "phrase_variation": 0.10},
-            "oni": {"follow_mode": "all_balanced", "density_scale": 1.45, "phrase_variation": 0.25},
-        },
-    },
-    "6. Vocal Lead - Pop & Melodic Alternating (4-Bar)": {
-        "target_highway_speed": 145.0,
-        "big_note_threshold": 0.86,
-        "quiet_guitar_rms_threshold": 0.30,
-        "quiet_guitar_behavior": "downbeat",
-        "default_blend_style": "alt_4bar",
-        "default_phrasing_lead": "vocals",
-        "selective_phrase_parts": True,
-        "vocal_min_strength": 0.30,
-        "guitar_min_strength": 0.50,
-        "fill_roll_density_by_course": {"easy": 0.85, "normal": 0.65, "hard": 0.30, "oni": 0.20},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.20, "oni": 0.30},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.05, "oni": 0.10},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "turnaround",
-        "snare_upbeat_triple_chance": 0.05,
-        "groove_syncopation_variety": 0.15,
-        "groove_don_kat_balance": 0.50,
-        "kusudama_density": 0.25,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "vocals", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "vocals", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums_vocals", "density_scale": 1.00, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums_vocals", "density_scale": 1.10, "phrase_variation": 0.05},
-        },
-    },
-    "7. 8-Bar Rock Anthem (Heavy Call & Response Motif)": {
-        "target_highway_speed": 170.0,
-        "big_note_threshold": 0.90,
-        "quiet_guitar_rms_threshold": 0.28,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.40, "hard": 0.15, "oni": 0.05},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.20, "hard": 0.55, "oni": 0.75},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.35},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.35},
-        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.30, "oni": 0.60},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "call_resp_8bar",
-        "snare_upbeat_triple_chance": 0.20,
-        "groove_syncopation_variety": 0.40,
-        "groove_don_kat_balance": 0.30,
-        "kusudama_density": 0.20,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.0,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "drums", "density_scale": 1.15, "phrase_variation": 0.10},
-        },
-    },
-    "8. Double-Bass Drive & Turnaround Doubles (Metalcore)": {
-        "target_highway_speed": 185.0,
-        "big_note_threshold": 0.92,
-        "quiet_guitar_rms_threshold": 0.30,
-        "quiet_guitar_behavior": "empty",
-        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.30, "hard": 0.0, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.35, "oni": 0.55},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.20},
-        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.35, "oni": 0.70},
-        "groove_triple_style": "full_phrases",
-        "groove_phrase_cadence": "escalate_4bar",
-        "snare_upbeat_triple_chance": 0.0,
-        "groove_syncopation_variety": 0.35,
-        "groove_don_kat_balance": 0.20,
-        "kusudama_density": 0.15,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": True,
-        "cymbal_sensitivity": 0.90,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "drums", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "drums", "density_scale": 1.20, "phrase_variation": 0.10},
-        },
-    },
-    "9. Funk & Shuffle Groove (High Syncopation & Offbeats)": {
-        "target_highway_speed": 160.0,
-        "big_note_threshold": 0.88,
-        "quiet_guitar_rms_threshold": 0.25,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.40, "normal": 0.30, "hard": 0.05, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.20, "hard": 0.50, "oni": 0.75},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.10, "hard": 0.25, "oni": 0.40},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_triple_complexity_by_course": {"normal": 0.25, "hard": 0.50, "oni": 0.80},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "asymmetric",
-        "snare_upbeat_triple_chance": 0.30,
-        "groove_syncopation_variety": 0.75,
-        "groove_don_kat_balance": 0.50,
-        "kusudama_density": 0.10,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.10,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "hybrid", "density_scale": 1.00, "phrase_variation": 0.05},
-            "hard": {"follow_mode": "drums", "density_scale": 1.10, "phrase_variation": 0.10},
-            "oni": {"follow_mode": "all_balanced", "density_scale": 1.25, "phrase_variation": 0.15},
-        },
-    },
-    "10. Full Cymbal Crash & Ride Lead (High Kat Balance)": {
-        "target_highway_speed": 175.0,
-        "big_note_threshold": 0.90,
-        "quiet_guitar_rms_threshold": 0.25,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.35, "hard": 0.10, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.45, "oni": 0.65},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.30},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.20},
-        "groove_triple_complexity_by_course": {"normal": 0.15, "hard": 0.35, "oni": 0.60},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "classic_4bar",
-        "snare_upbeat_triple_chance": 0.20,
-        "groove_syncopation_variety": 0.35,
-        "groove_don_kat_balance": 0.70,
-        "kusudama_density": 0.20,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.35,
-        "ride_cymbal_mode": "full_kat",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "drums", "density_scale": 1.15, "phrase_variation": 0.10},
-        },
-    },
-    "11. Minimalist Indie / Acoustic Guitar Lead": {
-        "target_highway_speed": 135.0,
-        "big_note_threshold": 0.85,
-        "quiet_guitar_rms_threshold": 0.45,
-        "quiet_guitar_behavior": "downbeat",
-        "default_blend_style": "alt_2bar",
-        "default_phrasing_lead": "instruments",
-        "selective_phrase_parts": True,
-        "vocal_min_strength": 0.35,
-        "guitar_min_strength": 0.40,
-        "fill_roll_density_by_course": {"easy": 0.60, "normal": 0.45, "hard": 0.20, "oni": 0.10},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.25},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.05, "oni": 0.10},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.10, "oni": 0.20},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "turnaround",
-        "snare_upbeat_triple_chance": 0.05,
-        "groove_syncopation_variety": 0.10,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.15,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "guitar", "density_scale": 0.85, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "vocals_guitar", "density_scale": 0.90, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "hybrid", "density_scale": 1.00, "phrase_variation": 0.05},
-        },
-    },
-    "12. Balanced Arcade Climax (Full Multi-Stem + Kusudama 9)": {
-        "target_highway_speed": 160.0,
-        "big_note_threshold": 0.88,
-        "quiet_guitar_rms_threshold": 0.25,
-        "quiet_guitar_behavior": "downbeat",
-        "default_blend_style": "adaptive",
-        "default_phrasing_lead": "auto",
-        "selective_phrase_parts": True,
-        "section_phrase_variety": 0.50,
-        "fill_roll_density_by_course": {"easy": 0.85, "normal": 0.85, "hard": 0.55, "oni": 0.45},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.40, "oni": 0.60},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_triple_complexity_by_course": {"normal": 0.15, "hard": 0.25, "oni": 0.50},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "escalate_4bar",
-        "snare_upbeat_triple_chance": 0.20,
-        "groove_syncopation_variety": 0.35,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.45,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.05,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "all_balanced", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "all_balanced", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "all_balanced", "density_scale": 1.05, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "all_balanced", "density_scale": 1.20, "phrase_variation": 0.15},
-        },
-    },
-}
-
-
-BUILTIN_SLIDER_PROFILES = {**BUILTIN_PROFILES, **LEGACY_SLIDER_PROFILES}
+BUILTIN_SLIDER_PROFILES = dict(BUILTIN_PROFILES)
 
 def _render_trimmed_audio(
     source_path: Path,
@@ -1106,6 +733,7 @@ def create_app() -> FastAPI:
     uploaded_tja_ids: set[str] = set()
     build_jobs: dict[str, dict] = {}
     build_jobs_lock = threading.Lock()
+    build_start_lock = threading.Lock()
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -1323,8 +951,46 @@ def create_app() -> FastAPI:
                 "error": job["error"],
             }
 
+    @app.post("/api/wizard/build-cancel/{job_id}")
+    def cancel_build_api(job_id: str):
+        # Serialize cancellation with child creation and final manifest publication.
+        with build_jobs_lock:
+            job = build_jobs.get(job_id)
+            if job is None:
+                raise HTTPException(404, "Build job not found.")
+            if job["status"] == "cancelling":
+                return {"status": "cancelling"}
+            if job["status"] != "running":
+                raise HTTPException(409, "Build has already finished or is finalizing.")
+            process = job.get("process")
+            if process is not None:
+                if process.poll() is not None:
+                    raise HTTPException(409, "Pipeline already exited; wait for finalization.")
+                try:
+                    if os.name == "nt":
+                        killed = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                        if killed.returncode != 0:
+                            raise OSError(killed.stdout.decode(errors="replace").strip() or "taskkill failed")
+                    else:
+                        import signal
+                        os.killpg(process.pid, signal.SIGKILL)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise HTTPException(409, f"Could not stop the entire build process: {exc}. No cancellation cleanup attempted.") from exc
+            job["status"] = "cancelling"
+            job["logs"].append("[BUILD CANCEL] Stop requested; waiting for pipeline to exit before removing staged output.")
+            return {"status": "cancelling"}
+
     @app.post("/api/wizard/build")
     def build_chart_api(payload: dict):
+        with build_start_lock:
+            with build_jobs_lock:
+                if any(j["status"] in ("running", "cancelling", "finalizing") for j in build_jobs.values()):
+                    raise HTTPException(409, "A chart build is already active. Wait for it or cancel it first.")
+            return _start_build_chart(payload)
+
+    def _start_build_chart(payload: dict):
         import shutil
 
         from taikolab.song_setup import (
@@ -1623,10 +1289,11 @@ def create_app() -> FastAPI:
             job_id = uuid.uuid4().hex
             with build_jobs_lock:
                 for previous_job_id in list(build_jobs):
-                    if build_jobs[previous_job_id]["status"] != "running":
+                    if build_jobs[previous_job_id]["status"] not in ("running", "cancelling", "finalizing"):
                         del build_jobs[previous_job_id]
                 build_jobs[job_id] = {
                     "status": "running",
+                    "process": None,
                     "logs": [],
                     "result": None,
                     "error": None,
@@ -1638,7 +1305,51 @@ def create_app() -> FastAPI:
 
             def finish_build_job(status: str, result: dict | None = None, error: str | None = None) -> None:
                 with build_jobs_lock:
-                    build_jobs[job_id].update(status=status, result=result, error=error)
+                    build_jobs[job_id].update(status=status, result=result, error=error, process=None)
+
+            def finish_cancelled_build() -> None:
+                # Called only by the worker after its child has exited (or never started).
+                errors = []
+                targets = [song_dir] + [root / song_id for root in simulator_roots]
+                for target in targets:
+                    try:
+                        if target.name != song_id or target.is_symlink() or getattr(target, "is_junction", lambda: False)():
+                            raise ValueError(f"Unsafe cleanup target: {target}")
+                        if target.is_dir():
+                            shutil.rmtree(target)
+                            append_build_log(f"[BUILD CANCEL] Removed partial output: {target}")
+                        elif target.exists():
+                            raise ValueError(f"Unexpected non-directory cleanup target: {target}")
+                    except (OSError, ValueError) as exc:
+                        errors.append(str(exc))
+                errors.extend(restore_replaced_outputs())
+                detail = "; ".join(errors) if errors else None
+                if detail:
+                    append_build_log(f"[BUILD CANCELLED] Cleanup/restore warnings: {detail}")
+                else:
+                    append_build_log("[BUILD CANCELLED] Partial build removed; any replaced workspace and simulator output restored.")
+                finish_build_job("cancelled", error=detail)
+
+            def claim_finalization() -> bool:
+                with build_jobs_lock:
+                    if build_jobs[job_id]["status"] == "cancelling":
+                        return False
+                    build_jobs[job_id]["status"] = "finalizing"
+                    return True
+
+            def start_child():
+                with build_jobs_lock:
+                    if build_jobs[job_id]["status"] == "cancelling":
+                        return None
+                    process = subprocess.Popen(
+                        cmd, cwd=str(cfg.root_dir), env=env, stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                        encoding="utf-8", errors="replace", bufsize=1,
+                        **({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+                           if os.name == "nt" else {"start_new_session": True}),
+                    )
+                    build_jobs[job_id]["process"] = process
+                    return process
 
             def run_build_in_background() -> None:
                 if workspace_backup:
@@ -1649,19 +1360,12 @@ def create_app() -> FastAPI:
                     )
                 append_build_log(f"[TaikoLab] Inputs staged in {song_dir}.")
                 append_build_log("[TaikoLab] Starting pipeline; live output follows.")
+                process = None
                 try:
-                    process = subprocess.Popen(
-                        cmd,
-                        cwd=str(cfg.root_dir),
-                        env=env,
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        bufsize=1,
-                    )
+                    process = start_child()
+                    if process is None:
+                        finish_cancelled_build()
+                        return
                     if process.stdout is None:
                         raise subprocess.SubprocessError("Pipeline output stream was not available.")
                     line_buffer = ""
@@ -1685,7 +1389,15 @@ def create_app() -> FastAPI:
                     if line_buffer:
                         append_build_log(line_buffer)
                     returncode = process.wait()
+                    process.stdout.close()
                 except (OSError, subprocess.SubprocessError) as exc:
+                    # A cancelled pipeline may close its output while being read.
+                    if not claim_finalization():
+                        if process is not None:
+                            process.wait()
+                            if process.stdout is not None: process.stdout.close()
+                        finish_cancelled_build()
+                        return
                     recovery_errors = restore_replaced_outputs()
                     detail = f"Could not run the pipeline build: {exc}"
                     if recovery_errors:
@@ -1694,6 +1406,9 @@ def create_app() -> FastAPI:
                     finish_build_job("failed", error=detail)
                     return
 
+                if not claim_finalization():
+                    finish_cancelled_build()
+                    return
                 if returncode != 0:
                     try:
                         write_build_manifest(

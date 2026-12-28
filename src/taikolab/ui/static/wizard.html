@@ -236,6 +236,7 @@
               <img src="/static/assets/drum.png" style="width:20px; height:20px; object-fit:contain;" alt="" />
               <span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>
             </button>
+            <button type="button" id="btnCancelRunningBuild" class="hidden" style="background:#b32638;color:#fff;border:1px solid #ff5b66;font-weight:700;width:100%;margin-top:6px" title="Stop the active build and remove only incomplete output; restore any chart archived for replacement.">CANCEL BUILD</button>
           </div>
         </section>
       </div>
@@ -703,7 +704,7 @@
                 <div class="slider-row">
                   <input type="range" id="bigNoteInput" min="0.60" max="0.98" step="0.02" value="0.70" title="Higher permits weaker accents to become big Don or Ka when enabled. Relative eligibility, not a predicted percentage of big notes." />
                 </div>
-              <label class="inline-check"><input type="checkbox" id="chkBigNotes" checked title="Allow stronger accents to become big Don or Ka. Disable to keep all generated hits small." /> Enable big notes</label></div><div class="slider-field">
+              <label class="inline-check"><input type="checkbox" id="chkBigNotes" title="Allow stronger accents to become big Don or Ka. Disable to keep all generated hits small." /> Enable big notes</label></div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
                     <img src="/static/assets/ball.png" style="width:16px; height:16px; object-fit:contain;" alt="" />
@@ -788,7 +789,7 @@
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/wizard.js?v=sprint13d4"></script>
+  <script src="/static/wizard.js?v=cancelprofiles1"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
   <script src="/static/recovery.js?v=1"></script>

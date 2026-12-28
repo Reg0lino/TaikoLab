@@ -478,7 +478,7 @@ function resetStudioControlsToDefaults() {
   TaikoTomUI.write("wizardTomControls");
   setCheckbox("chkAutoSection", true);
   setCheckbox("chkIncludeUra", false);
-  setCheckbox("chkBigNotes", true);
+  setCheckbox("chkBigNotes", false);
   setCheckbox("chkFoldBlasts", false);
   setControlValue("followEasySelect", "vocals");
   setControlValue("followNormalSelect", "vocals");
@@ -879,7 +879,7 @@ function setupEventListeners() {
       return;
     }
     const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
-    profile = {...profile, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
+    profile = {...profile, enable_big_notes: false, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
     if (starter) {
       // New starter profiles are complete arrangement settings only.
       // Preserve project options, including optional Ura and visual highway speed.
@@ -1335,11 +1335,11 @@ async function startBuild() {
       const accepted = await res.json();
       if (!accepted.job_id) throw new Error("The build service did not return a job ID.");
       const job = await monitorBackgroundBuild(accepted.job_id, spinner);
-      if (job.status === "failed") {
+      if (job.status === "failed" || job.status === "cancelled") {
         buildBtn.disabled = false;
     document.getElementById("arrangementBuildMode").disabled=false;
         buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
-        spinner.textContent = "Failed";
+        spinner.textContent = job.status === "cancelled" ? (job.error ? "Cancelled — review cleanup warnings" : "Cancelled") : "Failed";
         spinner.style.borderColor = "#ff8e96";
         wizardState.building = false;
         return;
@@ -1383,21 +1383,39 @@ function appendBuildLog(message){
 
 async function monitorBackgroundBuild(jobId, spinner) {
   const started = Date.now();
-  let offset = 0;
-  while (true) {
-    const response = await fetch(
-      `/api/wizard/build-status/${encodeURIComponent(jobId)}?offset=${offset}`,
-    );
-    if (!response.ok) {
-      throw new Error(`Could not read build progress (HTTP ${response.status}).`);
+  const cancel = document.getElementById("btnCancelRunningBuild");
+  let offset = 0, active = true, pending = false, status = "running";
+  const paint = () => {
+    cancel.classList.toggle("hidden", !active || status === "finalizing");
+    cancel.disabled = pending || status !== "running";
+    cancel.textContent = status === "cancelling" ? "CANCELLING…" : "CANCEL BUILD";
+  };
+  const requestCancel = async () => {
+    if (!active || pending || status !== "running") return;
+    pending = true; paint();
+    try {
+      if (!(await labConfirm("Cancel current build?", "This stops the pipeline and removes the unfinished workspace and simulator output. If replacing an existing chart, its archived version will be restored. Original source files are not deleted.", "Cancel build"))) return;
+      if (!active || status !== "running") return;
+      const response = await fetch(`/api/wizard/build-cancel/${encodeURIComponent(jobId)}`, {method:"POST"});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not cancel build");
+      status = data.status;
+    } catch (err) {appendBuildLog(`[BUILD CANCEL] ${err.message}`);}
+    finally {pending=false; paint();}
+  };
+  cancel.addEventListener("click",requestCancel); paint();
+  try {
+    while (true) {
+      const response = await fetch(`/api/wizard/build-status/${encodeURIComponent(jobId)}?offset=${offset}`);
+      if (!response.ok) throw new Error(`Could not read build progress (HTTP ${response.status}).`);
+      const job = await response.json();
+      for (const line of job.logs || []) appendBuildLog(line);
+      offset = job.next_offset; status = job.status; paint();
+      spinner.textContent = status === "running" ? `Building... (${Math.floor((Date.now()-started)/1000)}s, ${offset} log lines)` : status;
+      if (["complete","failed","cancelled"].includes(status)) return job;
+      await new Promise(resolve => setTimeout(resolve,350));
     }
-    const job = await response.json();
-    for (const line of job.logs || []) appendBuildLog(line);
-    offset = job.next_offset;
-    spinner.textContent = job.status === "running" ? `Building... (${Math.floor((Date.now()-started)/1000)}s, ${offset} log lines)` : job.status;
-    if (job.status === "complete" || job.status === "failed") return job;
-    await new Promise((resolve) => setTimeout(resolve, 350));
-  }
+  } finally {active=false;paint();cancel.removeEventListener("click",requestCancel);}
 }
 
 initWizard();

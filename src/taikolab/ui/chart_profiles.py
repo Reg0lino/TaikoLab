@@ -38,7 +38,7 @@ def _add(name, description, *, modes=("hybrid", "hybrid", "drums", "drums"),
         groove_triple_ramp=ramp, section_phrase_variety=variety,
         snare_upbeat_triple_chance=snare, groove_syncopation_variety=sync,
         groove_don_kat_balance=balance, kusudama_density=kusu,
-        enable_big_notes=True, fold_blasts_to_rolls=False,
+        enable_big_notes=False, fold_blasts_to_rolls=False,
         hihat_mode=hats, ride_cymbal_mode=ride, cymbal_sensitivity=cymbals,
         vocal_min_strength=vocal, guitar_min_strength=guitar,
         default_blend_style=blend, default_phrasing_lead=lead,
@@ -75,10 +75,10 @@ def _add(name, description, *, modes=("hybrid", "hybrid", "drums", "drums"),
     PROFILE_INFO[name] = {"description": description, "motifs": list(motifs)}
 
 
-_add("Drum Fidelity", "Strict drum sources with no generated fills or color variation. Full eligible hats; course density limits still apply.",
+_add("Drum Fidelity", "Strict drum sources with no generated fills or color variation. Hi-hat, ride and big notes off; course density limits still apply.",
      modes=("drums",)*4, density=(.85, 1., 1.15, 1.5), doubles=(0,)*4, triples=(0,)*4,
      quads=(0,)*4, complexity=(0,)*4, rolls=(0,)*4, variation=(0,)*4,
-     style="pockets", hats="full", ride="full_kat", cymbals=1., sync=0, snare=0, kusu=0)
+     style="pockets", hats="ignore", ride="ignore", cymbals=1., sync=0, snare=0, kusu=0)
 _add("Accented Drum Groove", "Kick/snare-led drums, adaptive hi-hats and restrained mostly simple clusters. Leaves space around the groove.",
      modes=("drums",)*4, doubles=(0, 0, .15, .25), triples=(0, .05, .35, .50),
      quads=(0, 0, 0, .10), complexity=(0, 0, .10, .25), style="pockets",
@@ -112,10 +112,10 @@ _add("Technical Pattern Mix", "More varied Oni phrases with mixed triples, quads
      doubles=(0, .05, .20, .40), triples=(0, .15, .55, .85), quads=(0, 0, 0, .65),
      complexity=(0, .10, .15, .80), cadence="asymmetric", max_hits=10, max_bpm=280,
      variation=(0, 0, 0, .15), motifs=("DDK", "DDKK", "DDKKDD"))
-_add("Odd-Meter Fidelity", "Drum sources and no synthetic clusters. Keeps the existing aligned meter and subdivisions; adaptive hats reduce clutter.",
+_add("Odd-Meter Fidelity", "Drum sources and no synthetic clusters. Keeps existing aligned meter and subdivisions; hi-hat and ride off.",
      modes=("drums",)*4, density=(.85, 1., 1.15, 1.45), doubles=(0,)*4,
      triples=(0,)*4, quads=(0,)*4, complexity=(0,)*4, rolls=(0,)*4,
-     variation=(0,)*4, style="pockets", sync=0, snare=0, kusu=0)
+     variation=(0,)*4, style="pockets", hats="ignore", ride="ignore", sync=0, snare=0, kusu=0)
 _add("Dense Streams & Endurance", "Higher Oni/Ura density, frequent eligible quads and mini-streams using the legacy Hybrid phrase engine. Hard still avoids generated quads.",
      modes=("hybrid", "hybrid", "drums", "hybrid"), density=(.90, 1., 1.15, 1.65),
      doubles=(0, .05, .25, .45), triples=(0, .15, .55, .90), quads=(0, 0, 0, .90),
@@ -229,3 +229,12 @@ _rhythm_test("Rhythm Test - Compound Pulse 8-Bar",
     style="groove_blocks",cadence="call_resp_8bar",triples=(0,0,.75,.85,.95),
     complexity=(0,0,.20,.55,.75),max_bpm=280,sync=.10,snare=.10,
     motifs=("DDD","KKK","DDK"))
+
+
+# Profile normalization: new presets start with small notes and no hats/ride in reference presets.
+for _name,_profile in BUILTIN_PROFILES.items():
+    _profile["enable_big_notes"]=False
+    if _name.startswith("Rhythm Test -") or _name in ("Drum Fidelity","Odd-Meter Fidelity"):
+        _profile["hihat_mode"]="ignore"
+        _profile["ride_cymbal_mode"]="ignore"
+    ChartControlSettings.model_validate(_profile)
