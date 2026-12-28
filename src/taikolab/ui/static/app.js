@@ -1714,12 +1714,12 @@ function timingReviewCurrent(){
   const r=timingReviewState;
   return !!r&&r.data===state.data&&r.seq===state.editSeq&&r.song===state.songId&&!state.importId;
 }
-const timingReviewNames={weak:"Weak match",review:"Review",offset_candidate:"Offset candidate",supported:"Supported",low_evidence:"Low evidence"};
+const timingReviewNames={weak:"Weak match",review:"Review",offset_candidate:"Offset candidate",supported:"Supported",low_evidence:"Low evidence",unverified:"Unverified"};
 function timingReviewRows(){
   if(!timingReviewCurrent())return [];
   const filter=document.getElementById("timingReviewFilter")?.value;
   return timingReviewState.report.windows.filter(w=>filter==="all"||
-    (filter==="issues"&&["weak","review","offset_candidate"].includes(w.status))||filter===w.status);
+    (filter==="issues"&&["weak","review","offset_candidate","unverified"].includes(w.status))||filter===w.status);
 }
 function refreshTimingReview(rebuild=false){
   const list=document.getElementById("timingReviewList");
@@ -1743,9 +1743,15 @@ function refreshTimingReview(rebuild=false){
   const enabled=timingReviewCurrent()&&list.options.length>0;
   for(const id of ["btnTimingReviewPrev","btnTimingReviewNext","btnTimingReviewJump","btnTimingReviewPin"])
     document.getElementById(id).disabled=!enabled;
+  const pinBtn=document.getElementById("btnTimingReviewPin");
+  if(pinBtn){
+    const canPin=enabled&&timingReviewState.report.can_pin!==false;
+    pinBtn.disabled=!canPin;
+    pinBtn.title=canPin?"Pin the numbered MIDI source bar.":"Numbered MIDI identities are required to pin from this review.";
+  }
   const w=enabled?timingReviewRows().find(w=>String(w.first)===list.value):null;
   document.getElementById("timingReviewDetail").textContent=w?
-    "Highway #"+w.first+"–"+w.last+" · "+w.matched+"/"+w.expected+" matches (±35ms)."+
+    "Highway #"+w.first+"–"+w.last+" · "+(w.status==="unverified"?"Unverified source mapping. Navigation only.":w.matched+"/"+w.expected+" matches (±35ms).")+
     (w.alternative_ms!==null?" Local "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms candidate: "+w.alternative_matches+"/"+w.expected+" matches. Review only.":""):"";
 }
 async function scanTimingReview(){
@@ -1766,7 +1772,7 @@ async function scanTimingReview(){
     if(!res.ok)throw Error(typeof report.detail==="string"?report.detail:"Timing review failed.");
     timingReviewState={data:state.data,seq:state.editSeq,song:state.songId,report};
     refreshTimingReview(true);
-    editorDiagnostic("editor","Timing review: "+report.windows.length+" windows; "+report.windows.filter(w=>["weak","review","offset_candidate"].includes(w.status)).length+" to review. "+report.source+". No edits.");
+    editorDiagnostic("editor","Timing review: "+report.windows.length+" windows; "+report.windows.filter(w=>["weak","review","offset_candidate","unverified"].includes(w.status)).length+" to review. "+report.source+". No edits.");
   }catch(e){
     if(timingRequestCurrent(token)){status.textContent=e.message;editorDiagnostic("error",e.message);}
   }finally{
@@ -1785,7 +1791,7 @@ function jumpTimingReview(step=0,pin=false){
   if(step)list.selectedIndex=Math.max(0,Math.min(rows.length-1,list.selectedIndex+step));
   const w=rows.find(w=>String(w.first)===list.value);
   if(!w)return;
-  if(pin){pinNumberedAlignmentBar(w.first);}
+  if(pin){if(timingReviewState.report.can_pin===false)return showToast("Numbered MIDI source identity unavailable for this workspace.");pinNumberedAlignmentBar(w.first);}
   else {if(wavesurfer?.isPlaying())wavesurfer.pause();seekToSec(w.start_sec);}
   refreshTimingReview();
 }
@@ -1796,7 +1802,7 @@ function drawTimingReview(ctx,xForTime,W,ghostY){
   for(const w of timingReviewState.report.windows){
     const a=xForTime(w.start_sec),b=xForTime(w.end_sec);
     if(Math.max(a,b)<0||Math.min(a,b)>W)continue;
-    const fill={weak:"#e35c61",review:"#dca94d",offset_candidate:"#e89b40",supported:"#4fbc90",low_evidence:"#707b8d"}[w.status];
+    const fill={weak:"#e35c61",review:"#dca94d",offset_candidate:"#e89b40",supported:"#4fbc90",low_evidence:"#707b8d",unverified:"#707b8d"}[w.status];
     ctx.globalAlpha=.75;ctx.fillStyle=fill;
     ctx.fillRect(Math.max(0,Math.min(a,b)),ghostY-46,Math.max(0,Math.min(W,Math.max(a,b))-Math.max(0,Math.min(a,b))),3);
   }
