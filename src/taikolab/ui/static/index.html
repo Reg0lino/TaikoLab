@@ -598,7 +598,8 @@
           <span class="hint">1 / 2: previous / next tool &bull; Ctrl+Drag selects in any tool &bull; Right-click for actions &bull; Ctrl+Right-click deletes one hit &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
         </div>
         <div class="lane-tools">
-          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="12" max="1240" value="340" title="Magnify or compress the editor lane without changing chart timing. Low zoom shows many bars with smaller note markers. Ctrl+Wheel or +/- changes zoom proportionally." /></label>
+          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="0.25" max="1240" step="0.25" value="340" title="Magnify or compress the editor lane without changing chart timing. Low zoom shows many bars with smaller note markers. Ctrl+Wheel or +/- changes zoom proportionally." /></label>
+          <button type="button" id="btnFitSongQuick" class="btn-xs" title="Fit the whole chart in the highway. Changes editor zoom and playhead only.">Fit</button>
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
           <label title="Adjust global in-game highway scroll speed (#SCROLL). Updates immediately while dragging; release commits one undoable speed change. No chart rebuild. Unavailable while a Chart Rebuilder draft is pending.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="chartBuilderLaneState" class="badge mono" hidden role="status"></span>
@@ -723,12 +724,15 @@
         <button type="button" role="menuitem" data-lane-action="btnSetBigDonSelection">Set Big Don</button>
         <button type="button" role="menuitem" data-lane-action="btnSetBigKaSelection">Set Big Ka</button>
         <button type="button" role="menuitem" data-lane-action="btnSmallSelection">Make small</button>
+        <button type="button" role="menuitem" data-lane-action="btnFitSelection">Zoom to selection</button>
+        <button type="button" role="menuitem" data-lane-action="btnFitSection">Zoom to section</button>
+        <button type="button" role="menuitem" data-lane-action="advanced-selection">Advanced selection…</button>
         <button type="button" role="menuitem" data-lane-action="selection-adjustments">Selection adjustments…</button>
         <hr>
         <button type="button" role="menuitem" class="btn-danger" data-lane-action="btnDeleteSelection">Delete selection</button>
         <button type="button" role="menuitem" data-lane-action="btnClearSelection">Clear selection</button>
       </div>
-      <canvas id="taikoCanvas" width="1600" height="260"></canvas>
+      <canvas id="taikoCanvas" width="1600" height="260" title="Middle-mouse drag to pan; wheel to scroll; Ctrl+Wheel to zoom; Ctrl+drag to select."></canvas>
       <div class="lane-scroll-row">
         <span class="label-sm">Chart Scroll</span>
         <input type="range" id="laneScroll" min="0" max="1" step="0.01" value="0" title="Navigate along the chart timeline." />
@@ -1163,6 +1167,34 @@
             <button data-side-action="btnSendSelection">Send To…</button>
             <button data-side-action="btnClearSelection">Clear</button>
           </div>
+          <h4>Navigation &amp; selection filters</h4>
+          <div class="side-action-grid">
+            <button id="btnFitSelection" type="button" title="Fit selected notes and rolls to the highway; no edits.">Fit Selection</button>
+            <button id="btnFitSection" type="button" title="Fit the selected song section; no edits.">Fit Section</button>
+            <button id="btnFitSong" type="button" title="Fit the full chart and audio duration; no edits.">Fit Song</button>
+          </div>
+          <div class="side-action-grid">
+            <label>Scope<select id="advancedSelectionScope" title="Limit matching or inversion to this range. Replaces the selection.">
+              <option value="all">Active course</option><option value="section">Current section</option>
+              <option value="visible">Visible highway</option><option value="selection">Current selection</option>
+            </select></label>
+            <label>Filter<select id="advancedSelectionKind" title="Select only matching hits or rolls. Burst lengths are exact musical subdivisions.">
+              <option value="all">All notes &amp; rolls</option><option value="don">All Don</option><option value="ka">All Ka</option>
+              <option value="small">Small notes</option><option value="big">Big notes</option>
+              <option value="smallDon">Small Don</option><option value="smallKa">Small Ka</option>
+              <option value="bigDon">Big Don</option><option value="bigKa">Big Ka</option>
+              <option value="double">Doubles</option><option value="triple">Triples</option>
+              <option value="quad">Quads</option><option value="stream">Streams (5+)</option>
+              <option value="rolls">Rolls / balloons</option><option value="nth">Every Nth hit</option>
+            </select></label>
+            <label>Burst grid<select id="advancedSelectionSubdivision" title="Spacing used to identify consecutive burst groups. Does not change placement or quantization.">
+              <option value="8">1/8</option><option value="12">1/12</option><option value="16" selected>1/16</option>
+              <option value="24">1/24</option><option value="32">1/32</option><option value="48">1/48</option><option value="64">1/64</option>
+            </select></label>
+            <label>N<input id="advancedSelectionNth" type="number" min="2" max="64" step="1" value="2" title="Every Nth ordinary hit in chronological order within the scope." /></label>
+            <button id="btnAdvancedSelect" class="btn-accent" type="button" title="Replace selection with matching items. Does not modify chart data.">Select Matching</button>
+            <button id="btnAdvancedInvert" type="button" title="Select the unselected hits and rolls within the chosen course, section or visible range.">Invert Scope</button>
+          </div>
           <h4>Note colors &amp; size</h4>
           <div class="side-action-grid">
             <button data-side-action="btnSetDonSelection" class="dna-fill-don">Set Don</button>
@@ -1492,9 +1524,10 @@
   <script src="/static/chart-metronome.js?v=2"></script>
   <script src="/static/editor-correctness.js?v=1"></script>
   <script src="/static/selection-tools.js?v=2"></script>
+  <script src="/static/editor-navigation.js?v=13c1"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint13b"></script>
+  <script src="/static/app.js?v=sprint13c1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

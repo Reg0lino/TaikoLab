@@ -1743,6 +1743,10 @@ function updateSelectionUI() {
   const selectAllButton = document.getElementById("btnSelectAll");
   if (selectAllButton) selectAllButton.disabled = !state.data;
   document.getElementById("btnSelectSectionNotes").disabled = !selectedSectionRange();
+  document.getElementById("btnFitSelection").disabled=!count;
+  document.getElementById("btnFitSection").disabled=!selectedSectionRange();
+  for(const id of ["btnFitSong","btnFitSongQuick","btnAdvancedSelect","btnAdvancedInvert"])
+    document.getElementById(id).disabled=!getActiveCourse();
   document.getElementById("btnRemoveBigNotes").disabled = !getActiveCourse();
   document.getElementById("btnRemoveSectionBigNotes").disabled = !selectedSectionRange();
   const canTransfer = (state.data?.chart?.courses?.length || 0)>1;
@@ -4400,9 +4404,112 @@ wireMenuClick("menuDeleteSel", "btnDeleteSelection");
 wireMenuClick("menuResetCourse", "btnResetEdits");
 wireMenuClick("menuToggleSliders", "btnToggleChartControls");
 wireMenuClick("menuSectionMatrix", "btnOpenSectionMatrix");
+function editorNavigationMap(){
+  const course=getActiveCourse();
+  if(!course?.measures?.length)return null;
+  const delta=state.importId?0:(state.data?.overrides?.global_offset_ms||0)/1000;
+  const map=createLaneTimeMap(course,m=>m.start_sec+delta,m=>m.end_sec+delta,currentGlobalHighwaySpeed(),Boolean(state.importId));
+  return TaikoNavigation.monotonic(map)?map:null;
+}
+function selectionFilterScope(kind,course){
+  if(kind==="all")return {note:()=>true,roll:()=>true};
+  if(kind==="selection")return {note:n=>state.selectedKeys.has(n.key),roll:r=>state.selectedRollKeys.has(r.startKey)};
+  let range;
+  if(kind==="section"){
+    const sec=selectedSectionRange();if(!sec)return null;
+    range=sec.map(t=>t+sectionDisplayOffset());
+  }else{
+    const map=state.laneTimeMap,canvas=document.getElementById("taikoCanvas");
+    if(!TaikoNavigation.monotonic(map)||!map.zoom)return null;
+    range=[0,canvas.clientWidth].map(x=>TaikoNavigation.timeAtDistance(map.originDistance+(x-map.hitX)*DEFAULT_HIGHWAY_SPEED/map.zoom,map));
+  }
+  if(!range||!range.every(Number.isFinite))return null;
+  const [lo,hi]=range;
+  return {note:n=>n.time>=lo-1e-8&&n.time<hi-1e-8,roll:r=>r.start<hi&&r.end>lo};
+}
+function applyAdvancedSelection(invert=false){
+  if(!selectionOperationReady())return;
+  const course=getActiveCourse();if(!course)return;
+  const scopeName=document.getElementById("advancedSelectionScope").value;
+  if(invert&&scopeName==="selection")return showToast("Choose course, section or visible range for inversion.");
+  const scope=selectionFilterScope(scopeName,course);
+  if(!scope)return showToast("Choose a valid selection range.");
+  const {notes,rolls}=computeFlattenedEvents(course);
+  const kind=document.getElementById("advancedSelectionKind").value;
+  const subdivision=Number(document.getElementById("advancedSelectionSubdivision").value)||16;
+  const nth=Number(document.getElementById("advancedSelectionNth").value)||2;
+  const matched=invert?notes.filter(n=>n.key&&!n.identityAmbiguous&&scope.note(n)&&!state.selectedKeys.has(n.key)):
+    TaikoNavigation.matchingNotes(notes,scope.note,course.measures,rolls,kind,subdivision,nth);
+  const rollMatches=(invert||kind==="rolls"||kind==="all")?rolls.filter(r=>r.startKey&&!r.identityAmbiguous&&scope.roll(r)&&(!invert||!state.selectedRollKeys.has(r.startKey))):[];
+  overwriteSelectionRange=null; // A filter is not a continuous overwrite span.
+  state.selectedKeys=new Set(matched.map(n=>n.key));
+  state.selectedRollKeys=new Set(rollMatches.map(r=>r.startKey));
+  updateSelectionUI();
+  showToast(`${state.selectedKeys.size} hit(s), ${state.selectedRollKeys.size} roll(s) selected. Chart unchanged.`);
+}
+function fitEditorLane(kind){
+  if(!selectionOperationReady())return;
+  const course=getActiveCourse(),map=editorNavigationMap();
+  if(!course||!map)return showToast("Fit requires a forward-scrolling chart.");
+  let start,end;
+  if(kind==="song"){start=0;end=Math.max(getChartDuration(),map.segments.at(-1).end);}
+  else if(kind==="section"){
+    const sec=selectedSectionRange();if(!sec)return showToast("Choose a song section first.");
+    [start,end]=sec.map(t=>t+sectionDisplayOffset());
+  }else{
+    const {notes,rolls}=computeFlattenedEvents(course);
+    const selected=notes.filter(n=>state.selectedKeys.has(n.key));
+    const selectedRolls=rolls.filter(r=>state.selectedRollKeys.has(r.startKey));
+    const values=[...selected.map(n=>n.time),...selectedRolls.flatMap(r=>[r.start,r.end])];
+    if(!values.length)return showToast("Select notes or rolls first.");
+    start=Math.min(...values);end=Math.max(...values);
+    // A single hit (or very short group) fits its enclosing measure.
+    if(end-start<.10){
+      const segment=map.segments[laneSegmentIndexAtTime(start,map)];
+      if(segment){start=segment.start;end=segment.end;}
+    }
+  }
+  start=Math.max(0,start);
+  if(!(end>start))return showToast("Nothing to fit.");
+  const zoom=document.getElementById("laneZoom"),canvas=document.getElementById("taikoCanvas");
+  const distance=laneDistanceAtTime(end,map)-laneDistanceAtTime(start,map);
+  const value=TaikoNavigation.fitZoom(distance,canvas.clientWidth,110,DEFAULT_HIGHWAY_SPEED,Number(zoom.min),Number(zoom.max),Number(zoom.step)||1);
+  if(value===null)return showToast("Unable to fit the selected range.");
+  if(wavesurfer?.isPlaying())wavesurfer.pause();
+  zoom.value=String(value);
+  seekToSec(start);
+  scheduleEditorSliderSessionSave();
+  showToast(value===Number(zoom.min)?"Fit at minimum zoom; long charts may extend past the viewport.":"Highway fit: "+kind+".");
+}
+function panEditorLane(event){
+  const drag=state.drag;if(drag?.kind!=="pan"||drag.pointerId!==event.pointerId)return;
+  const canvas=event.currentTarget,rect=canvas.getBoundingClientRect();
+  const dx=(event.clientX-drag.startClientX)*canvas.clientWidth/Math.max(1,rect.width);
+  const target=TaikoNavigation.timeAtDistance(drag.originDistance-dx*DEFAULT_HIGHWAY_SPEED/drag.zoom,drag.map);
+  if(!Number.isFinite(target))return;
+  drag.target=Math.max(0,Math.min(getChartDuration(),target));
+  if(!drag.frame)drag.frame=requestAnimationFrame(()=>{
+    drag.frame=0;
+    if(state.drag===drag&&drag.data===state.data)seekToSec(drag.target);
+  });
+  event.preventDefault();
+}
+function finishEditorPan(event,commit){
+  const drag=state.drag;if(drag?.kind!=="pan")return false;
+  if(event.pointerId!==drag.pointerId)return true;
+  if(drag.frame)cancelAnimationFrame(drag.frame);
+  state.drag=null;
+  if(commit&&drag.data===state.data&&Number.isFinite(drag.target))seekToSec(drag.target);
+  event.currentTarget.style.cursor="default";
+  event.preventDefault();
+  return true;
+}
+
 function adjustLaneZoom(direction) {
   const zoom = document.getElementById("laneZoom");
-  const next = Math.round(Number(zoom.value) * (direction > 0 ? 1.17 : 1/1.17));
+  const step=Number(zoom.step)||1,old=Number(zoom.value);
+  let next=Math.round(old*(direction>0?1.17:1/1.17)/step)*step;
+  if(next===old)next=old+(direction>0?step:-step);
   zoom.value = String(Math.max(Number(zoom.min), Math.min(Number(zoom.max), next)));
   scheduleEditorSliderSessionSave();
 }
@@ -6346,6 +6453,7 @@ function groupDragStepDelta(start, end) {
 }
 
 function finishCanvasEdit(event) {
+  if(finishEditorPan(event,true))return;
   const drag = state.drag;
   if (!drag) return;
   const rect = event.currentTarget.getBoundingClientRect();
@@ -6468,7 +6576,21 @@ function finishCanvasEdit(event) {
 }
 
 function handleCanvasPointerDown(event) {
-  if (!state.data || event.button !== 0) return;
+  if(event.button===1){
+    event.preventDefault();
+    if(!selectionOperationReady())return;
+    const map=editorNavigationMap();
+    if(!map)return;
+    hideLaneContextMenu();cancelLaneWheel();
+    if(wavesurfer?.isPlaying())wavesurfer.pause();
+    const now=getCurrentTimeSec();
+    state.drag={kind:"pan",pointerId:event.pointerId,data:state.data,map,startClientX:event.clientX,
+      originDistance:laneDistanceAtTime(now,map),zoom:Number(document.getElementById("laneZoom").value)||DEFAULT_LANE_ZOOM,target:now,frame:0};
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.style.cursor="grabbing";
+    return;
+  }
+  if (!state.data || state.drag?.kind==="pan" || event.button !== 0) return;
   cancelLaneWheel();
   const canvas = document.getElementById("taikoCanvas");
   const rect = canvas.getBoundingClientRect();
@@ -6599,6 +6721,7 @@ function handleCanvasPointerDown(event) {
 }
 
 function handleCanvasPointerMove(event) {
+  if(state.drag?.kind==="pan"){panEditorLane(event);return;}
   const canvas = event.currentTarget;
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
@@ -6708,7 +6831,7 @@ function handleCanvasContextMenu(event) {
   const menu=document.getElementById("laneContextMenu");
   for(const button of menu.querySelectorAll("[data-lane-action]")){
     const id=button.dataset.laneAction, target=document.getElementById(id);
-    button.disabled=id==="selection-adjustments"?state.selectedKeys.size===0:!target||target.disabled;
+    button.disabled=id==="advanced-selection"?false:id==="selection-adjustments"?state.selectedKeys.size===0:!target||target.disabled;
     if(target?.title)button.title=target.title;
   }
   menu.hidden=false;
@@ -6724,7 +6847,10 @@ laneContextMenu.addEventListener("click",event=>{
   if(!button||button.disabled)return;
   hideLaneContextMenu();
   const id=button.dataset.laneAction;
-  if(id==="selection-adjustments"){
+  if(id==="advanced-selection"){
+    window.TaikoSidePanels?.open("selection");
+    document.getElementById("advancedSelectionScope").focus({preventScroll:true});
+  }else if(id==="selection-adjustments"){
     window.TaikoSidePanels?.open("selection");
     document.getElementById("selectionKa").focus({preventScroll:true});
   }else document.getElementById(id)?.click();
@@ -6764,7 +6890,10 @@ taikoCanvas.addEventListener("pointerdown", handleCanvasPointerDown);
 taikoCanvas.addEventListener("pointermove", handleCanvasPointerMove);
 taikoCanvas.addEventListener("pointerleave", () => { state.hoverX = null; state.hoverY = null; });
 taikoCanvas.addEventListener("pointerup", finishCanvasEdit);
-taikoCanvas.addEventListener("pointercancel", () => {
+taikoCanvas.addEventListener("auxclick",event=>{if(event.button===1)event.preventDefault();});
+taikoCanvas.addEventListener("lostpointercapture",event=>{if(state.drag?.kind==="pan")finishEditorPan(event,false);});
+taikoCanvas.addEventListener("pointercancel", (event) => {
+  if(finishEditorPan(event,false))return;
   taikoCanvas.style.cursor = "default";
   state.drag = null;
   state.gridPreviewTimes = null;
@@ -6784,12 +6913,15 @@ taikoCanvas.addEventListener("wheel", (e) => {
   }
   const laneZoom = Number(document.getElementById("laneZoom").value) || DEFAULT_LANE_ZOOM;
   const pixels = delta * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? taikoCanvas.clientWidth : 1);
-  const speed = laneSpeedAtTime(getCurrentTimeSec());
-  const pixelsPerSecond = Math.max(45, Math.abs(laneZoom * speed / DEFAULT_HIGHWAY_SPEED));
-  const deltaSec = Math.max(-8,Math.min(8,pixels / pixelsPerSecond * .75));
-  const data = state.data;
-  const base = pendingLaneWheel?.data === data ? pendingLaneWheel.time : getCurrentTimeSec();
-  pendingLaneWheel = {data, time:Math.max(0,Math.min(getChartDuration(),base+deltaSec))};
+  const data=state.data;
+  const base=pendingLaneWheel?.data===data?pendingLaneWheel.time:getCurrentTimeSec();
+  const map=state.laneTimeMap;
+  const distanceDelta=pixels*DEFAULT_HIGHWAY_SPEED/laneZoom*.75;
+  const target=TaikoNavigation.monotonic(map)?TaikoNavigation.timeAtDistance(laneDistanceAtTime(base,map)+distanceDelta,map):
+    base+pixels/Math.max(45,Math.abs(laneZoom*laneSpeedAtTime(base)/DEFAULT_HIGHWAY_SPEED))*.75;
+  if(!Number.isFinite(target))return;
+  const deltaSec=Math.max(-30,Math.min(30,target-base));
+  pendingLaneWheel={data,time:Math.max(0,Math.min(getChartDuration(),base+deltaSec))};
   if (!laneWheelFrame) laneWheelFrame = requestAnimationFrame(() => {
     const pending = pendingLaneWheel;
     laneWheelFrame = 0; pendingLaneWheel = null;
@@ -6797,6 +6929,10 @@ taikoCanvas.addEventListener("wheel", (e) => {
   });
 }, { passive: false });
 
+for(const [id,kind] of [["btnFitSelection","selection"],["btnFitSection","section"],["btnFitSong","song"],["btnFitSongQuick","song"]])
+  document.getElementById(id).addEventListener("click",()=>fitEditorLane(kind));
+document.getElementById("btnAdvancedSelect").addEventListener("click",()=>applyAdvancedSelection(false));
+document.getElementById("btnAdvancedInvert").addEventListener("click",()=>applyAdvancedSelection(true));
 const laneScroll = document.getElementById("laneScroll");
 laneScroll.addEventListener("pointerdown", () => { state.scrubbingLane = true; });
 laneScroll.addEventListener("input", (e) => {
