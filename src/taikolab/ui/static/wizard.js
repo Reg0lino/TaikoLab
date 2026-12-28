@@ -123,7 +123,59 @@ function readWizardSession() {
   catch (_) { return null; }
 }
 
+const sourceFields = {audio:"Audio",midi:"Midi",gp:"Gp",musicxml:"Musicxml"};
+let workspaceSources = {}, sourceSearchKind = "", sourceSearchToken = 0;
+const sourceInput = kind => document.getElementById(sourceFields[kind].toLowerCase()+"PathInput");
+function renderSourceNotes(){
+  for (const [kind,name] of Object.entries(sourceFields)){
+    const note=document.getElementById("sourceNote"+name), item=workspaceSources[kind];
+    const input=sourceInput(kind);
+    const current=input.value.trim();
+    note.textContent=activeWorkspace&&item?(current===(item.path||"")?item.message:current?"Replacement selected for next full build.":"Source cleared for next full build."):"";
+    note.style.color=item&&["fallback","decoded","missing"].includes(item.status)?"#f0b35c":"";
+    note.title=item?.original?"Original: "+item.original:"";
+    document.getElementById("btnFind"+name).disabled=!activeWorkspace;
+  }
+}
+function closeSourceRecovery(){
+  sourceSearchToken++;
+  sourceSearchKind="";
+  document.getElementById("sourceRecoveryPanel").hidden=true;
+}
+async function searchSourceCandidates(kind,directory=""){
+  if(!activeWorkspace||workspaceLoading||wizardState.building)return;
+  sourceSearchKind=kind;
+  const token=++sourceSearchToken, song=activeWorkspace;
+  const panel=document.getElementById("sourceRecoveryPanel"), select=document.getElementById("sourceCandidateSelect"), status=document.getElementById("sourceRecoveryStatus");
+  panel.hidden=false;
+  document.getElementById("sourceRecoveryTitle").textContent="Find "+sourceFields[kind]+" source";
+  select.replaceChildren();
+  status.textContent="Searching local files…";
+  try{
+    const res=await fetch("/api/wizard/source-candidates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({song_id:song,kind,directory})});
+    if(token!==sourceSearchToken||activeWorkspace!==song)return;
+    if(!res.ok)throw Error("HTTP "+res.status);
+    const data=await res.json();
+    for(const row of data.results||[]){
+      const name=row.path.split(/[\\/]/).pop();
+      const label=[name,row.artist&&row.title?row.artist+" — "+row.title:"",row.duration?row.duration+"s":"",row.difference!=null?"duration Δ "+row.difference+"s":"",row.version_warning?"VERSION CHECK":""].filter(Boolean).join(" · ");
+      const option=new Option(label,row.path);option.title=row.path;select.append(option);
+    }
+    status.textContent=(select.options.length?select.options.length+" candidate(s). Select and verify the recording.":"No likely candidates. Try Search folder or Browse.")+" "+data.scanned+" entries checked."+(data.limited?" Search capped; choose a narrower folder.":"");
+  }catch(error){if(token===sourceSearchToken)status.textContent="Search failed: "+error.message;}
+}
+async function chooseReplacement(kind,path){
+  const song=activeWorkspace;
+  if(!song)return false;
+  if(path===sourceInput(kind).value)return true;
+  if(!(await labConfirm("Use replacement source?",path+"\n\nFilename and metadata do not prove this is the same recording or score. This changes only the next full build's input, not the saved chart or grid.","Use this source")))return false;
+  if(activeWorkspace!==song||wizardState.building)return false;
+  sourceInput(kind).value=path;
+  renderSourceNotes();saveWizardSession();updatePreview();
+  return true;
+}
 function clearWorkspaceFields() {
+  workspaceSources={};closeSourceRecovery();
   for (const id of ["audioPathInput", "midiPathInput", "gpPathInput", "musicxmlPathInput", "titleInput", "artistInput", "titleAppendInput"]) {
     document.getElementById(id).value = "";
   }
@@ -195,6 +247,8 @@ async function selectWorkspace(value,{initial=false,explicitDraft=""}={}){
       document.getElementById("titleInput").value=baseSongTitle(fullTitle,overrides.editor_append_tag);
       document.getElementById("artistInput").value=overrides.artist||summary.artist||"";
       for(const [field,key] of [["audioPathInput","source_audio_path"],["midiPathInput","source_midi_path"],["gpPathInput","source_gp_path"],["musicxmlPathInput","source_musicxml_path"]])document.getElementById(field).value=summary[key]||"";
+      workspaceSources=summary.source_details||{};
+      renderSourceNotes();
       applyChartControls({...overrides,include_ura:chart?.courses?.some(c=>c.difficulty==="ura")||false},true);
       projectMetadataKey=JSON.stringify([fullTitle,overrides.artist||summary.artist||"",overrides.editor_append_tag||""]);
       const warnings=summary.source_warnings||[];
@@ -213,7 +267,7 @@ async function selectWorkspace(value,{initial=false,explicitDraft=""}={}){
       projectMetadataKey="";
       document.getElementById("workspaceSourceStatus").textContent="";
     }
-    updateArrangementMode();updatePreview();markWorkspaceClean();saveWizardSession();
+    renderSourceNotes();updateArrangementMode();updatePreview();markWorkspaceClean();saveWizardSession();
     window.TaikoDiagnostics?.log("editor",song?"Opened workspace in Auto Builder":"New Song selected",song);
   }catch(e){
     select.value=prior;
@@ -402,7 +456,7 @@ async function loadWizardSettings() {
       audio: data.audio_directory || "",
       midi: data.midi_directory || "",
       gp: data.gp_directory || "",
-      musicxml: data.musicxml_directory || data.midi_directory || "",
+      musicxml: data.musicxml_directory || "",
     };
     applyChartControls(data.chart_controls || {});
     wizardState.profiles = data.slider_profiles || {};
@@ -1020,18 +1074,23 @@ function setupEventListeners() {
   // Windows File Browse dialogs
   const wireBrowse = (btnId, inputId, endpoint) => {
     document.getElementById(btnId)?.addEventListener("click", async () => {
+      const browseWorkspace=activeWorkspace;
       const initialdir = wizardState.directories[endpoint] || "";
       const res = await fetch(`/api/wizard/browse?kind=${endpoint}&initialdir=${encodeURIComponent(initialdir)}`);
       if (res.ok) {
         const json = await res.json();
         if (json.path) {
+          if (json.remembered_directory) wizardState.directories[endpoint]=json.remembered_directory;
+          if (activeWorkspace!==browseWorkspace||wizardState.building)return;
+          if (activeWorkspace&&endpoint in sourceFields) {
+            await chooseReplacement(endpoint,json.path);
+            return;
+          }
           document.getElementById(inputId).value = json.path;
           if (inputId === "songsDirInput") {
             await persistSongsDirectory();
           }
-          if (endpoint === "audio" || endpoint === "midi" || endpoint === "gp" || endpoint === "musicxml") {
-            wizardState.directories[endpoint] = json.path.replace(/[\\/][^\\/]+$/, "");
-          }
+          // Never remember automatic workspace fallback directories.
           if (endpoint === "audio" && json.title) {
             document.getElementById("titleInput").value = json.title;
             if (json.artist) document.getElementById("artistInput").value = json.artist;
@@ -1042,13 +1101,29 @@ function setupEventListeners() {
       }
     });
   };
+  for(const [kind,name] of Object.entries(sourceFields)){
+    document.getElementById("btnFind"+name).addEventListener("click",()=>searchSourceCandidates(kind));
+    sourceInput(kind).addEventListener("input",renderSourceNotes);
+  }
+  document.getElementById("btnCloseSourceRecovery").addEventListener("click",closeSourceRecovery);
+  document.getElementById("btnUseSource").addEventListener("click",async()=>{
+    const path=document.getElementById("sourceCandidateSelect").value;
+    if(path&&sourceSearchKind&&await chooseReplacement(sourceSearchKind,path))closeSourceRecovery();
+  });
+  document.getElementById("btnSearchSourceFolder").addEventListener("click",async()=>{
+    const kind=sourceSearchKind, song=activeWorkspace, token=sourceSearchToken;
+    if(!kind)return;
+    const res=await fetch("/api/wizard/browse?kind=source_folder&initialdir="+encodeURIComponent(wizardState.directories[kind]||""));
+    if(res.ok){const data=await res.json();if(data.path&&song===activeWorkspace&&token===sourceSearchToken)searchSourceCandidates(kind,data.path);}
+  });
+  renderSourceNotes();
   wireBrowse("btnBrowseAudio", "audioPathInput", "audio");
   wireBrowse("btnBrowseMidi", "midiPathInput", "midi");
   wireBrowse("btnBrowseGp", "gpPathInput", "gp");
   wireBrowse("btnBrowseMusicxml", "musicxmlPathInput", "musicxml");
   document.getElementById("btnClearMusicxml")?.addEventListener("click", () => {
     document.getElementById("musicxmlPathInput").value = "";
-    saveWizardSession();
+    renderSourceNotes();saveWizardSession();
   });
   wireBrowse("btnBrowseSongsDir", "songsDirInput", "folder");
   wireBrowse("btnBrowseGameExe", "songsDirInput", "exe");
@@ -1096,6 +1171,7 @@ function saveWizardSession() {
   const session = {
     workspaceId: activeWorkspace,
     draftId: activeDraft,
+    alignmentDefaultVersion: 1,
     hori_overrides: TaikoHoriUI.read(),
     metadataKey: projectMetadataKey,
     sliders,
@@ -1136,6 +1212,8 @@ function restoreWizardSession() {
   if(!Object.keys(session.sliders||{}).some(id=>/^speed(Easy|Normal|Hard|Oni|Ura)Input$/.test(id)))
     setWizardCourseSpeeds({target_highway_speed:Number(document.getElementById("highwaySpeedInput").value)},Boolean(session.workspaceId));
   for (const [id, value] of Object.entries(session.selects || {})) {
+    // Migrate the pre-13H experimental selection once, then retain user's choices.
+    if (id === "alignmentEngineSelect" && !session.alignmentDefaultVersion) continue;
     const control = document.getElementById(id);
     if (control instanceof HTMLSelectElement && typeof value === "string" && [...control.options].some((o) => o.value === value)) {
       control.value = value;
@@ -1242,6 +1320,8 @@ async function startBuild() {
   }
 
   if(activeWorkspace&&!(await labConfirm("Full realignment — new grid","This build calculates new barlines instead of retaining your edited grid. "+(lockedTarget?.overrides?.alignment_anchors?.length?"Saved alignment anchors will NOT be used by this full build. Use Keep Grid to preserve them. ":"")+"Choose a separate version to keep the original. Continue?","Continue to full build")))return;
+  const omitted=Object.keys(sourceFields).filter(kind=>kind!=="audio"&&workspaceSources[kind]?.expected&&!sourceInput(kind).value.trim());
+  if(omitted.length&&!(await labConfirm("Previously used sources omitted",omitted.join(", ")+" will be omitted from this full build. This may change alignment or source recognition.","Build without them")))return;
   const drawer = document.getElementById("monitorDrawer");
   if (drawer) drawer.open = true;
   wizardState.building = true;
@@ -1256,6 +1336,7 @@ async function startBuild() {
   setBuildLog(`[TaikoLab] Starting pipeline build for: ${artist} - ${title}...\n`);
 
   const payload = {
+    source_workspace_id: activeWorkspace || null,
     audio_path: audio,
     midi_path: document.getElementById("midiPathInput").value.trim() || null,
     gp_path: document.getElementById("gpPathInput").value.trim() || null,
@@ -1263,7 +1344,7 @@ async function startBuild() {
     title,
     artist,
     songs_dir: songsDir,
-    alignment_engine: document.getElementById("alignmentEngineSelect")?.value || "legacy",
+    alignment_engine: document.getElementById("alignmentEngineSelect")?.value || "automatic",
     reuse_alignment_cache: document.getElementById("chkReuseAlignmentCache")?.checked ?? true,
     ingest_mode: wizardState.edition === "ML"
       ? document.getElementById("ingestModeSelect").value

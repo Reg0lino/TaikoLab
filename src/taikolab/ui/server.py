@@ -652,48 +652,14 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
     if analysis.stems.instruments and Path(analysis.stems.instruments).exists():
         stems_avail.append("instruments")
 
-    manifest = {}
-    manifest_path = song_dir / "build_manifest.json"
-    if manifest_path.is_file():
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except Exception:
-            manifest = {}
-    source_audio_path = manifest.get("audio_source_path") or ""
-    if not source_audio_path and manifest.get("audio_source_name"):
-        prefs = load_wizard_preferences(cfg.root_dir)
-        last_dir = str(prefs.get("last_audio_directory") or "").strip()
-        if last_dir:
-            cand_src = Path(last_dir) / str(manifest["audio_source_name"])
-            if cand_src.is_file():
-                source_audio_path = str(cand_src)
-
-    def available_source(original: str, candidates: list[Path]) -> str:
-        if original and Path(original).is_file():
-            return original
-        return next((str(p.resolve()) for p in candidates if p.is_file()), "")
-
-    audio_candidates = [song_dir / f"audio{ext}" for ext in (".flac", ".mp3", ".wav", ".ogg")]
-    source_audio_path = available_source(source_audio_path, audio_candidates + [song_dir / "audio_clean.wav"])
-    source_midi_path = available_source(manifest.get("midi_source_path") or "", [song_dir / "input.mid", song_dir / "input.midi"])
-    source_gp_path = available_source(manifest.get("gp_source_path") or "", [song_dir / f"input{ext}" for ext in (".gp", ".gpx", ".gp5", ".gp4", ".gp3")])
-
-    # Prefer the exact staged score to a potentially edited or moved original.
-    source_musicxml_path = available_source("", [
-        song_dir / f"input{ext}" for ext in (".musicxml", ".xml", ".mxl")
-    ]) or available_source(manifest.get("musicxml_source_path") or "", [])
-
-    source_warnings = []
-    for kind, original, resolved in (
-        ("Audio", manifest.get("audio_source_path"), source_audio_path),
-        ("MIDI", manifest.get("midi_source_path"), source_midi_path),
-        ("GP", manifest.get("gp_source_path"), source_gp_path),
-        ("MusicXML", manifest.get("musicxml_source_path"), source_musicxml_path),
-    ):
-        if original and not Path(original).is_file():
-            source_warnings.append(f"{kind}: original unavailable; " + ("using staged copy" if resolved else "no staged file found"))
-        elif kind == "Audio" and not resolved:
-            source_warnings.append("Audio source unavailable")
+    from taikolab.ui.source_recovery import resolve_sources, LABELS
+    source_details = resolve_sources(song_dir, analysis.audio_path)
+    source_audio_path = source_details["audio"]["path"]
+    source_midi_path = source_details["midi"]["path"]
+    source_gp_path = source_details["gp"]["path"]
+    source_musicxml_path = source_details["musicxml"]["path"]
+    source_warnings = [f"{LABELS[kind]}: {item['message']}" for kind, item in source_details.items()
+                       if item["status"] in ("fallback", "decoded", "missing")]
     # Read-only reference geometry for selection filters. Never alter the chart.
     selection_source_spans = []
     selection_source_kind = "unavailable"
@@ -721,6 +687,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
         song_id=song_id,
         analysis_summary={
             "source_warnings": source_warnings,
+            "source_details": source_details,
             "title": analysis.title,
             "artist": analysis.artist,
             "duration_sec": analysis.duration_sec,
@@ -880,14 +847,15 @@ def create_app() -> FastAPI:
         title = ""
         artist = ""
         start_dir = initialdir if initialdir and Path(initialdir).is_dir() else None
-        # MusicXML selection must survive closing/reopening the wizard,
-        # even when the user has not yet started a successful build.
-        if kind == "musicxml":
-            cfg = load_config()
+        from taikolab.ui.source_recovery import EXTENSIONS, inside
+        cfg = load_config()
+        workspace_root = cfg.song_dir("placeholder").parent
+        if kind in EXTENSIONS:
             prefs = load_wizard_preferences(cfg.root_dir)
-            saved_dir = prefs.get("last_musicxml_directory")
-            if isinstance(saved_dir, str) and saved_dir and Path(saved_dir).is_dir():
-                start_dir = saved_dir
+            saved_dir = prefs.get(f"last_{kind}_directory")
+            start_dir = next((d for d in (saved_dir, start_dir)
+                              if isinstance(d, str) and d and Path(d).is_dir()
+                              and not inside(d, workspace_root)), None)
 
         if kind == "audio":
             path_str = filedialog.askopenfilename(
@@ -921,12 +889,8 @@ def create_app() -> FastAPI:
                 filetypes=[("MusicXML scores", "*.musicxml *.xml *.mxl"), ("All files", "*.*")],
                 initialdir=start_dir,
             )
-            if path_str:
-                try:
-                    save_wizard_preferences(cfg.root_dir,
-                                            last_musicxml_directory=str(Path(path_str).parent))
-                except (OSError, ValueError) as exc:
-                    print(f"[TaikoLab] Could not save MusicXML browse directory: {exc}")
+        elif kind == "source_folder":
+            path_str = filedialog.askdirectory(title="Search local source files", initialdir=start_dir)
         elif kind == "folder":
             path_str = filedialog.askdirectory(title="Choose OpenTaiko / YataiDON Songs folder")
         elif kind == "exe":
@@ -940,8 +904,40 @@ def create_app() -> FastAPI:
                 except Exception:
                     path_str = sel_exe
 
+        remembered_directory = ""
+        if path_str and kind in EXTENSIONS:
+            directory = str(Path(path_str).parent)
+            if not inside(directory, workspace_root):
+                try:
+                    save_wizard_preferences(cfg.root_dir, **{f"last_{kind}_directory": directory})
+                    remembered_directory = directory
+                except (OSError, ValueError) as exc:
+                    print(f"[TaikoLab Sources] Could not save {kind} browse directory: {exc}")
         root.destroy()
-        return {"path": path_str, "title": title, "artist": artist}
+        return {"path": path_str, "title": title, "artist": artist,
+                "remembered_directory": remembered_directory}
+
+    @app.post("/api/wizard/source-candidates")
+    def source_candidates_api(payload: dict):
+        from taikolab.ui.source_recovery import EXTENSIONS, find_candidates, resolve_sources, read_json
+        cfg = load_config()
+        kind = str(payload.get("kind", ""))
+        song_id = str(payload.get("song_id", ""))
+        if kind not in EXTENSIONS or not song_id or Path(song_id).name != song_id or song_id.startswith((".", "_")):
+            raise HTTPException(status_code=422, detail="Invalid source search request.")
+        folder = cfg.song_dir(song_id)
+        workspace = cfg.song_dir("placeholder").parent.resolve()
+        if folder.resolve().parent != workspace or not (folder / "analysis.json").is_file():
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        analysis = read_json(folder / "analysis.json")
+        details = resolve_sources(folder)
+        original = details[kind]["original"]
+        prefs = load_wizard_preferences(cfg.root_dir)
+        directory = str(payload.get("directory") or "")
+        roots = [directory] if directory else [str(Path(original).parent) if original else "",
+                                               prefs.get(f"last_{kind}_directory") or ""]
+        return find_candidates(kind, roots, analysis.get("artist"), analysis.get("title"),
+                               float(analysis.get("duration_sec") or 0), workspace)
 
     @app.post("/api/wizard/search-metadata")
     def search_metadata_api(payload: dict):
@@ -1081,6 +1077,14 @@ def create_app() -> FastAPI:
         if existing_action not in (None, "new_version", "replace"):
             raise HTTPException(status_code=422, detail="Invalid existing chart action.")
 
+        source_provenance = {}
+        previous_id = str(payload.get("source_workspace_id") or "")
+        if previous_id and Path(previous_id).name == previous_id and not previous_id.startswith((".", "_")):
+            previous_folder = cfg.song_dir(previous_id)
+            if previous_folder.resolve().parent == cfg.song_dir("placeholder").parent.resolve():
+                from taikolab.ui.source_recovery import carry_provenance
+                source_provenance = carry_provenance(previous_folder, {
+                    "audio": audio_src, "midi": midi_src, "gp": gp_src, "musicxml": musicxml_src})
         base_song_id = song_id
         box_root = resolve_opentaiko_box_dir(str(songs_dir))
         simulator_roots = tuple(dict.fromkeys(
@@ -1217,6 +1221,9 @@ def create_app() -> FastAPI:
                 song_dir, audio_src, midi_src, gp_source=gp_src,
                 musicxml_source=musicxml_src,
             )
+            if source_provenance:
+                (song_dir / "source_provenance.json").write_text(
+                    json.dumps(source_provenance, indent=2), encoding="utf-8")
         except (OSError, ValueError) as exc:
             recovery_errors = restore_replaced_outputs()
             detail = str(exc)
@@ -1285,10 +1292,7 @@ def create_app() -> FastAPI:
             save_wizard_preferences(
                 cfg.root_dir,
                 str(songs_dir),
-                last_audio_directory=str(audio_src.parent),
-                last_midi_directory=str(midi_src.parent) if midi_src else None,
-                last_gp_directory=str(gp_src.parent) if gp_src else None,
-                last_musicxml_directory=str(musicxml_src.parent) if musicxml_src else None,
+                # Source browse folders are persisted only by explicit Browse actions.
                 chart_controls=controls_dump,
                 append_version_tag=append_version,
                 ingest_mode=ingest_mode,
@@ -1330,9 +1334,10 @@ def create_app() -> FastAPI:
                 cmd.extend(("--gp", str(song_dir / f"input{gp_src.suffix.lower()}")))
             if musicxml_src is not None:
                 cmd.extend(("--musicxml", str(song_dir / f"input{musicxml_src.suffix.lower()}")))
-            alignment_engine = str(payload.get("alignment_engine", "legacy"))
-            if alignment_engine in ("adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare", "targeted_compare", "targeted_geometry", "targeted_drift"):
-                cmd.extend(("--alignment-engine", alignment_engine))
+            alignment_engine = str(payload.get("alignment_engine", "automatic"))
+            if alignment_engine not in ("automatic", "automatic_compare", "legacy", "adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare", "targeted_compare", "targeted_geometry", "targeted_drift", "phase_compare", "phase_guarded", "phase_seeded", "phase_seeded_compare"):
+                alignment_engine = "legacy"
+            cmd.extend(("--alignment-engine", alignment_engine))
             if payload.get("reuse_alignment_cache", True) is False:
                 cmd.append("--no-alignment-cache")
             if ingest_mode == "gpu_full":

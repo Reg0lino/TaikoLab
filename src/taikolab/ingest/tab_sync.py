@@ -2953,6 +2953,8 @@ def import_midi_aligned(
     musicxml_path: Path | None = None,
     edge_refine: bool = False,
     targeted_repair: str | None = None,
+    phase_repair: str | None = None,
+    automatic_alignment: str | None = None,
 ) -> SongAnalysis:
     """Parse a MIDI tab and align it to real audio via SyncToolbox Chroma+Onset DTW."""
     if not midi_path.exists():
@@ -3269,6 +3271,42 @@ def import_midi_aligned(
                     print(f"[TaikoLab Targeted Drift] Report unavailable: {exc}", flush=True)
             except Exception as exc:
                 print(f"[TaikoLab Targeted Drift] Experimental pass unavailable: {exc}", flush=True)
+
+        if phase_repair:
+            try:
+                from taikolab.ingest.alignment.phase_repair import run_phase_repair
+                cm, ca, phase_result = run_phase_repair(
+                    song_dir, midi_path, main_audio, knots_m, knots_a, bars,
+                    drums, vocals, guitars, real_drums, duration,
+                    opening.prefix_index + 1 if opening is not None else 2,
+                    phase_repair,
+                    lambda m, a: opening is None or opening_valid(m, a, bars, opening),
+                )
+                if phase_result["status"] == "applied":
+                    knots_m, knots_a = cm, ca
+                intro_diagnostics += (
+                    f"Phase repair {phase_repair}: {phase_result['status']}; {phase_result.get('reason', '')}",
+                )
+            except Exception as exc:
+                print(f"[TaikoLab Phase Repair] Fallback: {type(exc).__name__}: {exc}", flush=True)
+
+        if automatic_alignment:
+            try:
+                from taikolab.ingest.alignment.automatic_alignment import run_automatic
+                cm, ca, auto_report = run_automatic(
+                    song_dir, midi_path, main_audio, knots_m, knots_a, bars,
+                    drums, vocals, guitars, real_drums, duration,
+                    protected_through, opening.prefix_index + 1 if opening is not None else 2,
+                    automatic_alignment,
+                    lambda m, a: opening is None or opening_valid(m, a, bars, opening),
+                )
+                if auto_report["status"] == "applied":
+                    knots_m, knots_a = cm, ca
+                intro_diagnostics += ("Automatic alignment: " + auto_report["summary"],)
+                intro_diagnostics += tuple("Automatic alignment: " + w for w in auto_report.get("warnings", []))
+            except Exception as exc:
+                print(f"[TaikoLab Automatic Alignment] Fallback: {type(exc).__name__}: {exc}", flush=True)
+                intro_diagnostics += (f"Automatic alignment unavailable: {type(exc).__name__}: {exc}",)
 
     def warp(t: float) -> float:
         if len(knots_m) > 1 and t < knots_m[0]:

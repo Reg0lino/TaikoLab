@@ -64,7 +64,9 @@
                 <div class="dropzone-row">
                   <input type="text" id="audioPathInput" placeholder="Choose .mp3, .ogg, .wav, .flac" />
                   <button type="button" id="btnBrowseAudio">Browse...</button>
+                  <button type="button" id="btnFindAudio" title="Find local replacement by filename and available metadata.">Find</button>
                 </div>
+              <span id="sourceNoteAudio" class="hint" role="status" style="display:block;overflow-wrap:anywhere"></span>
               </label>
             </div>
 
@@ -74,16 +76,20 @@
                   <div class="dropzone-row">
                     <input type="text" id="midiPathInput" placeholder="Optional .mid" />
                     <button type="button" id="btnBrowseMidi">Browse</button>
+                    <button type="button" id="btnFindMidi" title="Find local replacement by filename and available metadata.">Find</button>
                   </div>
-                </label>
+                <span id="sourceNoteMidi" class="hint" role="status" style="display:block;overflow-wrap:anywhere"></span>
+              </label>
               </div>
               <div class="dropzone-box">
                 <label>Guitar Pro File (.gp)
                   <div class="dropzone-row">
                     <input type="text" id="gpPathInput" placeholder="Optional .gp" />
                     <button type="button" id="btnBrowseGp">Browse</button>
+                    <button type="button" id="btnFindGp" title="Find local replacement by filename and available metadata.">Find</button>
                   </div>
-                </label>
+                <span id="sourceNoteGp" class="hint" role="status" style="display:block;overflow-wrap:anywhere"></span>
+              </label>
               </div>
             </div>
 
@@ -92,16 +98,31 @@
                 <div class="dropzone-row">
                   <input type="text" id="musicxmlPathInput" placeholder="Matching .musicxml, .xml, .mxl" />
                   <button type="button" id="btnBrowseMusicxml">Browse</button>
+                  <button type="button" id="btnFindMusicxml" title="Find local replacement by filename and available metadata.">Find</button>
                   <button type="button" id="btnClearMusicxml" title="Remove MusicXML from the next build.">Clear</button>
                 </div>
+              <span id="sourceNoteMusicxml" class="hint" role="status" style="display:block;overflow-wrap:anywhere"></span>
               </label>
               <span class="hint">Requires matching MIDI; structural verification.</span>
             </div>
 
+            <div class="dropzone-box" id="sourceRecoveryPanel" hidden>
+              <strong id="sourceRecoveryTitle">Find source</strong>
+              <div class="hint" id="sourceRecoveryStatus" role="status"></div>
+              <select id="sourceCandidateSelect" size="4" style="width:100%" aria-label="Local source candidates"></select>
+              <div class="dropzone-row">
+                <button type="button" id="btnUseSource">Use selected</button>
+                <button type="button" id="btnSearchSourceFolder">Search folder…</button>
+                <button type="button" id="btnCloseSourceRecovery">Close</button>
+              </div>
+            </div>
             <div class="dropzone-box">
               <label>Grid Alignment Engine (MIDI builds only)
-                <select id="alignmentEngineSelect" title="Legacy preserves the existing grid algorithm. Global and local audio modes require withheld feature improvement. Geometry Repair uses only high-confidence source proportions, not proof of audio alignment. Compare modes do not apply candidates. Use a separate build version.">
-                  <option value="legacy" selected>Legacy (Current Stable)</option>
+                <select id="alignmentEngineSelect" title="Automatic runs guarded geometry, harmonic/percussive phase and detector refinement for fresh MIDI builds. Legacy bypasses these additional stages. Compare keeps the baseline. Locked-grid rebuilds do not run alignment.">
+                  <option value="automatic" selected>Automatic Alignment (Recommended)</option>
+                  <option value="legacy">Legacy (Stable Fallback)</option>
+                  <option value="automatic_compare">Compare Automatic (Diagnostics Only)</option>
+                  <optgroup label="Advanced / Experimental">
                   <option value="adaptive">Adaptive Fusion (Experimental)</option>
                   <option value="combined">Fixed Harmonic + Percussion (Experimental)</option>
                   <option value="harmonic">Harmonic (Experimental)</option>
@@ -115,6 +136,11 @@
                   <option value="targeted_compare" title="Scan source-relative geometry and weak windows with the existing class-aware drum detector. Report only; do not alter the grid.">Targeted Repair (Compare Only)</option>
                   <option value="targeted_geometry" title="Repair distorted bars before event warping only when detector evidence and source geometry support the change. Protect opening and region endpoints.">Targeted Repair (Geometry)</option>
                   <option value="targeted_drift" title="Also test up to eight weak four-bar windows with the same guarded detector search. This is experimental.">Targeted Repair (Geometry + Drift)</option>
+                  <option value="phase_compare" title="Compare broader phase shifts using independent harmonic and percussion evidence, with recording duration and opening checks. Does not change the grid.">Phase Verification (Compare Only)</option>
+                  <option value="phase_guarded" title="Apply a coherent phase shift only if both held-out audio proxies improve, class-aware drum evidence does not regress, and source geometry and authored opening remain safe. Independent from Targeted Repair.">Phase Repair (Guarded)</option>
+                  <option value="phase_seeded_compare" title="Try coarse phase alternatives, then independently refine within a maximum 120ms corridor using existing kick/snare detections. Compare only, no corrections applied.">Phase-Seeded Realignment (Compare Only)</option>
+                  <option value="phase_seeded" title="Try phase-seeded narrow detector realignment before MIDI and GP warping. A candidate must pass the existing phase, geometry, opening and recording guards. No extra neural transcription.">Phase-Seeded Realignment (Guarded)</option>
+                  </optgroup>
                 </select>
               </label>
             </div>
@@ -802,7 +828,7 @@
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/wizard.js?v=sprint13d79"></script>
+  <script src="/static/wizard.js?v=sprint13h"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
   <script src="/static/recovery.js?v=1"></script>

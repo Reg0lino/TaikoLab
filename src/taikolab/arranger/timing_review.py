@@ -150,10 +150,24 @@ def captured_phase_windows(analysis, mapping, times, offset, audio_path, folder)
     report = getattr(artifact,"phase_audit",None)
     if report is None:
         return {}, "No captured detector audit."
-    if hasattr(report,"model_dump"):
-        report = report.model_dump()
-    if not isinstance(report,dict):
+    # Captured phase data may be a frozen mapping, dataclass, or schema object.
+    # Use exactly the same JSON serialization as the alignment artifact writer.
+    # The artifact loader above has already verified its identity.
+    try:
+        import json
+        serial = json.loads(artifact.model_dump_json())
+        report = serial.get("phase_audit")
+        if isinstance(report,str):
+            report = json.loads(report)
+    except (AttributeError, TypeError, ValueError):
+        if hasattr(report,"model_dump"):
+            report = report.model_dump()
+        elif hasattr(report,"items"):
+            report = dict(report)
+    if not isinstance(report,dict) or not isinstance(report.get("windows"),list):
         return {}, "Unsupported captured detector audit."
+    if not all(isinstance(r,dict) for r in report["windows"]):
+        return {}, "Invalid captured detector window data."
     spans = analysis.midi_measure_spans
     outputs = artifact.output_bars
     if (len(outputs)!=len(spans) or any(
