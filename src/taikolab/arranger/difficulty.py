@@ -595,7 +595,7 @@ def build_course(
     meter_stats = apply_meter_pockets(
         measures, slots, plans, fused, overrides, effective_rule_diff,
         protected_fills | phrase_guard.get("protected_phrase_bars", set()),
-        report_baseline, report_trace,
+        report_baseline, report_trace, analysis=analysis, warped=warped,
     )
     if meter_stats["eligible"] or meter_stats.get("compound_claimed"):
         groove_stats["meter_pockets"] = meter_stats
