@@ -547,7 +547,7 @@
               <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" title="Active course: Preference for fill rolls and balloons in eligible phrases." />
               <button type="button" class="btn-xs" id="btnResetCtrlRolls" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
-        <label class="inline-check"><input type="checkbox" id="ctrlFoldBlasts" title="Allow dense blast-beat passages to become rolls rather than separate notes." /> Fold Blasts</label></div>
+        <input type="checkbox" id="ctrlFoldBlasts" hidden disabled style="display:none" /></div>
         <div class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlBreathingRoom">Breathing room</label><span id="lblCtrlBreath" class="cb-value">0%</span></div>
           <div class="ctrl-row"><input type="range" id="ctrlBreathingRoom" min="0" max="100" step="5" value="0" title="Active course: intentional phrase-end gaps. Roll density governs eligible recovery rolls. Roll spacing safety is always enforced." /><button type="button" class="btn-xs" id="btnResetCtrlBreath">Reset</button></div>
@@ -965,7 +965,7 @@
                     <span id="lblSecRollDen" class="slider-badge">Auto</span>
                   </div>
                   <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" title="Preference for fill rolls and balloons in eligible phrases. Set to the leftmost Auto position to inherit the course/global value." />
-                <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked title="Allow blast-beat passages in this section to become rolls instead of discrete hits." /> Fold Blasts</label></div>
+                <input type="checkbox" id="secFoldRolls" hidden disabled style="display:none" /></div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Shaking Ball (9) %</span>
@@ -1593,9 +1593,9 @@
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/editor-navigation.js?v=editorselection14"></script>
   <script src="/static/editor-comparison.js?v=editorselection14"></script>
-  <script src="/static/diagnostics.js?v=sprint14e2"></script>
+  <script src="/static/diagnostics.js?v=sprint14e3"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint14c"></script>
+  <script src="/static/app.js?v=sprint14e3"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

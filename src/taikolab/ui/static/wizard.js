@@ -617,7 +617,7 @@ function applyChartControls(controls, legacyEqual=false) {
   setCheckbox("chkAutoSection", controls.auto_section_on_build);
   setCheckbox("chkIncludeUra", controls.include_ura ?? false);
   setCheckbox("chkBigNotes", controls.enable_big_notes);
-  setCheckbox("chkFoldBlasts", controls.fold_blasts_to_rolls);
+  setCheckbox("chkFoldBlasts", false);
   setCheckbox("chkSelectivePhrase", controls.selective_phrase_parts);
 
   const courseInputs = [
@@ -730,7 +730,7 @@ function collectChartControls() {
     section_phrase_variety: number("secVarietyInput", 100),
     auto_section_on_build: document.getElementById("chkAutoSection").checked,
     enable_big_notes: document.getElementById("chkBigNotes").checked,
-    fold_blasts_to_rolls: document.getElementById("chkFoldBlasts").checked,
+    fold_blasts_to_rolls: false,
     ride_cymbal_mode: selectValue("rideModeSelect", "accents_and_solo"),
     hihat_mode: selectValue("hihatModeSelect", "legacy"),
     ...TaikoTomUI.read("wizardTomControls"),

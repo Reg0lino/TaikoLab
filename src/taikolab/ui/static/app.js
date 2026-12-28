@@ -2110,7 +2110,7 @@ function populateChartControls(overrideValues = null) {
   TaikoTomUI.write("ctrlTomControls",ov);
   document.getElementById("ctrlEnableBigNotes").checked = ov.enable_big_notes !== false;
   TaikoControlUI.syncBig("ctrlEnableBigNotes","ctrlBigNote","btnResetCtrlBig");
-  document.getElementById("ctrlFoldBlasts").checked = Boolean(ov.fold_blasts_to_rolls);
+  document.getElementById("ctrlFoldBlasts").checked = false;
   document.getElementById("ctrlDefaultBlendStyle").value = ov.default_blend_style || "simultaneous";
   document.getElementById("ctrlDefaultPhrasingLead").value = ov.default_phrasing_lead || "auto";
   document.getElementById("ctrlSelectivePhraseParts").checked = Boolean(ov.selective_phrase_parts);
@@ -2175,7 +2175,7 @@ function applyChartControlsToOverrides(ov) {
   ov.hihat_mode = document.getElementById("ctrlHihatMode").value;
   Object.assign(ov,TaikoTomUI.read("ctrlTomControls"));
   ov.enable_big_notes = document.getElementById("ctrlEnableBigNotes").checked;
-  ov.fold_blasts_to_rolls = document.getElementById("ctrlFoldBlasts").checked;
+  ov.fold_blasts_to_rolls = false;
   const defBlend = document.getElementById("ctrlDefaultBlendStyle").value;
   ov.default_blend_style = defBlend === "simultaneous" ? null : defBlend;
   const defLead = document.getElementById("ctrlDefaultPhrasingLead").value;
@@ -3208,7 +3208,7 @@ function populateInspector() {
   document.getElementById("secMaxNps").value = activeRule.max_nps || "";
   document.getElementById("secBigNotes").checked = activeRule.enable_big_notes !== false;
   TaikoControlUI.syncBig("secBigNotes","secBigNoteThresh");
-  document.getElementById("secFoldRolls").checked = activeRule.fold_blasts_to_rolls !== false;
+  document.getElementById("secFoldRolls").checked = false;
   const blendEl = document.getElementById("secBlendStyle");
   const leadEl = document.getElementById("secPhrasingLead");
   if (blendEl && leadEl) {
@@ -3375,7 +3375,7 @@ function buildSectionRuleFromInspector() {
       : Number(activeRule.vocal_sensitivity ?? 1),
     max_nps: maxNpsStr ? parseFloat(maxNpsStr) : null,
     enable_big_notes: document.getElementById("secBigNotes").checked,
-    fold_blasts_to_rolls: document.getElementById("secFoldRolls").checked,
+    fold_blasts_to_rolls: false,
     scroll_multiplier: parseFloat(document.getElementById("secScrollMult")?.value || "1.0"),
     density_scale: parseFloat(document.getElementById("secDensityScale")?.value || "100") / 100.0,
     big_note_threshold: bigRaw >= 0.60 ? bigRaw : null,

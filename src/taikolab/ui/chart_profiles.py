@@ -304,11 +304,15 @@ def _extended_test(name, description, levels, rolls, fold):
     raw=BUILTIN_PROFILES[test]
     raw["breathing_room_by_course"]=dict(zip(("easy","normal","hard","oni","ura"),levels,strict=True))
     raw["target_highway_speed_by_course"]={"easy":115,"normal":140,"hard":175,"oni":210,"ura":210}
-    raw["fold_blasts_to_rolls"]=fold
+    raw["fold_blasts_to_rolls"]=False
     raw["enable_big_notes"]=False
     ChartControlSettings.model_validate(raw)
 
-_extended_test("Extended Rolls - Control","Matched existing-roll generation without extended roll opt-in.",(0,0,0,0,0),(1,1,.75,0),False)
+_extended_test("Extended Rolls - Control","Control: all generated fill-roll density disabled.",(0,0,0,0,0),(0,0,0,0),False)
 _extended_test("Extended Rolls - Lower Difficulties","Dense percussion and isolated intro sustains; maximum lower-course roll density.",(0,0,0,0,0),(1,1,.75,0),True)
 _extended_test("Technical Fill Simplification","Extended source-backed rolls on lower courses plus phrase-tail rests.",(.9,.85,.75,.15,0),(1,1,.8,0),True)
 _extended_test("Fast Punk Recovery","Lower-course dense-fill roll conversion with phrase-end breathing room.",(.9,.85,.75,.25,0),(.85,.8,.65,0),True)
+
+# 14E3 matched test profiles: fold blasts is retired; only roll density differs.
+_extended_test("Protected Groove A - Off","Drum-led recovery control; no automatic fill rolls.",(.9,.85,.75,0,0),(0,0,0,0),False)
+_extended_test("Protected Groove B - Fills","Same arrangement, source-qualified fill and sustained-percussion rolls only.",(.9,.85,.75,0,0),(1,1,.8,0),False)

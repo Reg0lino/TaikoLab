@@ -493,8 +493,11 @@ def build_course(
         phrase_guard["protected_phrase_bars"] = {
             i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence
         } | {i for i, slot in enumerate(slots) if any(slot.start_sec < t < slot.end_sec for t in boundaries)} | locked_tom_bars | refined_bars
+    # Sprint 14E3: source roll evidence
+    roll_evidence_report = {}
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
         fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis,
+        roll_evidence_report=roll_evidence_report,
         **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {}),
         **phrase_guard,
         **({"audit": audit} if audit is not None else {}),
@@ -926,6 +929,8 @@ def build_course(
     build_report["active_recovery"] = active_recovery
     build_report["roll_spacing"] = roll_spacing
     build_report["extended_rolls"] = extended_rolls
+    roll_evidence_report["requested_density"] = (getattr(overrides,"fill_roll_density_by_course",{}) or {}).get(difficulty)
+    build_report["roll_evidence"] = roll_evidence_report
     build_report["effective_limits"] = {
         "rule_course": effective_rule_diff,
         "hori_base_nps": cfg.hori.max_nps_for(effective_rule_diff),

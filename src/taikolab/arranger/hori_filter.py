@@ -54,7 +54,7 @@ def _find_fill_roll_span(
 ) -> tuple[int, int, int, float, float] | None:
     """Return (start_slot, end_slot, hit_count, span_sec, avg_priority) for late-bar drum fills."""
     min_hits = 5
-    max_span_sec = min(1.35, (slot.end_sec - slot.start_sec) * 0.85)
+    max_span_sec = slot.end_sec - slot.start_sec
     drum_events = sorted(
         (
             (s_idx, candidate)
@@ -236,8 +236,14 @@ def build_ergonomic_measures_with_balloons(
     overrides: SongOverrides | None = None,
     *, protected_phrase_bars: set[int] | None = None,
     audit=None,
+    roll_evidence_report=None,
 ) -> tuple[list[ChartMeasure], list[int]]:
     """Apply Hori limits, phrasing, multi-drum fill rolls, and climax balloons."""
+    from .roll_evidence import RollEvidence
+    from collections import Counter
+    evidence = RollEvidence(slots, analysis)
+    rejected_rolls = Counter()
+    accepted_rolls = Counter()
     med_bar_hits, bar_drum_stats = _compute_song_drum_stats(analysis, slots)
     by_measure: list[dict[int, PlacedCandidate]] = [{} for _ in slots]
     for (m_idx, s_idx), cand in candidates.items():
@@ -246,9 +252,11 @@ def build_ergonomic_measures_with_balloons(
 
     roll_measures: set[int] = set()
     for m_idx, (slot, plan) in enumerate(zip(slots, plans)):
-        if plan.follow_mode == "chaos_roll" or (
-            plan.is_blast_zone and plan.fold_blasts_to_rolls and plan.max_nps >= 8.0
-        ):
+        # Explicit chaos-roll source mode remains available. Dense blast
+        # detection no longer automatically converts a bar into a roll.
+        if plan.is_blast_zone and plan.follow_mode != "chaos_roll":
+            rejected_rolls["auto_blast_simplified"] += 1
+        if plan.follow_mode == "chaos_roll":
             bar_dur = slot.end_sec - slot.start_sec
             if bar_dur >= cfg.hori.min_roll_duration_sec * 0.8 and len(by_measure[m_idx]) >= 4:
                 roll_measures.add(m_idx)
@@ -300,7 +308,10 @@ def build_ergonomic_measures_with_balloons(
             )
 
             found = None
-            if is_fill_outlier or plan.gp_tremolo:
+            if evidence.kinds[m_idx] in ("repeating_groove", "mixed_blast"):
+                rejected_rolls[evidence.kinds[m_idx]] += 1
+                continue
+            if hand_h >= 4 or plan.gp_tremolo:
                 found = _find_fill_roll_span(
                     bar_dict,
                     slot,
@@ -313,6 +324,13 @@ def build_ergonomic_measures_with_balloons(
                     sp = _slot_time(slot, s1) - _slot_time(slot, s0)
                     if sp >= cfg.hori.min_roll_duration_sec:
                         found = (s0, s1, len(keys), sp, 0.86)
+            if found is not None:
+                valid, reason = evidence.window(m_idx, _slot_time(slot, found[0]), _slot_time(slot, found[1]))
+                if not valid:
+                    rejected_rolls[reason] += 1
+                    found = None
+                else:
+                    accepted_rolls["hand_fill_candidates"] += 1
             if found is None:
                 found = _find_sustained_break_roll(
                     m_idx, bar_dict, slot, plan, analysis, cfg.hori.min_roll_duration_sec, overrides
@@ -451,9 +469,24 @@ def build_ergonomic_measures_with_balloons(
             roll_code = TaikoNote.DRUMROLL.value
 
         fill_roll_types[m_idx] = (start_slot, end_slot, roll_code)
-        for s_idx in range(start_slot, slots[m_idx].grid_size):
+        for s_idx in range(start_slot, end_slot + 1):
             by_measure[m_idx].pop(s_idx, None)
 
+    if roll_evidence_report is not None:
+        densities = [p.fill_roll_density for p in plans if p.fill_roll_density is not None]
+        roll_evidence_report.update({
+            "source_bar_types": dict(Counter(evidence.kinds)),
+            "requested_density": (getattr(overrides,"fill_roll_density_by_course",{}) or {}).get(difficulty),
+            "planned_density_range": [min(densities),max(densities)] if densities else None,
+            "legacy_roll_caps": sorted({p.max_fill_rolls for p in plans}),
+            "legacy_candidates": len(roll_candidates),
+            "legacy_selected": len(fill_roll_types),
+            "explicit_chaos_bars": len(roll_measures),
+            "accepted": dict(accepted_rolls),
+            "rejections": dict(rejected_rolls),
+            "selected_bars": [i+1 for i in sorted(fill_roll_types)],
+        })
+        print(f"[TaikoLab Roll Evidence] {difficulty}: {roll_evidence_report}",flush=True)
     if audit is not None:
         audit.pool("roll_pool", by_measure, roll_measures)
     items: list[tuple[float, float, int, int, PlacedCandidate]] = []

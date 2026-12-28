@@ -215,11 +215,11 @@ def build_measure_plans(
 
     max_fill_rolls = 3 if difficulty in ("easy", "normal") else 0
     base_fill_roll_density: float | None = None
-    if overrides and difficulty in overrides.fill_rolls_by_course:
-        max_fill_rolls = overrides.fill_rolls_by_course[difficulty]
-    elif overrides and difficulty in overrides.fill_roll_density_by_course:
+    if overrides and difficulty in overrides.fill_roll_density_by_course:
         base_fill_roll_density = overrides.fill_roll_density_by_course[difficulty]
         max_fill_rolls = 0
+    elif overrides and difficulty in overrides.fill_rolls_by_course:
+        max_fill_rolls = overrides.fill_rolls_by_course[difficulty]
     elif overrides and overrides.fill_rolls_per_course is not None:
         max_fill_rolls = overrides.fill_rolls_per_course
 
@@ -370,8 +370,6 @@ def build_measure_plans(
         if mode == "auto":
             if len(bar_drums) <= 2 and len(bar_vocals) >= 3:
                 mode = "vocals"
-            elif difficulty in ("hard", "oni", "ura") and is_blast and cfg.preset.fold_blasts_to_rolls:
-                mode = "chaos_roll"
             else:
                 mode = "hybrid" if difficulty in ("oni", "ura") else "drums"
 
@@ -395,11 +393,8 @@ def build_measure_plans(
             else cfg.preset.enable_big_notes
         )
         enable_big = base_big and (difficulty != "easy")
-        fold_blasts = (
-            overrides.fold_blasts_to_rolls
-            if overrides and overrides.fold_blasts_to_rolls is not None
-            else cfg.preset.fold_blasts_to_rolls
-        )
+        # Deprecated compatibility field. No automatic blast folding.
+        fold_blasts = False
         max_nps = base_max_nps
         sec_scroll_mult = 1.0
         sec_density_scale = 1.0
@@ -437,8 +432,6 @@ def build_measure_plans(
             drum_sens = rule_obj.drum_sensitivity
             vocal_sens = rule_obj.vocal_sensitivity
             enable_big = bool(base_big and rule_obj.enable_big_notes)
-            if rule_obj.fold_blasts_to_rolls is not None:
-                fold_blasts = rule_obj.fold_blasts_to_rolls
             if rule_obj.max_nps is not None:
                 max_nps = min(base_max_nps, rule_obj.max_nps) if difficulty == "easy" else rule_obj.max_nps
             sec_scroll_mult = rule_obj.scroll_multiplier
@@ -552,7 +545,7 @@ def build_measure_plans(
                 source_section=ov,
                 course_source_mode=base_mode,
                 quiet_guitar_behavior=sec_quiet_beh,
-                max_fill_rolls=max_fill_rolls,
+                max_fill_rolls=0 if sec_fill_roll_density is not None else max_fill_rolls,
                 groove_triple_density=(0.0 if sec_free_timing else sec_triple_density),
                 max_groove_triples=(None if (sec_triple_density is not None and sec_triple_density <= 0.0) else max_groove_triples),
                 groove_triple_complexity=sec_triple_comp,
