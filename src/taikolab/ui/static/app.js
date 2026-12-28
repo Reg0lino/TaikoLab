@@ -1653,12 +1653,13 @@ async function guidedAlignment(){
   const result=document.getElementById("guidedAlignmentResult");
   alignmentAnchorBusy=true;updateAlignmentAnchorUI();
   const mode=document.getElementById("guidedAlignmentMode").value;
-  result.textContent=(mode==="raw_midi_reseed"?"Reconstructing raw MIDI timing":"Polishing accepted timing")+" from highway #"+start+" at "+a.audio_time_sec.toFixed(4)+"s…";
+  const scope=document.getElementById("guidedAlignmentScope").value;
+  result.textContent=(mode==="raw_midi_reseed"?"Reconstructing raw MIDI timing":"Polishing accepted timing")+" from highway #"+start+" at "+a.audio_time_sec.toFixed(4)+"s"+(scope==="next_anchor"?" to next lock":" to song end")+"…";
   editorDiagnostic("editor",result.textContent+" Locked intro and existing notes preserved.");
   try{
     const res=await fetch(`/api/songs/${encodeURIComponent(state.songId)}/alignment/guided-preview`,{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart,source_bar_index:a.source_bar_index,mode})
+      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart,source_bar_index:a.source_bar_index,mode,scope})
     });
     const data=await res.json();
     if(!timingRequestCurrent(token)){result.textContent="Alignment preview discarded: chart changed.";return;}
@@ -1668,17 +1669,21 @@ async function guidedAlignment(){
     const details=q.mode==="raw_midi_reseed"&&q.source_seed_end_sec!=null
       ? ` Raw MIDI seed end ${q.source_seed_end_sec}s; previous end ${q.existing_end_sec}s; candidate end ${q.proposed_end_sec}s. Seed deviation ${q.max_seed_shift_ms}ms; worse evidence bars ${q.worse_evidence_bars??0}.`
       : "";
-    result.textContent=q.reason+stats+details;
+    const audit=q.match_audit;
+    const auditText=audit? `\nOne-to-one ±${audit.tolerance_ms}ms onset match: ${audit.before_matches}/${audit.expected} → ${audit.after_matches}/${audit.expected} (${audit.status.replaceAll("_"," ")}; flux proxy).` : "";
+    const windows=audit?.regressed_windows?.length ? "\nRegressed windows (1-based): "+audit.regressed_windows.map(w=>w.first_bar+"–"+w.last_bar+" ("+Math.round(w.before*100)+"% → "+Math.round(w.after*100)+"%)").join(", ") : "";
+    const range=`\nSource bar ${q.source_anchor_bar}; highway #${start} through boundary #${q.end_bar}.`;
+    result.textContent=q.reason+stats+details+range+auditText+windows;
     editorDiagnostic("editor","Guided alignment preview: "+result.textContent);
     if(!data.changed){showToast(q.reason);return;}
     const msg=`From highway #${start}: ${q.changed_barlines} barline(s) would move, maximum ${q.max_move_ms} ms.
-${q.evidence_bars} bars had kick/snare evidence.${stats}${details}
+${q.evidence_bars} bars had kick/snare evidence.${stats}${details}${range}${auditText}${windows}
 
 The opening, saved anchors, meter, note patterns and other difficulties stay intact; all difficulties share the corrected timing. Section boundaries and original analysis are not rewritten. This is a timing edit, not a new audio import. Verify by ear after applying. Undo restores the previous grid. Save/export when ready.`;
     if(!await labConfirm("Apply guided realignment?",msg,"Apply timing")){result.textContent="Preview discarded. Grid unchanged.";return;}
     if(!timingRequestCurrent(token)){result.textContent="Alignment preview discarded: chart changed.";return;}
     if(applyTimingBarlines(data.barline_times,"Guided Alignment from Anchor",{},null,false)){
-      result.textContent=`Applied ${q.changed_barlines} barline moves (max ${q.max_move_ms} ms).`+stats;
+      result.textContent=`Applied ${q.changed_barlines} barline moves (max ${q.max_move_ms} ms).`+stats+range+auditText;
       editorDiagnostic("editor",result.textContent);
       showToast("Guided timing applied. Listen, undo if needed, then save/export.");
     }else result.textContent="Grid rejected. Nothing changed.";

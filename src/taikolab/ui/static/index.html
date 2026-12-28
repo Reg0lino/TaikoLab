@@ -1232,6 +1232,10 @@
                 <option value="raw_midi_reseed">Rebuild timing from MIDI</option>
                 <option value="local_polish">Polish existing grid</option>
               </select>
+              <select id="guidedAlignmentScope" aria-label="Realignment range" title="Repair from this lock to song end, or only between this lock and the next locked source bar. Outside the range stays unchanged.">
+                <option value="to_end">To song end</option>
+                <option value="next_anchor">To next lock</option>
+              </select>
               <button type="button" id="btnGuidedAlignment" class="btn-primary" disabled title="Rebuild source timing from the selected locked bar or polish the existing grid. Preserves the intro, later locks and note slots. Review before applying.">Realign from Selected Anchor…</button>
             </div>
             <div id="guidedAlignmentResult" role="status" class="hint" style="color:#76d5f1;white-space:pre-wrap"></div>
@@ -1490,7 +1494,7 @@
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/diagnostics.js?v=sprint10"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint11g"></script>
+  <script src="/static/app.js?v=sprint13b"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

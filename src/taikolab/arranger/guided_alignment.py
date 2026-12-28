@@ -138,7 +138,70 @@ def propose(times, templates, meters, start, locks, t, bands, audio_duration, of
     return proposed.tolist(), summary
 
 
-def guided_preview(analysis, overrides, chart, source_index, audio_path, *, folder=None, mode="raw_midi_reseed"):
+def _class_peaks(t,bands):
+    """Sharper onset proxies from the same flux evidence (not ground truth)."""
+    from scipy.signal import find_peaks
+    if len(t)<3:return (np.array([]),np.array([]))
+    step=float(np.median(np.diff(t)))
+    if not np.isfinite(step) or step<=0:return (np.array([]),np.array([]))
+    output=[]
+    for band in bands[:2]:
+        positive=band[band>0]
+        floor=max(.035,.12*float(np.percentile(positive,75))) if len(positive) else .035
+        peaks,_=find_peaks(band,height=floor,prominence=.015,distance=max(1,round(.030/step)))
+        output.append(t[peaks])
+    return output
+
+
+def _unique_matches(grid,templates,start,end,offset,peaks,tolerance=.035):
+    """Ordered, one-to-one same-class event matching. No repeated credit."""
+    targets=[[],[]]
+    counts={i:0 for i in range(start,end)}
+    for i in range(start,end):
+        _,events=templates[i]
+        if len(events)<2 or len({k for _,k in events})<2:continue
+        for phase,k in events:
+            time=grid[i]+(grid[i+1]-grid[i])*phase+offset
+            targets[k].append((time,i))
+            counts[i]+=1
+    matched={i:0 for i in counts}
+    for rows,onsets in zip(targets,peaks):
+        j=0
+        for time,i in sorted(rows):
+            while j<len(onsets) and onsets[j]<time-tolerance:j+=1
+            if j<len(onsets) and onsets[j]<=time+tolerance:
+                matched[i]+=1
+                j+=1
+    return counts,matched
+
+
+def audit_candidate(old,new,templates,start,end,offset,t,bands):
+    """Guard already-good windows against overly optimistic onset scores."""
+    peaks=_class_peaks(t,bands)
+    counts,before=_unique_matches(old,templates,start,end,offset,peaks)
+    _,after=_unique_matches(new,templates,start,end,offset,peaks)
+    total=sum(counts.values());a=sum(before.values());b=sum(after.values())
+    summary={"method":"same-class flux peaks; heuristic, not independent ground truth",
+             "tolerance_ms":35,"expected":total,"before_matches":a,"after_matches":b,
+             "before_recall":round(a/max(1,total),3),"after_recall":round(b/max(1,total),3),
+             "regressed_windows":[],"status":"low_evidence"}
+    if total<24 or a<8:return summary
+    for left in range(start,end,4):
+        right=min(end,left+4)
+        n=sum(counts[i] for i in range(left,right))
+        if n<12:continue
+        x=sum(before[i] for i in range(left,right));y=sum(after[i] for i in range(left,right))
+        if x/n>=.60 and x-y>=4 and (x-y)/n>=.20:
+            summary["regressed_windows"].append({"first_bar":left+1,"last_bar":right,
+                "before":round(x/n,3),"after":round(y/n,3),"lost_matches":x-y})
+    if summary["regressed_windows"] or (a/total>=.50 and a-b>=5 and (a-b)/total>=.07):
+        summary["status"]="regression"
+    else:
+        summary["status"]="no_material_regression"
+    return summary
+
+
+def guided_preview(analysis, overrides, chart, source_index, audio_path, *, folder=None, mode="raw_midi_reseed", scope="to_end"):
     from taikolab.arranger.alignment_anchors import validate_anchors, verify_chart
     validate_anchors(analysis, overrides, chart)
     mapping, first = verify_chart(analysis, overrides, chart)
@@ -151,7 +214,15 @@ def guided_preview(analysis, overrides, chart, source_index, audio_path, *, fold
     start = by_source.get(source_index)
     if start is None or start not in locks:
         raise ValueError("Select an existing locked MIDI source bar.")
-    if len(first)-start > 600:
+    if scope=="to_end":
+        end=len(first)
+    elif scope=="next_anchor":
+        later=[i for i in locks if i>start]
+        if not later:raise ValueError("Lock a later source bar before using the next-anchor range.")
+        end=min(later)
+    else:
+        raise ValueError("Unknown alignment scope.")
+    if end-start > 600:
         raise ValueError("Guided repair currently supports up to 600 measures after the anchor.")
     times = [m.start_sec for m in first]+[first[-1].end_sec]
     if mode == "raw_midi_reseed":
@@ -164,12 +235,41 @@ def guided_preview(analysis, overrides, chart, source_index, audio_path, *, fold
         solver = propose
     else:
         raise ValueError("Unknown anchor alignment mode.")
+    from pathlib import Path
+    audio_path=Path(audio_path)
+    stat=audio_path.stat()
     t,bands,duration = audio_evidence(audio_path)
-    result, summary = solver(times, templates, [(m.numerator,m.denominator) for m in first],
-        start, locks, t,bands,duration, (overrides.global_offset_ms or 0)/1000,
-        fixed_tail=overrides.trim_end_sec is not None)
+    current=audio_path.stat()
+    if (stat.st_size,stat.st_mtime_ns)!=(current.st_size,current.st_mtime_ns):
+        raise ValueError("Source audio changed during analysis; retry with the original recording.")
+    cached=float(analysis.duration_sec)
+    if cached>0 and abs(cached-duration)>max(1.0,cached*.01):
+        raise ValueError(f"Decoded audio duration ({duration:.2f}s) differs from cached analysis ({cached:.2f}s). Verify the original recording before realigning.")
+    offset=(overrides.global_offset_ms or 0)/1000
+    scoped_locks={i for i in locks if i<=end}
+    scoped,summary=solver(times[:end+1],templates[:end],[(m.numerator,m.denominator) for m in first[:end]],
+                         start,scoped_locks,t,bands,duration,offset,
+                         fixed_tail=scope=="next_anchor" or overrides.trim_end_sec is not None)
+    result=list(scoped)+times[end+1:]
+    # The entire accepted grid must remain reconstructible and preserve both
+    # sides of a bounded repair, regardless of the solver's implementation.
+    fixed=set(range(start+1))|locks
+    if scope=="next_anchor" or overrides.trim_end_sec is not None:
+        fixed.update(range(end,len(times)))
+    if (len(result)!=len(times) or not np.isfinite(result).all() or
+        any(abs(result[i]-times[i])>1e-7 for i in fixed) or
+        any(result[i+1]-result[i]<.12-1e-7 for i in range(start,end))):
+        raise ValueError("Alignment proposal violates a saved anchor or grid boundary; no change made.")
     summary.setdefault("mode",mode)
-    summary["anchor_audio_sec"]=round(times[start]+(overrides.global_offset_ms or 0)/1000,4)
+    summary.update(scope=scope,end_bar=end,source_anchor_bar=source_index+1,
+                   anchor_audio_sec=round(times[start]+offset,4))
+    report=audit_candidate(times,result,templates,start,end,offset,t,bands)
+    summary["match_audit"]=report
+    if result!=times and report["status"]=="regression":
+        summary["candidate_changed_barlines"]=summary.get("changed_barlines",0)
+        summary["changed_barlines"]=0
+        summary["reason"]="Candidate rejected: one-to-one onset matching detected a material regression. Existing grid unchanged. Try a shorter locked range."
+        result=list(times)
     # Verify the exact future grid before returning. Notes and all course metadata stay intact.
     if result != times:
         ov=overrides.model_copy(deep=True)

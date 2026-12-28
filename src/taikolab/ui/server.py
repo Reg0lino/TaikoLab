@@ -517,6 +517,7 @@ class GuidedAlignmentRequest(BaseModel):
     chart_snapshot: TaikoChart
     source_bar_index: int
     mode: str = "raw_midi_reseed"
+    scope: str = "to_end"
 
 
 class MeterPairRequest(BaseModel):
@@ -2588,7 +2589,7 @@ def create_app() -> FastAPI:
             if not audio.is_file():
                 raise HTTPException(404, "Original decoded workspace audio not found.")
             return guided_preview(analysis, req.overrides, req.chart_snapshot,
-                                  req.source_bar_index, audio, folder=folder, mode=req.mode)
+                                  req.source_bar_index, audio, folder=folder, mode=req.mode, scope=req.scope)
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
 
