@@ -50,6 +50,9 @@ def arrange_doublepace(data,bars,measures,plans,candidates,blocked,bounds,strict
                 c=candidates.get((i,k+h*n))
                 if c is not None:vc[j,k]=c
     recognized=set();eligible=set();chosen={};vtrace={};skipped=Counter()
+    from .section_motifs import section_identity
+    block_motifs={}
+    marker_labels={m["bar"]-1:section_identity(m["label"]) for m in markers}
     local={"changed":0,"removed":0,"added":0,"expanded":0,"selected_patterns":{}}
     for first,end in _windows(bars,markers,max(8,len(bars))):
         origin=next((m["bar"]-1 for m in reversed(markers) if m["bar"]<=first+1),None)
@@ -80,7 +83,8 @@ def arrange_doublepace(data,bars,measures,plans,candidates,blocked,bounds,strict
                 else:chunks[-1][1].append(j)
             for _,chunk in chunks:
                 phases={j:j-2*origin for j in chunk}
-                chosen.update(arrange_chunk(vm,vp,vc,raw,chunk,phases,hat_full,True,vtrace,local))
+                chosen.update(arrange_chunk(vm,vp,vc,raw,chunk,phases,hat_full,True,vtrace,local,
+                                            motif_store=block_motifs,section_at=lambda j:marker_labels.get(origin)))
             start=stop
     report["recognized_logical_bars"]=len(recognized)
     report["recognized_source_bars"]=len({j//2 for j in recognized})
@@ -89,7 +93,7 @@ def arrange_doublepace(data,bars,measures,plans,candidates,blocked,bounds,strict
     report["eligible_source_bars"]=len({j//2 for j in eligible})
     report["eligible_logical_bars"]=len(eligible)
     detail=local.get("groove_blocks",{})
-    for key in ("scheduled_calls","committed_calls","patterns"):
+    for key in ("scheduled_calls","committed_calls","patterns","motif_reused","motif_fallbacks","within_call_reused"):
         report[key]=detail.get(key,{} if key=="patterns" else 0)
     def loc(j):return {"bar":(j-1)//2+1,"half":(j-1)%2+1}
     report["blocks"]=[[loc(j) for j in group] for group in detail.get("blocks",[])]

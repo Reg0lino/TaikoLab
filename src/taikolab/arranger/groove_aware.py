@@ -258,6 +258,7 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
                 out[i]=measures[i].model_copy(update={"notes":notes})
     if not runs:return out,stats
     memory=MotifMemory(data,bars)
+    block_motifs={}
     for run in runs:
         eligible=[]
         stats["runs"]+=1
@@ -290,7 +291,8 @@ def apply_groove_aware(analysis,measures,plans,candidates,overrides,protected_ba
             if plans[chunk[0]].groove_triple_style==BLOCK_STYLE:
                 from .groove_blocks import arrange_chunk
                 selected=arrange_chunk(measures,plans,candidates,rows,chunk,phases,
-                                       hat_full,fast_run(run),trace,stats)
+                                       hat_full,fast_run(run),trace,stats,
+                                       motif_store=block_motifs,section_at=lambda i:memory.position(i)[0])
                 if claimed_bars is not None:claimed_bars.update(chunk)
                 for i,notes in selected.items():
                     out[i]=measures[i].model_copy(update={"notes":notes})
