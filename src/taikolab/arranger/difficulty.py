@@ -600,6 +600,19 @@ def build_course(
     if meter_stats["eligible"] or meter_stats.get("compound_claimed"):
         groove_stats["meter_pockets"] = meter_stats
         print(f"[TaikoLab Meter Pockets] {effective_rule_diff}: {meter_stats}")
+    if effective_rule_diff == "ura":
+        from .ura_development import apply_ura_development
+        from .odd_meter_pockets import _compound_sections
+        ura_stats = apply_ura_development(
+            measures, slots, plans, fused, overrides,
+            protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
+            source_pattern_bars | evidence_bars | paced_bars,
+            report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+            variation=variation_intensity,
+            section_keys=_compound_sections(analysis, measures, warped),
+        )
+        groove_stats["ura_development"] = ura_stats
+        print(f"[TaikoLab Ura Development] {ura_stats}", flush=True)
     if audit is not None:
         audit.measures("patterns", measures)
 

@@ -1868,7 +1868,7 @@ function updateSelectionUI() {
   const canTransfer = (state.data?.chart?.courses?.length || 0)>1;
   document.getElementById("btnSendSelection").disabled = !canTransfer || count===0;
   document.getElementById("btnSendSection").disabled = !canTransfer || !selectedSectionRange();
-  for (const id of ["btnApplyKaBalance","btnShuffleKaBalance","btnApplySelectionComplexity","btnSmallSelection"])
+  for (const id of ["btnApplyKaBalance","btnShuffleKaBalance","btnApplySelectionComplexity","btnSmallSelection","btnBigSelection"])
     document.getElementById(id).disabled = state.selectedKeys.size===0;
   document.getElementById("btnInchLeft").disabled = disabled;
   document.getElementById("btnInchRight").disabled = disabled;
@@ -6248,14 +6248,15 @@ function activeSelectedNotes() {
   }
   return {course,selected};
 }
-function applySelectionColorAdjustments(shuffle=false,smallOnly=false) {
+function applySelectionColorAdjustments(shuffle=false,smallOnly=false,bigOnly=false) {
   if(!selectionOperationReady())return;
   const active=activeSelectedNotes();if(!active||!active.selected.length)return;
   const {course,selected}=active;
-  const changes=smallOnly?selected.filter(n=>n.code>2).map(n=>({...n,newCode:n.code-2})):
+  const changes=smallOnly?selected.filter(n=>n.code===3||n.code===4).map(n=>({...n,newCode:n.code-2})):
+    bigOnly?selected.filter(n=>n.code===1||n.code===2).map(n=>({...n,newCode:n.code+2})):
     TaikoSelectionTools.colorPlan(selected,Number(document.getElementById("selectionKa").value),shuffle,shuffle?Math.floor(Math.random()*0xffffffff):0);
   if(!changes.length)return showToast("Selection already matches this color/size setting.");
-  saveUndoPoint(smallOnly?"Make selected notes small":shuffle?"Shuffle selected colors":"Apply selected Ka balance");
+  saveUndoPoint(smallOnly?"Make selected notes small":bigOnly?"Make selected notes big":shuffle?"Shuffle selected colors":"Apply selected Ka balance");
   const ledger=state.data.overrides.note_edits ||= {};
   for(const n of changes){ledger[n.key]=n.newCode;course.measures[n.mIdx].notes[n.sIdx]=n.newCode;}
   finishLocalNoteEdit();
@@ -6728,12 +6729,14 @@ function handleCanvasPointerDown(event) {
   if (wavesurfer?.isPlaying()) wavesurfer.pause();
 
   if (event.ctrlKey || event.metaKey) {
-    state.drag = {kind:"marquee",startX:x,startY:y,currentX:x,currentY:y,additive:event.shiftKey,moved:false};
+    const additive = Boolean(state.selectedKeys.size || state.selectedRollKeys.size || getOverwriteRange());
+    state.drag = {kind:"marquee",startX:x,startY:y,currentX:x,currentY:y,additive,moved:false};
     canvas.setPointerCapture(event.pointerId);
     event.preventDefault();
     return;
   }
-  if (state.activeTool === "grid") {
+  const note = findNoteAt(x, y);
+  if (state.activeTool === "grid" && !note) {
     const barline = findBarlineAt(x);
     if (!barline) return;
     const course = getActiveCourse();
@@ -6763,8 +6766,7 @@ function handleCanvasPointerDown(event) {
     return;
   }
 
-  const note = findNoteAt(x, y);
-  const roll = findRollAt(x, y);
+  const roll = note ? null : findRollAt(x, y);
   if (note?.identityAmbiguous || roll?.identityAmbiguous) {
     showToast("Multiple manual note positions collapse onto this display slot. Rebuild the chart before editing it.");
     return;
@@ -6804,8 +6806,8 @@ function handleCanvasPointerDown(event) {
   const selectedTarget = note
     ? state.selectedKeys.has(note.key)
     : roll && state.selectedRollKeys.has(roll.startKey);
-  // Grid and Erase have already returned above. A selected group can be
-  // moved in every other tool, including Don/Ka after Ctrl+drag selection.
+  // Grid barlines and Erase have already returned. Dragging a selected ordinary
+  // note in Grid mode moves its selection, not the barline underneath.
   if (selectedTarget && totalSel > 1) {
     state.drag = { kind: "group-move", startPoint: point, startX: x, currentPoint: point, moved: false };
     canvas.setPointerCapture(event.pointerId);
@@ -6861,7 +6863,7 @@ function handleCanvasPointerMove(event) {
     if (event.ctrlKey || event.metaKey) {
       canvas.style.cursor = "crosshair";
     } else if (state.activeTool === "grid") {
-      canvas.style.cursor = findBarlineAt(x) ? "ew-resize" : "default";
+      canvas.style.cursor = findNoteAt(x,y) ? "grab" : findBarlineAt(x) ? "ew-resize" : "default";
     } else if (state.activeTool === "select") {
       const roll = findRollAt(x, y);
       if (roll && (Math.abs(x - roll.x1) <= ROLL_EDGE_HIT_PX || Math.abs(x - roll.x2) <= ROLL_EDGE_HIT_PX)) {
@@ -7414,6 +7416,7 @@ document.getElementById("btnSendSection").addEventListener("click",()=>{
   const sec=state.data?.overrides?.sections?.[state.selectedSectionIdx];if(sec)sendChartRange(sec);
 });
 document.getElementById("btnSmallSelection").addEventListener("click",()=>applySelectionColorAdjustments(false,true));
+document.getElementById("btnBigSelection").addEventListener("click",()=>applySelectionColorAdjustments(false,false,true));
 document.getElementById("btnApplyKaBalance").addEventListener("click",()=>applySelectionColorAdjustments());
 document.getElementById("btnShuffleKaBalance").addEventListener("click",()=>applySelectionColorAdjustments(true));
 document.getElementById("btnApplySelectionComplexity").addEventListener("click",applySelectionRhythm);

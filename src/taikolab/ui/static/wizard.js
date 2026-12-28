@@ -135,6 +135,8 @@ function renderSourceNotes(){
     note.style.color=item&&["fallback","decoded","missing"].includes(item.status)?"#f0b35c":"";
     note.title=item?.original?"Original: "+item.original:"";
     document.getElementById("btnFind"+name).disabled=!activeWorkspace;
+    const browse=document.getElementById("btnBrowse"+name);
+    browse.title="Choose "+name+" source. Last external folder: "+(wizardState.directories[kind]||"not set");
   }
 }
 function closeSourceRecovery(){
@@ -1080,7 +1082,10 @@ function setupEventListeners() {
       if (res.ok) {
         const json = await res.json();
         if (json.path) {
-          if (json.remembered_directory) wizardState.directories[endpoint]=json.remembered_directory;
+          if (json.remembered_directory) {
+            wizardState.directories[endpoint]=json.remembered_directory;
+            renderSourceNotes();
+          }
           if (activeWorkspace!==browseWorkspace||wizardState.building)return;
           if (activeWorkspace&&endpoint in sourceFields) {
             await chooseReplacement(endpoint,json.path);

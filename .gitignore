@@ -1,4 +1,4 @@
-﻿.venv/
+.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -81,3 +81,4 @@ src/taikolab/ui/static/assets/mario.png
 # checklist
 /12-28 checklist.html
 TaikoLab-Branch-regression-checklist.txt
+/configs/source_browse_folders.json

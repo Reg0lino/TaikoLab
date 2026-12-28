@@ -793,14 +793,16 @@ def create_app() -> FastAPI:
         edition = get_install_edition(cfg.root_dir)
         prefs = load_wizard_preferences(cfg.root_dir)
         controls = prefs.get("chart_controls") or {}
+        from taikolab.ui.source_folders import remembered_folder
+        workspace_root = cfg.song_dir("placeholder").parent
         from taikolab.metadata import get_saved_audiometa_api_key
         return {
             "songs_dir": cfg.settings.opentaiko_songs_dir,
             "audiometa_key_saved": bool(get_saved_audiometa_api_key()),
-            "audio_directory": prefs.get("last_audio_directory", ""),
-            "midi_directory": prefs.get("last_midi_directory", ""),
-            "gp_directory": prefs.get("last_gp_directory", ""),
-            "musicxml_directory": prefs.get("last_musicxml_directory", ""),
+            "audio_directory": remembered_folder(cfg.root_dir, workspace_root, "audio", prefs),
+            "midi_directory": remembered_folder(cfg.root_dir, workspace_root, "midi", prefs),
+            "gp_directory": remembered_folder(cfg.root_dir, workspace_root, "gp", prefs),
+            "musicxml_directory": remembered_folder(cfg.root_dir, workspace_root, "musicxml", prefs),
             "scene_preset": controls.get("scene_preset", "MARIO"),
             "chart_controls": controls,
             "edition": edition,
@@ -850,12 +852,11 @@ def create_app() -> FastAPI:
         from taikolab.ui.source_recovery import EXTENSIONS, inside
         cfg = load_config()
         workspace_root = cfg.song_dir("placeholder").parent
+        from taikolab.ui.source_folders import initial_folder, remember_folder
         if kind in EXTENSIONS:
             prefs = load_wizard_preferences(cfg.root_dir)
-            saved_dir = prefs.get(f"last_{kind}_directory")
-            start_dir = next((d for d in (saved_dir, start_dir)
-                              if isinstance(d, str) and d and Path(d).is_dir()
-                              and not inside(d, workspace_root)), None)
+            start_dir = initial_folder(cfg.root_dir, workspace_root, kind, prefs, start_dir)
+            print(f"[TaikoLab Sources] {kind} Browse starts in: {start_dir}", flush=True)
 
         if kind == "audio":
             path_str = filedialog.askopenfilename(
@@ -909,8 +910,9 @@ def create_app() -> FastAPI:
             directory = str(Path(path_str).parent)
             if not inside(directory, workspace_root):
                 try:
-                    save_wizard_preferences(cfg.root_dir, **{f"last_{kind}_directory": directory})
-                    remembered_directory = directory
+                    remembered_directory = remember_folder(cfg.root_dir, workspace_root, kind, path_str)
+                    if remembered_directory:
+                        print(f"[TaikoLab Sources] {kind} Browse remembered: {remembered_directory}", flush=True)
                 except (OSError, ValueError) as exc:
                     print(f"[TaikoLab Sources] Could not save {kind} browse directory: {exc}")
         root.destroy()
@@ -934,8 +936,9 @@ def create_app() -> FastAPI:
         original = details[kind]["original"]
         prefs = load_wizard_preferences(cfg.root_dir)
         directory = str(payload.get("directory") or "")
+        from taikolab.ui.source_folders import remembered_folder
         roots = [directory] if directory else [str(Path(original).parent) if original else "",
-                                               prefs.get(f"last_{kind}_directory") or ""]
+                                               remembered_folder(cfg.root_dir, workspace, kind, prefs)]
         return find_candidates(kind, roots, analysis.get("artist"), analysis.get("title"),
                                float(analysis.get("duration_sec") or 0), workspace)
 
