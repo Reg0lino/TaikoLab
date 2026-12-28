@@ -77,3 +77,6 @@ src/taikolab/ui/static/assets/mario.png
 /logs/alignment-research/
 /TaikoLab_Alignment_Research_*.py
 /Apply_TaikoLab_*.py
+
+# checklist
+/12-28 checklist.html
