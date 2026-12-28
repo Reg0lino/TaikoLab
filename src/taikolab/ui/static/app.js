@@ -1719,8 +1719,8 @@ const timingReviewNames={weak:"Weak match",review:"Review",offset_candidate:"Off
 const timingReviewIssues=new Set(["weak","review","offset_candidate","unverified","geometry","phase_candidate"]);
 function timingReviewMatches(w,filter){
   return filter==="all"||(filter==="issues"&&timingReviewIssues.has(w.status))||
-    filter===w.status||(filter==="weak"&&w.captured_status==="weak")||
-    (filter==="offset_candidate"&&w.flux_alternative_ms!=null)||
+    filter===w.status||(filter==="weak"&&(w.captured_status==="weak"||w.detector_status==="weak"))||
+    (filter==="offset_candidate"&&(w.flux_alternative_ms!=null||w.alternative_ms!=null))||
     (filter==="phase_candidate"&&w.captured_status==="alternative");
 }
 function timingReviewRows(){
@@ -1779,7 +1779,7 @@ async function scanTimingReview(){
     if(!res.ok)throw Error(typeof report.detail==="string"?report.detail:"Timing review failed.");
     timingReviewState={data:state.data,seq:state.editSeq,song:state.songId,report};
     refreshTimingReview(true);
-    editorDiagnostic("editor","Timing review: "+report.windows.length+" windows; "+report.windows.filter(w=>timingReviewIssues.has(w.status)).length+" to review. "+report.source+". Captured detector windows="+(report.captured_windows??0)+"; geometry bars="+(report.geometry_bars||[]).join(",")+"; "+JSON.stringify(report.status_counts||{})+". No edits.");
+    editorDiagnostic("editor","Timing review: "+report.windows.length+" windows; "+report.windows.filter(w=>timingReviewIssues.has(w.status)).length+" to review. "+report.source+". Saved detector windows="+(report.detector_windows??0)+"; captured detector windows="+(report.captured_windows??0)+"; geometry bars="+(report.geometry_bars||[]).join(",")+"; "+JSON.stringify(report.status_counts||{})+". No edits.");
   }catch(e){
     if(timingRequestCurrent(token)){status.textContent=e.message;editorDiagnostic("error",e.message);}
   }finally{

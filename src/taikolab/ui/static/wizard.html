@@ -112,6 +112,9 @@
                   <option value="local_guarded" title="Audio evidence with stronger source-tempo protection; conservative regional acceptance.">Local: Source-Guarded (Experimental)</option>
                   <option value="local_drift" title="Source-guarded repair plus scans of regular eight-bar windows, to catch subtle local drift.">Local: Drift Scan (Experimental)</option>
                   <option value="local_compare" title="Report geometry and audio candidates, including regular drift windows. Does not apply grid corrections.">Compare Local Methods (Diagnostics Only)</option>
+                  <option value="targeted_compare" title="Scan source-relative geometry and weak windows with the existing class-aware drum detector. Report only; do not alter the grid.">Targeted Repair (Compare Only)</option>
+                  <option value="targeted_geometry" title="Repair distorted bars before event warping only when detector evidence and source geometry support the change. Protect opening and region endpoints.">Targeted Repair (Geometry)</option>
+                  <option value="targeted_drift" title="Also test up to eight weak four-bar windows with the same guarded detector search. This is experimental.">Targeted Repair (Geometry + Drift)</option>
                 </select>
               </label>
             </div>

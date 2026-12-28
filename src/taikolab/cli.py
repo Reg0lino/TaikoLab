@@ -55,6 +55,7 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
             gp_path=Path(args.gp) if getattr(args, "gp", None) else find_staged_gp_input(song_dir),
             **({"musicxml_path": Path(args.musicxml)} if getattr(args, "musicxml", None) else {}),
             **({"edge_refine": True} if getattr(args, "edge_refine", False) else {}),
+            **({"targeted_repair": args.alignment_engine} if getattr(args, "alignment_engine", "legacy") in ("targeted_compare", "targeted_geometry", "targeted_drift") else {}),
         )
     except AudioDecodeError as exc:
         print(str(exc), file=sys.stderr)
@@ -62,7 +63,7 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
     # Experimental alignment is invoked only after an explicit MIDI import.
     if getattr(args, "alignment_engine", "legacy") != "legacy" and args.offset is not None:
         print("[TaikoLab Alignment] Explicit manual offset protected; experimental pass skipped.", flush=True)
-    elif getattr(args, "alignment_engine", "legacy") != "legacy":
+    elif getattr(args, "alignment_engine", "legacy") not in ("legacy", "targeted_compare", "targeted_geometry", "targeted_drift"):
         try:
             from taikolab.ingest.alignment.experimental_alignment import run_pipeline_alignment
             run_pipeline_alignment(song_dir, cfg.root_dir, args.alignment_engine)
@@ -208,7 +209,7 @@ def main() -> None:
     p_tab.add_argument("--edge-refine", action="store_true",
                        help="Experimental pitched-onset refinement of the intro and outro")
     p_tab.add_argument("--alignment-engine", default="legacy",
-                       choices=("legacy", "adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare"),
+                       choices=("legacy", "adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare", "targeted_compare", "targeted_geometry", "targeted_drift"),
                        help="Opt-in continuous alignment research; existing importer remains fallback")
     p_tab.add_argument("--no-alignment-cache", action="store_true", help="Recompute expensive audio-only alignment stages instead of reusing results")
     p_tab.set_defaults(func=_cmd_import_tab)

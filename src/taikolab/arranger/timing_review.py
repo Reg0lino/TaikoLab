@@ -184,7 +184,7 @@ def captured_phase_windows(analysis, mapping, times, offset, audio_path, folder)
     return windows,f"Captured detector evidence reused in {len(windows)} unchanged windows."
 
 
-def combine_review_evidence(rows, captured, flags):
+def combine_review_evidence(rows, captured, flags, primary_detector=False):
     """Retain actual detector evidence; permissive flux cannot veto a weak audit."""
     from collections import Counter
     for row in rows:
@@ -194,10 +194,24 @@ def combine_review_evidence(rows, captured, flags):
         row["evidence"]="flux proxy"
         row["detail"]=""
         phase=captured.get((a,b))
-        if phase is None and row["status"]=="supported":
+        if primary_detector:
+            row["flux_recall"]=None
+            row["flux_alternative_ms"]=None
+            row["evidence"]="saved class detector"
+            row["detector_status"]=row["status"]
+            row["detail"]="Current grid scored using verified saved detector; verify by ear. "
+            if phase is not None:
+                row["captured_status"]=phase.get("status")
+                if phase.get("status")=="alternative":
+                    row["status"]="phase_candidate"
+                    row["detail"]+=f"Whole-bar alternative {phase.get('shift',0):+d} bars (review only). "
+                elif phase.get("status") in ("ambiguous","unsearchable") and row["status"]=="supported":
+                    row["status"]="review"
+                    row["detail"]+="Captured whole-bar phase ambiguous. "
+        if not primary_detector and phase is None and row["status"]=="supported":
             row["status"]="proxy_only"
             row["detail"]="High flux recall alone does not verify drum alignment. "
-        if phase is not None:
+        if not primary_detector and phase is not None:
             status=phase.get("status")
             baseline=phase.get("baseline")
             row["captured_status"]=status
@@ -277,14 +291,24 @@ def timing_review(analysis, overrides, chart, audio_path, folder):
         if m.free_timing or (i==len(first)-1 and overrides.trim_end_sec is not None):
             templates[i]=(templates[i][0],[])
     stat=audio_path.stat()
-    t,bands,duration=audio_evidence(audio_path)
+    detector=None
+    if not legacy and source=="verified raw MIDI":
+        from taikolab.ingest.alignment.targeted_repair import load_detector
+        detector,detector_note=load_detector(folder,analysis,audio_path)
+        note=(note+" "+detector_note).strip()
+    if detector is None:
+        t,bands,duration=audio_evidence(audio_path)
+        peaks=_class_peaks(t,bands)
+    else:
+        peaks=detector
+        duration=analysis.duration_sec
     current=audio_path.stat()
     if (stat.st_size,stat.st_mtime_ns)!=(current.st_size,current.st_mtime_ns):
         raise ValueError("Source audio changed during review; run again.")
     if abs(analysis.duration_sec-duration)>max(1.,analysis.duration_sec*.01):
         raise ValueError("Decoded audio duration differs from cached analysis. Verify the recording.")
     offset=(overrides.global_offset_ms or 0)/1000
-    rows=review_windows(times,templates,_class_peaks(t,bands),offset,duration)
+    rows=review_windows(times,templates,peaks,offset,duration)
     captured = {}
     # Cache only original detector results, after exact score/audio identity checks.
     if not legacy and source=="verified raw MIDI":
@@ -300,11 +324,14 @@ def timing_review(analysis, overrides, chart, audio_path, folder):
         note=(note+" "+capture_note).strip()
     else:
         flags={}
-    stats=combine_review_evidence(rows,captured,flags)
-    print(f"[TaikoLab Timing Review] {stats}; captured={len(captured)}/{len(rows)}; "
+    stats=combine_review_evidence(rows,captured,flags,primary_detector=detector is not None)
+    detector_windows=len(rows) if detector is not None else 0
+    print(f"[TaikoLab Timing Review] {stats}; saved detector={detector_windows}/{len(rows)}; captured={len(captured)}/{len(rows)}; "
           f"geometry bars={sorted(flags)}; no edits.")
     if flags:
         print("[TaikoLab Timing Review] Source-relative bar geometry: "+str(list(flags.values())))
     return {"windows":rows,"source":source,"note":note,"tolerance_ms":35,"can_pin":not legacy,
-            "status_counts":stats,"captured_windows":len(captured),"geometry_bars":sorted(flags),
-            "method":"Captured class-aware detector audit where valid; fresh flux proxy and raw source geometry. No score proves alignment. Verify by ear."}
+            "status_counts":stats,"captured_windows":len(captured),"detector_windows":detector_windows,"geometry_bars":sorted(flags),
+            "method":("Verified saved class detector on current grid; raw source geometry. " if detector is not None else
+                      "Captured class-aware detector audit where valid; fresh flux proxy and raw source geometry. ")
+                     +"No score proves alignment. Verify by ear."}

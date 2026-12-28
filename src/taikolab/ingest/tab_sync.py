@@ -2952,6 +2952,7 @@ def import_midi_aligned(
     gp_path: Path | None = None,
     musicxml_path: Path | None = None,
     edge_refine: bool = False,
+    targeted_repair: str | None = None,
 ) -> SongAnalysis:
     """Parse a MIDI tab and align it to real audio via SyncToolbox Chroma+Onset DTW."""
     if not midi_path.exists():
@@ -3238,6 +3239,37 @@ def import_midi_aligned(
             for diagnostic in edge_diagnostics:
                 print(f"[TaikoLab Alignment] {diagnostic}")
 
+        if targeted_repair:
+            try:
+                from taikolab.ingest.alignment.targeted_repair import refine, write_report
+                cm, ca, repair_report = refine(
+                    knots_m, knots_a, bars, drums, real_drums, duration,
+                    protected_through, targeted_repair,
+                )
+                if repair_report["applied_boundaries"] and opening is not None and not opening_valid(cm, ca, bars, opening):
+                    repair_report["applied_boundaries"] = 0
+                    repair_report["reason"] = "Opening constraint rejected combined candidate"
+                    for rec in repair_report["regions"]:
+                        if rec.pop("accepted", False):
+                            rec["reason"] = repair_report["reason"]
+                elif repair_report["applied_boundaries"]:
+                    knots_m, knots_a = cm, ca
+                for rec in repair_report["regions"]:
+                    print(f"[TaikoLab Targeted Drift] {rec}", flush=True)
+                summary = (f"Targeted drift: mode={targeted_repair}; "
+                           f"geometry bars={repair_report.get('geometry_bars_1based', [])}; "
+                           f"regions={len(repair_report['regions'])}; "
+                           f"applied boundaries={repair_report['applied_boundaries']}; "
+                           f"{repair_report.get('reason', '')}")
+                intro_diagnostics += (summary,)
+                print(f"[TaikoLab Targeted Drift] {summary}", flush=True)
+                try:
+                    print(f"[TaikoLab Targeted Drift] Logs: {write_report(song_dir, repair_report)}", flush=True)
+                except OSError as exc:
+                    print(f"[TaikoLab Targeted Drift] Report unavailable: {exc}", flush=True)
+            except Exception as exc:
+                print(f"[TaikoLab Targeted Drift] Experimental pass unavailable: {exc}", flush=True)
+
     def warp(t: float) -> float:
         if len(knots_m) > 1 and t < knots_m[0]:
             slope = (knots_a[1] - knots_a[0]) / (knots_m[1] - knots_m[0])
@@ -3473,6 +3505,16 @@ def import_midi_aligned(
         except OSError as exc:
             print(f"[TaikoLab Alignment] Sidecar unavailable; legacy analysis retained: {exc}")
         else:
+            try:
+                import json as _detector_json
+                from taikolab.ingest.alignment.targeted_repair import detector_payload
+                evidence = detector_payload(artifact, real_drums)
+                if evidence is not None:
+                    atomic_write_bytes(song_dir / "timing_detector.json",
+                                       _detector_json.dumps(evidence).encode("utf-8"))
+                    print(f"[TaikoLab Timing Review] Saved detector evidence: {len(evidence['kick'])} kick, {len(evidence['snare'])} snare.")
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                print(f"[TaikoLab Timing Review] Detector sidecar unavailable: {exc}")
             print(f"[TaikoLab Alignment] Captured {len(artifact.source_bars)} raw bars, "
                   f"{len(artifact.output_bars)} output spans ({artifact.solver}).")
             for diagnostic in artifact.diagnostics:

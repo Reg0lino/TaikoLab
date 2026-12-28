@@ -1331,7 +1331,7 @@ def create_app() -> FastAPI:
             if musicxml_src is not None:
                 cmd.extend(("--musicxml", str(song_dir / f"input{musicxml_src.suffix.lower()}")))
             alignment_engine = str(payload.get("alignment_engine", "legacy"))
-            if alignment_engine in ("adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare"):
+            if alignment_engine in ("adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare", "targeted_compare", "targeted_geometry", "targeted_drift"):
                 cmd.extend(("--alignment-engine", alignment_engine))
             if payload.get("reuse_alignment_cache", True) is False:
                 cmd.append("--no-alignment-cache")
