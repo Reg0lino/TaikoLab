@@ -32,8 +32,10 @@ def _cmd_analyze(args: argparse.Namespace) -> None:
 
 def _cmd_import_tab(args: argparse.Namespace) -> None:
     from taikolab.ingest.tab_sync import AudioDecodeError, import_midi_aligned
+    from taikolab.ingest.alignment.alignment_stage_cache import configure
 
     cfg = load_config(args.preset)
+    configure(cfg.root_dir, not getattr(args, "no_alignment_cache", False))
     song_dir = cfg.song_dir(args.song)
     use_stems = bool(getattr(args, "use_stems", False))
     ingest_mode = getattr(args, "ingest_mode", None)
@@ -58,7 +60,9 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from None
     # Experimental alignment is invoked only after an explicit MIDI import.
-    if getattr(args, "alignment_engine", "legacy") != "legacy":
+    if getattr(args, "alignment_engine", "legacy") != "legacy" and args.offset is not None:
+        print("[TaikoLab Alignment] Explicit manual offset protected; experimental pass skipped.", flush=True)
+    elif getattr(args, "alignment_engine", "legacy") != "legacy":
         try:
             from taikolab.ingest.alignment.experimental_alignment import run_pipeline_alignment
             run_pipeline_alignment(song_dir, cfg.root_dir, args.alignment_engine)
@@ -201,8 +205,9 @@ def main() -> None:
     p_tab.add_argument("--edge-refine", action="store_true",
                        help="Experimental pitched-onset refinement of the intro and outro")
     p_tab.add_argument("--alignment-engine", default="legacy",
-                       choices=("legacy", "adaptive", "combined", "harmonic", "percussion", "compare"),
+                       choices=("legacy", "adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare"),
                        help="Opt-in continuous alignment research; existing importer remains fallback")
+    p_tab.add_argument("--no-alignment-cache", action="store_true", help="Recompute expensive audio-only alignment stages instead of reusing results")
     p_tab.set_defaults(func=_cmd_import_tab)
 
     p_ar = sub.add_parser("arrange", help="Generate .tja quickly from cached analysis.json")

@@ -72,6 +72,8 @@ def apply_grid(analysis, ov, rows, candidate):
 
 def run_pipeline_alignment(folder,root,mode):
     if mode=='legacy':return
+    from .local_alignment import MODES as LOCAL_MODES, run_local
+    if mode in LOCAL_MODES:return run_local(folder,root,mode)
     if mode not in MODES:raise ValueError('Unknown alignment mode')
     from taikolab.schemas import SongAnalysis,SongOverrides
     base=Path(root)/'logs'/'alignment-research';run=base/(datetime.now().strftime('%Y%m%d_%H%M%S_%f')+'_13D4');run.mkdir(parents=True)

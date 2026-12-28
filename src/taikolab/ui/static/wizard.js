@@ -1264,6 +1264,7 @@ async function startBuild() {
     artist,
     songs_dir: songsDir,
     alignment_engine: document.getElementById("alignmentEngineSelect")?.value || "legacy",
+    reuse_alignment_cache: document.getElementById("chkReuseAlignmentCache")?.checked ?? true,
     ingest_mode: wizardState.edition === "ML"
       ? document.getElementById("ingestModeSelect").value
       : "cpu_hpss",

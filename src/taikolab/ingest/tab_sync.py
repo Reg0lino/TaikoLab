@@ -1701,6 +1701,9 @@ def _detect_audio_energy_drops(audio_path: Path) -> list[float]:
         return []
 
 
+from taikolab.ingest.alignment.alignment_stage_cache import cache_beats, cache_harmonic, cache_drums
+
+@cache_beats
 def _extract_audio_beats_for_sync(
     audio_path: Path,
     duration_sec: float,
@@ -1720,6 +1723,7 @@ def _extract_audio_beats_for_sync(
         return np.array([], dtype=np.float64), np.array([], dtype=np.float64)
 
 
+@cache_harmonic
 def _compute_harmonic_dtw_bar_prior(
     audio_path: Path,
     synth_guide: list[tuple[float, float, int, bool]],
@@ -2872,6 +2876,7 @@ def _detect_anchor_focus_times(
     return [max(0.0, first_t), max(0.0, mid_t), max(0.0, last_t)]
 
 
+@cache_drums
 def _transcribe_real_drums_for_alignment(
     main_audio: Path,
     stems,
