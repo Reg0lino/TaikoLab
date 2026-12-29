@@ -20,7 +20,24 @@ def effective_controls(overrides,plans,difficulty,rule_course,recovery,roll_evid
             warnings.append("explicit_roll_density_not_in_plans")
         elif not roll_range[0]-1e-6<=req["roll_density"]<=roll_range[1]+1e-6:
             warnings.append("roll_density_differs_from_course_request_check_sections")
+    styles=Counter(getattr(p,"groove_triple_style","unknown") for p in plans)
+    requested_style=getattr(overrides,"groove_triple_style",None)
+    local_style=Counter()
+    for p in plans:
+        sec=getattr(p,"source_section",None)
+        rule=(getattr(sec,"difficulty_rules",{}) or {}).get(rule_course)
+        explicit=getattr(rule,"groove_triple_style",None) or getattr(sec,"groove_triple_style",None)
+        if explicit:local_style[explicit]+=1
+    if requested_style and any(s!=requested_style for s in styles):
+        warnings.append("phrase_style_differs_check_section_overrides")
+    by_meter={}
+    for m,p in zip(measures,plans):
+        label=f"{m.numerator}/{m.denominator}"
+        by_meter.setdefault(label,Counter())[getattr(p,"groove_triple_style","unknown")]+=1
     return {"course":difficulty,"rule_course":rule_course,"requested":req,
+        "requested_phrase_style":requested_style,"planned_phrase_styles":dict(styles),
+        "styles_by_meter":{k:dict(v) for k,v in by_meter.items()},
+        "explicit_section_styles":dict(local_style),
         "planned_roll_density":roll_range,"planned_modes":dict(Counter(getattr(p,"follow_mode","unknown") for p in plans)),
         "planned_cadence_bars":recovery.get("cadence_modes",{}),"planned_breathing_pct":recovery.get("strength_range_pct"),
         "legacy_roll_caps":roll_evidence.get("legacy_roll_caps",[]),"section_overrides":section_count,

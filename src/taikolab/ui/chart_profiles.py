@@ -458,3 +458,63 @@ PROFILE_INFO.clear();PROFILE_INFO.update(_h2_info)
 for _h3_name in ("Compound Fills - Source Accents","Rhythm Test - Density D - Compound Overlay"):
     if _h3_name in PROFILE_INFO:
         PROFILE_INFO[_h3_name]["description"]="Native 3/4 and compound meters can develop automatically. In straight or non-compound odd meters, choose Compound Overlay explicitly in Section Builder; source-authored hits remain intact."
+
+# Sprint 14I: consolidate only the built-in catalog; saved personal profiles are separate.
+from copy import deepcopy as _h4_copy
+_h4_old = _h4_copy(BUILTIN_PROFILES)
+_h4_info = _h4_copy(PROFILE_INFO)
+def _h4_clone(old,new,description):
+    if old not in _h4_old:
+        raise ValueError("Sprint 14I expected built-in profile: "+old)
+    BUILTIN_PROFILES[new]=_h4_copy(_h4_old[old])
+    PROFILE_INFO[new]=dict(_h4_info.get(old,{}),description=description)
+    return BUILTIN_PROFILES[new]
+_h4_streams=_h4_clone("Rhythm Test - Density B - Native Streams","Metric Streams",
+    "Promoted from passing Density B. Source-metric streams with short, bounded pockets and unchanged response bars.")
+_h4_triples=_h4_clone("Rhythm Test - Density C - Native Triples","Metric Triples",
+    "Promoted from passing Density C. Anchored triples with a generated speed ceiling and deliberate rests.")
+_h4_punk=_h4_clone("Fast Punk - Groove Calls","Fast Punk - Phrase Calls",
+    "Alternating short color-coherent burst phrases and original groove responses; verified local source evidence also works on corrected grids.")
+_h4_punk.update(groove_triple_max_bpm=220,groove_triple_max_hits=10,
+    groove_triple_density_by_course=dict(easy=0,normal=0,hard=.55,oni=.75,ura=.90),
+    groove_triple_complexity_by_course=dict(easy=0,normal=0,hard=.15,oni=.45,ura=.75),
+    groove_phrase_cadence="call_resp_8bar")
+_h4_punk["difficulty_overrides"]["hard"]["density_scale"]=1.20
+_h4_punk["difficulty_overrides"]["oni"]["density_scale"]=1.55
+_h4_punk["difficulty_overrides"]["ura"]["density_scale"]=1.75
+_h4_odd=_h4_clone("Odd Meter - Metric Development","Odd Meter - Native Pulses",
+    "Anchored native meter development, including 3/4 on 6-, 9- or 12-cell grids. No forced 4/4 compound overlay or timing changes.")
+_h4_odd.update(groove_triple_style="dense_meter",groove_triple_max_hits=8,groove_triple_max_bpm=235,
+    groove_triple_density_by_course=dict(easy=0,normal=0,hard=1.,oni=1.,ura=1.),
+    groove_quad_density_by_course=dict(easy=0,normal=0,hard=0,oni=.25,ura=.4),
+    groove_stream_density_by_course=dict(easy=0,normal=0,hard=0,oni=.35,ura=.6),
+    groove_triple_complexity_by_course=dict(easy=0,normal=0,hard=.65,oni=.8,ura=.9))
+for _h4_course,_h4_scale in (("hard",1.5),("oni",1.8),("ura",2.1)):
+    _h4_odd["difficulty_overrides"][_h4_course]["density_scale"]=_h4_scale
+# Two new controlled stress variants, not large collections of obsolete A/B presets.
+BUILTIN_PROFILES["Rhythm Test - Punk Calls Stress"]=_h4_copy(_h4_punk)
+PROFILE_INFO["Rhythm Test - Punk Calls Stress"]={"description":"Four-bar calls and four-bar source responses; higher color development on Oni/Ura.","motifs":[]}
+_h4_stress=BUILTIN_PROFILES["Rhythm Test - Punk Calls Stress"]
+_h4_stress["groove_triple_density_by_course"].update(hard=.90,oni=1.,ura=1.)
+_h4_stress["groove_triple_complexity_by_course"].update(oni=.85,ura=1.)
+_h4_stress["breathing_room_by_course"].update(hard=0,oni=0,ura=0)
+BUILTIN_PROFILES["Rhythm Test - Native Meter Stress"]=_h4_copy(_h4_odd)
+PROFILE_INFO["Rhythm Test - Native Meter Stress"]={"description":"Maximize native-metric opportunities with recovery off, no synthetic compound overlay; compare against Native Pulses.","motifs":[]}
+_h4_stress=BUILTIN_PROFILES["Rhythm Test - Native Meter Stress"]
+_h4_stress["groove_stream_density_by_course"].update(hard=.55,oni=.85,ura=1.)
+_h4_stress["groove_quad_density_by_course"].update(hard=.25,oni=.5,ura=.65)
+_h4_stress["breathing_room_by_course"].update(hard=0,oni=0,ura=0)
+_h4_keep_tests={"Rhythm Test - Punk Calls Stress","Rhythm Test - Native Meter Stress"}
+_h4_retired={"Fast Punk - Groove Calls","Odd Meter - Metric Development","Compound Fills - Source Accents","Odd-Meter Fidelity"}
+for _h4_name in list(BUILTIN_PROFILES):
+    if _h4_name in _h4_retired or (_h4_name.startswith("Rhythm Test -") and _h4_name not in _h4_keep_tests):
+        BUILTIN_PROFILES.pop(_h4_name,None);PROFILE_INFO.pop(_h4_name,None)
+for _h4_name,_h4_raw in BUILTIN_PROFILES.items():
+    _h4_raw["enable_big_notes"]=False
+    _h4_raw["fold_blasts_to_rolls"]=False
+    ChartControlSettings.model_validate(_h4_raw)
+_h4_order=sorted(BUILTIN_PROFILES,key=lambda n:n.startswith("Rhythm Test -"))
+_h4_ordered={n:BUILTIN_PROFILES[n] for n in _h4_order}
+_h4_ordered_info={n:PROFILE_INFO.get(n,{}) for n in _h4_order}
+BUILTIN_PROFILES.clear();BUILTIN_PROFILES.update(_h4_ordered)
+PROFILE_INFO.clear();PROFILE_INFO.update(_h4_ordered_info)

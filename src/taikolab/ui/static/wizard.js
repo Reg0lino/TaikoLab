@@ -86,7 +86,10 @@ function changedStudioValues(before,after){
 }
 function stageLockedArrangement(){
   if(!lockedTarget||!lockedBaseline)return labNotice("Open an existing generated chart or saved draft first.");
-  const changes=changedStudioValues(lockedBaseline,collectChartControls());
+  const currentControls=collectChartControls();
+  const changes=changedStudioValues(lockedBaseline,currentControls);
+  changes.groove_triple_style=currentControls.groove_triple_style;
+  window.TaikoDiagnostics?.log("rebuild","Staging phrase style: "+currentControls.groove_triple_style+" (explicit section styles retained).",activeWorkspace);
   for(const key of lockedIgnore)delete changes[key];
   const target=lockedTarget.draft?"project:"+lockedTarget.draft:lockedTarget.song;
   try{

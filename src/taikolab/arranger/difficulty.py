@@ -587,13 +587,32 @@ def build_course(
     for i,m in enumerate(measures):
         if tuple(m.notes)!=report_baseline[i]:
             report_trace.setdefault(i,{})["engine"]="logical_pace" if i in paced_bars else plans[i].groove_triple_style
+    from .fast_groove_calls import apply as apply_local_calls
+    local_snapshot = [list(m.notes) for m in measures]
+    local_trace = {i:dict(v) for i,v in report_trace.items()}
+    try:
+        call_claims, call_stats = apply_local_calls(
+            measures, slots, source_slots, plans, drum_hits, fused, overrides,
+            effective_rule_diff, difficulty,
+            protected_fills | phrase_guard.get("protected_phrase_bars", set()) | paced_bars | compound_reserved,
+            report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+        )
+    except Exception as exc:
+        for m,notes in zip(measures,local_snapshot):m.notes=notes
+        report_trace=local_trace
+        call_claims=set()
+        call_stats={"status":"error_rolled_back","error":str(exc)}
     if groove_aware_bars:
         measures, groove_stats = apply_groove_with_fallback(
             analysis, measures, plans, fused, overrides,
-            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()) | compound_reserved,
+            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()) | compound_reserved | call_claims,
             warped=warped, drum_candidates=drum_cands, difficulty=difficulty, trace=report_trace,
         )
         print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
+    groove_stats["local_groove_calls"] = call_stats
+    print(f"[TaikoLab Local Groove Calls] {difficulty}: {call_stats}",flush=True)
+    # Keep call and response bars intact through other generated pattern/recovery passes.
+    protected_fills.update(call_claims)
     from .odd_meter_pockets import apply_meter_pockets
     from .dense_enrichment import requested as dense_requested, apply as apply_dense_enrichment
     dense_claims = {i for i,(m,p) in enumerate(zip(measures,plans))
@@ -984,6 +1003,7 @@ def build_course(
         build_report["effective_controls"] = effective_controls(overrides,plans,difficulty,effective_rule_diff,active_recovery,roll_evidence_report,measures)
     except Exception as exc:
         build_report["effective_controls"]={"status":"unavailable","error":str(exc)}
+    build_report["effective_controls"]["local_groove_calls"]=call_stats
     build_report["effective_controls"]["big_note_audit"]={
         "global_enabled":bool(master_big),
         "initial_generated":generated_big_before,

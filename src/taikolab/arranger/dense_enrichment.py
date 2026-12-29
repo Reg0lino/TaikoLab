@@ -186,6 +186,11 @@ def _metric_options(m,p,comp,overlay,course,kind,orig,events,focus,compound,sect
     else:
         coarse,ordinary,fine=(round(m.numerator*d/m.denominator) for d in (8,16,32))
     candidates=[ordinary,coarse]
+    # Native 3/4 admits three groups of three eighth-triplet cells.
+    # Prefer the ordinary 12-cell grid; use 9 only within the native meter
+    # if the physical cap rejects it or no anchored placement can fit.
+    if meter==(3,4):
+        candidates=[ordinary,9,coarse]
     # Native 3/4 / 6/8: 12-slot development, with an 18/24-slot
     # expansion only in evidence-backed fills or a deliberate section.
     if native and (kind=="fill" or section_explicit):
@@ -309,6 +314,9 @@ def apply(measures, slots, plans, fused, overrides, course, actual_course, prote
         upper={"hard":5,"oni":8,"ura":10}[course]
         normal={"hard":3,"oni":4,"ura":5}[course]
         if section_explicit and kind=="fill":upper+=2
+        # Native 3/4 triplet cells can touch the following authored pulse.
+        # Allow one four-hit chain on Hard, still bounded by actual spacing.
+        if meter==(3,4) and course=="hard":normal=max(normal,4)
         max_chain=upper if kind=="fill" else normal
         max_duration={"hard":.65,"oni":.85,"ura":1.05}[course] if kind=="fill" else {"hard":.45,"oni":.60,"ura":.75}[course]
         groups_cap=(2 if kind=="fill" and course=="ura" else 1)
