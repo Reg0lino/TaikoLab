@@ -393,3 +393,29 @@ for _name,_raw in BUILTIN_PROFILES.items():
     ChartControlSettings.model_validate(_raw)
 if "Rhythm Test - Roll Clearance Stress" in PROFILE_INFO:
     PROFILE_INFO["Rhythm Test - Roll Clearance Stress"]["description"]="High qualified-roll density, recovery off. Tests clearance without automatic blast folding."
+
+
+# Sprint 14H: controlled density comparisons. Existing production/test values
+# are not edited. Profiles intentionally use preferred, not strict, sources.
+def _density_trial(label, desc, *, style="dense_meter", triples=0., quads=0., streams=0., recovery=0.):
+    name="Rhythm Test - "+label
+    _add(name,desc,modes=("drums",)*4,density=(.85,1.,1.8,2.1),
+         policy="preferred",style=style,cadence="classic_4bar",blend="simultaneous",
+         lead="drums",hats="ignore",ride="ignore",doubles=(0,0,0,0),
+         triples=(0,0,triples,triples),quads=(0,0,quads,quads),
+         complexity=(0,0,.85,1.),rolls=(0,0,0,0),variation=(0,0,0,0),
+         max_hits=10,max_bpm=300,quiet="empty",kusu=0)
+    raw=BUILTIN_PROFILES[name]
+    raw["groove_stream_density_by_course"].update(hard=streams,oni=streams,ura=streams)
+    raw["difficulty_overrides"]["ura"]["density_scale"]=2.5
+    # Same course limits in A/B tests, comfortably distinct between courses.
+    raw["hori_overrides"]={"min_gap_ms_hard":65,"min_gap_ms_oni":45,"min_gap_ms_ura":35}
+    raw["breathing_room_by_course"]={"easy":0,"normal":0,"hard":recovery,"oni":recovery*.5,"ura":recovery*.25}
+    raw["include_ura"]=True
+    raw["recovery_cadence_by_course"]={c:"4" for c in ("easy","normal","hard","oni","ura")}
+    ChartControlSettings.model_validate(raw)
+_density_trial("Density A - Control","High density allowance, no added pattern families. Compare to B on the same grid.")
+_density_trial("Density B - Native Streams","Phrase-aware native streams: develop anchored bursts, keep plain response bars, reserve long chains for real fills. A/B comparison across meters.",streams=1.)
+_density_trial("Density C - Native Triples","Native additive triples in recurring phrase pockets. No continuous-stream preference; plain response bars retained.",triples=1.)
+_density_trial("Density D - Compound Overlay","Compound development inside actual fills, native compound/triple meters or explicit section overrides. Keeps original meter, tempo and source hits.",streams=1.,style="compound_overlay")
+_density_trial("Density E - Streams With Recovery","Phrase-aware native streams plus deliberate phrase-end recovery; same density and gap settings as B.",streams=1.,recovery=.85)

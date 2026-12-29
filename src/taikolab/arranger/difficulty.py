@@ -595,9 +595,12 @@ def build_course(
         )
         print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
     from .odd_meter_pockets import apply_meter_pockets
+    from .dense_enrichment import requested as dense_requested, apply as apply_dense_enrichment
+    dense_claims = {i for i,(m,p) in enumerate(zip(measures,plans))
+        if dense_requested(p,effective_rule_diff,overrides,(m.numerator,m.denominator))}
     meter_stats = apply_meter_pockets(
         measures, slots, plans, fused, overrides, effective_rule_diff,
-        protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+        (protected_fills | phrase_guard.get("protected_phrase_bars", set())) | dense_claims,
         report_baseline, report_trace, analysis=analysis, warped=warped,
     )
     if meter_stats["eligible"] or meter_stats.get("compound_claimed"):
@@ -608,14 +611,39 @@ def build_course(
         from .odd_meter_pockets import _compound_sections
         ura_stats = apply_ura_development(
             measures, slots, plans, fused, overrides,
-            protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
-            source_pattern_bars | evidence_bars | paced_bars,
+            (protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
+            source_pattern_bars | evidence_bars | paced_bars) | dense_claims,
             report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
             variation=variation_intensity,
             section_keys=_compound_sections(analysis, measures, warped),
         )
         groove_stats["ura_development"] = ura_stats
         print(f"[TaikoLab Ura Development] {ura_stats}", flush=True)
+    # 14H: additive enrichment before recovery and manual editing. Geometry stays fixed.
+    dense_protected = (protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
+                       source_pattern_bars | evidence_bars | paced_bars)
+    # Explicit styles can add to an authored triplet fill without moving its
+    # existing hits. Keep collision-refined, locked tom and paced bars blocked.
+    dense_authored = {i for i in dense_claims if plans[i].groove_triple_style in ("dense_meter","compound_overlay")
+        and source_slots[i].midi_triplet_evidence and i in active_bars
+        and i not in locked_tom_bars | refined_bars | paced_bars | source_pattern_bars | evidence_bars}
+    dense_protected = dense_protected - dense_authored
+    dense_snapshot = [list(m.notes) for m in measures] if dense_claims else None
+    dense_trace_snapshot = {i:dict(v) for i,v in report_trace.items()} if dense_claims else None
+    try:
+        dense_stats = apply_dense_enrichment(
+            measures, slots, plans, fused, overrides, effective_rule_diff, difficulty,
+            dense_protected,
+            report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+            source_of=candidate_source,
+        )
+    except Exception as exc:
+        if dense_snapshot is not None:
+            for m,notes in zip(measures,dense_snapshot):m.notes=notes
+            report_trace=dense_trace_snapshot
+        dense_stats={"status":"error_rolled_back","error":str(exc)}
+    groove_stats["density_enrichment"] = dense_stats
+    print(f"[TaikoLab Density Enrichment] {difficulty}: {dense_stats}", flush=True)
     if audit is not None:
         audit.measures("patterns", measures)
 
@@ -926,6 +954,10 @@ def build_course(
     def bounds(field):
         values = [getattr(plan, field) for plan in plans]
         return [round(min(values), 3), round(max(values), 3)] if values else []
+    if dense_claims:
+        dense_stats["final_hits_claimed"] = sum(n in (1,2,3,4) for i in dense_claims for n in measures[i].notes)
+        print(f"[TaikoLab Density Enrichment] {difficulty}: final claimed hits after recovery/manual={dense_stats['final_hits_claimed']}", flush=True)
+    build_report["density_enrichment"] = dense_stats
     build_report["active_recovery"] = active_recovery
     build_report["roll_spacing"] = roll_spacing
     build_report["extended_rolls"] = extended_rolls
