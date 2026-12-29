@@ -67,12 +67,24 @@ from taikolab.ui.chart_profiles import BUILTIN_PROFILES, PROFILE_INFO
 
 BUILTIN_SLIDER_PROFILES = dict(BUILTIN_PROFILES)
 
+def _planned_post_chart_fade(source_path, trim_end_sec, fade_duration_sec, global_offset_ms=0.0):
+    if trim_end_sec is None or fade_duration_sec is None:
+        return 0.0, 0.0
+    from taikolab.exporters.audio_duration_guard import post_chart_fade_window
+    try:
+        return post_chart_fade_window(source_path, trim_end_sec + global_offset_ms / 1000.0, fade_duration_sec)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _render_trimmed_audio(
     source_path: Path,
     trim_end_sec: float | None,
     fade_duration_sec: float | None,
     global_offset_ms: float = 0.0,
     output_dir: Path | None = None,
+    *,
+    post_cutoff: bool = False,
 ) -> Path:
     if trim_end_sec is None:
         if fade_duration_sec is not None:
@@ -81,10 +93,16 @@ def _render_trimmed_audio(
     # A shared chart endpoint alone must leave the recording intact.
     if fade_duration_sec is None:
         return source_path
+    end_sec = trim_end_sec + global_offset_ms / 1000.0
+    if post_cutoff:
+        end_sec, fade_duration_sec = _planned_post_chart_fade(
+            source_path, trim_end_sec, fade_duration_sec, global_offset_ms)
+        if fade_duration_sec <= 0:
+            return source_path
     try:
         return render_tail_audio(
             source_path,
-            trim_end_sec + global_offset_ms / 1000.0,
+            end_sec,
             fade_duration_sec,
             output_dir=output_dir,
         )
@@ -570,6 +588,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             overrides.audio_fade_duration_sec,
             overrides.global_offset_ms or 0.0,
             output_dir=song_dir,
+            post_cutoff=True,
         )
         chart.wave_filename = audio_file.name
     elif not loading_existing and overrides.audio_fade_duration_sec is not None:
@@ -592,6 +611,12 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             targets += [target_tja, dest / export_audio_name(chart.subtitle or "", chart.title, song_id),
                         dest / "audio.wav", dest / "audio_clean.wav"]
         backup_files(confirm_files(targets, confirmation, note=f"Export {chart.title} — {chart.subtitle or ''}. Backups will be kept."))
+    fade_tail_sec = 0.0
+    if not preview_only and overrides.trim_end_sec is not None and overrides.audio_fade_duration_sec is not None:
+        _, fade_tail_sec = _planned_post_chart_fade(
+            song_dir / analysis.audio_path, overrides.trim_end_sec,
+            overrides.audio_fade_duration_sec, overrides.global_offset_ms or 0.0)
+        print(f"[TaikoLab Playback Tail] Explicit post-cutoff fade: {fade_tail_sec:.3f}s.")
     audio_duration_report = None
     from taikolab.exporters.publish_guard import workspace_publish_guard, atomic_write_bytes
     try:
@@ -605,6 +630,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
                     chart,
                     tja_path,
                     outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
+                    fade_tail_sec=fade_tail_sec,
                     startup_preroll_sec=overrides.startup_preroll_sec,
                     bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
                     normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
@@ -2024,6 +2050,10 @@ def create_app() -> FastAPI:
                         draft_chart,
                         draft_path,
                         outro_bars=saved.overrides.outro_bars if saved.overrides.trim_end_sec and not saved.overrides.audio_fade_duration_sec else 0,
+                        fade_tail_sec=_planned_post_chart_fade(
+                            analysis_path.parent / analysis.audio_path,
+                            saved.overrides.trim_end_sec, saved.overrides.audio_fade_duration_sec,
+                            saved.overrides.global_offset_ms or 0.0)[1],
                         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
                         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
                         target_highway_speed=cfg.settings.target_highway_speed,
@@ -2588,6 +2618,7 @@ def create_app() -> FastAPI:
             trim_end_sec,
             fade_duration_sec,
             global_offset_ms,
+            post_cutoff=True,
         )
         return FileResponse(str(target))
 

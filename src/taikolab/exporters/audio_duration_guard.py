@@ -1,4 +1,4 @@
-"""Read-only duration probes and generated-TJA playback-tail protection."""
+"""Read-only duration probes and explicit post-chart fades."""
 from __future__ import annotations
 
 import math
@@ -100,63 +100,18 @@ def verify_export_duration(source, staged, preroll_sec):
 
 
 def generated_playback_tail(text, audio_seconds, *, label="workspace", margin=1.0):
-    """Read generated TJA measure clock and append hidden empty playback bars.
-    Works only with TaikoLab's linear course serializer; no arbitrary imported TJA.
-    No change to the authored measure grid, note codes, offset, or audio bytes.
-    """
-    if not math.isfinite(audio_seconds) or audio_seconds<=0:
-        raise ValueError("Invalid audio duration for playback-tail protection.")
-    lines=text.splitlines(keepends=True)
-    out=[]; base_bpm=None; offset=None; course="unknown"; active=False
-    bpm=None; num=den=4; clock=0.; results=[]
-    newline="\r\n" if "\r\n" in text else "\n"
-    for line in lines:
-        token=line.split("//",1)[0].strip()
-        if not active:
-            if token.startswith("BPM:"):base_bpm=float(token.split(":",1)[1])
-            elif token.startswith("OFFSET:"):offset=float(token.split(":",1)[1])
-            elif token.startswith("COURSE:"):course=token.split(":",1)[1]
-            elif token=="#START":
-                if base_bpm is None or offset is None or not math.isfinite(base_bpm) or base_bpm<=0 or not math.isfinite(offset):
-                    raise ValueError("Generated TJA lacks valid BPM/OFFSET.")
-                bpm=base_bpm;num=den=4;clock=-offset;active=True
-            out.append(line);continue
-        if token.startswith("#BPMCHANGE "):
-            bpm=float(token.split()[1])
-        elif token.startswith("#MEASURE "):
-            num,den=map(int,token.split()[1].split("/"))
-        elif token.startswith("#DELAY "):
-            delay=float(token.split()[1])
-            if not math.isfinite(delay):raise ValueError("Invalid TJA delay.")
-            clock+=delay
-        elif re.fullmatch(r"[0-9]+,",token):
-            if num<=0 or den<=0 or not math.isfinite(bpm) or bpm<=0:
-                raise ValueError("Invalid generated TJA meter/tempo.")
-            clock+=240*num/(den*bpm)
-        elif token=="#END":
-            target=audio_seconds+margin
-            before=clock
-            # Hidden 120 BPM rest bars of 2s, then quarter bars of 0.5s.
-            # The last musical bar and its BPM/meter stay exactly as serialized.
-            quarters=max(0,math.ceil((target-clock-1e-7)/.5))
-            if quarters:
-                if quarters>100000:raise ValueError("Playback tail is implausibly long; verify audio and offset.")
-                whole,rest=divmod(quarters,4)
-                append=["// TaikoLab playback tail: full recording protection","#BARLINEOFF","#BPMCHANGE 120.000"]
-                if whole:append.extend(["#MEASURE 4/4"]+["0,"]*whole)
-                if rest:append.extend(["#MEASURE 1/4"]+["0,"]*rest)
-                out.extend(x+newline for x in append)
-                clock+=quarters*.5
-            results.append({"course":course,"chart_end":round(before,3),"audio":round(audio_seconds,3),
-                            "protected_end":round(clock,3),"added_sec":quarters*.5})
-            active=False
-        elif token and not token.startswith(("#SCROLL ","#GOGO","#BARLINE")):
-            raise ValueError(f"Unsupported generated TJA command while checking duration: {token[:60]}")
-        out.append(line)
-    if active or not results:
-        raise ValueError("Generated TJA duration check found incomplete or missing courses.")
-    for result in results:
-        print(f"[TaikoLab Playback Tail] {label} {result['course']}: "
-              f"chart_end={result['chart_end']:.3f}s; audio={result['audio']:.3f}s; "
-              f"protected_end={result['protected_end']:.3f}s; added={result['added_sec']:.3f}s.")
-    return "".join(out),results
+    """Deprecated compatibility helper. Automatic padding is disabled."""
+    return text, []
+
+
+def post_chart_fade_window(source, cutoff_sec, requested_sec):
+    """Fade starts at the musical cutoff, never before it."""
+    cutoff_sec = float(cutoff_sec)
+    requested_sec = float(requested_sec)
+    if not math.isfinite(cutoff_sec) or cutoff_sec < 0 or not math.isfinite(requested_sec) or not 0 < requested_sec <= 30:
+        raise ValueError("Invalid chart cutoff or fade duration.")
+    info = probe_audio(Path(source))
+    if not info:
+        raise ValueError("Cannot verify source audio duration for the post-chart fade.")
+    end = min(float(info["seconds"]), cutoff_sec + requested_sec)
+    return end, max(0.0, end - cutoff_sec)

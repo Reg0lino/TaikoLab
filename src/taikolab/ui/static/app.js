@@ -1010,7 +1010,7 @@ function refreshTailTrimControls() {
         : fmtTime(currentCutoff);
       summary.textContent =
         `Currently trimmed after ${curLabel} across ${courseCount} difficulties. ` +
-        (fadeCheck?.checked ? "Audio fades to silence at the chart end." : `Full audio. Extra empty bars in TJA: ${state.data.overrides.outro_bars || 0}.`);
+        (fadeCheck?.checked ? (state.importId ? "Audio fades to silence at the chart end." : "Audio fades after the playable cutoff; no extra chart bars.") : `Full audio. Extra empty bars in TJA: ${state.data.overrides.outro_bars || 0}.`);
     } else {
       summary.textContent =
         "Trim all difficulties together. Leave fade off to keep the full recording.";
@@ -8949,7 +8949,9 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
     : null;
   const outroBars = fadeDurationSec ? 0 : Number(document.getElementById("outroBars").value);
   const fadeText = fadeDurationSec
-    ? `\nShorten the audio and fade to silence over the last ${fadeDurationSec} seconds.`
+    ? (state.importId
+      ? `\nShorten the audio and fade to silence over the last ${fadeDurationSec} seconds.`
+      : `\nAfter the last playable bar, fade for up to ${fadeDurationSec} seconds. The chart ends at the cutoff; the fade affects audio only.`)
     : `\nKeep the full recording. Add ${outroBars} empty bars in the TJA. No extra hits.`;
   const confirmLabel = info.barIdx > 0
     ? `Bar #${info.lastKeptBar} (at #${info.barIdx})`

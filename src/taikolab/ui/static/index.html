@@ -812,11 +812,11 @@
               </select>
             </label>
             <label class="inline-check tail-trim-fade">
-              <input type="checkbox" id="chkTrimFade"  title="Shorten the exported audio at the cutoff and fade out; leave off to retain the full audio file."/>
-              Shorten audio and fade to silence
+              <input type="checkbox" id="chkTrimFade"  title="Fade after the chart cutoff in generated workspaces; imported TJA retains its existing fade behavior. Leave off to retain the full recording."/>
+              Fade audio at chart ending
             </label>
             <label id="trimFadeDurationWrap" class="hidden">Fade length
-              <select id="trimFadeDurationSec" title="Length of the fade leading to the selected cutoff.">
+              <select id="trimFadeDurationSec" title="Fade duration. Generated charts fade after the selected cutoff; imported TJA fades before it.">
                 <option value="1">1 second</option>
                 <option value="2">2 seconds</option>
                 <option value="3" selected>3 seconds</option>
@@ -828,7 +828,7 @@
             <button type="button" id="btnClearTailTrim" class="btn-danger hidden" title="Remove the ending cutoff and restore the full playable chart duration.">Clear Trim</button>
           </div>
           <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
-            Leave fade off for the full recording. Extra empty bars delay the game ending.
+            Fade is audio-only after the playable cutoff. No extra chart bars are added for a fade.
           </div>
         </details>
       </div>
@@ -1599,7 +1599,7 @@
   <script src="/static/editor-comparison.js?v=editorselection14"></script>
   <script src="/static/diagnostics.js?v=sprint14f"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint14h"></script>
+  <script src="/static/app.js?v=audio-only-fade-tail"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
