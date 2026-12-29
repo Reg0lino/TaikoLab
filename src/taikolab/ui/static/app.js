@@ -2749,6 +2749,21 @@ function initWaveSurfer(audioUrl) {
   wavesurfer.on("finish", resetChartMetronome);
 
   regionsPlugin.on("region-clicked", (region, e) => {
+    if (chartBuilderDraft) {
+      // Preview transport is read-only: do not select or edit any section.
+      if (e?.shiftKey) {
+        e.stopPropagation();
+        seekToSec(region.start);
+      } else if (Number.isFinite(e?.clientX)) {
+        const rect=wavesurfer?.getWrapper?.()?.getBoundingClientRect();
+        const duration=wavesurfer?.getDuration?.();
+        if (rect?.width>0 && duration>0) {
+          e.stopPropagation();
+          seekToSec((e.clientX-rect.left)/rect.width*duration);
+        }
+      }
+      return;
+    }
     if (region.id.startsWith("sec-")) {
       const idx = parseInt(region.id.replace("sec-", ""), 10);
       if (!Number.isNaN(idx)) {
@@ -2826,7 +2841,7 @@ function renderRegions(force = false) {
   const sectionLimit = getSectionTrimLimitSec() + offsetDelta;
   const sig = JSON.stringify({
     secs: secs.map(sec => [sec.start_sec, sec.end_sec, sec.label]),
-    taps: taps.map(tp => tp.time_sec), offsetDelta, sectionLimit
+    taps: taps.map(tp => tp.time_sec), offsetDelta, sectionLimit, readOnly: Boolean(chartBuilderDraft)
   });
   if (!force && sig === state.lastRegionKey) return;
   state.lastRegionKey = sig;
@@ -2844,7 +2859,7 @@ function renderRegions(force = false) {
       color: REGION_PALETTE[idx % REGION_PALETTE.length],
       content: sec.label || `Part ${idx + 1}`,
       drag: false,
-      resize: true,
+      resize: !chartBuilderDraft,
     });
   });
 
@@ -2853,7 +2868,7 @@ function renderRegions(force = false) {
       id: `tap-${idx}`,
       start: tp.time_sec,
       color: "rgba(255, 208, 107, 0.95)",
-      drag: true,
+      drag: !chartBuilderDraft,
       resize: false,
     });
   });
@@ -7552,6 +7567,7 @@ function beginChartBuilderDraft() {
       timer: null,
     };
     state.previewHighwaySpeed = null;
+    renderRegions(true);
   }
   // A pending draft must always expose the controls required to resolve it.
   setChartBuilderVisible(true);
@@ -7689,6 +7705,7 @@ function discardChartBuilderDraft() {
   clearTimeout(draft.timer);
   draft.version += 1;
   chartBuilderDraft = null;
+  renderRegions(true);
   setChartBuilderLiveEnabled(false);
   state.previewHighwaySpeed = null;
   populateChartControls();
@@ -7768,6 +7785,7 @@ async function applyChartBuilder() {
     state.data.overrides.target_highway_speed = draft.overrides.target_highway_speed;
     state.data.overrides.target_highway_speed_by_course = {...draft.overrides.target_highway_speed_by_course};
     chartBuilderDraft = null;
+    renderRegions(true);
     setChartBuilderLiveEnabled(false);
     state.previewHighwaySpeed = null;
     state.editSeq += 1;
@@ -7823,6 +7841,7 @@ async function applyChartBuilder() {
     pushUndoSnapshot(draft.snapshot);
     state.data = {...state.data, chart:payload.chart, overrides:payload.overrides, diagnostics:payload.diagnostics};
     chartBuilderDraft = null;
+    renderRegions(true);
     setChartBuilderLiveEnabled(false);
     state.previewHighwaySpeed = null;
     state.editSeq += 1;
@@ -7875,7 +7894,7 @@ function chartBuilderActionAllowed(target) {
   if (target.closest('#btnToggleChartControls,#menuToggleSliders,[data-menu="menuView"]')) return true;
   if (target.closest("#chartControlsCard")) return !chartBuilderDraft?.applying;
   if (target.closest("#laneHighwaySpeed")) return false;
-  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect"));
+  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveform,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect"));
 }
 for (const type of ["pointerdown","click","change","contextmenu"]) {
   document.addEventListener(type, event => {

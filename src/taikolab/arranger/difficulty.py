@@ -732,6 +732,22 @@ def build_course(
     from .roll_spacing import enforce as enforce_roll_spacing, assess as audit_roll_spacing
     roll_spacing = enforce_roll_spacing(measures, difficulty, overrides,
                                         min_roll=cfg.hori.min_roll_duration_sec)
+    late_generated_big_flattened = 0
+    for m, plan in zip(measures, plans):
+        span = m.end_sec-m.start_sec
+        mid = (m.start_sec+m.end_sec)/2
+        for j,n in enumerate(m.notes):
+            if n not in big_codes:
+                continue
+            t=m.start_sec+j*span/max(1,len(m.notes))
+            _,_,_,allowed=resolve_section_context_at_time(t,plan,overrides,measure_mid_sec=mid)
+            if not master_big or not allowed:
+                m.notes[j]=n-2
+                late_generated_big_flattened+=1
+    generated_big_after=sum(n in big_codes for m in measures for n in m.notes)
+    manual_big_requested=sum(code in big_codes for key,code in
+        ((overrides.note_edits or {}).items() if overrides else ())
+        if key.startswith(f"{difficulty}:"))
     manual_roll_codes = {
         TaikoNote.DRUMROLL.value, TaikoNote.BIG_DRUMROLL.value,
         TaikoNote.BALLOON.value, TaikoNote.KUSUDAMA.value, TaikoNote.END.value,
@@ -894,7 +910,7 @@ def build_course(
     final_big = sum(n in big_codes for m in measures for n in m.notes)
     print(f"[TaikoLab Big Notes] {difficulty}: global={'ON' if master_big else 'OFF'}; "
           f"candidate_sources={dict(big_source_counts)}; generated={generated_big_before}; "
-          f"flattened={flattened_big}; generated_retained={generated_big_after}; "
+          f"flattened={flattened_big}; late_generated_flattened={late_generated_big_flattened}; generated_retained={generated_big_after}; manual_big_requested={manual_big_requested}; "
           f"final={final_big}; manual_net_change={final_big-generated_big_after}.")
     if not master_big and final_big:
         print(f"[TaikoLab Big Notes] {difficulty}: remaining big hits are after manual edits; "
@@ -968,6 +984,16 @@ def build_course(
         build_report["effective_controls"] = effective_controls(overrides,plans,difficulty,effective_rule_diff,active_recovery,roll_evidence_report,measures)
     except Exception as exc:
         build_report["effective_controls"]={"status":"unavailable","error":str(exc)}
+    build_report["effective_controls"]["big_note_audit"]={
+        "global_enabled":bool(master_big),
+        "initial_generated":generated_big_before,
+        "initial_flattened":flattened_big,
+        "late_generated_flattened":late_generated_big_flattened,
+        "generated_retained":generated_big_after,
+        "manual_big_requested":manual_big_requested,
+        "final":final_big,
+        "final_bars":[m.measure_idx+1 for m in measures if any(n in big_codes for n in m.notes)][:20],
+    }
     print(f"[TaikoLab Effective Controls] {difficulty}: {build_report['effective_controls']}",flush=True)
     build_report["effective_limits"] = {
         "rule_course": effective_rule_diff,

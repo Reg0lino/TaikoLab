@@ -59,7 +59,9 @@ def test_native_triples_and_automatic_high_density():
 def test_fast_repeated_groove_has_plain_responses_and_bounded_growth():
     for course in ("hard","oni","ura"):
         mm,old,r=setup((4,4),bars=12,bpm=193,course=course)
-        assert 0<r["changed"]<12,(course,r)
+        # Hard at 193 BPM is above the new generated-sixteenth speed cap;
+        # preserving its source groove rather than forcing additions is correct.
+        assert (r["changed"]==0 if course=="hard" else 0<r["changed"]<12),(course,r)
         assert r["added"]<=12*6,(course,r)
         assert r["rejections"].get("plain_response_bar",0)>0
         assert any(m.notes==o for m,o in zip(mm,old))
@@ -68,10 +70,10 @@ def test_fast_repeated_groove_has_plain_responses_and_bounded_growth():
 
 def test_compound_overlay_only_on_actual_fill_or_explicit_section():
     mm,old,r=setup((4,4),style="compound_overlay",bars=8,bpm=150,course="ura")
-    assert r["added"]==0 and r["rejections"].get("compound_requires_fill_or_section_override")==8
+    assert r["added"]==0 and r["rejections"].get("compound_requires_section_override")==8
     mm,old,r=setup((4,4),style="compound_overlay",bars=8,bpm=150,course="ura",fill_bar=3)
-    assert r["changed"]==1 and r["added"]>0,(r,)
-    assert all(m.notes==o for i,(m,o) in enumerate(zip(mm,old)) if i!=3)
+    assert r["changed"]==0 and r["added"]==0,(r,)
+    assert all(m.notes==o for m,o in zip(mm,old))
     mm,old,r=setup((4,4),style="compound_overlay",bars=8,bpm=150,course="ura",section_overlay=True)
     assert 0<r["changed"]<8
 
@@ -80,3 +82,23 @@ def test_chain_guard_includes_adjacent_bars():
     # seven-hit contiguous chain when course limit is six.
     assert not _chain_safe([.75,.85,.95,1.15,1.25,1.35],[1.05],.10,6,.85)
     assert _chain_safe([.75,.85,.95,1.35],[1.05],.10,6,.85)
+
+
+def test_ordinary_138_bpm_grooves_do_not_get_doubletime():
+    for stream,triple in ((1.,0.),(0.,1.)):
+        for bpm in (127,138):
+            for course in ("hard","oni","ura"):
+                mm,old,r=setup((4,4),bars=12,bpm=bpm,course=course,stream=stream,triple=triple)
+                assert 0<r["changed"]<12,(course,r)
+                assert all(x["grid"]<=16 and x["groups"]==1 for x in r["examples"]),r
+                assert r["max_generated_equiv_bpm"]<=r["speed_cap_equiv_bpm"]
+                assert all(m.notes[j*len(m.notes)//len(o)]==v for m,o in zip(mm,old) for j,v in enumerate(o) if v)
+                assert all(sum(bool(v) for v in m.notes)-sum(bool(v) for v in o)<=4 for m,o in zip(mm,old))
+
+def test_native_triple_meters_remain_developable_and_rate_capped():
+    for meter in ((3,4),(6,8)):
+        mm,old,r=setup(meter,bpm=110,bars=8,course="oni")
+        assert r["added"]>0,r
+        assert r["max_generated_equiv_bpm"]<=210
+        assert any(m.notes==o for m,o in zip(mm,old))
+        assert all((m.numerator,m.denominator)==meter for m in mm)
