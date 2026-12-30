@@ -605,7 +605,8 @@ def build_course(
     if groove_aware_bars:
         measures, groove_stats = apply_groove_with_fallback(
             analysis, measures, plans, fused, overrides,
-            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()) | compound_reserved | call_claims,
+            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()) | compound_reserved | call_claims |
+                {i for i,p in enumerate(plans) if p.groove_triple_style=="groove_blocks"},
             warped=warped, drum_candidates=drum_cands, difficulty=difficulty, trace=report_trace,
         )
         print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
@@ -666,6 +667,10 @@ def build_course(
     if audit is not None:
         audit.measures("patterns", measures)
 
+    from .rhythm_pulse import guard as guard_burst_speed
+    burst_guard = guard_burst_speed(measures,plans,report_baseline,report_trace)
+    groove_stats["burst_speed_guard"]=burst_guard
+    print(f"[TaikoLab Burst Ceiling] {difficulty}: {burst_guard}",flush=True)
     # Last generated-hit pass, after every source and phrase engine, before
     # manual edits. Global OFF is authoritative across every source.
     master_big = (overrides.enable_big_notes if overrides and overrides.enable_big_notes is not None
@@ -1004,6 +1009,7 @@ def build_course(
     except Exception as exc:
         build_report["effective_controls"]={"status":"unavailable","error":str(exc)}
     build_report["effective_controls"]["local_groove_calls"]=call_stats
+    build_report["effective_controls"]["burst_speed_guard"]=burst_guard
     build_report["effective_controls"]["big_note_audit"]={
         "global_enabled":bool(master_big),
         "initial_generated":generated_big_before,

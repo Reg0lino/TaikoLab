@@ -89,6 +89,7 @@ function stageLockedArrangement(){
   const currentControls=collectChartControls();
   const changes=changedStudioValues(lockedBaseline,currentControls);
   changes.groove_triple_style=currentControls.groove_triple_style;
+  for(const key of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"])changes[key]=currentControls[key];
   window.TaikoDiagnostics?.log("rebuild","Staging phrase style: "+currentControls.groove_triple_style+" (explicit section styles retained).",activeWorkspace);
   for(const key of lockedIgnore)delete changes[key];
   const target=lockedTarget.draft?"project:"+lockedTarget.draft:lockedTarget.song;
@@ -650,6 +651,9 @@ function resetStudioControlsToDefaults() {
   setControlValue("leadSourceSelect", "auto");
   setCheckbox("chkSelectivePhrase", false);
   setControlValue("tripleStyleSelect", "pockets");
+  setControlValue("rhythmPulseSelect","1");
+  setControlValue("rhythmSpeedSelect","auto");
+  setControlValue("burstCeilingInput",220);
   setControlValue("phraseCadenceSelect", "classic_4bar");
   for(const cap of ["Easy","Normal","Hard","Oni","Ura"])setControlValue("recovery"+cap+"Select","adaptive");
   setControlValue("quietBehaviorSelect", "downbeat");
@@ -700,6 +704,9 @@ function applyChartControls(controls, legacyEqual=false) {
     ["quietBehaviorSelect", controls.quiet_guitar_behavior],
     ["secVarietyInput", controls.section_phrase_variety, 100],
     ["tripleStyleSelect", controls.groove_triple_style],
+    ["rhythmPulseSelect", controls.rhythm_pulse_multiplier ?? 1],
+    ["rhythmSpeedSelect", controls.rhythm_speed_mode ?? "auto"],
+    ["burstCeilingInput", controls.burst_speed_ceiling ?? 115],
     ["phraseCadenceSelect", controls.groove_phrase_cadence],
     ["snareUpbeatInput", controls.snare_upbeat_triple_chance, 100],
     ["syncopationInput", controls.groove_syncopation_variety, 100],
@@ -833,6 +840,9 @@ function collectChartControls() {
     scene_preset: document.getElementById("scenePresetSelect").value,
     groove_triple_ramp: number("tripleRampInput", 100),
     groove_triple_style: selectValue("tripleStyleSelect", "pockets"),
+    rhythm_pulse_multiplier: Number(selectValue("rhythmPulseSelect","1")),
+    rhythm_speed_mode: selectValue("rhythmSpeedSelect","auto"),
+    burst_speed_ceiling: Number(document.getElementById("burstCeilingInput").value)>=120?Number(document.getElementById("burstCeilingInput").value):null,
     groove_triple_max_hits: number("tripleHitsInput"),
     groove_triple_max_bpm: number("tripleBpmInput"),
     section_phrase_variety: number("secVarietyInput", 100),
@@ -926,6 +936,7 @@ function setupEventListeners() {
   bindSlider("compOniInput", "lblCompOni", (v) => `${v}%`);
   bindSlider("compUraInput", "lblCompUra", (v) => `${v}%`);
   bindSlider("tripleBpmInput", "lblTripleBpm", (v) => v);
+  bindSlider("burstCeilingInput","lblBurstCeiling",v=>Number(v)>=120?String(v):"Legacy");
   bindSlider("tripleRampInput", "lblTripleRamp", (v) => `${v}%`);
   bindSlider("tripleHitsInput", "lblTripleHits", (v) => v);
   bindSlider("quietThreshInput", "lblQuietThresh", (v) => Number(v).toFixed(2));
@@ -1519,7 +1530,7 @@ async function startBuild() {
   const omitted=Object.keys(sourceFields).filter(kind=>kind!=="audio"&&workspaceSources[kind]?.expected&&!sourceInput(kind).value.trim());
   if(omitted.length&&!(await labConfirm("Previously used sources omitted",omitted.join(", ")+" will be omitted from this full build. This may change alignment or source recognition.","Build without them")))return;
   const drawer = document.getElementById("monitorDrawer");
-  if (drawer) drawer.open = true;
+  if (drawer && !globalThis.TaikoDiagnosticsDrawer?.hasPreference()) drawer.open = true;
   wizardState.building = true;
   const buildBtn = document.getElementById("btnBuildAndLaunch");
   buildBtn.disabled = true;

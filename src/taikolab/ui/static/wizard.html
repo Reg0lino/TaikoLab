@@ -813,7 +813,10 @@
                   <button type="button" class="btn-xs" data-reset="donKatBalance" data-default="35" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset donKatBalance">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="donKatBalanceInput" min="0" max="100" step="5" value="35" title="Bias generated pattern colors: lower favors Don, higher favors Ka. This is not a global Don/Ka ratio guarantee." /></div>
-              </div><div class="slider-field">
+              </div><div class="slider-field"><div class="slider-header-row"><span>Rhythmic pulse</span></div><select id="rhythmPulseSelect" title="Arrangement pulse only; does not alter chart BPM, bars or scroll."><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
+<div class="slider-field"><div class="slider-header-row"><span>Burst pace</span></div><select id="rhythmSpeedSelect" title="Generated pulse subdivisions. No automatic slower fallback in punk calls."><option value="auto" selected>Automatic / legacy</option><option value="regular">Regular only</option><option value="mixed">Regular + 2×</option><option value="double">2× only</option></select></div>
+<div class="slider-field"><div class="slider-header-row"><span>Burst speed ceiling</span><span id="lblBurstCeiling" class="slider-badge">220</span></div><div class="slider-row"><input type="range" id="burstCeilingInput" min="115" max="300" step="5" value="220" title="Maximum generated sixteenth-equivalent BPM. Leftmost Legacy retains old limits. Source and manual hits are not trimmed."></div></div>
+<div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Triple Max BPM</span><span id="lblTripleBpm" class="slider-badge">235</span></div>
                   <button type="button" class="btn-xs" data-reset="tripleBpm" data-default="235" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset tripleBpm">↺</button>
@@ -863,14 +866,15 @@
   </div>
 
   <script src="/static/pattern-visuals.js?v=2"></script>
-  <script src="/static/chart-profiles.js?v=sprint14h"></script>
+  <script src="/static/chart-profiles.js?v=sprint14j"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
   <script src="/static/diagnostics.js?v=sprint14f"></script>
+  <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/wizard.js?v=sprint14i"></script>
+  <script src="/static/wizard.js?v=sprint14k2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
   <script src="/static/recovery.js?v=1"></script>

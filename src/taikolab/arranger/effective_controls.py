@@ -36,6 +36,12 @@ def effective_controls(overrides,plans,difficulty,rule_course,recovery,roll_evid
         by_meter.setdefault(label,Counter())[getattr(p,"groove_triple_style","unknown")]+=1
     return {"course":difficulty,"rule_course":rule_course,"requested":req,
         "requested_phrase_style":requested_style,"planned_phrase_styles":dict(styles),
+        "requested_pulse":getattr(overrides,"rhythm_pulse_multiplier",None),
+        "requested_speed_mode":getattr(overrides,"rhythm_speed_mode",None),
+        "requested_burst_ceiling":getattr(overrides,"burst_speed_ceiling",None),
+        "planned_pulse":dict(Counter(str(getattr(p,"rhythm_pulse_multiplier",1.)) for p in plans)),
+        "planned_speed_mode":dict(Counter(getattr(p,"rhythm_speed_mode","auto") for p in plans)),
+        "planned_burst_ceiling":dict(Counter(str(getattr(p,"burst_speed_ceiling",None)) for p in plans)),
         "styles_by_meter":{k:dict(v) for k,v in by_meter.items()},
         "explicit_section_styles":dict(local_style),
         "planned_roll_density":roll_range,"planned_modes":dict(Counter(getattr(p,"follow_mode","unknown") for p in plans)),

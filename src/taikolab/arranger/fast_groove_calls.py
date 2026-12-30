@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from collections import Counter
 from math import floor, lcm
+from .rhythm_pulse import pulse, speed_mode, ceiling
 
 HITS={1,2,3,4}
 CORE={"kick","snare"}
@@ -14,7 +15,7 @@ def apply(measures, slots, source_slots, plans, drum_hits, fused, overrides,
     if course not in ("hard","oni","ura") or not any(
         p.groove_triple_style=="groove_blocks" and p.groove_triple_density for p in plans):
         return set(),stats
-    stats["status"]="current_grid"
+    stats["status"]="pulse_aware_current_grid"
     if not (len(measures)==len(slots)==len(source_slots)==len(plans)) or any(
         m.measure_idx!=i or a.measure_idx!=i or b.measure_idx!=i or
         (m.numerator,m.denominator)!=(a.numerator,a.denominator) or
@@ -32,11 +33,11 @@ def apply(measures, slots, source_slots, plans, drum_hits, fused, overrides,
             m=measures[i]
             rows[i].append(((h.time_sec-m.start_sec)/(m.end_sec-m.start_sec),h.drum_class))
     features=[]
-    for m,rr in zip(measures,rows):
+    for m,rr,p in zip(measures,rows,plans):
         core={(round(t*16),c) for t,c in rr if c in CORE and 0<=round(t*16)<16}
         kicks={j for j,c in core if c=="kick"}; snares={j for j,c in core if c=="snare"}
         # Recognizable regular backbeat, not a blast, tom fill or quiet section.
-        ok=((m.numerator,m.denominator)==(4,4) and 172<=m.bpm<=250
+        ok=((m.numerator,m.denominator)==(4,4) and 78<=m.bpm*pulse(p)<=260
             and 2<=len(kicks)<=8 and 2<=len(snares)<=4 and len(core)>=5
             and not any(c=="tom" for _,c in rr)
             and any((j+8)%16 in snares for j in snares)
@@ -57,12 +58,19 @@ def apply(measures, slots, source_slots, plans, drum_hits, fused, overrides,
         for n in m.notes:
             if n in (5,6,7,9):active=True
             elif n==8:active=False
+    # A sustained authored hand stream is a fill, not a call candidate.
+    for i,rr in enumerate(rows):
+        hand=sorted(t for t,c in rr if c in ("snare","tom"))
+        run=1
+        for a,b in zip(hand,hand[1:]):
+            run=run+1 if 0<b-a<=.075 else 1
+            if run>=4:blocked.add(i);break
     evidence={}
     for (i,_),c in fused.items():evidence.setdefault(i,[]).append(c)
     def key(i):
         p=plans[i]
         return (id(p.source_section),p.groove_triple_style,p.follow_mode,p.groove_triple_density,
-                p.groove_triple_complexity,p.groove_phrase_cadence)
+                p.groove_triple_complexity,p.groove_phrase_cadence,pulse(p),speed_mode(p),ceiling(p,220))
     def eligible(i):
         m,p=measures[i],plans[i]
         if p.groove_triple_style!="groove_blocks" or not p.groove_triple_density or p.follow_mode!="drums":return False
@@ -79,25 +87,76 @@ def apply(measures, slots, source_slots, plans, drum_hits, fused, overrides,
         m,p=measures[i],plans[i];dur=m.end_sec-m.start_sec
         old=m.notes;size=len(old)
         if not size or sum(n in HITS for n in old)<4:return None,"sparse"
-        cap=min({"hard":180,"oni":220,"ura":235}[course],p.groove_triple_max_bpm or 235)
-        gap=max(p.min_gap_ms/1000,15/cap,.055)
-        fine=dur/16>=gap-1e-7
-        if not fine and course!="hard":return None,"speed_cap"
-        # Hard can use a slower eighth-note call when the sixteenths are too fast.
-        # Oni/Ura use three separated triples and an isolated landing.
-        if fine:
-            groups=((0,1,2),(4,5,6),(8,9,10),(12,)) if course!="hard" else ((0,1,2),(4,),(8,9,10),(12,))
-        else:
-            groups=((0,2,4),(8,10),(12,))
-        max_count=min(floor(p.max_nps*dur+1e-7), max(3,p.groove_triple_max_hits))
-        if sum(map(len,groups))>max_count:
-            groups=((0,1,2),(4,),(8,9,10),(12,)) if fine else ((0,2,4),(8,),(12,))
-        if sum(map(len,groups))>max_count:
-            groups=((0,1,2),(8,),(12,)) if fine else ((0,2,4),(12,))
+        cap=ceiling(p,220.)
+        gap=max(p.min_gap_ms/1000,15/cap,.04)
+        from fractions import Fraction
+        base=Fraction(16)*Fraction(str(pulse(p)))
+        if base.denominator!=1 or not 8<=base<=32:return None,"pulse_grid"
+        base=int(base)
+        mode=speed_mode(p)
+        regular_ok=dur/base>=gap-1e-7
+        fast_ok=dur/(base*2)>=gap-1e-7
+        if mode=="double" and not fast_ok:return None,"speed_cap_double"
+        if mode!="double" and not regular_ok:return None,"speed_cap_regular"
+        max_count=floor(p.max_nps*dur+1e-7)
+        comp=float(p.groove_triple_complexity or 0)
+        # Original generic rhythmic vocabulary; each beat may form a pocket.
+        # A 2x pocket uses half the selected pulse's ordinary hit interval.
+        # Never silently fall back to a slower grid.
+        patterns=(
+            ((3,0),(3,0),(3,0),(1,0)),
+            ((1,0),(3,0),(1,0),(3,0)),
+            ((3,0),(4,0),(2,0),(1,0)),
+            ((3,0),(3,0),(2,0),(2,0)),
+        )
+        if course=="hard":
+            pattern=patterns[0] if phase%2==0 else patterns[1]
+        else:pattern=patterns[phase%len(patterns)]
+        # With a half pulse, a bar represents fewer beats. Use the actual
+        # pulse groups, not four fictitious beats squeezed into the bar.
+        beats=base//4
+        pattern=tuple(pattern[k%4] for k in range(beats))
+        if mode=="double":
+            pattern=tuple((n,1) for n,_ in pattern)
+        elif mode in ("auto","mixed") and fast_ok and course!="hard":
+            # Escalate selected pockets, not the entire song. Fast windows
+            # alternate with normal-speed responses and rest cells.
+            pattern=tuple((n, int((k+phase)%3==2 or (phase%4==3 and k==beats-2))) for k,(n,_) in enumerate(pattern))
+        if course!="hard" and fast_ok and mode in ("mixed","double","auto") and comp>=.5 and getattr(p,"groove_stream_density",0)>=.45 and phase%2==1 and beats>=2:
+            k=beats-2
+            # Only a source-supported active pulse can become a mini-stream.
+            if sum(1 for t,c in rows[i] if c in CORE and k/beats<=t<(k+1)/beats)>=2:
+                pattern=tuple((6 if course=="ura" else 5,1) if j==k else item for j,item in enumerate(pattern))
+        step_grid=base*2 if any(f for _,f in pattern) else base
+        groups=[]
+        for k,(n,fast) in enumerate(pattern):
+            beat=k*step_grid//beats
+            stride=step_grid//(base*(2 if fast else 1))
+            # Cap pocket lengths; regular quads keep a rest before the next
+            # group when possible. A phrase ending omits its last accent.
+            if k==beats-1 and phase==call_size-1:
+                if n==1:continue
+                n=min(n,2)
+            n=min(n,3 if course=="hard" else 6 if fast else 4)
+            if n==4 and not fast and k<beats-1:
+                n=3 if phase%2==0 else 4
+            if n>=4 and p.groove_quad_density<=0:n=3
+            if n==2 and p.groove_double_density<=0 and k!=beats-1:n=1
+            group=tuple(beat+j*stride for j in range(n))
+            if groups and group and group[0]-groups[-1][-1]<=stride:
+                # A full quad must not fuse into the next pocket.
+                group=tuple(j+stride for j in group if j+stride<beat+step_grid//beats)
+            if group and group[-1]<step_grid:groups.append(group)
+        if not groups:return None,"no_groups"
+        # Reduce the number of pockets rather than alter their tempo.
+        while sum(map(len,groups))>max_count and len(groups)>1:
+            group_idx=max(range(1,len(groups)),key=lambda j:len(groups[j]))
+            if len(groups[group_idx])>1:groups[group_idx]=(groups[group_idx][0],)
+            else:groups.pop()
         if sum(map(len,groups))>max_count:return None,"note_budget"
-        length=lcm(size,16)
+        length=lcm(size,step_grid)
         if length>4096:return None,"grid_limit"
-        selected={j*length//16 for grp in groups for j in grp}
+        selected={j*length//step_grid for grp in groups for j in grp}
         active={j*length//size:n for j,n in enumerate(old) if n in HITS}
         # Keep non-core accents, including crash/tom, full cymbals and non-drum hits,
         # as well as any big notes. Downbeat may change color but never disappear.
@@ -115,16 +174,16 @@ def apply(measures, slots, source_slots, plans, drum_hits, fused, overrides,
         # A protected accent conflicting with a planned rest rejects the call.
         if set(fixed)-selected:return None,"accent_conflict"
         for group in groups:
-            if not any(abs(f-j/16)<=.13 and c in CORE for j in group for f,c in rows[i]):
+            if not any(abs(f-j/step_grid)<=.13 and c in CORE for j in group for f,c in rows[i]):
                 return None,"no_local_anchor"
         if len(selected)>max_count:return None,"note_budget"
         trial=[0]*length
         comp=p.groove_triple_complexity or 0
         for k,group in enumerate(groups):
             col=color
-            if course=="ura" and comp>=.45 and phase%2 and k==1:col=3-color
+            if course in ("oni","ura") and comp>=.45 and (phase+k)%3==2:col=3-color
             for h,j in enumerate(group):
-                pos=j*length//16
+                pos=j*length//step_grid
                 c=3-col if len(group)==3 and h==2 and ((course=="ura" and comp>=.65 and k==2) or
                     (course=="oni" and comp>=.65 and phase%2 and k==1)) else col
                 trial[pos]=fixed.get(pos,c)
@@ -173,7 +232,7 @@ def apply(measures, slots, source_slots, plans, drum_hits, fused, overrides,
                 measures[j].notes=notes
                 trace.setdefault(j,{}).update(engine="native_burst",block_role="call",pattern_target=3)
                 stats["changed"]+=1
-                if len(stats["examples"])<12:stats["examples"].append({"bar":j+1,"before":sum(n in HITS for n in old),"after":sum(n in HITS for n in notes),"color":"don" if (j-start)%2==0 else "ka"})
+                if len(stats["examples"])<12:stats["examples"].append({"bar":j+1,"before":sum(n in HITS for n in old),"after":sum(n in HITS for n in notes),"color":"don" if (j-start)%2==0 else "ka","pulse":pulse(plans[j]),"speed_mode":speed_mode(plans[j]),"ceiling":ceiling(plans[j],220),"max_equiv_bpm":round(15/min((b-a)*(measures[j].end_sec-measures[j].start_sec)/len(notes) for a,b in zip([k for k,n in enumerate(notes) if n in HITS],[k for k,n in enumerate(notes) if n in HITS][1:])),1)})
             claimed.update(range(start,stop))
             stats["response_bars"]+=stop-start-call_size
         i=end

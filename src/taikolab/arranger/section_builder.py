@@ -43,6 +43,9 @@ class MeasurePlan:
     groove_triple_complexity: float = 0.25
     groove_triple_ramp: float = 0.50
     groove_triple_max_bpm: float = 235.0
+    rhythm_pulse_multiplier: float = 1.0
+    rhythm_speed_mode: str = "auto"
+    burst_speed_ceiling: float | None = None
     ride_cymbal_mode: str = "accents_and_solo"
     cymbal_sensitivity: float = 1.0
     gp_accent: bool = False
@@ -407,6 +410,15 @@ def build_measure_plans(
         sec_don_kat_balance = base_don_kat_balance
         sec_triple_comp = groove_triple_complexity
         sec_triple_max_bpm = groove_triple_max_bpm
+        def rhythm_value(field, default):
+            rule=(getattr(ov,"difficulty_rules",{}) or {}).get(difficulty)
+            for obj in (rule,ov,overrides):
+                value=getattr(obj,field,None)
+                if value is not None:return value
+            return default
+        sec_rhythm_pulse=rhythm_value("rhythm_pulse_multiplier",1.)
+        sec_rhythm_speed=rhythm_value("rhythm_speed_mode","auto")
+        sec_burst_ceiling=rhythm_value("burst_speed_ceiling",None)
         sec_triple_max_hits = base_triple_max_hits
         sec_fill_roll_density = base_fill_roll_density
         sec_kusudama_density = kusudama_density
@@ -506,6 +518,10 @@ def build_measure_plans(
                 else "pockets"
             )
 
+        if (difficulty in ("hard","oni","ura") and
+                (sec_rhythm_pulse!=1. or sec_rhythm_speed!="auto") and
+                sec_triple_style in ("pockets","hybrid","universal","full_phrases","musical_hybrid","groove_aware","groove_expanded")):
+            sec_triple_style="dense_meter"
         policy_rule = explicit_rule(overrides, difficulty, ov, base_mode)
         rhythm_sources = None
         if policy_rule is not None:
@@ -551,6 +567,9 @@ def build_measure_plans(
                 groove_triple_complexity=sec_triple_comp,
                 groove_triple_ramp=groove_triple_ramp,
                 groove_triple_max_bpm=sec_triple_max_bpm,
+                rhythm_pulse_multiplier=sec_rhythm_pulse,
+                rhythm_speed_mode=sec_rhythm_speed,
+                burst_speed_ceiling=sec_burst_ceiling,
                 ride_cymbal_mode=sec_ride_mode,
                 cymbal_sensitivity=sec_cymbal_sens,
                 gp_accent=bool(analysis.gp_hints and s.measure_idx in analysis.gp_hints.accent_bars),

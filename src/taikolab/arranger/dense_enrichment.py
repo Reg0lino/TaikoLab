@@ -2,6 +2,7 @@
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter
 from math import ceil, floor, lcm
+from .rhythm_pulse import pulse as arrangement_pulse, speed_mode, ceiling, metric_grids
 
 STYLES = {"dense_meter", "compound_overlay"}
 AUTO_STYLES = {"pockets", "hybrid", "universal", "full_phrases", "musical_hybrid"}
@@ -172,7 +173,7 @@ def _chain_safe(times, new, step, max_hits, max_duration):
         if right-left+1>max_hits or merged[right]-merged[left]>max_duration+1e-7:return False
     return True
 
-def _metric_options(m,p,comp,overlay,course,kind,orig,events,focus,compound,section_explicit):
+def _metric_options(m,p,comp,overlay,course,kind,orig,events,focus,compound,section_explicit,phase=0):
     """Select one metric family before ranking grids. Never use a finer
     fallback to meet a note quota. Rate is sixteenth-equivalent BPM (15/gap)."""
     dur=m.end_sec-m.start_sec
@@ -201,8 +202,14 @@ def _metric_options(m,p,comp,overlay,course,kind,orig,events,focus,compound,sect
             candidates.insert(0,candidate)
     elif section_explicit or (kind=="fill" and _source_fine_evidence(m,events,fine,focus)):
         candidates.insert(0,fine)
-    cap=min({"hard":180.,"oni":210.,"ura":235.}[course],
+    legacy_cap=min({"hard":180.,"oni":210.,"ura":235.}[course],
             float(getattr(p,"groove_triple_max_bpm",235.) or 235.))
+    cap=ceiling(p,legacy_cap)
+    if arrangement_pulse(p)!=1. or speed_mode(p)!="auto":
+        # Explicit pulse setting selects a physical grid family. Mixed speed
+        # allows faster native pockets at fills/selected phrase turns.
+        candidates=metric_grids(m,p,ordinary,prefer_fast=kind=="fill" or (course!="hard" and phase%4==3 and comp>=.45))
+
     gap=max(p.min_gap_ms/1000,15.0/cap)
     return [g for g in dict.fromkeys(candidates) if 3<=g<=256 and
             dur/g>=gap-1e-7 and lcm(g,len(orig))<=4096]
@@ -244,7 +251,8 @@ def apply(measures, slots, plans, fused, overrides, course, actual_course, prote
         pos=bisect_left(times,t)
         return (pos==0 or t-times[pos-1]>=gap-1e-7) and (pos==len(times) or times[pos]-t>=gap-1e-7)
     stats["policy"]="source_metric_v3"
-    stats["speed_cap_equiv_bpm"]={"hard":180,"oni":210,"ura":235}[course]
+    stats["speed_cap_equiv_bpm"] = max(ceiling(p,min({"hard":180,"oni":210,"ura":235}[course],float(getattr(p,"groove_triple_max_bpm",235.) or 235.))) for p in plans)
+    stats["pulse_modes"] = dict(Counter(f"{arrangement_pulse(p)}x/{speed_mode(p)}" for p in plans))
     stats["family_counts"]={}
     stats["max_generated_equiv_bpm"]=0.0
     stats["prior_engine_skipped"]=0
@@ -332,9 +340,9 @@ def apply(measures, slots, plans, fused, overrides, course, actual_course, prote
         added=0
         group_count=0
         options=_metric_options(m,p,comp,overlay,course,kind,orig,
-                                evidence[i],focus,compound,section_explicit)
-        cap=min({"hard":180.,"oni":210.,"ura":235.}[course],
-                float(getattr(p,"groove_triple_max_bpm",235.) or 235.))
+                                evidence[i],focus,compound,section_explicit,phase)
+        cap=ceiling(p,min({"hard":180.,"oni":210.,"ura":235.}[course],
+                float(getattr(p,"groove_triple_max_bpm",235.) or 235.)))
         rate_gap=max(p.min_gap_ms/1000,15.0/cap)
         if not options:
             rejects["subdivision_speed_cap_or_grid"]+=1;continue

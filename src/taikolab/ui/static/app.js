@@ -147,7 +147,7 @@ function editorSessionStorageKey() {
 function saveEditorSliderSession() {
   if (!state.data || !state.songId) return;
   const sliders = Object.fromEntries(
-    ["laneZoom","laneScroll","waveZoom"].map(id => document.getElementById(id)).filter(Boolean).map((control) => [
+    ["laneZoom","waveZoom"].map(id => document.getElementById(id)).filter(Boolean).map((control) => [
       control.id,
       control.value,
     ]),
@@ -194,9 +194,8 @@ async function restoreEditorSliderSession() {
   renderDiagnostics();
   populateChartControls();
 
-  let restoredViewTime = null;
   for (const [id, value] of Object.entries(session.sliders || {})) {
-    if (!["laneZoom","laneScroll","waveZoom"].includes(id)) continue;
+    if (!["laneZoom","waveZoom"].includes(id)) continue;
     const control = document.getElementById(id);
     const numericValue = Number(value);
     if (
@@ -209,10 +208,6 @@ async function restoreEditorSliderSession() {
       continue;
     }
     control.value = String(numericValue);
-    if (id === "laneScroll") {
-      restoredViewTime = Number(control.value);
-      continue;
-    }
     control.dispatchEvent(new Event("input", { bubbles: true }));
     if (id === "waveZoom" && wavesurfer) {
       const activeWaveSurfer = wavesurfer;
@@ -224,21 +219,6 @@ async function restoreEditorSliderSession() {
       } else {
         activeWaveSurfer.once("ready", restoreWaveZoom);
       }
-    }
-  }
-  if (restoredViewTime !== null) {
-    if (wavesurfer) {
-      const activeWaveSurfer = wavesurfer;
-      const restoreViewTime = () => {
-        if (wavesurfer === activeWaveSurfer) seekToSec(restoredViewTime);
-      };
-      if (activeWaveSurfer.getDuration() > 0) {
-        restoreViewTime();
-      } else {
-        activeWaveSurfer.once("ready", restoreViewTime);
-      }
-    } else {
-      seekToSec(restoredViewTime);
     }
   }
 }
@@ -1468,7 +1448,24 @@ function getEffectiveBalloonCounts(course, difficulty) {
   return [...(course?.balloon_counts || [])];
 }
 
+// Sprint 14K2: exact overwrite span is optional on older editor revisions.
+var selectionOverwriteRange=null;
+function overwriteSelectionSignature(){
+  return JSON.stringify([[...(state.selectedKeys||[])].sort(),[...(state.selectedRollKeys||[])].sort()]);
+}
+function rememberOverwriteRange(range,course=getActiveCourse()){
+  selectionOverwriteRange=range&&course?{range:{...range},course,data:state.data,
+    seq:state.editSeq,signature:overwriteSelectionSignature()}:null;
+}
+function getOverwriteRange(course=getActiveCourse()){
+  const r=selectionOverwriteRange;
+  return r&&r.course===course&&r.data===state.data&&r.seq===state.editSeq&&
+    r.signature===overwriteSelectionSignature()?{...r.range}:null;
+}
+
+// Sprint 14K2: selection compatibility
 function clearSelection() {
+  rememberOverwriteRange(null);
   state.selectedKeys.clear();
   state.selectedRollKeys.clear();
   updateSelectionUI();
@@ -1504,6 +1501,7 @@ function selectSectionNotes() {
   showToast(`Selected ${state.selectedKeys.size} notes and ${state.selectedRollKeys.size} rolls in section.`);
 }
 function setSingleNoteSelection(key) {
+  rememberOverwriteRange(null);
   state.selectedKeys.clear();
   state.selectedRollKeys.clear();
   if (key) state.selectedKeys.add(key);
@@ -1511,6 +1509,7 @@ function setSingleNoteSelection(key) {
 }
 
 function setSingleRollSelection(startKey) {
+  rememberOverwriteRange(null);
   state.selectedKeys.clear();
   state.selectedRollKeys.clear();
   if (startKey) state.selectedRollKeys.add(startKey);
@@ -1893,6 +1892,7 @@ function updateSelectionUI() {
   updateGridUI();
   refreshComparisonControls();
   globalThis.TaikoSidePanels?.refreshSelection();
+  globalThis.TaikoRhythmPrinterUI?.refresh();
 }
 
 const DEFAULT_ROLL_DENSITY = { easy: 15, normal: 35, hard: 0, oni: 0, ura: 0 };
@@ -2077,6 +2077,11 @@ function populateChartControls(overrideValues = null) {
   document.getElementById("btnResetCtrlTripleComp").disabled = compInp.disabled;
   document.getElementById("lblCtrlTripleComp").textContent = `${compPct}%`;
 
+  document.getElementById("ctrlRhythmPulse").value=String(ov.rhythm_pulse_multiplier??1);
+  document.getElementById("ctrlRhythmSpeed").value=ov.rhythm_speed_mode||"auto";
+  const burstValue=ov.burst_speed_ceiling??115;
+  document.getElementById("ctrlBurstCeiling").value=String(burstValue);
+  document.getElementById("lblCtrlBurstCeiling").textContent=burstValue>=120?String(burstValue):"Legacy";
   const maxBpm = Math.round(ov.groove_triple_max_bpm ?? 235);
   document.getElementById("ctrlTripleMaxBpm").value = String(maxBpm);
   document.getElementById("lblCtrlTripleBpm").textContent = String(maxBpm);
@@ -2166,6 +2171,10 @@ function applyChartControlsToOverrides(ov) {
   if (diff !== "easy") {
     ov.groove_triple_complexity_by_course[diff] = parseFloat(document.getElementById("ctrlTripleComp").value) / 100.0;
   }
+  ov.rhythm_pulse_multiplier=Number(document.getElementById("ctrlRhythmPulse").value);
+  ov.rhythm_speed_mode=document.getElementById("ctrlRhythmSpeed").value;
+  const burstValue=Number(document.getElementById("ctrlBurstCeiling").value);
+  ov.burst_speed_ceiling=burstValue>=120?burstValue:null;
   ov.groove_triple_max_bpm = parseFloat(document.getElementById("ctrlTripleMaxBpm").value);
   ov.groove_triple_ramp = parseFloat(document.getElementById("ctrlTripleRamp").value) / 100.0;
   ov.groove_triple_max_hits = parseInt(document.getElementById("ctrlTripleMaxHits").value, 10);
@@ -2254,6 +2263,7 @@ function cloneEditState(actionLabel = "Edit") {
     label: actionLabel,
     activeDifficulty: diff,
     viewTime: getCurrentTimeSec(),
+    selectionRange: getOverwriteRange(),
     selectedKeys: [...state.selectedKeys],
     selectedRollKeys: [...state.selectedRollKeys],
     overrides: sanitizeOverridesForClone(state.data?.overrides || {}),
@@ -2361,6 +2371,8 @@ function restoreEditState(snapshot) {
   updateUndoButtons();
 
   finishLocalNoteEdit();
+  rememberOverwriteRange(snapshot.selectionRange||null,getActiveCourse());
+  updateSelectionUI();
 }
 
 // Find actual changed measures, independent of which difficulty is currently displayed.
@@ -2401,6 +2413,7 @@ function applyHistoryStep(source, destination, verb) {
   destination.push({...current, activeDifficulty:focus});
   trimUndoHistory();
   restoreEditState({...target, activeDifficulty:focus,
+    selectionRange:focus === target.activeDifficulty ? target.selectionRange : null,
     selectedKeys:focus === target.activeDifficulty ? target.selectedKeys : [],
     selectedRollKeys:focus === target.activeDifficulty ? target.selectedRollKeys : []});
   navigateHistoryChange(affected, target);
@@ -2678,12 +2691,20 @@ function refreshEditorAudio() {
   if (wavesurfer) wavesurfer.once("ready", () => seekToSec(timeSec));
 }
 
-function initWaveSurfer(audioUrl) {
+function initWaveSurfer(audioUrl, { resetPosition = false } = {}) {
   resetChartMetronome();
   waveformRegionsReady = false;
   state.lastRegionKey = "";
   if (wavesurfer) {
     wavesurfer.destroy();
+  }
+  if(resetPosition){
+    cancelLaneWheel();
+    state.viewTime=0;state.lastPlayTime=0;state.loopSection=false;
+    state.hitScreenItems=[];state.rollScreenItems=[];state.measureScreenItems=[];
+    HIGHWAY_VISUAL_CLOCK.visualTime=null;
+    HIGHWAY_VISUAL_CLOCK.anchorAudioTime=null;
+    HIGHWAY_VISUAL_CLOCK.lastRawAudioTime=null;
   }
   state.audioUrl = audioUrl;
   const RegionsCls = window.WaveSurfer.Regions || window.WaveSurfer.RegionsPlugin;
@@ -2727,6 +2748,7 @@ function initWaveSurfer(audioUrl) {
   wavesurfer.on("ready", () => {
     if (wavesurfer !== activeWave) return;
     waveformRegionsReady = true;
+    if(resetPosition)seekToSec(state.viewTime||0);
     wavesurfer.setVolume(parseFloat(document.getElementById("musicVol").value || "0.30"));
     const scroll = document.getElementById("laneScroll");
     if (scroll) {
@@ -2737,10 +2759,12 @@ function initWaveSurfer(audioUrl) {
   });
 
   wavesurfer.on("timeupdate", (t) => {
+    if(wavesurfer!==activeWave||!waveformRegionsReady)return;
     state.viewTime = t;
   });
 
   wavesurfer.on("interaction", (t) => {
+    if(wavesurfer!==activeWave||!waveformRegionsReady)return;
     resetChartMetronome();
     state.viewTime = t;
   });
@@ -3297,6 +3321,9 @@ function populateInspector() {
   setAutoRange("secTripleComp", "lblSecTripleComp", activeRule.groove_triple_complexity !== null && activeRule.groove_triple_complexity !== undefined ? Math.round(activeRule.groove_triple_complexity * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secTripleMaxHits", "lblSecTripleMaxHits", activeRule.groove_triple_max_hits, 3, (v) => String(Math.round(v)));
   setAutoRange("secTripleMaxBpm", "lblSecTripleMaxBpm", activeRule.groove_triple_max_bpm, 115, (v) => String(Math.round(v)));
+  document.getElementById("secRhythmPulse").value=activeRule.rhythm_pulse_multiplier==null?"":String(activeRule.rhythm_pulse_multiplier);
+  document.getElementById("secRhythmSpeed").value=activeRule.rhythm_speed_mode||"";
+  setAutoRange("secBurstCeiling","lblSecBurstCeiling",activeRule.burst_speed_ceiling,115,v=>String(v));
 
   const rideEl = document.getElementById("secRideMode");
   if (rideEl) rideEl.value = activeRule.ride_cymbal_mode || "";
@@ -3339,6 +3366,7 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
     kusudama_density:["secKusudamaDensity",100], groove_don_kat_balance:["secDonKatBalance",100],
     snare_upbeat_triple_chance:["secSnareUpbeat",100], groove_syncopation_variety:["secSyncopation",100],
     groove_triple_max_hits:["secTripleMaxHits"], groove_triple_max_bpm:["secTripleMaxBpm"],
+    rhythm_pulse_multiplier:["secRhythmPulse"],rhythm_speed_mode:["secRhythmSpeed"],burst_speed_ceiling:["secBurstCeiling"],
     groove_triple_style:["secTripleStyle"], groove_phrase_cadence:["secPhraseCadence"],
     blend_style:["secBlendStyle"], phrasing_lead:["secPhrasingLead"],
     big_note_threshold:["secBigNoteThresh"], vocal_min_strength:["secVocalMin"],
@@ -3420,6 +3448,9 @@ function buildSectionRuleFromInspector() {
     groove_triple_complexity: compRaw >= 0 ? compRaw / 100.0 : null,
     groove_triple_max_hits: hitsRaw >= 4 ? hitsRaw : null,
     groove_triple_max_bpm: bpmRaw >= 120 ? bpmRaw : null,
+    rhythm_pulse_multiplier: document.getElementById("secRhythmPulse").value?Number(document.getElementById("secRhythmPulse").value):null,
+    rhythm_speed_mode: document.getElementById("secRhythmSpeed").value||null,
+    burst_speed_ceiling: Number(document.getElementById("secBurstCeiling").value)>=120?Number(document.getElementById("secBurstCeiling").value):null,
     fill_roll_density: rollRaw >= 0 ? rollRaw / 100.0 : null,
     breathing_room: Number(document.getElementById("secBreathingRoom").value)>=0?Number(document.getElementById("secBreathingRoom").value)/100:null,
     recovery_cadence: document.getElementById("secRecoveryCadence").value||null,
@@ -3456,7 +3487,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
       const tomRule = document.getElementById("secTomControls").dataset.dirty === "1" ? TaikoTomUI.pick(rule) : TaikoTomUI.pick(sec.difficulty_rules[d] || {});
-      if (Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
+      if (Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null && rule.rhythm_pulse_multiplier==null && rule.rhythm_speed_mode==null && rule.burst_speed_ceiling==null) {
         delete sec.difficulty_rules[d];
       } else {
         const priorSource = sec.difficulty_rules[d] || sec;
@@ -3497,6 +3528,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.groove_triple_complexity = rule.groove_triple_complexity;
   sec.groove_triple_max_hits = rule.groove_triple_max_hits;
   sec.groove_triple_max_bpm = rule.groove_triple_max_bpm;
+  for(const k of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"])sec[k]=rule[k];
   sec.fill_roll_density = rule.fill_roll_density;
   sec.breathing_room = rule.breathing_room;
   sec.recovery_cadence = rule.recovery_cadence;
@@ -4241,7 +4273,7 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
   renderDiagnostics();
   populateChartControls();
   updateSongModeBadge();
-  initWaveSurfer(getEditorAudioUrl("mix"));
+  initWaveSurfer(getEditorAudioUrl("mix"), {resetPosition:true});
   if (!skipSessionRestore) await restoreEditorSliderSession();
   checkpoint();
   return true;
@@ -4327,7 +4359,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   }
 
   if (hasAudio) {
-    initWaveSurfer(getEditorAudioUrl("mix"));
+    initWaveSurfer(getEditorAudioUrl("mix"), {resetPosition:true});
   } else {
     if (wavesurfer) {
       wavesurfer.destroy();
@@ -6576,22 +6608,41 @@ function nudgeSelection(stepDelta) {
 }
 
 function selectMarqueeBox(x1, x2, additive) {
-  const minX = Math.min(x1, x2);
-  const maxX = Math.max(x1, x2);
-  if (!additive) {
-    state.selectedKeys.clear();
-    state.selectedRollKeys.clear();
+  const minX=Math.min(x1,x2),maxX=Math.max(x1,x2);
+  const course=getActiveCourse();
+  if(!course)return;
+  // Only use the current visible frame. Resolve identity against current course
+  // rather than trusting stale keys from a preceding undo or song.
+  const prior=additive?getOverwriteRange(course):null;
+  const nextNotes=new Set(additive?state.selectedKeys:[]);
+  const nextRolls=new Set(additive?state.selectedRollKeys:[]);
+  const {notes,rolls}=computeFlattenedEvents(course);
+  const current=new Set(notes.filter(n=>n.key&&!n.identityAmbiguous).map(n=>n.key));
+  const currentRolls=new Set(rolls.filter(r=>r.startKey&&!r.identityAmbiguous).map(r=>r.startKey));
+  const a=laneMeasureAtX(minX),b=laneMeasureAtX(maxX);
+  const u=a&&a.measure.mIdx+a.position,v=b&&b.measure.mIdx+b.position;
+  const span=Number.isFinite(u)&&Number.isFinite(v)&&Math.abs(u-v)>1e-8?
+    {lo:Math.min(u,v),hi:Math.max(u,v),inclusive:true}:null;
+  for(const note of state.hitScreenItems)
+    if(note.key&&current.has(note.key)&&note.x>=minX&&note.x<=maxX)nextNotes.add(note.key);
+  for(const roll of state.rollScreenItems)
+    if(roll.startKey&&currentRolls.has(roll.startKey)&&roll.spans.some(s=>s.right>=minX&&s.left<=maxX))nextRolls.add(roll.startKey);
+  // Strip stale identities left by a recalculated chart or an undo.
+  state.selectedKeys=new Set([...nextNotes].filter(k=>current.has(k)));
+  state.selectedRollKeys=new Set([...nextRolls].filter(k=>currentRolls.has(k)));
+  let exact=span;
+  if(additive){
+    if(prior&&span&&span.lo<=prior.hi+1e-8&&span.hi>=prior.lo-1e-8)
+      exact={lo:Math.min(prior.lo,span.lo),hi:Math.max(prior.hi,span.hi),inclusive:true};
+    else exact=null;
   }
-  for (const note of state.hitScreenItems) {
-    if (note.key && note.x >= minX && note.x <= maxX) {
-      state.selectedKeys.add(note.key);
-    }
+  // Preserve a range only if its ordinary-note membership matches (avoid
+  // silently overwriting unselected notes with reverse-scroll or ambiguous grids).
+  if(exact){
+    const inSpan=n=>{const pos=n.mIdx+n.sIdx/n.grid;return pos>=exact.lo-1e-8&&pos<=(exact.hi+1e-8);};
+    if(notes.some(n=>inSpan(n)!==state.selectedKeys.has(n.key)))exact=null;
   }
-  for (const roll of state.rollScreenItems) {
-    if (roll.startKey && roll.spans.some((span) => span.right >= minX && span.left <= maxX)) {
-      state.selectedRollKeys.add(roll.startKey);
-    }
-  }
+  rememberOverwriteRange(exact,course);
   updateSelectionUI();
 }
 
@@ -6968,6 +7019,7 @@ function handleCanvasPointerMove(event) {
 
 function hideLaneContextMenu() {
   document.getElementById("laneContextMenu").hidden=true;
+  globalThis.TaikoRhythmPrinterUI?.hideSub();
 }
 function handleCanvasContextMenu(event) {
   event.preventDefault();
@@ -6987,14 +7039,16 @@ function handleCanvasContextMenu(event) {
     finishLocalNoteEdit();
     return;
   }
-  if(note?.key&&!state.selectedKeys.has(note.key))setSingleNoteSelection(note.key);
-  else if(roll?.startKey&&!state.selectedRollKeys.has(roll.startKey))setSingleRollSelection(roll.startKey);
+  const preserveSelection=state.selectedKeys.size>0||state.selectedRollKeys.size>0||!!getOverwriteRange();
+  if(!preserveSelection&&note?.key)setSingleNoteSelection(note.key);
+  else if(!preserveSelection&&roll?.startKey)setSingleRollSelection(roll.startKey);
   const menu=document.getElementById("laneContextMenu");
   for(const button of menu.querySelectorAll("[data-lane-action]")){
     const id=button.dataset.laneAction, target=document.getElementById(id);
     button.disabled=id==="advanced-selection"?false:id==="selection-adjustments"?state.selectedKeys.size===0:!target||target.disabled;
     if(target?.title)button.title=target.title;
   }
+  globalThis.TaikoRhythmPrinterUI?.refresh();
   menu.hidden=false;
   menu.style.left="0px";menu.style.top="0px";
   const w=menu.offsetWidth,h=menu.offsetHeight;
@@ -7025,7 +7079,7 @@ window.addEventListener("keydown",event=>{
   if(event.code==="Escape"){event.preventDefault();event.stopImmediatePropagation();hideLaneContextMenu();return;}
   if(["ArrowDown","ArrowUp"].includes(event.code)){
     event.preventDefault();event.stopImmediatePropagation();
-    const buttons=[...laneContextMenu.querySelectorAll("button:not(:disabled)")];
+    const buttons=[...laneContextMenu.querySelectorAll("button:not(:disabled)")].filter(b=>!b.closest("[hidden]"));
     const idx=buttons.indexOf(document.activeElement);
     if(buttons.length)buttons[(idx+(event.code==="ArrowDown"?1:-1)+buttons.length)%buttons.length].focus();
   }else if(event.code==="Enter"||event.code==="Space"){
@@ -7648,6 +7702,7 @@ function stageChartControl(id) {
       ctrlTripleComp:"groove_triple_complexity_by_course", ctrlTripleMaxBpm:"groove_triple_max_bpm",
       ctrlTripleRamp:"groove_triple_ramp", ctrlTripleMaxHits:"groove_triple_max_hits",
       ctrlTripleStyle:"groove_triple_style", ctrlSectionVariety:"section_phrase_variety",
+      ctrlRhythmPulse:"rhythm_pulse_multiplier",ctrlRhythmSpeed:"rhythm_speed_mode",ctrlBurstCeiling:"burst_speed_ceiling",
       ctrlVocalMin:"vocal_min_strength", ctrlGuitarMin:"guitar_min_strength",
       ctrlCymbalSens:"cymbal_sensitivity", ctrlRideMode:"ride_cymbal_mode", ctrlHihatMode:"hihat_mode",
       ctrlEnableBigNotes:"enable_big_notes", ctrlFoldBlasts:"fold_blasts_to_rolls",
@@ -8073,13 +8128,14 @@ bindSliderPair(
   "btnResetCtrlTripleComp"
 );
 bindSliderPair("ctrlTripleMaxBpm", "lblCtrlTripleBpm", (v) => String(Math.round(v)), 235, "btnResetCtrlTripleBpm");
+bindSliderPair("ctrlBurstCeiling","lblCtrlBurstCeiling",v=>Number(v)>=120?String(v):"Legacy",220,"btnResetCtrlBurstCeiling");
 bindSliderPair("ctrlTripleRamp", "lblCtrlTripleRamp", (v) => `${Math.round(v)}%`, 50, "btnResetCtrlTripleRamp");
 bindSliderPair("ctrlTripleMaxHits", "lblCtrlTripleMaxHits", (v) => String(Math.round(v)), 6, "btnResetCtrlTripleMaxHits");
 bindSliderPair("ctrlSectionVariety", "lblCtrlSecVariety", (v) => `${Math.round(v)}%`, 35, "btnResetCtrlSecVariety");
 bindSliderPair("ctrlVocalMin", "lblCtrlVocalMin", (v) => TaikoControlUI.format("ctrlVocalMin", v), 0.36, "btnResetCtrlVocalMin");
 bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => TaikoControlUI.format("ctrlGuitarMin", v), 0.58, "btnResetCtrlGuitarMin");
 bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlCymbalSens");
-["ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRecoveryCadence", "ctrlRideMode", "ctrlHihatMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
+["ctrlRhythmPulse","ctrlRhythmSpeed","ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRecoveryCadence", "ctrlRideMode", "ctrlHihatMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
     stageChartControl(id);
   });
@@ -8134,6 +8190,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     "fill_rolls_per_course", "groove_triple_density_by_course", "groove_double_density_by_course",
     "groove_triples_by_course", "groove_triple_complexity_by_course", "groove_triple_complexity",
     "groove_triple_ramp", "groove_triple_max_bpm", "groove_triple_max_hits",
+    "rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling",
     "section_phrase_variety", "enable_big_notes", "fold_blasts_to_rolls",
     "ride_cymbal_mode", "hihat_mode", "tom_mode", "tom_ka_bias", "tom_alternate", "cymbal_sensitivity", "vocal_min_strength",
     "guitar_min_strength", "default_blend_style", "default_phrasing_lead",
@@ -8146,6 +8203,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   draft.overrides.recovery_cadence_by_course = {};
   draft.overrides.hihat_mode = "legacy";
   draft.overrides.groove_stream_density_by_course = {}; // Older profiles explicitly reset the new preference.
+  for(const k of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"])draft.overrides[k]=null;
   if (starter) {
     // Clear obsolete competing count caps; the named profiles use percentages.
     draft.overrides.fill_rolls_by_course = {};
@@ -8858,6 +8916,9 @@ document.getElementById("secTripleComp")?.addEventListener("input", (e) => {
 document.getElementById("secTripleMaxHits")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
   document.getElementById("lblSecTripleMaxHits").textContent = v >= 4 ? String(Math.round(v)) : "Auto";
+});
+document.getElementById("secBurstCeiling")?.addEventListener("input", e=>{
+  document.getElementById("lblSecBurstCeiling").textContent=Number(e.target.value)>=120?e.target.value:"Auto";
 });
 document.getElementById("secTripleMaxBpm")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
@@ -9865,8 +9926,9 @@ function applySectionMatrixToOverrides() {
     for (const d of targetDiffs) {
       const prior = sec.difficulty_rules[d] || sec;
       const tomRule=tr.dataset.tomDirty==="1"?TaikoTomUI.read(tr.querySelector(".mx-tom-controls")):TaikoTomUI.pick(sec.difficulty_rules[d] || {});
-      sec.difficulty_rules[d] = tr.dataset.sourceDirty === "1" ? {...newRule,...tomRule}
-        : {...newRule,...tomRule, follow_mode:prior.follow_mode || "auto", source_policy:prior.source_policy || null};
+      const retainedPulse=Object.fromEntries(["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"].map(k=>[k,prior[k]??null]));
+      sec.difficulty_rules[d] = tr.dataset.sourceDirty === "1" ? {...newRule,...tomRule,...retainedPulse}
+        : {...newRule,...tomRule,...retainedPulse, follow_mode:prior.follow_mode || "auto", source_policy:prior.source_policy || null};
     }
   });
   return dirtyCount;
@@ -9941,6 +10003,7 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
     sec.scroll_multiplier = 1.0;
     sec.density_scale = 1.0;
     sec.groove_triple_style = null;
+    sec.rhythm_pulse_multiplier=null;sec.rhythm_speed_mode=null;sec.burst_speed_ceiling=null;
     sec.groove_phrase_cadence = null;
     sec.groove_triple_density = null;
     sec.groove_double_density = null;
@@ -10490,6 +10553,7 @@ function consumeArrangementStudioHandoff(){
     "target_highway_speed","big_note_threshold","quiet_guitar_rms_threshold","quiet_guitar_behavior",
     "groove_phrase_cadence","snare_upbeat_triple_chance","groove_syncopation_variety","groove_don_kat_balance",
     "kusudama_density","groove_triple_ramp","groove_triple_style","groove_triple_max_hits","groove_triple_max_bpm",
+    "rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling",
     "section_phrase_variety","enable_big_notes","fold_blasts_to_rolls","ride_cymbal_mode","hihat_mode",
     "vocal_min_strength","guitar_min_strength","cymbal_sensitivity","default_blend_style","default_phrasing_lead",
     "selective_phrase_parts",...Object.keys(TaikoTomUI.defaults||{})

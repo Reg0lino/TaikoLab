@@ -88,7 +88,7 @@
       fill_roll_density:"fill_roll_density_by_course",
       breathing_room:"breathing_room_by_course", recovery_cadence:"recovery_cadence_by_course",
     })) copy(local, courseValue(profile[global], diff));
-    for (const k of ["groove_triple_style","groove_phrase_cadence","groove_triple_max_bpm",
+    for (const k of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling","groove_triple_style","groove_phrase_cadence","groove_triple_max_bpm",
       "groove_triple_max_hits","groove_syncopation_variety","snare_upbeat_triple_chance",
       "groove_don_kat_balance","kusudama_density","enable_big_notes","fold_blasts_to_rolls",
       "big_note_threshold","cymbal_sensitivity","ride_cymbal_mode","vocal_min_strength",

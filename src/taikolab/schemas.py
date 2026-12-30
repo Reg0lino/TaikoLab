@@ -192,6 +192,9 @@ class SectionDifficultyRule(BaseModel):
     groove_triple_complexity: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_triple_max_hits: int | None = Field(default=None, ge=4, le=10)
     groove_triple_max_bpm: float | None = Field(default=None, ge=120.0, le=300.0)
+    rhythm_pulse_multiplier: Literal[0.5, 1.0, 2.0] | None = None
+    rhythm_speed_mode: Literal["auto", "regular", "mixed", "double"] | None = None
+    burst_speed_ceiling: float | None = Field(default=None, ge=120.0, le=300.0)
     groove_triple_style: GrooveTripleStyle | None = None
     groove_phrase_cadence: PhraseCadence | None = None
     groove_quad_density: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -243,6 +246,9 @@ class SectionOverride(BaseModel):
     groove_triple_complexity: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_triple_max_hits: int | None = Field(default=None, ge=4, le=10)
     groove_triple_max_bpm: float | None = Field(default=None, ge=120.0, le=300.0)
+    rhythm_pulse_multiplier: Literal[0.5, 1.0, 2.0] | None = None
+    rhythm_speed_mode: Literal["auto", "regular", "mixed", "double"] | None = None
+    burst_speed_ceiling: float | None = Field(default=None, ge=120.0, le=300.0)
     fill_roll_density: float | None = Field(default=None, ge=0.0, le=1.0)
     kusudama_density: float | None = Field(default=None, ge=0.0, le=1.0)
     invert_colors: bool = False
@@ -332,6 +338,9 @@ class ChartControlSettings(BaseModel):
     groove_triple_complexity: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_triple_ramp: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_triple_max_bpm: float | None = Field(default=None, ge=120.0, le=300.0)
+    rhythm_pulse_multiplier: Literal[0.5, 1.0, 2.0] | None = None
+    rhythm_speed_mode: Literal["auto", "regular", "mixed", "double"] | None = None
+    burst_speed_ceiling: float | None = Field(default=None, ge=120.0, le=300.0)
     groove_triple_max_hits: int | None = Field(default=None, ge=4, le=10)
     section_phrase_variety: float | None = Field(default=None, ge=0.0, le=1.0)
     auto_section_on_build: bool | None = None

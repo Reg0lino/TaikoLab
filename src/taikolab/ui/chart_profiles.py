@@ -518,3 +518,42 @@ _h4_ordered={n:BUILTIN_PROFILES[n] for n in _h4_order}
 _h4_ordered_info={n:PROFILE_INFO.get(n,{}) for n in _h4_order}
 BUILTIN_PROFILES.clear();BUILTIN_PROFILES.update(_h4_ordered)
 PROFILE_INFO.clear();PROFILE_INFO.update(_h4_ordered_info)
+
+# Sprint 14J: keep production catalog, replace obsolete stress tests with matched pulse experiments.
+from copy import deepcopy as _j_copy
+_j_punk=BUILTIN_PROFILES["Fast Punk - Phrase Calls"]
+_j_punk.update(rhythm_pulse_multiplier=1.,rhythm_speed_mode="mixed",burst_speed_ceiling=220.,
+               groove_triple_max_bpm=220)
+_j_punk["groove_double_density_by_course"].update(hard=.15,oni=.45,ura=.55)
+_j_punk["groove_quad_density_by_course"].update(hard=.2,oni=.65,ura=.8)
+_j_punk["groove_stream_density_by_course"].update(hard=.1,oni=.45,ura=.65)
+_j_punk["groove_triple_complexity_by_course"].update(hard=.25,oni=.55,ura=.8)
+PROFILE_INFO["Fast Punk - Phrase Calls"]["description"]="Repeated fast punk and slower gallops: pulse-aware regular and double-speed pockets, source fills and response bars preserved. Physical ceiling 220."
+_j_odd=BUILTIN_PROFILES["Odd Meter - Native Pulses"]
+_j_odd.update(rhythm_pulse_multiplier=1.,rhythm_speed_mode="auto",burst_speed_ceiling=None)
+# Native production keeps the established 9/12-cell behavior; the matched test
+# uses explicit pulse/family selection instead.
+for _j_name in ("Rhythm Test - Punk Calls Stress","Rhythm Test - Native Meter Stress"):
+    BUILTIN_PROFILES.pop(_j_name,None);PROFILE_INFO.pop(_j_name,None)
+def _j_test(label,source,pulse,mode,cap,description):
+    name="Rhythm Test - "+label
+    raw=_j_copy(BUILTIN_PROFILES[source])
+    raw.update(rhythm_pulse_multiplier=pulse,rhythm_speed_mode=mode,burst_speed_ceiling=cap)
+    raw["breathing_room_by_course"].update(hard=0,oni=0,ura=0)
+    raw["enable_big_notes"]=False
+    raw["fold_blasts_to_rolls"]=False
+    # Explicit match for every trial; source policies and section choices retained.
+    raw["include_ura"]=True
+    ChartControlSettings.model_validate(raw)
+    BUILTIN_PROFILES[name]=raw
+    PROFILE_INFO[name]={"description":description,"motifs":[]}
+_j_test("Pulse A - Regular","Fast Punk - Phrase Calls",1.,"regular",225.,
+        "Punk baseline; ordinary pulse only. No half-speed fallback.")
+_j_test("Pulse B - Mixed","Fast Punk - Phrase Calls",1.,"mixed",225.,
+        "Regular and double-speed pockets. 225 ceiling allows modest local tempo drift around 110 BPM.")
+_j_test("Pulse C - Half Pulse","Fast Punk - Phrase Calls",.5,"mixed",220.,
+        "Halve the arrangement pulse without retiming the chart. Regular and double-speed pockets around the felt pulse.")
+_j_test("Pulse D - Odd Meter Half","Odd Meter - Native Pulses",.5,"mixed",220.,
+        "Native 3/4 or compound-meter development with half pulse and real-time cap. No meter conversion.")
+for _j_name,_j_raw in BUILTIN_PROFILES.items():
+    ChartControlSettings.model_validate(_j_raw)

@@ -459,6 +459,9 @@
               <button type="button" class="btn-xs" id="btnResetCtrlDonKatBalance" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div>
+<div class="ctrl-item"><label for="ctrlRhythmPulse">Rhythmic pulse</label><select id="ctrlRhythmPulse" title="Arrangement pulse only; does not alter chart BPM, bars or scroll."><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
+<div class="ctrl-item"><label for="ctrlRhythmSpeed">Burst pace</label><select id="ctrlRhythmSpeed" title="Generated pulse subdivisions. No automatic slower fallback in punk calls."><option value="auto" selected>Automatic / legacy</option><option value="regular">Regular only</option><option value="mixed">Regular + 2×</option><option value="double">2× only</option></select></div>
+<div class="ctrl-item"><div class="cb-slider-label"><label for="ctrlBurstCeiling">Burst speed ceiling</label><span id="lblCtrlBurstCeiling" class="cb-value">Legacy</span></div><div class="ctrl-row"><input type="range" id="ctrlBurstCeiling" min="115" max="300" step="5" value="115" title="Maximum generated sixteenth-equivalent BPM, leftmost Legacy."><button type="button" id="btnResetCtrlBurstCeiling" class="btn-xs">Reset</button></div></div>
         <div title="Shared: upper tempo limit for groove triple generation." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlTripleMaxBpm">Triple max BPM</label><span id="lblCtrlTripleBpm" class="cb-value">235</span></div>
 <div class="ctrl-row">
@@ -741,6 +744,9 @@
         <button type="button" role="menuitem" data-lane-action="btnFitSection">Zoom to section</button>
         <button type="button" role="menuitem" data-lane-action="advanced-selection">Advanced selection…</button>
         <button type="button" role="menuitem" data-lane-action="selection-adjustments">Selection adjustments…</button>
+        <button type="button" role="menuitem" id="lanePrintTrigger" aria-expanded="false" aria-controls="lanePrintSubmenu" disabled>Print rhythm ▸</button>
+        <div id="lanePrintSubmenu" role="group" hidden style="border-left:1px solid #c87840;margin-left:10px;padding-left:4px"><button type="button" role="menuitem" data-print-choice="doubles">Doubles…</button><button type="button" role="menuitem" data-print-choice="triples">Triples…</button><button type="button" role="menuitem" data-print-choice="quads">Quads…</button><button type="button" role="menuitem" data-print-choice="streams">Short streams…</button><button type="button" role="menuitem" data-print-choice="punk">Punk calls…</button><button type="button" role="menuitem" data-print-choice="gallop">Gallops…</button><button type="button" role="menuitem" data-print-choice="mixed">Mixed pockets…</button><button type="button" role="menuitem" data-print-choice="configure">Configure print…</button></div>
+        <button type="button" role="menuitem" data-lane-action="btnRepeatLastPrint">Repeat last print…</button>
         <hr>
         <button type="button" role="menuitem" class="btn-danger" data-lane-action="btnDeleteSelection">Delete selection</button>
         <button type="button" role="menuitem" data-lane-action="btnClearSelection">Clear selection</button>
@@ -1017,7 +1023,9 @@
                     <div class="slider-header-row"><span>Max BPM</span><span id="lblSecTripleMaxBpm" class="slider-badge">Auto</span></div>
                     <input type="range" id="secTripleMaxBpm" min="115" max="300" step="5" value="115" title="Maximum BPM for eligible groove triples; some courses and phrase types impose stricter limits. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
-                </div>
+                </div><div class="row-inline"><div class="slider-field" style="flex:1"><label for="secRhythmPulse">Rhythmic pulse</label><select id="secRhythmPulse" title="Arrangement pulse only; does not alter chart BPM, bars or scroll."><option value="" selected>Auto (inherit)</option><option value="0.5">½×</option><option value="1">1×</option><option value="2">2×</option></select></div><div class="slider-field" style="flex:1"><label for="secRhythmSpeed">Burst pace</label><select id="secRhythmSpeed" title="Generated pulse subdivisions. No automatic slower fallback in punk calls."><option value="" selected>Auto (inherit)</option><option value="auto">Automatic / legacy</option><option value="regular">Regular only</option><option value="mixed">Regular + 2×</option><option value="double">2× only</option></select></div></div>
+<div class="slider-field"><div class="slider-header-row"><span>Burst speed ceiling</span><span id="lblSecBurstCeiling" class="slider-badge">Auto</span></div><input type="range" id="secBurstCeiling" min="115" max="300" step="5" value="115" title="Physical generated-hit cap; leftmost inherits the global cap."></div>
+
               </div>
             </div>
 <div class="inspector-group" id="sectionPage-effects">
@@ -1226,6 +1234,12 @@
           <h4>Selection DNA</h4>
           <button type="button" id="btnSelectionDna" title="Analyze selected hits, rolls, color balance, density and complete burst groups using the Burst grid above.">Analyze Selection</button>
           <div id="selectionDnaResult" class="side-selection-stats" role="status" style="white-space:pre-line">Analyze selected notes and rolls.</div>
+          <h4>Print rhythm</h4>
+          <div class="side-action-grid">
+            <button type="button" id="btnPrintRhythm" class="btn-accent" disabled title="Procedurally replace selected ordinary notes; preview first. Does not use MIDI.">Print Rhythm…</button>
+            <button type="button" id="btnRepeatLastPrint" disabled title="Reuse the last successful print's settings and generate a slight variation in the current selection.">Repeat Last Print…</button>
+            <div id="printLastStatus" class="side-selection-stats" style="grid-column:1/-1" role="status">Select a continuous passage.</div>
+          </div>
           <h4>Repeat motif</h4>
           <div class="side-action-grid">
             <label>Destination<select id="motifDestinationMode" title="Choose where the first copy starts.">
@@ -1587,7 +1601,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/pattern-visuals.js?v=3"></script>
-  <script src="/static/chart-profiles.js?v=sprint14h"></script>
+  <script src="/static/chart-profiles.js?v=sprint14j"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
@@ -1598,8 +1612,27 @@
   <script src="/static/editor-navigation.js?v=editorselection14"></script>
   <script src="/static/editor-comparison.js?v=editorselection14"></script>
   <script src="/static/diagnostics.js?v=sprint14f"></script>
+  <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint14h3"></script>
+<dialog id="rhythmPrinterDialog" aria-labelledby="rhythmPrintHeading" style="width:min(700px,94vw);max-height:88vh;overflow:auto;background:#131313;color:#ddd;border:1px solid #555;border-radius:0;padding:16px;box-sizing:border-box;margin:auto">
+  <h3 id="rhythmPrintHeading" style="margin:0 0 10px">Print rhythm in selection</h3>
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px">
+<label style="display:flex;flex-direction:column;gap:4px">Pattern<select id="printPattern"><option value="doubles">Doubles</option><option value="triples">Triples</option><option value="quads">Quads</option><option value="streams">Short streams</option><option value="punk" selected>Punk calls</option><option value="gallop">Gallops</option><option value="mixed">Mixed pockets</option></select></label><label style="display:flex;flex-direction:column;gap:4px">Rhythmic pulse<select id="printPulse"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label><label style="display:flex;flex-direction:column;gap:4px">Burst pace<select id="printPace"><option value="regular">Regular only</option><option value="mixed" selected>Regular + 2×</option><option value="double">2× only</option></select></label><label style="display:flex;flex-direction:column;gap:4px">Grid family<select id="printFamily"><option value="native" selected>Native meter</option><option value="six">Six evenly spaced / 4/4</option><option value="triplet">Triplet grid</option></select></label><label style="display:flex;flex-direction:column;gap:4px">Colors<select id="printColors"><option value="calls" selected>Don / Ka calls</option><option value="don">All Don</option><option value="ka">All Ka</option><option value="alternating">Alternating</option><option value="mixed">Mixed colors</option></select></label><label style="display:flex;flex-direction:column">Burst ceiling <output id="printCeilingValue">220 BPM</output><input id="printCeiling" type="range" min="120" max="300" step="5" value="220"></label>
+  <label style="display:flex;flex-direction:column">Pocket density <output id="printDensityValue">90%</output><input id="printDensity" type="range" min="10" max="100" step="5" value="90"></label>
+  <label style="display:flex;flex-direction:column">Variation <output id="printVariationValue">30%</output><input id="printVariation" type="range" min="0" max="100" step="5" value="30"></label>
+  <label style="grid-column:1/-1"><input type="checkbox" id="printRest" checked> Leave space at phrase ending</label>
+  </div>
+  <p id="printSummary" role="status" style="color:#e8b074;margin:12px 0 5px">Preview will appear here.</p>
+  <div id="printPreview" style="overflow:auto;max-height:210px;background:#090909;padding:8px;border:1px solid #333" aria-label="Read-only rhythm preview"></div>
+  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+    <button id="btnCancelPrintedRhythm" type="button">Cancel</button>
+    <button id="btnRerollPrintedRhythm" type="button">New Variation</button>
+    <button id="btnApplyPrintedRhythm" type="button" class="btn-accent" disabled>Apply Print</button>
+  </div>
+</dialog>
+  <script src="/static/rhythm-printer.js?v=sprint14k"></script>
+  <script src="/static/app.js?v=sprint14k2"></script>
+  <script src="/static/rhythm-printer-ui.js?v=sprint14k1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
