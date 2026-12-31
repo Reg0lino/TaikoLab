@@ -165,7 +165,30 @@ class TempoAnchor(BaseModel):
     denominator: int = Field(default=4, ge=1, le=32)
 
 
+class MidiTrackRouting(BaseModel):
+    blend_mode: Literal["simultaneous","phrase_focus"] = "simultaneous"
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    selected_ids: list[str] = Field(min_length=1, max_length=512)
+    role_weights: dict[str, int] = Field(default_factory=dict)
+    track_weights: dict[str, int] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_routing(self):
+        import re
+        if len(set(self.selected_ids)) != len(self.selected_ids):
+            raise ValueError("Duplicate MIDI track selection.")
+        if any(not re.fullmatch(r"t\d+:ch(?:[0-9]|1[0-5])", key) for key in [*self.selected_ids,*self.track_weights]):
+            raise ValueError("Invalid MIDI track ID.")
+        if set(self.role_weights)-{"drums","bass","guitar","keys","vocals","percussion","other"}:
+            raise ValueError("Unknown MIDI instrument weight.")
+        if any(not 0<=w<=100 for w in [*self.role_weights.values(),*self.track_weights.values()]):
+            raise ValueError("MIDI inclusion values must be 0–100.")
+        return self
+
+
 class SectionDifficultyRule(BaseModel):
+    midi_routing_mode: Literal["inherit","legacy","tracks"] = "inherit"
+    midi_routing: MidiTrackRouting | None = None
     recovery_cadence: Literal["adaptive","4","8","16","sections"] | None = None
     breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
@@ -212,6 +235,8 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    midi_routing_mode: Literal["inherit","legacy","tracks"] = "inherit"
+    midi_routing: MidiTrackRouting | None = None
     recovery_cadence: Literal["adaptive","4","8","16","sections"] | None = None
     breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
@@ -316,6 +341,7 @@ class HoriOverrides(BaseModel):
 
 
 class ChartControlSettings(BaseModel):
+    midi_routing: MidiTrackRouting | None = None
     recovery_cadence_by_course: dict[DifficultyLevel, Literal["adaptive","4","8","16","sections"]] = Field(default_factory=dict)
     breathing_room_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
     hori_overrides: HoriOverrides = Field(default_factory=HoriOverrides)

@@ -86,8 +86,16 @@ function changedStudioValues(before,after){
 }
 function stageLockedArrangement(){
   if(!lockedTarget||!lockedBaseline)return labNotice("Open an existing generated chart or saved draft first.");
+  if(!midiRoutingGuard())return;
   const currentControls=collectChartControls();
-  const changes=changedStudioValues(lockedBaseline,currentControls);
+  const profileKey=studioProfileByMode.locked||"";
+  const profileName=profileKey?TaikoProfiles.title(profileKey):"";
+  // Explicitly loaded profiles stage the whole visible control set (including
+  // intentional zero values), not just differences from a normalized baseline.
+  // Manual-only drafts keep the original diff semantics. Section overrides and
+  // unexposed project settings remain owned by the editor.
+  const changes=profileKey?structuredClone(currentControls):changedStudioValues(lockedBaseline,currentControls);
+  changes.midi_routing=currentControls.midi_routing; // atomic, never merge partial track IDs
   changes.groove_triple_style=currentControls.groove_triple_style;
   for(const key of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"])changes[key]=currentControls[key];
   window.TaikoDiagnostics?.log("rebuild","Staging phrase style: "+currentControls.groove_triple_style+" (explicit section styles retained).",activeWorkspace);
@@ -95,11 +103,11 @@ function stageLockedArrangement(){
   const target=lockedTarget.draft?"project:"+lockedTarget.draft:lockedTarget.song;
   try{
     sessionStorage.setItem("taikolab-arrangement-handoff",JSON.stringify({
-      song:lockedTarget.song,draft:lockedTarget.draft,grid:lockedTarget.grid,changes
+      song:lockedTarget.song,draft:lockedTarget.draft,grid:lockedTarget.grid,changes,profileName,profileKey
     }));
   }catch(_e){return labNotice("Could not stage settings in this browser session.");}
   saveWizardSession();
-  window.TaikoDiagnostics?.log("rebuild","Staged grid-locked rebuild from full studio; awaiting editor confirmation.",activeWorkspace);
+  window.TaikoDiagnostics?.log("rebuild","Staged grid-locked rebuild from Studio · "+(profileName||"Custom settings")+" · all existing difficulties; awaiting editor confirmation.",activeWorkspace);
   location.assign("/console?song="+encodeURIComponent(target)+"&arrangement=1");
 }
 
@@ -197,11 +205,13 @@ async function chooseReplacement(kind,path){
   return true;
 }
 function clearWorkspaceFields() {
+  midiInventoryResult=null;applyMidiRouting(null);
   workspaceSources={};closeSourceRecovery();
   for (const id of ["audioPathInput", "midiPathInput", "gpPathInput", "musicxmlPathInput", "titleInput", "artistInput", "titleAppendInput"]) {
     document.getElementById(id).value = "";
   }
   document.getElementById("chkAppendVersion").checked = false;
+  refreshMidiInventory();
 }
 
 function baseSongTitle(title,tag=""){
@@ -263,7 +273,7 @@ async function selectWorkspace(value,{initial=false,explicitDraft=""}={}){
     // Only replace UI state after all requests succeed.
     lockedTarget=null;lockedBaseline=null;lockedStudioValues=null;fullStudioValues=null;lastStudioMode="full";
     activeDraft=draft;rememberWorkspace(song);
-    studioRestored=false;loadedStudioProfile="";
+    studioRestored=false;loadedStudioProfile="";studioProfileByMode={full:"",locked:""};
     document.getElementById("sliderProfileSelect").value="";
     document.getElementById("sliderProfileNameInput").value="";
     updateWizardProfileDetails();
@@ -332,6 +342,7 @@ const STUDIO_DRAFT_KEY = "taikolab-studio-drafts-v1";
 let acceptedStudioControls=null;
 let studioRestored=false;
 let loadedStudioProfile="";
+let studioProfileByMode={full:"",locked:""};
 function studioKey(song=activeWorkspace,draft=activeDraft){return JSON.stringify([song||"",draft||""]);}
 function readStudioDrafts(){
   try {return JSON.parse(localStorage.getItem(STUDIO_DRAFT_KEY)||"{}")||{};}catch(_){return {};}
@@ -366,7 +377,7 @@ function saveStudioDraft(){
   all[studioKey()]={accepted:acceptedStudioControls,full:mode==="full"?current:fullStudioValues,
     locked:mode==="locked"?current:lockedStudioValues,mode,
     profile:document.getElementById("sliderProfileSelect").value,
-    loadedProfile:loadedStudioProfile,name:document.getElementById("sliderProfileNameInput").value,
+    loadedProfile:loadedStudioProfile,profileByMode:{...studioProfileByMode},name:document.getElementById("sliderProfileNameInput").value,
     at:Date.now()};
   const limited=Object.fromEntries(Object.entries(all).sort((a,b)=>(b[1]?.at||0)-(a[1]?.at||0)).slice(0,24));
   try{localStorage.setItem(STUDIO_DRAFT_KEY,JSON.stringify(limited));}catch(_){}
@@ -380,6 +391,9 @@ function restoreStudioDraft(saved){
   const select=document.getElementById("sliderProfileSelect");
   if([...select.options].some(o=>o.value===saved.profile))select.value=saved.profile;
   loadedStudioProfile=saved.loadedProfile||"";
+  studioProfileByMode={full:"",locked:"",...(saved.profileByMode||{})};
+  if(!saved.profileByMode&&["full","locked"].includes(saved.mode))
+    studioProfileByMode[saved.mode]=loadedStudioProfile;
   document.getElementById("sliderProfileNameInput").value=saved.name||"";
   updateWizardProfileDetails();
   if(!saved.accepted||!acceptedStudioControls)return; // fresh build: accepted settings already applied.
@@ -695,6 +709,7 @@ function setWizardCourseSpeeds(controls, legacyEqual=false){
 }
 function applyChartControls(controls, legacyEqual=false) {
   if (!controls || typeof controls !== "object") return;
+  if(Object.hasOwn(controls,"midi_routing"))applyMidiRouting(controls.midi_routing);
   TaikoTomUI.write("wizardTomControls", controls);
   TaikoHoriUI.write(controls.hori_overrides || {});
   const scalarControls = [
@@ -859,11 +874,13 @@ function collectChartControls() {
     default_phrasing_lead: selectValue("leadSourceSelect", "auto"),
     selective_phrase_parts: document.getElementById("chkSelectivePhrase").checked,
     difficulty_overrides: difficultyOverrides,
+    midi_routing:readMidiRouting(),
     hori_overrides: TaikoHoriUI.read(),
   };
 }
 
 function setupEventListeners() {
+  setupMidiRouting();
   // Tab Switching
   document.querySelectorAll(".studio-tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1032,6 +1049,7 @@ function setupEventListeners() {
   document.getElementById("btnResetAllStudio")?.addEventListener("click", () => {
     resetStudioControlsToDefaults();
     loadedStudioProfile="";
+    studioProfileByMode[document.getElementById("arrangementBuildMode").value]="";
     document.getElementById("sliderProfileSelect").value="";
     updateWizardProfileDetails();
     saveWizardSession();
@@ -1062,7 +1080,7 @@ function setupEventListeners() {
       const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(collectChartControls()),
+        body: JSON.stringify(Object.fromEntries(Object.entries(collectChartControls()).filter(([k])=>k!=="midi_routing"))),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Could not save slider profile.");
@@ -1093,6 +1111,7 @@ function setupEventListeners() {
     }
     const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
     profile = {...profile, enable_big_notes: false, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
+    delete profile.midi_routing; // song-specific, never a profile
     if (starter) {
       // New starter profiles are complete arrangement settings only.
       // Preserve project options, including optional Ura and visual highway speed.
@@ -1103,6 +1122,7 @@ function setupEventListeners() {
     }
     updateWizardProfileDetails();
     loadedStudioProfile=val;
+    studioProfileByMode[document.getElementById("arrangementBuildMode").value]=val;
     const nameInput = document.getElementById("sliderProfileNameInput");
     if (nameInput) nameInput.value = displayName;
     saveWizardSession();
@@ -1322,6 +1342,8 @@ function setupEventListeners() {
   });
   wireBrowse("btnBrowseAudio", "audioPathInput", "audio");
   wireBrowse("btnBrowseMidi", "midiPathInput", "midi");
+  document.getElementById("midiPathInput").addEventListener("input",()=>refreshMidiInventory());
+  document.getElementById("btnScanMidiTracks").addEventListener("click",()=>refreshMidiInventory(true));
   wireBrowse("btnBrowseGp", "gpPathInput", "gp");
   wireBrowse("btnBrowseMusicxml", "musicxmlPathInput", "musicxml");
   document.getElementById("btnClearMusicxml")?.addEventListener("click", () => {
@@ -1376,6 +1398,7 @@ function saveWizardSession() {
     workspaceId: activeWorkspace,
     draftId: activeDraft,
     alignmentDefaultVersion: 1,
+    midi_routing:readMidiRouting(),
     hori_overrides: TaikoHoriUI.read(),
     metadataKey: projectMetadataKey,
     sliders,
@@ -1408,6 +1431,7 @@ function restoreWizardSession() {
   const params=new URLSearchParams(location.search);
   if((session.workspaceId||"")!==(params.get("song")||"")||(session.draftId||"")!==(params.get("draft")||""))return;
   if (session.hori_overrides) TaikoHoriUI.write(session.hori_overrides);
+  if(!session.workspaceId&&Object.hasOwn(session,"midi_routing"))applyMidiRouting(session.midi_routing);
   for (const [id, value] of Object.entries(session.sliders || {})) {
     const control = document.getElementById(id);
     const numericValue = Number(value);
@@ -1426,7 +1450,7 @@ function restoreWizardSession() {
     }
   }
   for (const [id, checked] of Object.entries(session.checkboxes || {})) {
-    if(id==="chkFoldBlasts")continue;
+    if(id==="chkFoldBlasts"||id==="chkMidiTrackRouting")continue;
     const control = document.getElementById(id);
     if (control instanceof HTMLInputElement && control.type === "checkbox" && typeof checked === "boolean") {
       control.checked = checked;
@@ -1454,7 +1478,198 @@ function restoreWizardSession() {
   }
 }
 
+// Sprint 15A: source inventory, intentionally read-only until routing is connected.
+let midiInventoryPath = null, midiInventoryToken = 0, midiInventoryTimer = null;
+// Sprint 15C: the track routing object is song-specific, never a generic profile.
+let midiRoutingDraft=null, midiRoutingEnabled=false, midiInventoryResult=null, midiRoutingNeedsReview=false;
+const midiRoleNames={drums:"Drums",bass:"Bass",guitar:"Guitar",keys:"Keys / synth",vocals:"Vocals",percussion:"Percussion",other:"Other"};
+const defaultMidiRoleWeights=()=>Object.fromEntries(Object.keys(midiRoleNames).map(r=>[r,r==="drums"?100:0]));
+const midiRoleForTrack=t=>t.role;
+function readMidiRouting(){
+  return midiRoutingEnabled&&midiRoutingDraft?structuredClone(midiRoutingDraft):null;
+}
+function applyMidiRouting(value){
+  midiRoutingNeedsReview=false;
+  midiRoutingEnabled=!!value;
+  midiRoutingDraft=value?structuredClone(value):null;
+  paintMidiRouting();
+}
+function midiRoutingGuard(){
+  if(midiRoutingNeedsReview){labNotice("MIDI changed. Review the track list, adjust a track or turn off track routing before building.");return false;}
+  if(!midiRoutingEnabled)return true;
+  if(!midiInventoryResult||!midiRoutingDraft||midiInventoryResult.sha256!==midiRoutingDraft.sha256){
+    labNotice("Scan the current MIDI before using track routing.");return false;
+  }
+  if(midiInventoryResult.midi_type===2){labNotice("Format 2 MIDI has independent timelines and cannot use track routing.");return false;}
+  if(!midiInventoryResult.tracks.some(t=>midiRoutingDraft.selected_ids.includes(t.id)&&
+     (midiRoutingDraft.role_weights[midiRoleForTrack(t)]??100)>0&&(midiRoutingDraft.track_weights[t.id]??100)>0)){
+    labNotice("Select at least one MIDI track with non-zero inclusion.");return false;
+  }
+  return true;
+}
+function routingChanged(){
+  midiRoutingNeedsReview=false;
+  midiRoutingEnabled=true;
+  document.getElementById("chkMidiTrackRouting").checked=true;
+  paintMidiRoutingStatus();saveWizardSession();
+}
+function paintMidiRoutingStatus(){
+  const el=document.getElementById("midiRoutingStatus"), toggle=document.getElementById("chkMidiTrackRouting");
+  if(!el||!toggle)return;
+  toggle.checked=midiRoutingEnabled;
+  if(!midiInventoryResult){
+    el.textContent=midiRoutingEnabled?"Scan required for saved track routing.":"Legacy rhythm source controls active.";return;
+  }
+  if(midiRoutingNeedsReview){el.textContent="MIDI changed — review tracks and adjust a selection/weight, or turn routing off.";return;}
+  if(!midiRoutingEnabled){el.textContent="Legacy source controls active. Enable track routing or adjust a track to use this list.";return;}
+  const rows=midiInventoryResult.tracks.filter(t=>midiRoutingDraft?.selected_ids.includes(t.id)&&
+    (midiRoutingDraft.role_weights[midiRoleForTrack(t)]??100)>0&&(midiRoutingDraft.track_weights[t.id]??100)>0);
+  el.textContent=rows.length+" active track(s) · replaces legacy follow modes for this build. Weights apply to unique family attacks before density limits.";
+}
+function paintMidiRouting(){
+  const panel=document.getElementById("midiInventoryRows");
+  if(!panel)return;
+  panel.replaceChildren();
+  const roles=document.getElementById("midiRoleWeights");
+  roles.replaceChildren();
+  const toggle=document.getElementById("chkMidiTrackRouting");
+  const blend=document.getElementById("midiRoutingBlend");
+  blend.disabled=!midiInventoryResult;blend.value=midiRoutingDraft?.blend_mode||"simultaneous";
+  if(!midiInventoryResult){
+    toggle.disabled=!midiRoutingEnabled;paintMidiRoutingStatus();return;
+  }
+  const result=midiInventoryResult;
+  toggle.disabled=false;
+  if(!midiRoutingDraft||midiRoutingDraft.sha256!==result.sha256){
+    if(midiRoutingEnabled&&midiRoutingDraft){
+      window.TaikoDiagnostics?.log("editor","MIDI changed; old track selection was cleared. Verify the new track list.",activeWorkspace);
+      midiRoutingNeedsReview=true;
+    }
+    midiRoutingDraft={sha256:result.sha256,selected_ids:result.tracks.map(t=>t.id),role_weights:defaultMidiRoleWeights(),track_weights:{}};
+  }
+  blend.value=midiRoutingDraft.blend_mode||"simultaneous";
+  const weightControl=(value,title,change)=>{
+    const wrap=document.createElement("span");
+    wrap.style.cssText="display:inline-flex;align-items:center;gap:4px;min-width:100px";
+    const input=document.createElement("input");input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(value);input.title=title;input.style.width="68px";
+    const label=document.createElement("span");label.className="mono";label.textContent=value+"%";
+    input.addEventListener("input",()=>{label.textContent=input.value+"%";change(Number(input.value));routingChanged();});
+    wrap.append(input,label);return wrap;
+  };
+  for(const role of Object.keys(midiRoleNames)){
+    if(!result.tracks.some(t=>midiRoleForTrack(t)===role))continue;
+    const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:4px";
+    const label=document.createElement("label");
+    const members=result.tracks.filter(t=>midiRoleForTrack(t)===role);
+    const cb=document.createElement("input");cb.type="checkbox";cb.checked=members.every(t=>midiRoutingDraft.selected_ids.includes(t.id));
+    cb.indeterminate=!cb.checked&&members.some(t=>midiRoutingDraft.selected_ids.includes(t.id));
+    cb.addEventListener("change",()=>{const ids=new Set(midiRoutingDraft.selected_ids);for(const t of members)cb.checked?ids.add(t.id):ids.delete(t.id);midiRoutingDraft.selected_ids=[...ids];routingChanged();paintMidiRouting();});
+    label.append(cb,document.createTextNode(" "+midiRoleNames[role]+" ("+members.length+")"));
+    row.append(label,weightControl(midiRoutingDraft.role_weights[role]??100,"Family inclusion after duplicate attacks are combined. 0 excludes this family.",v=>midiRoutingDraft.role_weights[role]=v));
+    roles.append(row);
+  }
+  for(const t of result.tracks){
+    const row=document.createElement("div");row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:4px 0;border-top:1px solid #333;align-items:center";
+    const label=document.createElement("label");label.style.cssText="display:flex;align-items:center;gap:4px;overflow-wrap:anywhere";
+    const cb=document.createElement("input");cb.type="checkbox";cb.checked=midiRoutingDraft.selected_ids.includes(t.id);
+    cb.addEventListener("change",()=>{
+      const ids=new Set(midiRoutingDraft.selected_ids);if(cb.checked)ids.add(t.id);else ids.delete(t.id);
+      midiRoutingDraft.selected_ids=[...ids];routingChanged();paintMidiRouting();
+    });
+    const name=document.createElement("span");name.textContent=t.name+" · "+midiRoleForTrack(t);
+    name.title="Track "+(t.track_index+1)+", channel "+t.channel+" · "+t.note_count+" attacks";
+    label.append(cb,name);
+    row.append(label,weightControl(midiRoutingDraft.track_weights[t.id]??100,"Track inclusion is applied before combined family inclusion.",v=>midiRoutingDraft.track_weights[t.id]=v));
+    panel.append(row);
+  }
+  paintMidiRoutingStatus();
+}
+function midiFamilyPreset(value,roles){
+  const map={
+    blend:{drums:100,bass:35,guitar:25,keys:25,vocals:25},
+    phrase_blend:{drums:100,bass:65,guitar:65,keys:65,vocals:40,percussion:20},
+    guitar_lead:{guitar:100,drums:45,bass:15},
+    bass_lead:{bass:100,drums:55,guitar:10},
+    keys_lead:{keys:100,drums:45,bass:15},
+    vocal_accents:{drums:100,vocals:40,bass:20}
+  };
+  const values=map[value]||{[value]:100};
+  return {role_weights:Object.fromEntries(roles.map(r=>[r,values[r]||0])),
+    blend_mode:["phrase_blend","guitar_lead","bass_lead","keys_lead"].includes(value)?"phrase_focus":"simultaneous"};
+}
+
+function setupMidiRouting(){
+  document.getElementById("midiRoutingBlend").addEventListener("change",e=>{if(!midiRoutingDraft)return;midiRoutingDraft.blend_mode=e.target.value;routingChanged();});
+  document.getElementById("midiRoutingPreset").addEventListener("change",e=>{
+    const value=e.target.value;e.target.value="";
+    if(!value)return;
+    if(value==="legacy"){midiRoutingEnabled=false;midiRoutingNeedsReview=false;paintMidiRoutingStatus();saveWizardSession();return;}
+    if(!midiInventoryResult){labNotice("Scan a MIDI first.");return;}
+    midiRoutingDraft={sha256:midiInventoryResult.sha256,selected_ids:midiInventoryResult.tracks.map(t=>t.id),role_weights:defaultMidiRoleWeights(),track_weights:{}};
+    Object.assign(midiRoutingDraft,midiFamilyPreset(value,Object.keys(midiRoleNames)));
+    routingChanged();paintMidiRouting();
+    if(!midiInventoryResult.tracks.some(t=>midiRoutingDraft.role_weights[midiRoleForTrack(t)]>0))labNotice("No tracks match that routing preset. Choose individual tracks or a different preset.");
+  });
+  document.getElementById("chkMidiTrackRouting").addEventListener("change",e=>{
+    midiRoutingNeedsReview=false;
+    midiRoutingEnabled=e.target.checked;
+    paintMidiRoutingStatus();saveWizardSession();
+  });
+  document.getElementById("btnMidiAll").addEventListener("click",()=>{
+    if(!midiInventoryResult)return;
+    midiRoutingDraft.selected_ids=midiInventoryResult.tracks.map(t=>t.id);routingChanged();paintMidiRouting();
+  });
+  document.getElementById("btnMidiNone").addEventListener("click",()=>{
+    if(!midiInventoryResult)return;
+    midiRoutingDraft.selected_ids=[];routingChanged();paintMidiRouting();
+  });
+  document.getElementById("btnMidiResetWeights").addEventListener("click",()=>{
+    if(!midiInventoryResult)return;
+    midiRoutingDraft.role_weights=defaultMidiRoleWeights();midiRoutingDraft.track_weights={};midiRoutingDraft.blend_mode="simultaneous";routingChanged();paintMidiRouting();
+  });
+}
+
+function refreshMidiInventory(force=false) {
+  const path = document.getElementById("midiPathInput").value.trim();
+  if (!force && midiInventoryPath === path) return;
+  midiInventoryPath = path;
+  const token = ++midiInventoryToken;
+  clearTimeout(midiInventoryTimer);
+  const status = document.getElementById("midiInventoryStatus");
+  const rows = document.getElementById("midiInventoryRows");
+  const button = document.getElementById("btnScanMidiTracks");
+  midiInventoryResult=null;paintMidiRouting();
+  rows.replaceChildren();
+  button.disabled = !path;
+  if (!path) {
+    status.textContent = "Select a MIDI to inspect instrument tracks.";
+    return;
+  }
+  status.textContent = "Scanning MIDI…";
+  midiInventoryTimer = setTimeout(async () => {
+    try {
+      const response = await fetch("/api/wizard/midi-tracks", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({path})
+      });
+      const result = await sourceFindJson(response);
+      if (token !== midiInventoryToken || document.getElementById("midiPathInput").value.trim() !== path) return;
+      midiInventoryResult=result;
+      status.textContent=result.tracks.length+" playable track/channel entries · "+result.note_count+" attacks."+
+        (result.warnings.length?" "+result.warnings.join(" "):"");
+      paintMidiRouting();
+      window.TaikoDiagnostics?.log("pipeline","[MIDI Scan] " + result.tracks.map(t =>
+        t.id + " " + t.name + " [" + t.role + "]=" + t.note_count).join("; "),activeWorkspace);
+    } catch (error) {
+      if (token !== midiInventoryToken || document.getElementById("midiPathInput").value.trim() !== path) return;
+      status.textContent = "MIDI scan failed: " + error.message;
+      window.TaikoDiagnostics?.log("error",status.textContent,activeWorkspace);
+    }
+  }, force ? 0 : 300);
+}
+
 function updatePreview() {
+  refreshMidiInventory();
   const title = document.getElementById("titleInput")?.value.trim() || "";
   const artist = document.getElementById("artistInput")?.value.trim() || "";
   const appendOn = document.getElementById("chkAppendVersion")?.checked;
@@ -1508,6 +1723,7 @@ function chooseExistingChartAction(conflict) {
 
 async function startBuild() {
   if (wizardState.building||workspaceLoading) return;
+  if(!midiRoutingGuard())return;
   if(document.getElementById("arrangementBuildMode").value==="locked")return stageLockedArrangement();
   const audio = document.getElementById("audioPathInput").value.trim();
   const title = document.getElementById("titleInput").value.trim();

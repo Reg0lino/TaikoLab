@@ -615,6 +615,7 @@
             <select id="difficultyGhostQuick" style="width:76px;max-width:76px" aria-label="Ghost difficulty" title="Compare this difficulty (including the active course)."></select>
           </span>
           
+          <label title="Choose a read-only MIDI reference track. Does not alter chart or audible drum reference.">MIDI Ref <select id="instrumentReferenceSelect" style="max-width:170px;width:150px" aria-label="MIDI instrument reference"><option value="drums">Drums (combined)</option><option value="off">Off</option></select></label>
           <label title="Adjust active difficulty in-game highway scroll speed (#SCROLL). Updates immediately while dragging; release commits one undoable speed change. No chart rebuild. Unavailable while a Chart Rebuilder draft is pending.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="chartBuilderLaneState" class="badge mono" hidden role="status"></span>
           <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (course speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
@@ -858,6 +859,7 @@
               </div>
         <div id="sectionInspectorTabs" class="section-inspector-tabs" role="tablist" aria-label="Section settings"><button type="button" role="tab" id="sectionTab-sources" data-page="sources" aria-controls="sectionPanel-sources" aria-selected="true" tabindex="0" title="Show sources &amp; phrasing without applying or discarding settings.">Sources &amp; Phrasing</button><button type="button" role="tab" id="sectionTab-patterns" data-page="patterns" aria-controls="sectionPanel-patterns" aria-selected="false" tabindex="-1" title="Show patterns &amp; density without applying or discarding settings.">Patterns &amp; Density</button><button type="button" role="tab" id="sectionTab-mapping" data-page="mapping" aria-controls="sectionPanel-mapping" aria-selected="false" tabindex="-1" title="Show mapping &amp; timing without applying or discarding settings.">Mapping &amp; Timing</button></div>
         <div id="inspectorBody" class="inspector-groups">
+<style>#sectionPanel-sources:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px}#sectionPanel-sources[hidden]{display:none!important}</style>
 <div id="sectionPanel-sources" class="section-inspector-page section-inspector-sources" data-inspector-page="sources" role="tabpanel" aria-labelledby="sectionTab-sources">
 <div class="inspector-group" id="sectionPage-sources">
               <strong><img src="/static/assets/char1.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Section &amp; Sources</strong>
@@ -905,6 +907,30 @@
                 </div>
               </div>
             </div>
+<div class="inspector-group" id="sectionMidiRoutingPanel">
+  <strong>MIDI Track Sources &amp; Weights</strong>
+  <label>Routing for active course
+    <select id="secMidiMode"><option value="inherit">Inherit section / song</option><option value="legacy">Legacy sources</option><option value="tracks">Custom MIDI tracks</option></select>
+  </label>
+  <select id="secMidiPreset"><option value="">Choose routing preset…</option>
+<option value="legacy">Baseline — Legacy routing</option>
+<option value="drums">All Drums</option>
+<option value="guitar">All Guitars</option>
+<option value="bass">All Bass</option>
+<option value="keys">All Keys / Synth</option>
+<option value="vocals">All Vocals</option>
+<option value="blend">Drum-led Blend</option>
+<option value="phrase_blend">Adaptive Phrase Blend</option>
+<option value="guitar_lead">Guitar Lead + Drums</option>
+<option value="bass_lead">Bass Lead + Drums</option>
+<option value="keys_lead">Keys Lead + Drums</option>
+<option value="vocal_accents">Drums + Vocal Accents</option>
+</select>
+<label>Source blend <select id="secMidiBlend" title="Phrase focus prioritizes the strongest active family for four-bar phrases; does not change timing."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option></select></label>
+  <div class="mapping-hint" id="secMidiStatus" role="status"></div>
+  <div id="secMidiRows" style="display:grid;gap:5px;max-height:310px;overflow:auto"></div>
+</div>
+
 </div>
 <div id="sectionPanel-patterns" class="section-inspector-page section-inspector-patterns" data-inspector-page="patterns" role="tabpanel" aria-labelledby="sectionTab-patterns" hidden>
 <div class="inspector-group" id="sectionPage-patterns">
@@ -1611,7 +1637,7 @@
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/editor-navigation.js?v=editorselection14"></script>
   <script src="/static/editor-comparison.js?v=editorselection14"></script>
-  <script src="/static/diagnostics.js?v=sprint14f"></script>
+  <script src="/static/diagnostics.js?v=sprint15c"></script>
   <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
 <dialog id="rhythmPrinterDialog" aria-labelledby="rhythmPrintHeading" style="width:min(700px,94vw);max-height:88vh;overflow:auto;background:#131313;color:#ddd;border:1px solid #555;border-radius:0;padding:16px;box-sizing:border-box;margin:auto">
@@ -1631,7 +1657,7 @@
   </div>
 </dialog>
   <script src="/static/rhythm-printer.js?v=sprint14k"></script>
-  <script src="/static/app.js?v=sprint14k2"></script>
+  <script src="/static/app.js?v=sprint15c3"></script>
   <script src="/static/rhythm-printer-ui.js?v=sprint14k1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>

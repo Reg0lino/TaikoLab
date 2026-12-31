@@ -99,7 +99,7 @@
     const reports=Array.isArray(payload?.arrangement_diagnostics)?payload.arrangement_diagnostics:
       (payload?.chart?.courses||[]).filter(c=>c.build_report).map(c=>({
         difficulty:c.difficulty,scope:"returned course report",engines:c.build_report.engines,
-        groove:c.build_report.groove,section_motifs:c.build_report.section_motifs,effective_limits:c.build_report.effective_limits,active_recovery:c.build_report.active_recovery,roll_spacing:c.build_report.roll_spacing,extended_rolls:c.build_report.extended_rolls,roll_evidence:c.build_report.roll_evidence,effective_controls:c.build_report.effective_controls
+        groove:c.build_report.groove,section_motifs:c.build_report.section_motifs,effective_limits:c.build_report.effective_limits,active_recovery:c.build_report.active_recovery,roll_spacing:c.build_report.roll_spacing,extended_rolls:c.build_report.extended_rolls,roll_evidence:c.build_report.roll_evidence,effective_controls:c.build_report.effective_controls,midi_routing:c.build_report.midi_routing
       }));
     if(!reports.length){log("rebuild",label+": no arrangement trace returned.",context);return;}
     for(const r of reports){
@@ -107,6 +107,7 @@
       const g=r.groove||{},m=r.section_motifs||{};
       if(r.active_recovery)log("groove",prefix+" | Breathing Room "+JSON.stringify(r.active_recovery),context);
       if(r.effective_controls)log("rebuild",prefix+" | Effective Controls "+JSON.stringify(r.effective_controls),context);
+      if(r.midi_routing)log("groove",prefix+" | MIDI Routing "+JSON.stringify(r.midi_routing),context);
       if(r.roll_evidence)log("groove",prefix+" | Roll Evidence "+JSON.stringify(r.roll_evidence),context);
       if(r.extended_rolls)log("groove",prefix+" | Extended Rolls "+JSON.stringify(r.extended_rolls),context);
       if(r.roll_spacing)log("groove",prefix+" | Roll Spacing "+JSON.stringify(r.roll_spacing),context);

@@ -965,6 +965,37 @@ def create_app() -> FastAPI:
         return {"path": path_str, "title": title, "artist": artist,
                 "remembered_directory": remembered_directory}
 
+    @app.get("/api/editor/instrument-references/{song_id}")
+    def instrument_references_api(song_id: str):
+        from taikolab.ingest.instrument_reference import load_references
+        cfg = load_config()
+        folder = cfg.song_dir(song_id)
+        if not song_id or Path(song_id).name != song_id or song_id.startswith((".", "_")) or folder.resolve().parent != cfg.song_dir("placeholder").parent.resolve():
+            raise HTTPException(status_code=422, detail="Invalid workspace.")
+        if not (folder / "analysis.json").is_file():
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        try:
+            result = load_references(folder)
+        except (OSError, ValueError, KeyError, TypeError, EOFError, ImportError) as exc:
+            return {"status":"unavailable","tracks":[],"message":str(exc)}
+        print(f"[TaikoLab Instrument Reference] {song_id}: {len(result['tracks'])} verified aligned tracks.", flush=True)
+        return result
+
+    @app.post("/api/wizard/midi-tracks")
+    def midi_tracks_api(payload: dict):
+        from taikolab.ingest.midi_tracks import scan_midi
+        path = payload.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise HTTPException(status_code=422, detail="Select a MIDI file.")
+        try:
+            result = scan_midi(path.strip())
+        except ImportError as exc:
+            raise HTTPException(status_code=503, detail="MIDI scan requires the existing mido dependency.") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Cannot scan MIDI: {exc}") from exc
+        print(f"[TaikoLab MIDI Scan] {len(result['tracks'])} track/channel entries, {result['note_count']} attacks; SHA256={result['sha256']}", flush=True)
+        return result
+
     @app.post("/api/wizard/source-candidates")
     def source_candidates_api(payload: dict):
         from taikolab.ui.source_recovery import EXTENSIONS, find_candidates, resolve_sources, read_json
@@ -1122,6 +1153,19 @@ def create_app() -> FastAPI:
         try:
             songs_dir = normalize_songs_directory(Path(songs_dir_value))
             chart_controls = ChartControlSettings.model_validate(payload.get("chart_controls") or {})
+            routing = chart_controls.midi_routing
+            if routing is not None:
+                if midi_src is None:
+                    raise ValueError("MIDI routing requires a MIDI file.")
+                from taikolab.ingest.midi_tracks import scan_midi
+                from taikolab.arranger.midi_routing import route_weight
+                scanned = scan_midi(midi_src)
+                if scanned["midi_type"] == 2 or routing.sha256 != scanned["sha256"]:
+                    raise ValueError("MIDI routing source changed or has independent timelines. Scan the current MIDI.")
+                if not set(routing.selected_ids) <= {t["id"] for t in scanned["tracks"]}:
+                    raise ValueError("MIDI routing contains unavailable track IDs.")
+                if not any(route_weight(routing,t)>0 for t in scanned["tracks"]):
+                    raise ValueError("Select at least one MIDI track with non-zero inclusion.")
             song_id = make_song_id(artist, title)
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1348,7 +1392,7 @@ def create_app() -> FastAPI:
                 cfg.root_dir,
                 str(songs_dir),
                 # Source browse folders are persisted only by explicit Browse actions.
-                chart_controls=controls_dump,
+                chart_controls={k:v for k,v in controls_dump.items() if k!="midi_routing"},
                 append_version_tag=append_version,
                 ingest_mode=ingest_mode,
                 demucs_model=demucs_model,

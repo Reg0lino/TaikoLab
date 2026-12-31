@@ -1,0 +1,304 @@
+"""Opt-in MIDI track routing: candidate selection before legacy ergonomics.
+The alignment clock and the original analysis file are never modified.
+"""
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from dataclasses import replace
+from functools import lru_cache
+from pathlib import Path
+import math
+
+ROLE_NAMES=("drums","bass","guitar","keys","vocals","percussion","other")
+DRUM_CLASSES={35:"kick",36:"kick",37:"snare",38:"snare",39:"snare",40:"snare",
+              41:"tom",43:"tom",45:"tom",47:"tom",48:"tom",50:"tom",
+              42:"hihat",44:"hihat",46:"hihat",49:"crash",52:"crash",55:"crash",57:"crash",
+              51:"ride",53:"ride",59:"ride"}
+AUX=("shaker","tambourine","claps","clap","cowbell","triangle","cabasa","maraca","turntable","scratch","sfx")
+
+def source_role(row):
+    return row["role"]  # Same canonical role as the inventory and ghost viewer.
+
+def route_weight(spec,row):
+    return (spec.role_weights.get(source_role(row),100)*spec.track_weights.get(row["id"],100))/10000 if row["id"] in spec.selected_ids else 0.0
+
+def _attack_score(role,event,beat):
+    velocity=event["velocity"]/127
+    cls=DRUM_CLASSES.get(event["pitch"],"unknown") if role=="drums" else ""
+    emphasis={"kick":0.24,"snare":0.25,"tom":0.18,"crash":0.10,"hihat":-0.18,"ride":-0.12}.get(cls,0)
+    return .55*velocity+.32*(1-min(1,abs(beat-round(beat))*2))+emphasis+(.14 if abs(beat)<.08 else 0)
+
+def _quota(groups,weight):
+    """Chronological four-bar budgets; no rounding-up on every phrase."""
+    debt=.5
+    for window in sorted(groups):
+        group=groups[window]
+        budget=len(group)*weight+debt
+        count=min(len(group),math.floor(budget+1e-9))
+        debt=budget-count
+        yield from sorted(group,key=lambda x:(-x[0],x[2]["time_sec"],x[2]["pitch"],x[1]["id"]))[:count]
+
+def _merge_family_attacks(rows,role):
+    """Union simultaneous family attacks, preserving drum voice identity."""
+    groups=defaultdict(list)
+    for score,row,event,bar,weight in rows:
+        key=(bar,event["pitch"] if role=="drums" else None)
+        groups[key].append((score,row,event,bar,weight))
+    for hits in groups.values():
+        cluster=[]
+        def merged(cluster):
+            # Pick one real attack, rather than inventing an averaged onset.
+            score,row,event,bar,weight=max(cluster,key=lambda x:(x[4]*x[0],x[2]["velocity"],-x[2]["time_sec"],x[1]["id"]))
+            event=dict(event)
+            if role!="drums":
+                event["duration_sec"]=max(0,max(x[2]["time_sec"]+x[2].get("duration_sec",0) for x in cluster)-event["time_sec"])
+            return score,row,event,bar,weight
+        for hit in sorted(hits,key=lambda x:(x[2]["time_sec"],x[1]["id"],x[2]["pitch"])):
+            if cluster and hit[2]["time_sec"]-cluster[0][2]["time_sec"]>.008000001:
+                yield merged(cluster)
+                cluster=[]
+            cluster.append(hit)
+        if cluster:yield merged(cluster)
+
+def select_events(data,spec,bar_position,thresholds=lambda *_:0.0):
+    """Apply per-track inclusion, union family attacks, then apply family quota."""
+    if spec.sha256!=data["sha256"]:
+        raise ValueError("MIDI routing selection belongs to another source. Scan the current MIDI.")
+    if not set(spec.selected_ids)<={r["id"] for r in data["tracks"]}:
+        raise ValueError("MIDI routing contains unavailable track IDs. Scan the current MIDI.")
+    report={}
+    families=defaultdict(list)
+    for row in data["tracks"]:
+        tid=row["id"];role=source_role(row);weight=route_weight(spec,row)
+        track_weight=spec.track_weights.get(tid,100)/100
+        rec={"name":row["name"],"role":role,"weight_pct":round(weight*100,2),
+             "source_attacks":len(row["events"]),"eligible":0,"after_track_weight":0,
+             "family_unique":0,"weighted":0}
+        report[tid]=rec
+        if weight<=0:continue
+        groups=defaultdict(list)
+        for event in row["events"]:
+            loc=bar_position(event["time_sec"])
+            if loc is None:continue
+            bar,beat=loc
+            if role not in ("drums","percussion") and event["velocity"]/127<thresholds(role,event["time_sec"]):
+                continue
+            groups[bar//4].append((_attack_score(role,event,beat),row,event,bar,track_weight))
+            rec["eligible"]+=1
+        rows=list(_quota(groups,track_weight))
+        rec["after_track_weight"]=len(rows)
+        families[role].extend(rows)
+    chosen=[]
+    for role,rows in families.items():
+        weight=spec.role_weights.get(role,100)/100
+        groups=defaultdict(list)
+        for score,row,event,bar,track_weight in _merge_family_attacks(rows,role):
+            report[row["id"]]["family_unique"]+=1
+            groups[bar//4].append((score*track_weight,row,event,bar,track_weight))
+        for _,row,event,bar,track_weight in _quota(groups,weight):
+            chosen.append((row,role,weight*track_weight,event))
+            report[row["id"]]["weighted"]+=1
+    return sorted(chosen,key=lambda x:(x[3]["time_sec"],x[0]["id"],x[3]["pitch"])),report
+
+def phrase_focus_leads(by_slot):
+    """Choose at most one lead per four-bar phrase, based on evidence coverage.
+    A family's track count does not contribute to lead selection.
+    """
+    windows=defaultdict(lambda:defaultdict(dict))
+    for (bar,slot),options in by_slot.items():
+        for score,tid,role,cand in options:
+            bars=windows[bar//4][role]
+            bars[bar]=max(bars.get(bar,0),score)
+    leads={}
+    previous=None
+    previous_window=None
+    for window,families in sorted(windows.items()):
+        scores={role:sum(bars.values()) for role,bars in families.items()}
+        lead=max(scores,key=lambda r:(scores[r],r=="drums",r))
+        # Avoid rapid lead hopping when two families have similar evidence.
+        if previous_window==window-1 and previous in scores and scores[previous]>=.9*scores[lead]:
+            lead=previous
+        leads[window]=lead
+        previous=lead;previous_window=window
+    return leads
+
+@lru_cache(maxsize=3)
+def _cached(folder,stamp):
+    from taikolab.ingest.instrument_reference import load_references
+    return load_references(folder)
+
+def references(folder):
+    folder=Path(folder)
+    files=[folder/"analysis.json",folder/"alignment.json"]
+    midi=next((folder/n for n in ("input.mid","input.midi") if (folder/n).is_file()),None)
+    if midi is None:raise ValueError("MIDI routing requires the staged MIDI and captured alignment. Full rebuild required.")
+    files.append(midi)
+    try:stamp=tuple((str(p),p.stat().st_mtime_ns,p.stat().st_size) for p in files)
+    except OSError as exc:raise ValueError("MIDI routing needs verified captured alignment. Full rebuild required.") from exc
+    try:return _cached(str(folder),stamp)
+    except (OSError,KeyError,TypeError,EOFError,ImportError) as exc:raise ValueError(f"MIDI routing unavailable: {exc}") from exc
+
+def routing_overrides(ov):
+    """Legacy source selectors must not silently veto explicit routing.
+    Keep geometry, density, color, recovery and manual edit settings untouched.
+    """
+    from taikolab.schemas import DifficultyRuleOverride
+    result=ov.model_copy(deep=True)
+    rule_update={"follow_mode":"all_balanced","source_policy":"strict","blend_style":"simultaneous","phrasing_lead":"auto"}
+    for difficulty in ("easy","normal","hard","oni","ura"):
+        rule=result.difficulty_overrides.get(difficulty) or DifficultyRuleOverride()
+        result.difficulty_overrides[difficulty]=rule.model_copy(update=rule_update)
+    result.default_blend_style="simultaneous"
+    result.default_phrasing_lead="auto"
+    for sec in result.sections:
+        sec.follow_mode="all_balanced";sec.source_policy="strict"
+        sec.blend_style="simultaneous";sec.phrasing_lead="auto"
+        for key,rule in sec.difficulty_rules.items():
+            sec.difficulty_rules[key]=rule.model_copy(update={**rule_update,"blend_style":"simultaneous","phrasing_lead":"auto"})
+    return result
+
+class RouteContext:
+    def __init__(self,analysis,slots,cfg,overrides,difficulty=None,output_slots=None):
+        from taikolab.schemas import DrumHit, OnsetEvent
+        self.data=references(cfg.song_dir(analysis.song_id))
+        spec=overrides.midi_routing
+        self.blend_mode=spec.blend_mode
+        starts=[s.start_sec for s in slots]
+        def locate(t):
+            i=bisect_right(starts,t)-1
+            if i<0 or i>=len(slots):return None
+            s=slots[i]
+            if not s.start_sec<=t<s.end_sec:return None
+            return i,(t-s.start_sec)/max(.001,s.end_sec-s.start_sec)*s.numerator
+        # Keep the existing Instrument/Vocal inclusion strength thresholds.
+        def threshold(role,t):
+            key="vocal_min_strength" if role=="vocals" else "guitar_min_strength"
+            loc=locate(t)
+            if loc is not None:
+                slot=(output_slots or slots)[loc[0]]
+                mid=(slot.start_sec+slot.end_sec)/2
+                section=next((x for x in overrides.sections if x.start_sec<=mid<x.end_sec),None)
+                if section is not None:
+                    rule=section.difficulty_rules.get(difficulty)
+                    for obj in (rule,section):
+                        value=getattr(obj,key,None)
+                        if value is not None:return float(value)
+            return float(getattr(overrides,key,None) or getattr(cfg.preset,key,0.0))
+        self.events,self.report=select_events(self.data,spec,locate,threshold)
+        if not any(route_weight(spec,r)>0 for r in self.data["tracks"]):
+            raise ValueError("Choose at least one MIDI track with non-zero inclusion.")
+        if not self.events:
+            raise ValueError("Selected MIDI tracks have no eligible attacks after inclusion weights and strength thresholds.")
+        drums=[];vocal=[];instrument=[]
+        for row,role,w,event in self.events:
+            t=event["time_sec"];v=max(.0,min(1,event["velocity"]/127))
+            if role=="drums":
+                drums.append(DrumHit(time_sec=t,drum_class=DRUM_CLASSES.get(event["pitch"],"unknown"),
+                                     velocity=v,source="tab",pitch=event["pitch"]))
+            else:
+                onset=OnsetEvent(time_sec=t,strength=v,duration_sec=event["duration_sec"])
+                (vocal if role=="vocals" else instrument).append(onset)
+        # No excluded sources may influence source-driven recovery/patterns.
+        # GP remains available to the original alignment/section logic outside
+        # this local arrangement view, but is not routing evidence.
+        self.analysis=analysis.model_copy(update={"drum_hits":drums,"vocal_events":vocal,
+                                   "guitar_events":instrument,"energy_curve":[],"gp_hints":None})
+        self.primary={}
+        self.coincident=0
+        self.source_bars=set()
+        self.silent_bars_cleared=0
+
+    def candidates(self,drum_cands,slots,warp,locate):
+        from taikolab.arranger.mapper_drums import PlacedCandidate
+        by_slot=defaultdict(list)
+        by_drum=defaultdict(list)
+        for row,role,weight,event in self.events:
+            t=warp(event["time_sec"]);loc=locate(t,slots)
+            if loc is None:continue
+            self.source_bars.add(loc[0])
+            if role!="drums" and event["duration_sec"]>0:
+                end=warp(event["time_sec"]+event["duration_sec"])
+                for k in range(loc[0]+1,len(slots)):
+                    if slots[k].start_sec>=end:break
+                    self.source_bars.add(k)
+            strength=event["velocity"]/127
+            priority=(.45+.55*strength)*weight
+            if role=="drums":
+                by_drum[loc].append((row,role,weight,event))
+                continue
+            # Source-driven color only; density, inversion and manual edits
+            # remain owned by the normal course engine.
+            note=1 if role=="bass" or loc[1] % max(1,slots[loc[0]].grid_size//slots[loc[0]].numerator)==0 else 2
+            cand=PlacedCandidate(measure_idx=loc[0],slot_idx=loc[1],time_sec=t,
+                                 note_type=note,priority=priority,
+                                 source="vocal" if role=="vocals" else "guitar",pitch=event["pitch"])
+            by_slot[loc].append((priority,row["id"],role,cand))
+        for loc,cand in drum_cands.items():
+            attributable=by_drum.get(loc,[])
+            if not attributable:
+                # Some drum mappers shift a flam to its hand anchor. Attribute
+                # only to a nearby selected drum onset with the same pitch.
+                for delta in (-1,1):
+                    attributable+=by_drum.get((loc[0],loc[1]+delta),[])
+            if not attributable:continue
+            pitch=getattr(cand,"pitch",None)
+            match=[x for x in attributable if x[3]["pitch"]==pitch] or attributable
+            row,_,weight,_=max(match,key=lambda x:(x[2],x[3]["velocity"],x[0]["id"]))
+            p=cand.priority*weight
+            by_slot[loc].append((p,row["id"],"drums",replace(cand,priority=p)))
+        fused={}
+        self.phrase_leads=phrase_focus_leads(by_slot) if getattr(self,"blend_mode","simultaneous")=="phrase_focus" else {}
+        for loc,options in by_slot.items():
+            lead=self.phrase_leads.get(loc[0]//4)
+            if lead is not None:
+                options=[(score*(1.18 if role==lead else .90),tid,role,cand)
+                         for score,tid,role,cand in options]
+            # Only distinct instrument families reinforce a hit. Multiple
+            # guitar channels cannot inflate the collision bonus.
+            options.sort(key=lambda x:(-x[0],x[1]))
+            score,tid,role,cand=options[0]
+            support=len({o[2] for o in options})
+            if support>1:self.coincident+=1
+            fused[loc]=replace(cand,priority=min(1.25,score+.06*min(3,support-1)))
+            self.primary[loc]=tid
+        return fused
+
+    def guard_source_silence(self,measures):
+        # No source-independent synthetic downbeats/quiet rolls in bars where
+        # all selected sources are silent. Manual edits are applied later.
+        for i,m in enumerate(measures):
+            if i not in self.source_bars and any(m.notes):
+                m.notes=[0]*len(m.notes)
+                self.silent_bars_cleared+=1
+
+    def diagnostics(self,measures,slots):
+        from fractions import Fraction
+        candidate=Counter(self.primary.values())
+        retained=Counter()
+        positions={}
+        for (bar,j),track in self.primary.items():
+            positions[(bar,Fraction(j,slots[bar].grid_size))]=track
+        generated=0;matched=0
+        for i,m in enumerate(measures):
+            for j,n in enumerate(m.notes):
+                if n not in (1,2,3,4):continue
+                generated+=1
+                tid=positions.get((i,Fraction(j,len(m.notes))))
+                if tid is not None:retained[tid]+=1;matched+=1
+        families={}
+        for key,row in self.report.items():
+            role=row.get("role","other")
+            dest=families.setdefault(role,{k:0 for k in ("source_attacks","eligible","after_track_weight","family_unique","weighted","primary_candidates","retained_source_anchors")})
+            for metric in ("source_attacks","eligible","after_track_weight","family_unique","weighted"):
+                dest[metric]+=row.get(metric,0)
+            dest["primary_candidates"]+=candidate[key]
+            dest["retained_source_anchors"]+=retained[key]
+        return {"mode":"weighted_midi_tracks","weighting":"family_union","blend_mode":getattr(self,"blend_mode","simultaneous"),
+            "families":families,"phrase_leads":[{"first_bar":4*i+1,"role":role} for i,role in sorted(getattr(self,"phrase_leads",{}).items())],
+            "tracks":{
+            key:{**row,"primary_candidates":candidate[key],"retained_source_anchors":retained[key]}
+            for key,row in self.report.items()},
+            "coincident_slots":self.coincident,"silent_bars_cleared":self.silent_bars_cleared,"generated_single_hits":generated,
+            "retained_source_anchors":matched,"unattributed_generated_hits":generated-matched,
+            "note":"Retained counts refer to matching generated hit positions before manual edits, not exclusive musical authorship."}

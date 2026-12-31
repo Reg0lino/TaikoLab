@@ -303,7 +303,7 @@ def _add_repeated_phrase_ride_accents(
     return varied
 
 
-def build_course(
+def _build_course_core(
     analysis: SongAnalysis,
     slots: list[MeasureSlot],
     difficulty: DifficultyLevel,
@@ -332,6 +332,12 @@ def build_course(
                 if "oni" in sec.difficulty_rules and "ura" not in sec.difficulty_rules:
                     sec.difficulty_rules["ura"] = sec.difficulty_rules["oni"].model_copy(deep=True)
     source_slots = base_slots if base_slots is not None else slots
+    midi_route = None
+    if overrides is not None and getattr(overrides, "midi_routing", None) is not None:
+        from .midi_routing import RouteContext, routing_overrides
+        midi_route = RouteContext(analysis, source_slots, cfg, overrides, effective_rule_diff, slots)
+        analysis = midi_route.analysis
+        overrides = routing_overrides(overrides)
     warped = _slots_differ(source_slots, slots)
 
     if warped:
@@ -381,6 +387,8 @@ def build_course(
         effective_analysis = analysis
 
     plans = build_measure_plans(slots, effective_analysis, effective_rule_diff, cfg, overrides)
+    if midi_route is not None:
+        plans = [replace(p, low_energy_guitar=False, quiet_guitar_behavior="empty") for p in plans]
     # Apply after the planner as well so late section overrides cannot re-enable
     # synthetic double pockets. The actual source hit mapper is untouched.
     non44 = sum((s.numerator, s.denominator) != (4, 4) for s in slots)
@@ -414,13 +422,16 @@ def build_course(
         audit.candidates("mapper", drum_cands)
     locked_tom_colors = {key: cand.note_type for key, cand in drum_cands.items() if cand.tom_color_locked}
     locked_tom_bars = {key[0] for key in locked_tom_colors}
-    vocal_cands = map_vocal_cadence(vocal_events, drum_hits, slots, plans, cfg, overrides=overrides)
+    if midi_route is None:
+        vocal_cands = map_vocal_cadence(vocal_events, drum_hits, slots, plans, cfg, overrides=overrides)
 
-    combined = dict(drum_cands)
-    combined.update(vocal_cands)
+        combined = dict(drum_cands)
+        combined.update(vocal_cands)
 
-    combined = weave_hybrid_vocal_hooks(combined, vocal_events, slots, plans, cfg, overrides=overrides)
-    fused = apply_guitar_fusion(combined, guitar_events, slots, plans, cfg, overrides=overrides)
+        combined = weave_hybrid_vocal_hooks(combined, vocal_events, slots, plans, cfg, overrides=overrides)
+        fused = apply_guitar_fusion(combined, guitar_events, slots, plans, cfg, overrides=overrides)
+    else:
+        fused = dict(drum_cands)
     variation_intensity = 0.0
     if overrides and effective_rule_diff in overrides.difficulty_overrides:
         variation_intensity = overrides.difficulty_overrides[effective_rule_diff].phrase_variation or 0.0
@@ -478,6 +489,10 @@ def build_course(
                  slots[key[0]].start_sec + (key[1] / slots[key[0]].grid_size)
                  * (slots[key[0]].end_sec - slots[key[0]].start_sec),
                  plans[key[0]], overrides)}
+    if midi_route is not None:
+        fused = midi_route.candidates(drum_cands, slots,
+            (lambda t: _warp_time_between_slots(t, source_slots, slots)) if warped else (lambda t: t),
+            time_to_measure_slot)
     for key, color in locked_tom_colors.items():
         cand = fused.get(key)
         if cand is not None and cand.source == "drum:tom":
@@ -768,7 +783,15 @@ def build_course(
             if not master_big or not allowed:
                 m.notes[j]=n-2
                 late_generated_big_flattened+=1
+    if midi_route is not None:
+        midi_route.guard_source_silence(measures)
+        prune_invalid_rolls(measures)
     generated_big_after=sum(n in big_codes for m in measures for n in m.notes)
+    midi_routing_report = None
+    if midi_route is not None:
+        midi_routing_report = midi_route.diagnostics(measures, slots)
+        import json
+        print(f"[TaikoLab MIDI Routing] {difficulty}: " + json.dumps(midi_routing_report, separators=(",", ":")), flush=True)
     manual_big_requested=sum(code in big_codes for key,code in
         ((overrides.note_edits or {}).items() if overrides else ())
         if key.startswith(f"{difficulty}:"))
@@ -1021,6 +1044,8 @@ def build_course(
         "final_bars":[m.measure_idx+1 for m in measures if any(n in big_codes for n in m.notes)][:20],
     }
     print(f"[TaikoLab Effective Controls] {difficulty}: {build_report['effective_controls']}",flush=True)
+    if midi_routing_report is not None:
+        build_report["midi_routing"] = midi_routing_report
     build_report["effective_limits"] = {
         "rule_course": effective_rule_diff,
         "hori_base_nps": cfg.hori.max_nps_for(effective_rule_diff),
@@ -1038,3 +1063,46 @@ def build_course(
         measures=measures,
         balloon_counts=auto_balloons,
     )
+
+def build_course(
+    analysis: SongAnalysis, slots: list[MeasureSlot], difficulty: DifficultyLevel,
+    cfg: AppConfig, overrides: SongOverrides | None = None,
+    base_slots: list[MeasureSlot] | None = None,
+    rule_difficulty: DifficultyLevel | None = None, *,
+    repair_manual_rolls: bool = False, audit=None,
+) -> ChartDifficulty:
+    """Keep legacy/song routing outside explicitly overridden section bars."""
+    from .section_routing import routing_zones, splice_variant
+    if overrides is None or not any(
+        sec.midi_routing_mode != "inherit" or any(r.midi_routing_mode != "inherit" for r in sec.difficulty_rules.values())
+        for sec in overrides.sections):
+        return _build_course_core(analysis,slots,difficulty,cfg,overrides,base_slots,rule_difficulty,
+                                  repair_manual_rolls=repair_manual_rolls,audit=audit)
+    zones=routing_zones(overrides,slots,difficulty,rule_difficulty)
+    def generate(spec, local_audit):
+        ov=overrides.model_copy(update={"midi_routing":spec}) if overrides is not None else None
+        return _build_course_core(analysis,slots,difficulty,cfg,ov,base_slots,rule_difficulty,
+                                  repair_manual_rolls=repair_manual_rolls,audit=local_audit)
+    if not zones:
+        return generate(overrides.midi_routing if overrides is not None else None,audit)
+    if len(zones)==1:
+        return generate(zones[0][0],audit)
+    # Build each distinct routing spec on the unchanged complete grid; use
+    # existing safe roll/balloon splicing. Other bars retain their own variant.
+    result=None
+    summaries=[]
+    for spec,mask in zones:
+        candidate=generate(spec,audit if result is None else None)
+        report=candidate.build_report or {}
+        summaries.append({"mode":"tracks" if spec is not None else "legacy",
+                          "bars":[i+1 for i in sorted(mask)],
+                          "routing":report.get("midi_routing")})
+        if result is None:result=candidate
+        else:result=splice_variant(result,candidate,mask)
+    result.level_stars=estimate_star_rating(rule_difficulty or difficulty,result.measures)
+    explicit=overrides.difficulty_overrides.get(difficulty) if overrides else None
+    if explicit is not None and explicit.star_rating is not None:result.level_stars=explicit.star_rating
+    result.build_report={"midi_routing":{"mode":"section_variants","zones":summaries,
+        "note":"Per-variant counters cover the whole-song candidate; only listed bars are used."}}
+    return result
+
