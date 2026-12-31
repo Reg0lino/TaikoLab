@@ -679,6 +679,23 @@ def _build_course_core(
         dense_stats={"status":"error_rolled_back","error":str(exc)}
     groove_stats["density_enrichment"] = dense_stats
     print(f"[TaikoLab Density Enrichment] {difficulty}: {dense_stats}", flush=True)
+    instrument_stats={"status":"disabled"}
+    sustain_stats={"status":"disabled"}
+    if midi_route is not None and midi_route.instrument_development:
+        from .instrument_development import develop as develop_instruments
+        snapshot=[list(m.notes) for m in measures]
+        trace_snapshot={i:dict(v) for i,v in report_trace.items()}
+        try:
+            instrument_stats=develop_instruments(measures,slots,plans,midi_route,
+                (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
+                overrides,effective_rule_diff,difficulty,
+                protected_fills | phrase_guard.get("protected_phrase_bars",set()) | paced_bars,
+                report_baseline,report_trace)
+        except Exception as exc:
+            for m,notes in zip(measures,snapshot):m.notes=notes
+            report_trace=trace_snapshot
+            instrument_stats={"status":"error_rolled_back","error":str(exc)}
+        print(f"[TaikoLab Instrument Development] {difficulty}: " + str({k:v for k,v in instrument_stats.items() if k!="_positions"}),flush=True)
     if audit is not None:
         audit.measures("patterns", measures)
 
@@ -768,7 +785,19 @@ def _build_course_core(
         active_recovery = {"status": "error_rolled_back", "error": str(exc)}
     print(f"[TaikoLab Breathing Room] {difficulty}: {active_recovery}", flush=True)
     # Sprint 14D: final generated roll spacing. Before manual edits.
-    from .roll_spacing import enforce as enforce_roll_spacing, assess as audit_roll_spacing
+    from .roll_spacing import enforce as enforce_roll_spacing, assess as audit_roll_spacing, required_gap
+    if midi_route is not None and midi_route.sustain_rolls:
+        from .instrument_development import sustain_rolls as develop_sustains
+        snapshot=[list(m.notes) for m in measures]
+        try:
+            sustain_stats=develop_sustains(measures,slots,midi_route,
+                (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
+                overrides,effective_rule_diff,difficulty,min_roll=cfg.hori.min_roll_duration_sec,
+                gap_for=required_gap)
+        except Exception as exc:
+            for m,notes in zip(measures,snapshot):m.notes=notes
+            sustain_stats={"status":"error_rolled_back","error":str(exc)}
+        print(f"[TaikoLab MIDI Sustain Rolls] {difficulty}: " + str({k:v for k,v in sustain_stats.items() if k!="_positions"}),flush=True)
     roll_spacing = enforce_roll_spacing(measures, difficulty, overrides,
                                         min_roll=cfg.hori.min_roll_duration_sec)
     late_generated_big_flattened = 0
@@ -789,7 +818,10 @@ def _build_course_core(
     generated_big_after=sum(n in big_codes for m in measures for n in m.notes)
     midi_routing_report = None
     if midi_route is not None:
+        from .instrument_development import finalize_report
         midi_routing_report = midi_route.diagnostics(measures, slots)
+        midi_routing_report["instrument_development"]=finalize_report(instrument_stats,measures)
+        midi_routing_report["sustain_rolls"]=finalize_report(sustain_stats,measures,rolls=True)
         import json
         print(f"[TaikoLab MIDI Routing] {difficulty}: " + json.dumps(midi_routing_report, separators=(",", ":")), flush=True)
     manual_big_requested=sum(code in big_codes for key,code in

@@ -9,7 +9,8 @@
     const prev = select.value;
     select.replaceChildren(new Option(placeholder, ""));
     for (const [label, names, builtin] of [
-      ["Production profiles", Object.keys(builtins).filter(n => info[n] && !n.startsWith("Rhythm Test - ")), true],
+      ["Production profiles", Object.keys(builtins).filter(n => info[n] && !n.startsWith("Rhythm Test - ") && !n.startsWith("MIDI Test - ")), true],
+      ["MIDI test profiles", Object.keys(builtins).filter(n => n.startsWith("MIDI Test - ")), true],
       ["Rhythm test profiles", Object.keys(builtins).filter(n => n.startsWith("Rhythm Test - ")), true],
       ["My saved profiles", Object.keys(saved).sort(), false],
     ]) {
@@ -32,6 +33,12 @@
     const desc = document.createElement("div");
     desc.textContent = meta?.description || "Saved slider settings. Load or stage to inspect the values.";
     host.append(desc);
+    if(meta&&Object.hasOwn(meta,"midi_routing_recipe")){
+      const route=document.createElement("div"),recipe=meta.midi_routing_recipe;
+      route.className="profile-stats";
+      route.textContent=recipe?Object.entries(recipe.role_weights).filter(([r,v])=>v>0).map(([r,v])=>r+" "+v+"%").join(" · ")+" · "+recipe.blend_mode.replaceAll("_"," "):"Legacy MIDI routing (off)";
+      host.append(route);
+    }
     const by = k => courseValue(profile[k], diff);
     const pct = v => v == null ? "inherit" : Math.round(v * 100) + "%";
     const rule = by("difficulty_overrides") || {};
@@ -111,7 +118,24 @@
     }
     return result;
   }
-  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules};
+  // Profile recipes deliberately contain no MIDI digest or concrete track IDs.
+  function midiRouting(key,info,inventory){
+    const meta=isBuiltin(key)?info[title(key)]:null;
+    if(!meta||!Object.hasOwn(meta,"midi_routing_recipe"))return undefined;
+    const recipe=meta.midi_routing_recipe;
+    if(recipe===null)return null;
+    if(!inventory||!inventory.sha256||!Array.isArray(inventory.tracks)||inventory.midi_type===2)
+      throw Error("Scan the current MIDI first (older workspaces may require a full build).");
+    const active=inventory.tracks.filter(t=>(recipe.role_weights[t.role]||0)>0);
+    const found=new Set(active.map(t=>t.role));
+    for(const role of recipe.required_roles||[])if(!found.has(role))
+      throw Error("This test needs a detected "+role+" track. Check the MIDI inventory.");
+    if(found.size<(recipe.min_families||1))throw Error("This test needs more detected instrument families.");
+    return {sha256:inventory.sha256,selected_ids:active.map(t=>t.id),
+      role_weights:structuredClone(recipe.role_weights),track_weights:{},blend_mode:recipe.blend_mode||"simultaneous",instrument_development:recipe.instrument_development||0,instrument_phrasing:recipe.instrument_phrasing||0,handoff_support:recipe.handoff_support||0,sustain_rolls:recipe.sustain_rolls||0};
+  }
+
+  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules,midiRouting};
   if (typeof module !== "undefined") module.exports = api;
   root.TaikoProfiles = api;
 })(typeof window !== "undefined" ? window : globalThis);

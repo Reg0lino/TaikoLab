@@ -1954,6 +1954,7 @@ function populateChartControls(overrideValues = null) {
   if (!state.data || state.importId) return;
   state.previewHighwaySpeed = null;
   const ov = overrideValues || state.data.overrides || {};
+  paintQuickMidiRouting(ov);
   TaikoHoriUI.write(ov.hori_overrides || {});
   const diff = document.getElementById("diffSelect").value;
   document.getElementById("lblCtrlCourseName").textContent = diff.toUpperCase();
@@ -3345,6 +3346,13 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   const profile = selectedProfile(key);
   if (!key || !profile) return showToast("Select a section profile first.");
   const diff = document.getElementById("diffSelect").value;
+  let routing;
+  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData);}
+  catch(error){return showToast(error.message);}
+  if(routing!==undefined){
+    sectionMidiDraft=structuredClone(routing);sectionMidiMode().value=routing?"tracks":"legacy";
+    sectionMidiDirty=true;paintSectionMidiRouting();
+  }
   const patch = TaikoProfiles.sectionPatch(profile, diff);
   if(profile.recovery_cadence_by_course?.[diff])patch.recovery_cadence=profile.recovery_cadence_by_course[diff];
   if(profile.breathing_room_by_course?.[diff]!=null)patch.breathing_room=profile.breathing_room_by_course[diff];
@@ -7311,6 +7319,108 @@ function midiFamilyPreset(value,roles){
     blend_mode:["phrase_blend","guitar_lead","bass_lead","keys_lead"].includes(value)?"phrase_focus":"simultaneous"};
 }
 
+function midiDevelopmentControls(prefix,spec,disabled){
+  for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
+    const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
+    if(!el)continue;
+    el.disabled=disabled||(field==="handoff_support"&&spec?.blend_mode!=="adaptive_handoff");el.value=Number(spec?.[field]||0);
+    if(label)label.textContent=el.value+"%";
+  }
+}
+function bindMidiDevelopment(prefix,handler){
+  for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
+    const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
+    el.addEventListener("input",()=>{label.textContent=el.value+"%";});
+    el.addEventListener("change",()=>handler(field,Number(el.value)));
+  }
+}
+
+function paintQuickMidiRouting(ov){
+  const panel=document.getElementById("cbMidiRows"),status=document.getElementById("cbMidiStatus");
+  if(!panel||!status)return;
+  const tracksOpen=panel.querySelector("details")?.open||false;
+  panel.replaceChildren();
+  const enabled=document.getElementById("cbMidiEnabled"),preset=document.getElementById("cbMidiPreset"),
+        blend=document.getElementById("cbMidiBlend"),data=instrumentReferenceData;
+  const spec=ov?.midi_routing;
+  enabled.checked=!!spec;blend.value=spec?.blend_mode||"simultaneous";
+  const disabled=!state.data||!!state.importId||!data||!!chartBuilderDraft?.applying;
+  enabled.disabled=disabled;preset.disabled=disabled;blend.disabled=disabled;
+  midiDevelopmentControls("cbMidi",spec,disabled||!!(spec&&spec.sha256!==data?.sha256));
+  if(disabled){status.textContent="Verified MIDI inventory required for song-wide routing.";return;}
+  if(spec&&spec.sha256!==data.sha256){
+    status.textContent="Saved routing belongs to another MIDI. Choose a routing preset or turn it off.";
+    blend.disabled=true;return;
+  }
+  const draft=structuredClone(spec||{sha256:data.sha256,selected_ids:data.tracks.map(t=>t.id),
+    role_weights:Object.fromEntries(Object.keys(midiFamilyLabels).map(r=>[r,r==="drums"?100:0])),
+    track_weights:{},blend_mode:"simultaneous"});
+  status.textContent=spec?"Song-wide MIDI routing · explicit section rules take precedence.":"Legacy sources active · adjust a weight to enable MIDI routing.";
+  const commit=()=>stageQuickMidiRouting(draft);
+  const control=(value,change)=>{
+    const wrap=document.createElement("span"),input=document.createElement("input"),n=document.createElement("span");
+    wrap.style.cssText="display:flex;gap:5px;align-items:center";
+    input.type="range";input.min=0;input.max=100;input.step=5;input.value=value;input.style.width="90px";
+    n.textContent=value+"%";input.addEventListener("input",()=>{n.textContent=input.value+"%";});
+    input.addEventListener("change",()=>{change(+input.value);commit();});wrap.append(input,n);return wrap;
+  };
+  const line=(name,members,value,change)=>{
+    const row=document.createElement("div"),label=document.createElement("label"),cb=document.createElement("input");
+    row.style.cssText="display:flex;justify-content:space-between;gap:7px;align-items:center";
+    cb.type="checkbox";cb.checked=members.every(t=>draft.selected_ids.includes(t.id));
+    cb.indeterminate=!cb.checked&&members.some(t=>draft.selected_ids.includes(t.id));
+    cb.addEventListener("change",()=>{const ids=new Set(draft.selected_ids);for(const t of members)cb.checked?ids.add(t.id):ids.delete(t.id);
+      draft.selected_ids=[...ids];commit();});
+    label.append(cb,document.createTextNode(" "+name));row.append(label,control(value,change));return row;
+  };
+  for(const role of Object.keys(midiFamilyLabels)){
+    const members=data.tracks.filter(t=>t.role===role);
+    if(members.length)panel.append(line(midiFamilyLabels[role]+" ("+members.length+")",members,draft.role_weights[role]??100,v=>draft.role_weights[role]=v));
+  }
+  const detail=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Individual tracks";detail.open=tracksOpen;detail.append(summary);
+  for(const t of data.tracks)detail.append(line(instrumentReferenceLabel(t),[t],draft.track_weights[t.id]??100,v=>draft.track_weights[t.id]=v));
+  panel.append(detail);
+}
+function stageQuickMidiRouting(spec){
+  const draft=beginChartBuilderDraft();
+  if(!draft||draft.applying)return;
+  setChartBuilderLiveEnabled(false);
+  draft.overrides.midi_routing=structuredClone(spec);draft.routingChanged=true;draft.arrangementChanged=true;
+  paintQuickMidiRouting(draft.overrides);invalidateChartBuilderPreview();
+  updateChartBuilderStatus("Song-wide MIDI source changes staged — all existing courses will rebuild.");
+}
+function quickMidiPreset(value){
+  const data=instrumentReferenceData;
+  if(value==="legacy")return null;
+  if(!data)return undefined;
+  const recipe=midiFamilyPreset(value,Object.keys(midiFamilyLabels));
+  const required={guitar_lead:"guitar",bass_lead:"bass",keys_lead:"keys",vocal_accents:"vocals"}[value]||
+    (Object.hasOwn(midiFamilyLabels,value)?value:null);
+  if(required&&!data.tracks.some(t=>t.role===required)){
+    showToast("No detected "+required+" tracks for this preset.");return undefined;
+  }
+  if(!data.tracks.some(t=>recipe.role_weights[t.role]>0)){showToast("No matching MIDI tracks for this preset.");return undefined;}
+  return {sha256:data.sha256,selected_ids:data.tracks.map(t=>t.id),track_weights:{},...recipe};
+}
+bindMidiDevelopment("cbMidi",(field,value)=>{
+  const spec=structuredClone((chartBuilderDraft?.overrides||state.data?.overrides)?.midi_routing||quickMidiPreset("drums"));
+  if(!spec)return;spec[field]=value;stageQuickMidiRouting(spec);
+});
+document.getElementById("cbMidiEnabled").addEventListener("change",e=>{
+  if(!e.target.checked)stageQuickMidiRouting(null);
+  else {const spec=quickMidiPreset("drums");if(spec!==undefined)stageQuickMidiRouting(spec);else paintQuickMidiRouting(chartBuilderDraft?.overrides||state.data?.overrides);}
+});
+document.getElementById("cbMidiPreset").addEventListener("change",e=>{
+  const value=e.target.value;e.target.value="";
+  if(!value)return;
+  const spec=quickMidiPreset(value);
+  if(spec!==undefined)stageQuickMidiRouting(spec);
+});
+document.getElementById("cbMidiBlend").addEventListener("change",e=>{
+  const spec=structuredClone((chartBuilderDraft?.overrides||state.data?.overrides)?.midi_routing||quickMidiPreset("drums"));
+  if(!spec)return;spec.blend_mode=e.target.value;stageQuickMidiRouting(spec);
+});
+
 let sectionMidiDraft=null, sectionMidiDirty=false, sectionMidiKey="", sectionMidiOwner=null;
 const sectionMidiMode=()=>document.getElementById("secMidiMode");
 function sectionMidiContext(){
@@ -7355,6 +7465,7 @@ function paintSectionMidiRouting(){
   preset.disabled=mode.disabled||!data;
   const blend=document.getElementById("secMidiBlend");
   blend.disabled=mode.disabled||!data;blend.value=sectionMidiDraft?.blend_mode||"simultaneous";
+  midiDevelopmentControls("secMidi",sectionMidiDraft,mode.disabled||!data||!!(sectionMidiDraft&&sectionMidiDraft.sha256!==data?.sha256));
   if(mode.disabled){status.textContent="Select a section to edit its routing.";return;}
   if(!data){status.textContent="Verified MIDI tracks not available. Full build may be needed.";return;}
   if(mode.value==="tracks"&&sectionMidiDraft&&sectionMidiDraft.sha256!==data.sha256){
@@ -7362,6 +7473,7 @@ function paintSectionMidiRouting(){
   }
   if(!newSectionMidiDraft())return;
   blend.value=sectionMidiDraft.blend_mode||"simultaneous";
+  midiDevelopmentControls("secMidi",sectionMidiDraft,false);
   status.textContent=mode.value==="inherit"?"Inherits shared section / song routing. Adjust a weight to override this course.":mode.value==="legacy"?"Legacy rhythm controls active for this course.":"Selected tracks only · this course and section.";
   const changed=()=>{mode.value="tracks";sectionMidiDirty=true;status.textContent="Selected tracks only · rebuild section to apply.";};
   const control=(value,fn)=>{
@@ -7392,6 +7504,10 @@ function paintSectionMidiRouting(){
   }
   panel.append(details);
 }
+bindMidiDevelopment("secMidi",(field,value)=>{
+  if(!newSectionMidiDraft())return;
+  sectionMidiDraft[field]=value;sectionMidiMode().value="tracks";sectionMidiDirty=true;paintSectionMidiRouting();
+});
 document.getElementById("secMidiBlend").addEventListener("change",e=>{
   if(!newSectionMidiDraft())return;
   sectionMidiDraft.blend_mode=e.target.value;sectionMidiMode().value="tracks";
@@ -7424,6 +7540,7 @@ function resetInstrumentReferences(){
   select.value="drums";
   select.title="Aligned MIDI reference. Drum reference audio is unchanged.";
   populateSectionMidiRouting(true);
+  paintQuickMidiRouting(chartBuilderDraft?.overrides||state.data?.overrides);
 }
 async function loadInstrumentReferences(songId){
   resetInstrumentReferences();
@@ -7454,6 +7571,7 @@ async function loadInstrumentReferences(songId){
     }
     select.append(new Option("Off","off"));
     populateSectionMidiRouting(true);
+    paintQuickMidiRouting(chartBuilderDraft?.overrides||state.data?.overrides);
     select.title="Verified aligned MIDI tracks. Read-only; changes neither chart nor reference audio.";
     let saved="drums";
     try{saved=localStorage.getItem("taikolab-instrument-reference:"+songId)||"drums";}catch(_){}
@@ -7861,7 +7979,7 @@ function beginChartBuilderDraft(showControls = true) {
 }
 
 function chartBuilderScope() {
-  if (chartBuilderDraft?.horiChanged || chartBuilderDraft?.studioHandoff) return null;
+  if (chartBuilderDraft?.horiChanged || chartBuilderDraft?.routingChanged || chartBuilderDraft?.studioHandoff) return null;
   return document.getElementById("chartBuilderLiveScope").value === "current"
     ? [chartBuilderDraft?.diff || document.getElementById("diffSelect").value] : null;
 }
@@ -7879,8 +7997,8 @@ function updateChartBuilderStatus(message = "") {
     laneSpeed.disabled = Boolean(draft || state.rebuildInFlight);
   }
   const scope = document.getElementById("chartBuilderLiveScope");
-  scope.disabled = Boolean(draft?.horiChanged || draft?.applying);
-  if (draft?.horiChanged) scope.value = "all";
+  scope.disabled = Boolean(draft?.horiChanged || draft?.routingChanged || draft?.applying);
+  if (draft?.horiChanged || draft?.routingChanged) scope.value = "all";
   TaikoHoriUI.disable(Boolean(draft?.applying));
   const status = document.getElementById("chartBuilderPendingStatus");
   if(message)editorDiagnostic(window.TaikoDiagnostics?.classify(message,"rebuild")||"rebuild",message);
@@ -8013,6 +8131,11 @@ function studioRebuildSummary(draft,difficulties=null){
 }
 
 async function requestChartBuilder(draft, difficulties, keepManualEdits, recovery) {
+  if(draft.routingChanged&&draft.overrides.midi_routing){
+    const route=draft.overrides.midi_routing,data=instrumentReferenceData;
+    if(!data||route.sha256!==data.sha256||!data.tracks.some(t=>route.selected_ids.includes(t.id)&&(route.role_weights[t.role]??100)>0&&(route.track_weights[t.id]??100)>0))
+      throw Error("Select at least one verified MIDI track with non-zero weight.");
+  }
   const label=recovery?"Apply grid-locked rebuild":"Temporary grid-locked preview";
   const review=studioRebuildSummary(draft,difficulties);
   editorDiagnostic("rebuild",label+" started · "+(difficulties?.join(", ")||"all existing courses")+
@@ -8123,7 +8246,7 @@ async function applyChartBuilder() {
       };
       const scope = addSelect("Difficulties", [["current",draft.diff.toUpperCase()+" only"],["all","All existing difficulties"]],
         "Other course notes remain untouched. Shared settings may affect future rebuilds.", chartBuilderScope() ? "current" : "all");
-      if (draft.horiChanged || studio) {
+      if (draft.horiChanged || draft.routingChanged || studio) {
         scope.value = "all";
         scope.disabled = true;
         scope.title = "All existing difficulties will be rebuilt.";
@@ -8458,6 +8581,9 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   const name = TaikoProfiles.title(key);
   const profile = selectedProfile(key);
   if (!key || !profile || !state.data) return;
+  let routing;
+  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData);}
+  catch(error){showToast(error.message);return;}
   const draft = beginChartBuilderDraft();
   if (!draft || draft.applying) return;
   // Choosing a profile is a staging operation, even if Live preview was on.
@@ -8503,6 +8629,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     const factors=TaikoProfiles.isBuiltin(key)?{easy:.70,normal:.82,hard:.93,oni:1,ura:1}:{easy:1,normal:1,hard:1,oni:1,ura:1};
     draft.overrides.target_highway_speed_by_course=Object.fromEntries(Object.entries(factors).map(([d,f])=>[d,Math.round(Math.max(70,Math.min(280,master*f)))]));
   }
+  if(routing!==undefined){draft.overrides.midi_routing=routing;draft.routingChanged=true;}
   if (Object.hasOwn(profile, "hori_overrides")) draft.horiChanged = true;
   draft.arrangementChanged = true;
   populateChartControls(draft.overrides);
@@ -8522,6 +8649,7 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
   delete payload.note_edits;
   delete payload.custom_downbeats;
   delete payload.barline_times;
+  delete payload.midi_routing;
   const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name.trim())}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -10014,8 +10142,13 @@ function renderSectionMatrixModal() {
     const controls = [...tr.querySelectorAll("input,select, [data-tom=reset]")].filter(el => el !== profileSelect);
     let priorDirty = "0";
     let priorDisabled = [];
+    let lastProfileKey="";
     profileSelect.addEventListener("change", () => {
       const profile = selectedProfile(profileSelect.value);
+      let routing;
+      try{routing=TaikoProfiles.midiRouting(profileSelect.value,cachedProfileInfo,instrumentReferenceData);}
+      catch(error){profileSelect.value=lastProfileKey;return showToast(error.message);}
+      lastProfileKey=profileSelect.value;tr._stagedMidi=routing;
       if (profile && !tr._stagedProfile) {
         priorDirty = tr.dataset.dirty;
         priorDisabled = controls.map(el => el.disabled);
@@ -10104,6 +10237,10 @@ function applySectionMatrixToOverrides() {
       for (const d of targetDiffs) {
         const prior = sec.difficulty_rules[d] || sec;
         const patch = TaikoProfiles.sectionPatch(tr._stagedProfile, d);
+        if(tr._stagedMidi!==undefined){
+          patch.midi_routing_mode=tr._stagedMidi?"tracks":"legacy";
+          patch.midi_routing=structuredClone(tr._stagedMidi);
+        }
         // Only arrangement fields, preserve per-course effects, speed and timing.
         sec.difficulty_rules[d] = {...prior, ...patch};
         for (const k of ["difficulty_rules","start_sec","end_sec","label","bpm","bpm_multiplier","offset_shift_ms","numerator","denominator"]) {

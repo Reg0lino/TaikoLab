@@ -166,7 +166,11 @@ class TempoAnchor(BaseModel):
 
 
 class MidiTrackRouting(BaseModel):
-    blend_mode: Literal["simultaneous","phrase_focus"] = "simultaneous"
+    instrument_development: int = Field(default=0, ge=0, le=100)
+    instrument_phrasing: int = Field(default=0, ge=0, le=100)
+    sustain_rolls: int = Field(default=0, ge=0, le=100)
+    handoff_support: int = Field(default=0, ge=0, le=100)
+    blend_mode: Literal["simultaneous","phrase_focus","adaptive_handoff"] = "simultaneous"
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     selected_ids: list[str] = Field(min_length=1, max_length=512)
     role_weights: dict[str, int] = Field(default_factory=dict)

@@ -1109,6 +1109,9 @@ function setupEventListeners() {
       setProfileStatus("Select a preset or saved profile to load.");
       return;
     }
+    let routing;
+    try{routing=TaikoProfiles.midiRouting(val,wizardState.builtinProfileInfo||{},midiInventoryResult);}
+    catch(error){setProfileStatus(error.message);return;}
     const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
     profile = {...profile, enable_big_notes: false, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
     delete profile.midi_routing; // song-specific, never a profile
@@ -1120,6 +1123,7 @@ function setupEventListeners() {
       resetStudioControlsToDefaults();
       applyChartControls(profile,!TaikoProfiles.isBuiltin(val));
     }
+    if(routing!==undefined)applyMidiRouting(routing);
     updateWizardProfileDetails();
     loadedStudioProfile=val;
     studioProfileByMode[document.getElementById("arrangementBuildMode").value]=val;
@@ -1535,6 +1539,7 @@ function paintMidiRouting(){
   const toggle=document.getElementById("chkMidiTrackRouting");
   const blend=document.getElementById("midiRoutingBlend");
   blend.disabled=!midiInventoryResult;blend.value=midiRoutingDraft?.blend_mode||"simultaneous";
+  midiDevelopmentControls("midiRouting",midiRoutingDraft,!midiInventoryResult);
   if(!midiInventoryResult){
     toggle.disabled=!midiRoutingEnabled;paintMidiRoutingStatus();return;
   }
@@ -1548,6 +1553,7 @@ function paintMidiRouting(){
     midiRoutingDraft={sha256:result.sha256,selected_ids:result.tracks.map(t=>t.id),role_weights:defaultMidiRoleWeights(),track_weights:{}};
   }
   blend.value=midiRoutingDraft.blend_mode||"simultaneous";
+  midiDevelopmentControls("midiRouting",midiRoutingDraft,false);
   const weightControl=(value,title,change)=>{
     const wrap=document.createElement("span");
     wrap.style.cssText="display:inline-flex;align-items:center;gap:4px;min-width:100px";
@@ -1598,8 +1604,25 @@ function midiFamilyPreset(value,roles){
     blend_mode:["phrase_blend","guitar_lead","bass_lead","keys_lead"].includes(value)?"phrase_focus":"simultaneous"};
 }
 
+function midiDevelopmentControls(prefix,spec,disabled){
+  for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
+    const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
+    if(!el)continue;
+    el.disabled=disabled||(field==="handoff_support"&&spec?.blend_mode!=="adaptive_handoff");el.value=Number(spec?.[field]||0);
+    if(label)label.textContent=el.value+"%";
+  }
+}
+function bindMidiDevelopment(prefix,handler){
+  for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
+    const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
+    el.addEventListener("input",()=>{label.textContent=el.value+"%";});
+    el.addEventListener("change",()=>handler(field,Number(el.value)));
+  }
+}
+
 function setupMidiRouting(){
-  document.getElementById("midiRoutingBlend").addEventListener("change",e=>{if(!midiRoutingDraft)return;midiRoutingDraft.blend_mode=e.target.value;routingChanged();});
+  bindMidiDevelopment("midiRouting",(field,value)=>{if(!midiRoutingDraft)return;midiRoutingDraft[field]=value;routingChanged();});
+  document.getElementById("midiRoutingBlend").addEventListener("change",e=>{if(!midiRoutingDraft)return;midiRoutingDraft.blend_mode=e.target.value;routingChanged();paintMidiRouting();});
   document.getElementById("midiRoutingPreset").addEventListener("change",e=>{
     const value=e.target.value;e.target.value="";
     if(!value)return;
@@ -1625,7 +1648,7 @@ function setupMidiRouting(){
   });
   document.getElementById("btnMidiResetWeights").addEventListener("click",()=>{
     if(!midiInventoryResult)return;
-    midiRoutingDraft.role_weights=defaultMidiRoleWeights();midiRoutingDraft.track_weights={};midiRoutingDraft.blend_mode="simultaneous";routingChanged();paintMidiRouting();
+    midiRoutingDraft.role_weights=defaultMidiRoleWeights();midiRoutingDraft.track_weights={};midiRoutingDraft.blend_mode="simultaneous";midiRoutingDraft.instrument_development=0;midiRoutingDraft.instrument_phrasing=0;midiRoutingDraft.handoff_support=0;midiRoutingDraft.sustain_rolls=0;routingChanged();paintMidiRouting();
   });
 }
 

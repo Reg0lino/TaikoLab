@@ -510,7 +510,15 @@
               <button type="button" class="btn-xs" id="btnResetCtrlCymbalSens" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div></div></details>
-<details class="chart-builder-group cb-instrument mapping-group" open><summary>Instrument &amp; vocal detection</summary><div class="chart-controls-grid"><div class="ctrl-item">
+<details class="chart-builder-group cb-instrument mapping-group" open><summary>Instrument &amp; vocal detection</summary><div class="chart-controls-grid"><div class="ctrl-item" style="grid-column:1/-1">
+  <strong>Song-wide MIDI Track Routing</strong>
+  <label class="inline-check"><input type="checkbox" id="cbMidiEnabled"/> Use selected MIDI tracks</label>
+  <select id="cbMidiPreset"><option value="">Routing preset…</option><option value="legacy">Legacy</option><option value="drums">All Drums</option><option value="guitar">All Guitars</option><option value="bass">All Bass</option><option value="keys">All Keys / Synth</option><option value="vocals">All Vocals</option><option value="blend">Drum-led Blend</option><option value="phrase_blend">Adaptive Phrase Blend</option><option value="guitar_lead">Guitar Lead + Drums</option><option value="bass_lead">Bass Lead + Drums</option><option value="keys_lead">Keys Lead + Drums</option><option value="vocal_accents">Drums + Vocal Accents</option></select>
+  <label>Blend <select id="cbMidiBlend"><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div style="display:grid;gap:4px"><label title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass.">Instrument bursts <span id="cbMidiDevelopmentValue">0%</span> <input type="range" id="cbMidiDevelopment" min="0" max="100" step="5" value="0" disabled /></label><label title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine.">Phrase awareness <span id="cbMidiPhrasingValue">0%</span> <input type="range" id="cbMidiPhrasing" min="0" max="100" step="5" value="0" disabled /></label><label title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent.">Handoff accents <span id="cbMidiSupportValue">0%</span> <input type="range" id="cbMidiSupport" min="0" max="100" step="5" value="0" disabled /></label><label title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits.">Sustain rolls <span id="cbMidiSustainValue">0%</span> <input type="range" id="cbMidiSustain" min="0" max="100" step="5" value="0" disabled /></label></div>
+  <div class="hint" id="cbMidiStatus" role="status"></div>
+  <div id="cbMidiRows" style="display:grid;gap:5px;max-height:260px;overflow:auto"></div>
+</div>
+<div class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlVocalMin">Vocal inclusion</label><span id="lblCtrlVocalMin" class="cb-value">70%</span></div>
 <div class="ctrl-row">
               <input type="range" id="ctrlVocalMin" min="0.15" max="0.85" step="0.03" value="0.63" title="Higher admits weaker vocal rhythm candidates by lowering the minimum onset strength. Source selection and density still apply." />
@@ -926,7 +934,7 @@
 <option value="keys_lead">Keys Lead + Drums</option>
 <option value="vocal_accents">Drums + Vocal Accents</option>
 </select>
-<label>Source blend <select id="secMidiBlend" title="Phrase focus prioritizes the strongest active family for four-bar phrases; does not change timing."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option></select></label>
+<label>Source blend <select id="secMidiBlend" title="Phrase focus prioritizes the strongest active family for four-bar phrases; does not change timing."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div style="display:grid;gap:4px"><label title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass.">Instrument bursts <span id="secMidiDevelopmentValue">0%</span> <input type="range" id="secMidiDevelopment" min="0" max="100" step="5" value="0" disabled /></label><label title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine.">Phrase awareness <span id="secMidiPhrasingValue">0%</span> <input type="range" id="secMidiPhrasing" min="0" max="100" step="5" value="0" disabled /></label><label title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent.">Handoff accents <span id="secMidiSupportValue">0%</span> <input type="range" id="secMidiSupport" min="0" max="100" step="5" value="0" disabled /></label><label title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits.">Sustain rolls <span id="secMidiSustainValue">0%</span> <input type="range" id="secMidiSustain" min="0" max="100" step="5" value="0" disabled /></label></div>
   <div class="mapping-hint" id="secMidiStatus" role="status"></div>
   <div id="secMidiRows" style="display:grid;gap:5px;max-height:310px;overflow:auto"></div>
 </div>
@@ -1627,7 +1635,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/pattern-visuals.js?v=3"></script>
-  <script src="/static/chart-profiles.js?v=sprint14j"></script>
+  <script src="/static/chart-profiles.js?v=sprint15g"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
@@ -1657,7 +1665,7 @@
   </div>
 </dialog>
   <script src="/static/rhythm-printer.js?v=sprint14k"></script>
-  <script src="/static/app.js?v=sprint15c3"></script>
+  <script src="/static/app.js?v=sprint15g"></script>
   <script src="/static/rhythm-printer-ui.js?v=sprint14k1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>

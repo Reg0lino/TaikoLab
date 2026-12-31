@@ -164,6 +164,11 @@ class RouteContext:
         self.data=references(cfg.song_dir(analysis.song_id))
         spec=overrides.midi_routing
         self.blend_mode=spec.blend_mode
+        self.handoff_support=spec.handoff_support
+        self.handoff_sections=[(x.start_sec,x.end_sec) for x in overrides.sections]
+        self.instrument_development=spec.instrument_development
+        self.instrument_phrasing=spec.instrument_phrasing
+        self.sustain_rolls=spec.sustain_rolls
         starts=[s.start_sec for s in slots]
         def locate(t):
             i=bisect_right(starts,t)-1
@@ -249,6 +254,13 @@ class RouteContext:
             by_slot[loc].append((p,row["id"],"drums",replace(cand,priority=p)))
         fused={}
         self.phrase_leads=phrase_focus_leads(by_slot) if getattr(self,"blend_mode","simultaneous")=="phrase_focus" else {}
+        self.lead_by_bar={}
+        self.handoff_kinds={}
+        self.handoff_report={}
+        if getattr(self,"blend_mode","simultaneous")=="adaptive_handoff":
+            from .adaptive_handoff import select
+            by_slot,self.lead_by_bar,self.handoff_kinds,self.handoff_report=select(
+                by_slot,slots,getattr(self,"handoff_sections",()),getattr(self,"handoff_support",0))
         for loc,options in by_slot.items():
             lead=self.phrase_leads.get(loc[0]//4)
             if lead is not None:
@@ -276,16 +288,23 @@ class RouteContext:
         from fractions import Fraction
         candidate=Counter(self.primary.values())
         retained=Counter()
+        retained_kind=Counter()
         positions={}
+        kinds={}
         for (bar,j),track in self.primary.items():
-            positions[(bar,Fraction(j,slots[bar].grid_size))]=track
+            pos=(bar,Fraction(j,slots[bar].grid_size))
+            positions[pos]=track
+            if (bar,j) in getattr(self,"handoff_kinds",{}):kinds[pos]=self.handoff_kinds[(bar,j)]
         generated=0;matched=0
         for i,m in enumerate(measures):
             for j,n in enumerate(m.notes):
                 if n not in (1,2,3,4):continue
                 generated+=1
                 tid=positions.get((i,Fraction(j,len(m.notes))))
-                if tid is not None:retained[tid]+=1;matched+=1
+                if tid is not None:
+                    retained[tid]+=1;matched+=1
+                    kind=kinds.get((i,Fraction(j,len(m.notes))))
+                    if kind:retained_kind[kind]+=1
         families={}
         for key,row in self.report.items():
             role=row.get("role","other")
@@ -295,6 +314,7 @@ class RouteContext:
             dest["primary_candidates"]+=candidate[key]
             dest["retained_source_anchors"]+=retained[key]
         return {"mode":"weighted_midi_tracks","weighting":"family_union","blend_mode":getattr(self,"blend_mode","simultaneous"),
+            "handoff":{**getattr(self,"handoff_report",{}),"retained_by_kind":dict(retained_kind)} if getattr(self,"blend_mode","simultaneous")=="adaptive_handoff" else None,
             "families":families,"phrase_leads":[{"first_bar":4*i+1,"role":role} for i,role in sorted(getattr(self,"phrase_leads",{}).items())],
             "tracks":{
             key:{**row,"primary_candidates":candidate[key],"retained_source_anchors":retained[key]}

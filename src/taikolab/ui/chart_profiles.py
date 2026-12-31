@@ -557,3 +557,121 @@ _j_test("Pulse D - Odd Meter Half","Odd Meter - Native Pulses",.5,"mixed",220.,
         "Native 3/4 or compound-meter development with half pulse and real-time cap. No meter conversion.")
 for _j_name,_j_raw in BUILTIN_PROFILES.items():
     ChartControlSettings.model_validate(_j_raw)
+
+# BEGIN SPRINT 15D TEMPORARY MIDI TEST PROFILES — remove this block after testing.
+from copy import deepcopy as _midi_test_copy
+def _midi_test(label,description,weights=None,*,focus=False,required=(),min_families=1,creative=False,recovery=False):
+    name="MIDI Test - "+label
+    # Same density, no big notes or unrelated pattern generation for the A/B
+    # tests; the development/recovery trials deliberately change those knobs.
+    raw=_midi_test_copy(BUILTIN_PROFILES["Metric Streams" if creative else "Drum Fidelity"])
+    courses=("easy","normal","hard","oni","ura")
+    raw.update(enable_big_notes=False,fold_blasts_to_rolls=False,hihat_mode="ignore",
+               ride_cymbal_mode="ignore",vocal_min_strength=.1,guitar_min_strength=.1,
+               breathing_room_by_course=dict.fromkeys(courses,0.),
+               fill_roll_density_by_course=dict.fromkeys(courses,0.),
+               recovery_cadence_by_course=dict.fromkeys(courses,"adaptive"),
+               kusudama_density=0., quiet_guitar_behavior="empty")
+    if not creative:
+        for field in ("groove_double_density_by_course","groove_triple_density_by_course",
+                      "groove_quad_density_by_course","groove_stream_density_by_course",
+                      "groove_triple_complexity_by_course"):
+            raw[field]=dict.fromkeys(courses,0.)
+        raw.update(snare_upbeat_triple_chance=0.,groove_syncopation_variety=0.,
+                   section_phrase_variety=0.)
+        for rule in raw["difficulty_overrides"].values():rule["phrase_variation"]=0.
+    if recovery:
+        raw["breathing_room_by_course"]=dict(zip(courses,(.85,.8,.65,.15,0.)))
+        raw["fill_roll_density_by_course"]=dict(zip(courses,(.85,.7,.45,.15,0.)))
+    # Metadata, not song-specific ChartControlSettings: resolved on each load.
+    recipe=None if weights is None else {
+        "role_weights":{r:int(weights.get(r,0)) for r in ("drums","guitar","bass","keys","vocals","percussion","other")},
+        "blend_mode":"phrase_focus" if focus else "simultaneous",
+        "required_roles":list(required),"min_families":min_families}
+    ChartControlSettings.model_validate(raw)
+    BUILTIN_PROFILES[name]=raw
+    PROFILE_INFO[name]={"description":description,"motifs":[],"midi_routing_recipe":recipe}
+
+_midi_test("A - Legacy Drums","Matched pre-routing drum baseline; no added patterns.")
+_midi_test("B - MIDI Drums","Same arrangement settings, selected MIDI drum family only.",{"drums":100},required=("drums",))
+_midi_test("C - Guitar Fidelity","All detected guitar tracks combined, no other sources or generated bursts.",{"guitar":100},required=("guitar",))
+_midi_test("D - Bass Fidelity","All detected bass tracks combined, no other sources or generated bursts.",{"bass":100},required=("bass",))
+_midi_test("E - Keys Fidelity","All keyboard and synth tracks combined, no other sources or generated bursts.",{"keys":100},required=("keys",))
+_midi_test("F - Vocal Fidelity","Diagnostic only: vocal attacks and durations with all other instruments excluded.",{"vocals":100},required=("vocals",))
+_midi_test("G - Guitar Lead + Drums","Guitar dominant with drum accents and a little bass; phrase focus.",{"guitar":100,"drums":45,"bass":15},focus=True,required=("guitar","drums"))
+_midi_test("H - Bass Lead + Drums","Bass dominant with drum accents; phrase focus.",{"bass":100,"drums":55,"guitar":10},focus=True,required=("bass","drums"))
+_midi_test("I - Keys Lead + Drums","Keys dominant with drum accents and a little bass; phrase focus.",{"keys":100,"drums":45,"bass":15},focus=True,required=("keys","drums"))
+_midi_test("J - Vocal Accents","Drum-led vocal punctuation with lower-course phrase recovery and roll eligibility.",{"drums":100,"vocals":40,"bass":20},required=("drums","vocals"),recovery=True)
+_midi_test_blend={"drums":100,"bass":65,"guitar":65,"keys":65,"vocals":40,"percussion":20}
+_midi_test("K - Simultaneous Blend","Matched blend A: all available selected families compete at the same time.",_midi_test_blend,min_families=2)
+_midi_test("L - Phrase Focus Blend","Matched blend B: exactly the same weights as K, with four-bar phrase focus.",_midi_test_blend,focus=True,min_families=2)
+_midi_test("M - Guitar Development","Guitar-only source, with Metric Streams arrangement settings to expose development limits.",{"guitar":100},required=("guitar",),creative=True)
+_midi_test("N - Bass Development","Bass-only source, with Metric Streams arrangement settings to expose development limits.",{"bass":100},required=("bass",),creative=True)
+# END SPRINT 15D TEMPORARY MIDI TEST PROFILES
+
+# BEGIN SPRINT 15E DEVELOPMENT TRIALS — kept with the temporary MIDI test catalog.
+def _midi_dev_profile(name,source,amount,*,sustain=0,description):
+    raw=_midi_test_copy(BUILTIN_PROFILES[source])
+    info=_midi_test_copy(PROFILE_INFO[source])
+    recipe=info["midi_routing_recipe"]
+    recipe["instrument_development"]=amount
+    recipe["sustain_rolls"]=sustain
+    if amount:
+        # Matching controls for all pitched sources. No automatic compound
+        # subdivision; the new pass consumes these shape preferences.
+        raw.update(groove_triple_style="pockets",rhythm_pulse_multiplier=1.,
+                   rhythm_speed_mode="mixed",burst_speed_ceiling=220.,groove_triple_max_hits=7)
+        raw["groove_double_density_by_course"]=dict(easy=0,normal=0,hard=.25,oni=.45,ura=.5)
+        raw["groove_triple_density_by_course"]=dict(easy=0,normal=0,hard=.65,oni=.85,ura=.95)
+        raw["groove_quad_density_by_course"]=dict(easy=0,normal=0,hard=.25,oni=.60,ura=.85)
+        raw["groove_stream_density_by_course"]=dict(easy=0,normal=0,hard=0,oni=.35,ura=.75)
+        raw["groove_triple_complexity_by_course"]=dict(easy=0,normal=0,hard=.2,oni=.45,ura=.75)
+    info["description"]=description
+    ChartControlSettings.model_validate(raw)
+    BUILTIN_PROFILES[name]=raw
+    PROFILE_INFO[name]=info
+_midi_dev_profile("MIDI Test - M - Guitar Development","MIDI Test - C - Guitar Fidelity",85,
+    description="Guitar attacks anchor short regular or double-time pockets; 220 generated-hit ceiling.")
+_midi_dev_profile("MIDI Test - N - Bass Development","MIDI Test - D - Bass Fidelity",85,
+    description="Bass attacks anchor playable color-coherent pockets; 220 generated-hit ceiling.")
+_midi_dev_profile("MIDI Test - O - Keys Development","MIDI Test - E - Keys Fidelity",85,
+    description="Keyboard and synth attacks anchor short pockets, with real spacing and source constraints.")
+_midi_dev_profile("MIDI Test - P - Vocal Sustain","MIDI Test - F - Vocal Fidelity",0,sustain=100,
+    description="Actual vocal note-off durations create clearance-safe rolls on lower courses. Match against F.")
+_midi_dev_profile("MIDI Test - Q - Keys Sustain","MIDI Test - E - Keys Fidelity",0,sustain=100,
+    description="Actual keyboard and synth note-off durations create rolls on lower courses. Match against E.")
+_midi_dev_profile("MIDI Test - R - Blend Development","MIDI Test - L - Phrase Focus Blend",65,
+    description="Develop source-anchored instrumental pockets only in phrases led by a pitched family.")
+# END SPRINT 15E DEVELOPMENT TRIALS
+
+# BEGIN SPRINT 15F PHRASE TRIALS
+def _phrase_trial(letter,name,base,description):
+    source=next(k for k in BUILTIN_PROFILES if k.startswith("MIDI Test - "+base+" - "))
+    target="MIDI Test - "+letter+" - "+name
+    BUILTIN_PROFILES[target]=_midi_test_copy(BUILTIN_PROFILES[source])
+    info=_midi_test_copy(PROFILE_INFO[source])
+    info["midi_routing_recipe"]["instrument_phrasing"]=100
+    info["description"]=description
+    PROFILE_INFO[target]=info
+_phrase_trial("S","Guitar Phrasing","M","Matched M comparison: moving riffs favor coherent triple and quad pockets, repeated grooves stay compact.")
+_phrase_trial("T","Bass Phrasing","N","Matched N comparison: repeated bass grooves favor compact, color-coherent pockets over isolated streams.")
+_phrase_trial("U","Keys Phrasing","O","Matched O comparison: moving lines favor longer safe pockets, held notes and sparse attacks resist enrichment.")
+_phrase_trial("V","Blend Phrasing","R","Matched R comparison: phrase-aware pockets based only on the selected lead instrument evidence.")
+# END SPRINT 15F PHRASE TRIALS
+
+# BEGIN SPRINT 15G HANDOFF TRIALS
+def _handoff_trial(letter,name,base,support,description):
+    source=next(k for k in BUILTIN_PROFILES if k.startswith("MIDI Test - "+base+" - "))
+    target="MIDI Test - "+letter+" - "+name
+    BUILTIN_PROFILES[target]=_midi_test_copy(BUILTIN_PROFILES[source])
+    info=_midi_test_copy(PROFILE_INFO[source])
+    info["midi_routing_recipe"].update(blend_mode="adaptive_handoff",handoff_support=support)
+    info["description"]=description
+    PROFILE_INFO[target]=info
+_handoff_trial("W","Adaptive Handoff","L",25,"Matched L blend: one evidence-led instrument per four-bar phrase, sparse supporting accents and bar-local fallback.")
+_handoff_trial("X","Adaptive Development","V",25,"Matched V development: same phrase-aware burst controls plus adaptive handoff.")
+_handoff_trial("Y","Lead Handoff","L",0,"Matched W handoff with supporting accents disabled; silent lead bars still fall back to an active selected family.")
+_handoff_trial("Z","Instrument Handoff","L",25,"Pitched instruments emphasized, drums still available as a supporting or fallback family. Try when W remains drum-led.")
+PROFILE_INFO["MIDI Test - Z - Instrument Handoff"]["midi_routing_recipe"]["role_weights"].update(drums=75,bass=100,guitar=100,keys=100,vocals=65)
+# END SPRINT 15G HANDOFF TRIALS
+

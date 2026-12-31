@@ -760,7 +760,7 @@
 <option value="keys_lead">Keys Lead + Drums</option>
 <option value="vocal_accents">Drums + Vocal Accents</option>
 </select>
-<label>Source blend <select id="midiRoutingBlend" title="Phrase focus prioritizes the strongest active family for four-bar phrases; does not change timing."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option></select></label>
+<label>Source blend <select id="midiRoutingBlend" title="Phrase focus prioritizes the strongest active family for four-bar phrases; does not change timing."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div style="display:grid;gap:4px"><label title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass.">Instrument bursts <span id="midiRoutingDevelopmentValue">0%</span> <input type="range" id="midiRoutingDevelopment" min="0" max="100" step="5" value="0" disabled /></label><label title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine.">Phrase awareness <span id="midiRoutingPhrasingValue">0%</span> <input type="range" id="midiRoutingPhrasing" min="0" max="100" step="5" value="0" disabled /></label><label title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent.">Handoff accents <span id="midiRoutingSupportValue">0%</span> <input type="range" id="midiRoutingSupport" min="0" max="100" step="5" value="0" disabled /></label><label title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits.">Sustain rolls <span id="midiRoutingSustainValue">0%</span> <input type="range" id="midiRoutingSustain" min="0" max="100" step="5" value="0" disabled /></label></div>
               <div id="midiRoutingStatus" class="hint" role="status">Legacy rhythm source controls active.</div>
               <div style="display:flex;gap:5px;flex-wrap:wrap">
                 <button type="button" id="btnMidiAll">All</button>
@@ -900,7 +900,7 @@
   </div>
 
   <script src="/static/pattern-visuals.js?v=2"></script>
-  <script src="/static/chart-profiles.js?v=sprint14j"></script>
+  <script src="/static/chart-profiles.js?v=sprint15g"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
@@ -908,7 +908,7 @@
   <script src="/static/diagnostics.js?v=sprint15c"></script>
   <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/wizard.js?v=sprint15c3"></script>
+  <script src="/static/wizard.js?v=sprint15g"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
   <script src="/static/recovery.js?v=1"></script>

@@ -2685,7 +2685,7 @@ def create_app() -> FastAPI:
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
         profiles = dict(prefs.get("slider_profiles") or {})
-        profiles[clean_name] = validated_controls.model_dump(exclude_none=True)
+        profiles[clean_name] = validated_controls.model_dump(exclude_none=True, exclude={'midi_routing'})
         save_wizard_preferences(cfg.root_dir, slider_profiles=profiles)
         return {"name": clean_name, "profiles": profiles}
 
