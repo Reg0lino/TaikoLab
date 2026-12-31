@@ -31,13 +31,17 @@ def routing_zones(overrides,slots,difficulty,rule_difficulty=None):
             if rule is None and rule_difficulty:rule=sec.difficulty_rules.get(rule_difficulty)
             if rule is None and (rule_difficulty or difficulty)=="ura" and overrides.include_ura:
                 rule=sec.difficulty_rules.get("oni")
-            # An independent course selection (or legacy mode) does not
-            # depend on a stale/missing shared adjustment.
-            if rule is not None and rule.midi_routing_mode in ("tracks","legacy"):
-                spec=explicit_spec(rule,spec)
-            else:
-                spec=explicit_spec(sec,spec)
-                if rule is not None:spec=explicit_spec(rule,spec)
+            try:
+                # An independent course selection (or legacy mode) does not
+                # depend on a stale/missing shared adjustment.
+                if rule is not None and rule.midi_routing_mode in ("tracks","legacy"):
+                    spec=explicit_spec(rule,spec)
+                else:
+                    spec=explicit_spec(sec,spec)
+                    if rule is not None:spec=explicit_spec(rule,spec)
+            except ValueError as exc:
+                name=sec.label or f"{sec.start_sec:.2f}–{sec.end_sec:.2f}s"
+                raise ValueError(f"{difficulty.upper()} section '{name}', bar {slot.measure_idx+1}: {exc}") from exc
         if spec is None:key=None
         else:
             payload=spec.model_dump()

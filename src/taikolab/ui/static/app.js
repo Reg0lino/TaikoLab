@@ -3347,7 +3347,7 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   if (!key || !profile) return showToast("Select a section profile first.");
   const diff = document.getElementById("diffSelect").value;
   let routing;
-  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData);}
+  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);}
   catch(error){return showToast(error.message);}
   if(routing!==undefined){
     sectionMidiDraft=structuredClone(routing);sectionMidiAdjustment=null;sectionMidiMode().value=routing?"tracks":"legacy";
@@ -7305,35 +7305,8 @@ function combinedInstrumentTracks(tracks){
   return groups;
 }
 
-function midiFamilyPreset(value,roles){
-  const map={
-    blend:{drums:100,bass:35,guitar:25,keys:25,vocals:25},
-    phrase_blend:{drums:100,bass:65,guitar:65,keys:65,vocals:40,percussion:20},
-    guitar_lead:{guitar:100,drums:45,bass:15},
-    bass_lead:{bass:100,drums:55,guitar:10},
-    keys_lead:{keys:100,drums:45,bass:15},
-    vocal_accents:{drums:100,vocals:40,bass:20}
-  };
-  const values=map[value]||{[value]:100};
-  return {role_weights:Object.fromEntries(roles.map(r=>[r,values[r]||0])),
-    blend_mode:["phrase_blend","guitar_lead","bass_lead","keys_lead"].includes(value)?"phrase_focus":"simultaneous"};
-}
-
-function midiDevelopmentControls(prefix,spec,disabled){
-  for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
-    const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
-    if(!el)continue;
-    el.disabled=disabled||(field==="handoff_support"&&spec?.blend_mode!=="adaptive_handoff");el.value=Number(spec?.[field]||0);
-    if(label)label.textContent=el.value+"%";
-  }
-}
-function bindMidiDevelopment(prefix,handler){
-  for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
-    const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
-    el.addEventListener("input",()=>{label.textContent=el.value+"%";});
-    el.addEventListener("change",()=>handler(field,Number(el.value)));
-  }
-}
+function midiDevelopmentControls(prefix,spec,disabled){TaikoProfiles.midiDevelopmentControls(prefix,spec,disabled);}
+function bindMidiDevelopment(prefix,handler){TaikoProfiles.bindMidiDevelopment(prefix,handler);}
 
 function paintQuickMidiRouting(ov){
   const panel=document.getElementById("cbMidiRows"),status=document.getElementById("cbMidiStatus");
@@ -7390,17 +7363,8 @@ function stageQuickMidiRouting(spec){
   updateChartBuilderStatus("Song-wide MIDI source changes staged — all existing courses will rebuild.");
 }
 function quickMidiPreset(value){
-  const data=instrumentReferenceData;
-  if(value==="legacy")return null;
-  if(!data)return undefined;
-  const recipe=midiFamilyPreset(value,Object.keys(midiFamilyLabels));
-  const required={guitar_lead:"guitar",bass_lead:"bass",keys_lead:"keys",vocal_accents:"vocals"}[value]||
-    (Object.hasOwn(midiFamilyLabels,value)?value:null);
-  if(required&&!data.tracks.some(t=>t.role===required)){
-    showToast("No detected "+required+" tracks for this preset.");return undefined;
-  }
-  if(!data.tracks.some(t=>recipe.role_weights[t.role]>0)){showToast("No matching MIDI tracks for this preset.");return undefined;}
-  return {sha256:data.sha256,selected_ids:data.tracks.map(t=>t.id),track_weights:{},...recipe};
+  try{return TaikoProfiles.midiPreset(value,instrumentReferenceData);}
+  catch(error){showToast(error.message);return undefined;}
 }
 bindMidiDevelopment("cbMidi",(field,value)=>{
   const spec=structuredClone((chartBuilderDraft?.overrides||state.data?.overrides)?.midi_routing||quickMidiPreset("drums"));
@@ -7586,12 +7550,11 @@ document.getElementById("secMidiResetAdjust").addEventListener("click",()=>{
 document.getElementById("secMidiPreset").addEventListener("change",e=>{
   const value=e.target.value;e.target.value="";
   if(!value||!instrumentReferenceData)return;
-  sectionMidiDraft=null;sectionMidiAdjustment=null;
-  if(value==="legacy"){sectionMidiMode().value="legacy";}
-  else {
-    newSectionMidiDraft();sectionMidiMode().value="tracks";
-    Object.assign(sectionMidiDraft,midiFamilyPreset(value,Object.keys(midiFamilyLabels)));
-  }
+  let spec;
+  try{spec=TaikoProfiles.midiPreset(value,instrumentReferenceData);}
+  catch(error){showToast(error.message);return;}
+  sectionMidiDraft=spec;sectionMidiAdjustment=null;
+  sectionMidiMode().value=spec?"tracks":"legacy";
   sectionMidiDirty=true;paintSectionMidiRouting();
 });
 
@@ -8616,7 +8579,7 @@ let cachedBuiltinProfiles = {};
 let cachedProfileInfo = {};
 function selectedProfile(key) {
   const profile=TaikoProfiles.resolve(key, cachedBuiltinProfiles, cachedSliderProfiles);
-  return profile ? {...profile, enable_big_notes:false} : profile;
+  return profile ? {...profile, enable_big_notes:profile.enable_big_notes??false} : profile;
 }
 function renderProfileDetails(selectId, hostId) {
   const key = document.getElementById(selectId).value;
@@ -8649,7 +8612,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   const profile = selectedProfile(key);
   if (!key || !profile || !state.data) return;
   let routing;
-  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData);}
+  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);}
   catch(error){showToast(error.message);return;}
   const draft = beginChartBuilderDraft();
   if (!draft || draft.applying) return;
@@ -8716,18 +8679,23 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
   delete payload.note_edits;
   delete payload.custom_downbeats;
   delete payload.barline_times;
-  delete payload.midi_routing;
-  const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name.trim())}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (res.ok) {
+  try{
+    const {recipe,broadened}=TaikoProfiles.recipeForRoute(payload.midi_routing,instrumentReferenceData);
+    if(broadened&&!await labConfirm("Save portable routing?","Family weights and routing controls will be saved. Individual track selections and track weights remain specific to this song; loading the profile will select all matching tracks.","Save family profile"))return;
+    delete payload.midi_routing;
+    payload.midi_routing_recipe=recipe;
+    const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name.trim())}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data=await res.json();
+    if(!res.ok)throw Error(data.detail||"Profile save failed.");
     await refreshSliderProfiles();
-    document.getElementById("sliderProfileSelect").value = name.trim().slice(0,60);
+    document.getElementById("sliderProfileSelect").value = data.name;
     renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
-    showToast(`Saved profile '${name.trim()}'`);
-  }
+    showToast(`Saved profile '${data.name}' (portable family routing)`);
+  }catch(error){showToast(error.message);}
 });
 
 document.getElementById("btnDeleteSliderProfile").addEventListener("click", async () => {
@@ -10213,7 +10181,7 @@ function renderSectionMatrixModal() {
     profileSelect.addEventListener("change", () => {
       const profile = selectedProfile(profileSelect.value);
       let routing;
-      try{routing=TaikoProfiles.midiRouting(profileSelect.value,cachedProfileInfo,instrumentReferenceData);}
+      try{routing=TaikoProfiles.midiRouting(profileSelect.value,cachedProfileInfo,instrumentReferenceData,profile);}
       catch(error){profileSelect.value=lastProfileKey;return showToast(error.message);}
       lastProfileKey=profileSelect.value;tr._stagedMidi=routing;
       if (profile && !tr._stagedProfile) {

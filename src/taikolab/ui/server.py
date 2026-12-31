@@ -2678,14 +2678,14 @@ def create_app() -> FastAPI:
         clean_name = name.strip()[:60]
         if not clean_name:
             raise HTTPException(status_code=422, detail="Profile name is required.")
-        try:
-            validated_controls = ChartControlSettings.model_validate(controls)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
         profiles = dict(prefs.get("slider_profiles") or {})
-        profiles[clean_name] = validated_controls.model_dump(exclude_none=True, exclude={'midi_routing'})
+        from taikolab.ui.profile_recipes import saved_profile
+        try:
+            profiles[clean_name] = saved_profile(controls, profiles.get(clean_name))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         save_wizard_preferences(cfg.root_dir, slider_profiles=profiles)
         return {"name": clean_name, "profiles": profiles}
 

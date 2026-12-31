@@ -1114,8 +1114,13 @@ def build_course(
     zones=routing_zones(overrides,slots,difficulty,rule_difficulty)
     def generate(spec, local_audit, mask=None):
         ov=overrides.model_copy(update={"midi_routing":spec}) if overrides is not None else None
-        return _build_course_core(analysis,slots,difficulty,cfg,ov,base_slots,rule_difficulty,
-                                  repair_manual_rolls=repair_manual_rolls,audit=local_audit,routing_mask=mask)
+        try:
+            return _build_course_core(analysis,slots,difficulty,cfg,ov,base_slots,rule_difficulty,
+                                      repair_manual_rolls=repair_manual_rolls,audit=local_audit,routing_mask=mask)
+        except ValueError as exc:
+            if mask is None:raise
+            bar_list=sorted(mask)
+            raise ValueError(f"{difficulty.upper()} routing zone ({len(bar_list)} bars, first bar {bar_list[0]+1}): {exc}") from exc
     if not zones:
         return generate(overrides.midi_routing if overrides is not None else None,audit)
     if len(zones)==1:

@@ -356,7 +356,7 @@
           <label>Saved Slider Profile
             <div class="ctrl-row">
               <select id="sliderProfileSelect" title="Stage a saved slider profile without altering the accepted chart. Selecting a profile disables Live preview."><option value="">-- Select Profile --</option></select>
-              <button type="button" class="btn-xs" id="btnSaveSliderProfile" title="Save the current slider settings as a reusable profile, without applying or exporting the chart.">Save&hellip;</button>
+              <button type="button" class="btn-xs" id="btnSaveSliderProfile" title="Save arrangement controls and portable MIDI family settings without applying changes. Individual tracks stay with the song.">Save&hellip;</button>
               <button type="button" class="btn-xs btn-danger" id="btnDeleteSliderProfile" title="Delete the selected saved slider profile. Does not delete a song or chart.">Del</button>
             </div>
             <div id="rebuilderProfileDetails" class="profile-details" aria-live="polite"></div>
@@ -934,7 +934,7 @@
 <option value="keys_lead">Keys Lead + Drums</option>
 <option value="vocal_accents">Drums + Vocal Accents</option>
 </select>
-<label>Source blend <select id="secMidiBlend" title="Phrase focus prioritizes the strongest active family for four-bar phrases; does not change timing."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div style="display:grid;gap:4px"><label title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass.">Instrument bursts <span id="secMidiDevelopmentValue">0%</span> <input type="range" id="secMidiDevelopment" min="0" max="100" step="5" value="0" disabled /></label><label title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine.">Phrase awareness <span id="secMidiPhrasingValue">0%</span> <input type="range" id="secMidiPhrasing" min="0" max="100" step="5" value="0" disabled /></label><label title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent.">Handoff accents <span id="secMidiSupportValue">0%</span> <input type="range" id="secMidiSupport" min="0" max="100" step="5" value="0" disabled /></label><label title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits.">Sustain rolls <span id="secMidiSustainValue">0%</span> <input type="range" id="secMidiSustain" min="0" max="100" step="5" value="0" disabled /></label></div>
+<label>Source blend <select id="secMidiBlend" title="Simultaneous combines eligible attacks; Phrase Focus favors a lead; Adaptive Handoff chooses a lead and sparse optional support by phrase. No timing changes."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div style="display:grid;gap:4px"><label title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass.">Instrument bursts <span id="secMidiDevelopmentValue">0%</span> <input type="range" id="secMidiDevelopment" min="0" max="100" step="5" value="0" disabled /></label><label title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine.">Phrase awareness <span id="secMidiPhrasingValue">0%</span> <input type="range" id="secMidiPhrasing" min="0" max="100" step="5" value="0" disabled /></label><label title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent.">Handoff accents <span id="secMidiSupportValue">0%</span> <input type="range" id="secMidiSupport" min="0" max="100" step="5" value="0" disabled /></label><label title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits.">Sustain rolls <span id="secMidiSustainValue">0%</span> <input type="range" id="secMidiSustain" min="0" max="100" step="5" value="0" disabled /></label></div>
   <div class="row-inline"><span class="mapping-hint" id="secMidiStatus" role="status"></span><button type="button" id="secMidiResetAdjust" title="Remove all local routing adjustments and continue inheriting the shared section/song route.">Reset adjustments</button></div>
   <div id="secMidiRows" style="display:grid;gap:5px;max-height:310px;overflow:auto"></div>
 </div>
@@ -1635,7 +1635,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/pattern-visuals.js?v=3"></script>
-  <script src="/static/chart-profiles.js?v=sprint15g"></script>
+  <script src="/static/chart-profiles.js?v=sprint15i"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
@@ -1645,7 +1645,7 @@
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/editor-navigation.js?v=editorselection14"></script>
   <script src="/static/editor-comparison.js?v=editorselection14"></script>
-  <script src="/static/diagnostics.js?v=sprint15c"></script>
+  <script src="/static/diagnostics.js?v=sprint15i"></script>
   <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
 <dialog id="rhythmPrinterDialog" aria-labelledby="rhythmPrintHeading" style="width:min(700px,94vw);max-height:88vh;overflow:auto;background:#131313;color:#ddd;border:1px solid #555;border-radius:0;padding:16px;box-sizing:border-box;margin:auto">
@@ -1666,7 +1666,7 @@
 </dialog>
   <script src="/static/rhythm-printer.js?v=sprint14k"></script>
   <script src="/static/section-midi-routing.js?v=sprint15h"></script>
-  <script src="/static/app.js?v=sprint15h"></script>
+  <script src="/static/app.js?v=sprint15i"></script>
   <script src="/static/rhythm-printer-ui.js?v=sprint14k1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>

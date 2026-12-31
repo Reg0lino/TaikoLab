@@ -1077,10 +1077,17 @@ function setupEventListeners() {
       return;
     }
     try {
+      if(!midiRoutingGuard())return;
+      const controls=collectChartControls();
+      const {recipe,broadened}=TaikoProfiles.recipeForRoute(controls.midi_routing,midiInventoryResult);
+      if(broadened&&!await labConfirm("Save portable routing?","Family weights and routing controls will be saved. Individual track selections and track weights remain specific to this song; loading the profile will select all matching tracks.","Save family profile"))return;
+      if(wizardState.profiles[name.slice(0,60)]&&!await labConfirm("Replace profile?",name.slice(0,60),"Replace"))return;
+      delete controls.midi_routing;
+      controls.midi_routing_recipe=recipe;
       const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(Object.fromEntries(Object.entries(collectChartControls()).filter(([k])=>k!=="midi_routing"))),
+        body: JSON.stringify(controls),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Could not save slider profile.");
@@ -1089,7 +1096,7 @@ function setupEventListeners() {
       if (sel) sel.value = data.name;
       updateWizardProfileDetails();
       if (nameInput) nameInput.value = data.name;
-      setProfileStatus(`Saved profile "${data.name}".`);
+      setProfileStatus(`Saved profile "${data.name}" (portable family routing).`);
     } catch (err) {
       setProfileStatus(`Save failed: ${err.message}`);
     }
@@ -1110,10 +1117,10 @@ function setupEventListeners() {
       return;
     }
     let routing;
-    try{routing=TaikoProfiles.midiRouting(val,wizardState.builtinProfileInfo||{},midiInventoryResult);}
+    try{routing=TaikoProfiles.midiRouting(val,wizardState.builtinProfileInfo||{},midiInventoryResult,profile);}
     catch(error){setProfileStatus(error.message);return;}
     const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
-    profile = {...profile, enable_big_notes: false, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
+    profile = {...profile, enable_big_notes: profile.enable_big_notes??false, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
     delete profile.midi_routing; // song-specific, never a profile
     if (starter) {
       // New starter profiles are complete arrangement settings only.
@@ -1590,35 +1597,8 @@ function paintMidiRouting(){
   }
   paintMidiRoutingStatus();
 }
-function midiFamilyPreset(value,roles){
-  const map={
-    blend:{drums:100,bass:35,guitar:25,keys:25,vocals:25},
-    phrase_blend:{drums:100,bass:65,guitar:65,keys:65,vocals:40,percussion:20},
-    guitar_lead:{guitar:100,drums:45,bass:15},
-    bass_lead:{bass:100,drums:55,guitar:10},
-    keys_lead:{keys:100,drums:45,bass:15},
-    vocal_accents:{drums:100,vocals:40,bass:20}
-  };
-  const values=map[value]||{[value]:100};
-  return {role_weights:Object.fromEntries(roles.map(r=>[r,values[r]||0])),
-    blend_mode:["phrase_blend","guitar_lead","bass_lead","keys_lead"].includes(value)?"phrase_focus":"simultaneous"};
-}
-
-function midiDevelopmentControls(prefix,spec,disabled){
-  for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
-    const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
-    if(!el)continue;
-    el.disabled=disabled||(field==="handoff_support"&&spec?.blend_mode!=="adaptive_handoff");el.value=Number(spec?.[field]||0);
-    if(label)label.textContent=el.value+"%";
-  }
-}
-function bindMidiDevelopment(prefix,handler){
-  for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
-    const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
-    el.addEventListener("input",()=>{label.textContent=el.value+"%";});
-    el.addEventListener("change",()=>handler(field,Number(el.value)));
-  }
-}
+function midiDevelopmentControls(prefix,spec,disabled){TaikoProfiles.midiDevelopmentControls(prefix,spec,disabled);}
+function bindMidiDevelopment(prefix,handler){TaikoProfiles.bindMidiDevelopment(prefix,handler);}
 
 function setupMidiRouting(){
   bindMidiDevelopment("midiRouting",(field,value)=>{if(!midiRoutingDraft)return;midiRoutingDraft[field]=value;routingChanged();});
@@ -1626,12 +1606,10 @@ function setupMidiRouting(){
   document.getElementById("midiRoutingPreset").addEventListener("change",e=>{
     const value=e.target.value;e.target.value="";
     if(!value)return;
-    if(value==="legacy"){midiRoutingEnabled=false;midiRoutingNeedsReview=false;paintMidiRoutingStatus();saveWizardSession();return;}
-    if(!midiInventoryResult){labNotice("Scan a MIDI first.");return;}
-    midiRoutingDraft={sha256:midiInventoryResult.sha256,selected_ids:midiInventoryResult.tracks.map(t=>t.id),role_weights:defaultMidiRoleWeights(),track_weights:{}};
-    Object.assign(midiRoutingDraft,midiFamilyPreset(value,Object.keys(midiRoleNames)));
-    routingChanged();paintMidiRouting();
-    if(!midiInventoryResult.tracks.some(t=>midiRoutingDraft.role_weights[midiRoleForTrack(t)]>0))labNotice("No tracks match that routing preset. Choose individual tracks or a different preset.");
+    let spec;
+    try{spec=TaikoProfiles.midiPreset(value,midiInventoryResult);}
+    catch(error){labNotice(error.message);return;}
+    applyMidiRouting(spec);saveWizardSession();
   });
   document.getElementById("chkMidiTrackRouting").addEventListener("change",e=>{
     midiRoutingNeedsReview=false;

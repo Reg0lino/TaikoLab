@@ -170,6 +170,13 @@ class RouteContext:
         from taikolab.schemas import DrumHit, OnsetEvent
         self.data=references(cfg.song_dir(analysis.song_id))
         spec=overrides.midi_routing
+        self.requested={
+            "selected_ids":list(spec.selected_ids),"role_weights":dict(spec.role_weights),
+            "track_weights":dict(spec.track_weights),"blend_mode":spec.blend_mode,
+            "instrument_development":spec.instrument_development,
+            "instrument_phrasing":spec.instrument_phrasing,
+            "handoff_support":spec.handoff_support,"sustain_rolls":spec.sustain_rolls,
+        }
         self.blend_mode=spec.blend_mode
         self.handoff_support=spec.handoff_support
         self.handoff_sections=[(x.start_sec,x.end_sec) for x in overrides.sections]
@@ -360,7 +367,15 @@ class RouteContext:
                 dest[metric]+=row.get(metric,0)
             dest["primary_candidates"]+=candidate[key]
             dest["retained_source_anchors"]+=retained[key]
+        mask=getattr(self,"routing_mask",None)
         return {"mode":"weighted_midi_tracks","weighting":"family_union","blend_mode":getattr(self,"blend_mode","simultaneous"),
+            "requested":getattr(self,"requested",{}),
+            "scope":{"kind":"section_zone" if mask is not None else "whole_course",
+                     "bar_count":len(mask) if mask is not None else len(measures),
+                     "source_active_bars":len(self.source_bars),
+                     "inventory_counts":"whole MIDI",
+                     "candidate_and_retained_counts":"routing scope, before manual edits"},
+
             "handoff":{**getattr(self,"handoff_report",{}),"retained_by_kind":dict(retained_kind)} if getattr(self,"blend_mode","simultaneous")=="adaptive_handoff" else None,
             "families":families,"phrase_leads":[{"first_bar":(i[0]+4*i[1]+1 if isinstance(i,tuple) else 4*i+1),"role":role} for i,role in sorted(getattr(self,"phrase_leads",{}).items())],
             "tracks":{

@@ -675,3 +675,7 @@ _handoff_trial("Z","Instrument Handoff","L",25,"Pitched instruments emphasized, 
 PROFILE_INFO["MIDI Test - Z - Instrument Handoff"]["midi_routing_recipe"]["role_weights"].update(drums=75,bass=100,guitar=100,keys=100,vocals=65)
 # END SPRINT 15G HANDOFF TRIALS
 
+# Production built-ins explicitly restore the original rhythm-source pipeline.
+# Older user profiles without a recipe retain their historical load behavior.
+for _info in PROFILE_INFO.values():
+    _info.setdefault("midi_routing_recipe", None)

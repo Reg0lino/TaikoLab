@@ -33,10 +33,11 @@
     const desc = document.createElement("div");
     desc.textContent = meta?.description || "Saved slider settings. Load or stage to inspect the values.";
     host.append(desc);
-    if(meta&&Object.hasOwn(meta,"midi_routing_recipe")){
-      const route=document.createElement("div"),recipe=meta.midi_routing_recipe;
+    const recipe=profileRecipe(key,info,profile);
+    if(recipe!==undefined){
+      const route=document.createElement("div");
       route.className="profile-stats";
-      route.textContent=recipe?Object.entries(recipe.role_weights).filter(([r,v])=>v>0).map(([r,v])=>r+" "+v+"%").join(" · ")+" · "+recipe.blend_mode.replaceAll("_"," "):"Legacy MIDI routing (off)";
+      route.textContent=recipe?Object.entries(recipe.role_weights).filter(([r,v])=>v>0).map(([r,v])=>r+" "+v+"%").join(" · ")+" · "+(recipe.blend_mode||"simultaneous").replaceAll("_"," ")+" · Bursts "+(recipe.instrument_development||0)+"% · Phrase "+(recipe.instrument_phrasing||0)+"% · Support "+(recipe.handoff_support||0)+"% · Sustain "+(recipe.sustain_rolls||0)+"%":"Legacy MIDI routing (off)";
       host.append(route);
     }
     const by = k => courseValue(profile[k], diff);
@@ -119,23 +120,91 @@
     return result;
   }
   // Profile recipes deliberately contain no MIDI digest or concrete track IDs.
-  function midiRouting(key,info,inventory){
-    const meta=isBuiltin(key)?info[title(key)]:null;
-    if(!meta||!Object.hasOwn(meta,"midi_routing_recipe"))return undefined;
-    const recipe=meta.midi_routing_recipe;
+  const roles=["drums","bass","guitar","keys","vocals","percussion","other"];
+  const sliders=[["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]];
+  const profileRecipe=(key,info,profile)=>{
+    const holder=isBuiltin(key)?info[title(key)]:profile;
+    return holder&&Object.hasOwn(holder,"midi_routing_recipe")?holder.midi_routing_recipe:undefined;
+  };
+  function activeTracks(spec,inventory){
+    if(!spec||!inventory||spec.sha256!==inventory.sha256)return [];
+    return inventory.tracks.filter(t=>spec.selected_ids.includes(t.id)&&
+      (spec.role_weights?.[t.role]??100)>0&&(spec.track_weights?.[t.id]??100)>0);
+  }
+  function recipeForRoute(spec,inventory){
+    if(spec==null)return {recipe:null,broadened:false};
+    if(!inventory||!Array.isArray(inventory.tracks)||spec.sha256!==inventory.sha256||inventory.midi_type===2)
+      throw Error("Scan and verify the current MIDI before saving a routing profile.");
+    if(!spec.selected_ids.every(id=>inventory.tracks.some(t=>t.id===id)))
+      throw Error("Track selection belongs to another MIDI. Review the track list.");
+    const active=activeTracks(spec,inventory);
+    if(!active.length)throw Error("Select at least one verified MIDI track with non-zero inclusion.");
+    const enabled=new Set(active.map(t=>t.role)),available=new Set(inventory.tracks.map(t=>t.role));
+    // Preserve intended positive weights for families absent in this song.
+    // Present but explicitly excluded families must not become active.
+    const role_weights=Object.fromEntries(roles.map(r=>[r,enabled.has(r)?
+      (spec.role_weights?.[r]??100):(!available.has(r)?(spec.role_weights?.[r]??0):0)]));
+    const recipe={role_weights,blend_mode:spec.blend_mode||"simultaneous",required_roles:[],min_families:1};
+    for(const [,field] of sliders)recipe[field]=spec[field]??0;
+    const broadened=inventory.tracks.some(t=>enabled.has(t.role)&&
+      (!spec.selected_ids.includes(t.id)||(spec.track_weights?.[t.id]??100)!==100));
+    return {recipe,broadened};
+  }
+  function midiRouting(key,info,inventory,profile){
+    const recipe=profileRecipe(key,info,profile);
+    if(recipe===undefined)return undefined;
     if(recipe===null)return null;
     if(!inventory||!inventory.sha256||!Array.isArray(inventory.tracks)||inventory.midi_type===2)
       throw Error("Scan the current MIDI first (older workspaces may require a full build).");
     const active=inventory.tracks.filter(t=>(recipe.role_weights[t.role]||0)>0);
     const found=new Set(active.map(t=>t.role));
     for(const role of recipe.required_roles||[])if(!found.has(role))
-      throw Error("This test needs a detected "+role+" track. Check the MIDI inventory.");
-    if(found.size<(recipe.min_families||1))throw Error("This test needs more detected instrument families.");
-    return {sha256:inventory.sha256,selected_ids:active.map(t=>t.id),
-      role_weights:structuredClone(recipe.role_weights),track_weights:{},blend_mode:recipe.blend_mode||"simultaneous",instrument_development:recipe.instrument_development||0,instrument_phrasing:recipe.instrument_phrasing||0,handoff_support:recipe.handoff_support||0,sustain_rolls:recipe.sustain_rolls||0};
+      throw Error("This profile needs a detected "+role+" track. Check the MIDI inventory.");
+    if(found.size<(recipe.min_families||1))throw Error("This profile needs more detected instrument families.");
+    const spec={sha256:inventory.sha256,selected_ids:active.map(t=>t.id),
+      role_weights:Object.fromEntries(roles.map(r=>[r,recipe.role_weights[r]??0])),track_weights:{},blend_mode:recipe.blend_mode||"simultaneous"};
+    for(const [,field] of sliders)spec[field]=recipe[field]??0;
+    return spec;
   }
-
-  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules,midiRouting};
+  // Identical routing presets in Auto Builder, Quick Rebuilder and Section Builder.
+  function midiPreset(value,inventory){
+    if(value==="legacy")return null;
+    if(!inventory||!inventory.sha256||!Array.isArray(inventory.tracks)||inventory.midi_type===2)
+      throw Error("Scan the current MIDI first.");
+    const map={
+      blend:{drums:100,bass:35,guitar:25,keys:25,vocals:25},
+      phrase_blend:{drums:100,bass:65,guitar:65,keys:65,vocals:40,percussion:20},
+      guitar_lead:{guitar:100,drums:45,bass:15},bass_lead:{bass:100,drums:55,guitar:10},
+      keys_lead:{keys:100,drums:45,bass:15},vocal_accents:{drums:100,vocals:40,bass:20}
+    };
+    if(!Object.hasOwn(map,value)&&!roles.includes(value))throw Error("Unknown MIDI routing preset.");
+    const values=map[value]||{[value]:100};
+    const required={guitar_lead:"guitar",bass_lead:"bass",keys_lead:"keys",vocal_accents:"vocals"}[value]||
+      (roles.includes(value)?value:null);
+    if(required&&!inventory.tracks.some(t=>t.role===required))throw Error("No detected "+required+" tracks for this preset.");
+    if(!inventory.tracks.some(t=>(values[t.role]||0)>0))throw Error("No matching MIDI tracks for this preset.");
+    return {sha256:inventory.sha256,selected_ids:inventory.tracks.map(t=>t.id),track_weights:{},
+      role_weights:Object.fromEntries(roles.map(r=>[r,values[r]||0])),
+      blend_mode:["phrase_blend","guitar_lead","bass_lead","keys_lead"].includes(value)?"phrase_focus":"simultaneous",
+      instrument_development:0,instrument_phrasing:0,handoff_support:0,sustain_rolls:0};
+  }
+  function midiDevelopmentControls(prefix,spec,disabled){
+    for(const [suffix,field] of sliders){
+      const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
+      if(!el)continue;
+      el.disabled=disabled||(field==="handoff_support"&&spec?.blend_mode!=="adaptive_handoff");
+      el.value=Number(spec?.[field]??0);
+      if(label)label.textContent=el.value+"%";
+    }
+  }
+  function bindMidiDevelopment(prefix,handler){
+    for(const [suffix,field] of sliders){
+      const el=document.getElementById(prefix+suffix),label=document.getElementById(prefix+suffix+"Value");
+      el.addEventListener("input",()=>{label.textContent=el.value+"%";});
+      el.addEventListener("change",()=>handler(field,Number(el.value)));
+    }
+  }
+  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules,profileRecipe,midiRouting,recipeForRoute,midiPreset,activeTracks,midiDevelopmentControls,bindMidiDevelopment};
   if (typeof module !== "undefined") module.exports = api;
   root.TaikoProfiles = api;
 })(typeof window !== "undefined" ? window : globalThis);
