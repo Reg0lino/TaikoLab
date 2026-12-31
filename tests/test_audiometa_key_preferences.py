@@ -18,6 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 def _client(monkeypatch, tmp_path: Path) -> TestClient:
     cfg = SimpleNamespace(
         root_dir=tmp_path,
+        song_dir=lambda song: tmp_path / "workspace" / song,
         settings=SimpleNamespace(opentaiko_songs_dir="", workspace_dir=str(tmp_path / "workspace")),
     )
     monkeypatch.setattr(server, "load_config", lambda *args, **kwargs: cfg)

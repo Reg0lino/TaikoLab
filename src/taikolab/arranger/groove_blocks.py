@@ -14,17 +14,44 @@ def call_geometry(p):
 
 
 def _colors(p, phase, cycle, group, count):
-    base=1+(phase//cycle)%2
-    complexity=p.groove_triple_complexity
-    if complexity>=.45 and p.difficulty!="hard" and group%2:
-        base=3-base
+    # Stable color for an entire call. Balance chooses its dominant hand
+    # color; complexity changes only selected triple endings, not every hit.
+    balance=max(0.,min(1.,getattr(p,"groove_don_kat_balance",.5)))
+    base=2 if ((phase//cycle*37+23)%100)/100<balance else 1
+    complexity=max(0.,min(1.,p.groove_triple_complexity))
+    if count!=3:return [base]*count
     result=[base]*count
-    if count==3 and complexity>=.70 and (p.difficulty!="hard" or group==1):
-        result[-1]=3-base
+    if p.difficulty=="hard":
+        if complexity>=.90 and phase%cycle in (1,3) and group==1:
+            result[-1]=3-base
+    elif p.difficulty=="oni":
+        if complexity>=.55 and phase%cycle%2==1 and group==1:
+            result=[3-base]*count
+        if complexity>=.85 and phase%cycle%2==1 and group==2:
+            result[-1]=3-result[-1]
+    elif p.difficulty=="ura":
+        if complexity>=.40 and group%2:
+            result=[3-base]*count
+        if complexity>=.65 and phase%cycle%2==1 and group in (0,2):
+            result[-1]=3-result[-1]
     return result
 
 
-def chain_bar(m,p,i,candidates,rows,phase,cycle,ending,hat_full,diagnostics=None):
+def _motif_signature(rows):
+    # Comparison only: use normalized cells, never chart time changes.
+    return frozenset((round(frac*32),h["drum_class"]) for frac,h in rows
+                     if h.get("source")=="tab" and h.get("drum_class") in ("kick","snare")
+                     and 0<=frac<1)
+
+
+def _compatible(a,b):
+    if len(a)<4 or len(b)<4:return False
+    overlap=a&b
+    return (len(overlap)/len(a|b)>=.70 and
+            {c for _,c in overlap}=={"kick","snare"})
+
+
+def chain_bar(m,p,i,candidates,rows,phase,cycle,ending,hat_full,diagnostics=None,*,preferred=()):
     """Arrange a verified groove as a phrase, not a literal drum transcription.
 
     Backbeat evidence guides selection, but ordinary drum hits may be omitted
@@ -95,6 +122,10 @@ def chain_bar(m,p,i,candidates,rows,phase,cycle,ending,hat_full,diagnostics=None
     triples=[(0,4,8),(4,8,12),(2,6,10)]
     pairs=[(0,4),(4,8),(0,8),(4,12),(8,12),(2,6),(6,10)]
     variants=pairs+triples if ending else triples+pairs
+    # Preserve the lighter end of the call. A recalled shape is only a
+    # preference; all local anchor, accent and spacing checks still run.
+    if preferred in variants and (not ending or len(preferred)==2):
+        variants=[preferred]+[v for v in variants if v!=preferred]
     for starts in variants:
         groups=[tuple((s+k)*step for k in range(3)) for s in starts]
         desired={j for g in groups for j in g}
@@ -157,15 +188,21 @@ def chain_bar(m,p,i,candidates,rows,phase,cycle,ending,hat_full,diagnostics=None
             for j,col in zip(g,_colors(p,phase,cycle,k,len(g))):
                 trial[j]=notes[j] if j in fixed_color else col
         diagnostics["reasons"]={}
+        diagnostics["starts"]=starts
         return trial,tuple(3 for _ in groups)
     return fail("no_template")
 
-def arrange_chunk(measures,plans,candidates,rows,chunk,phases,hat_full,fast,trace,stats):
+def arrange_chunk(measures,plans,candidates,rows,chunk,phases,hat_full,fast,trace,stats,
+                  *,motif_store=None,section_at=None):
     """Commit contiguous calls only; missing/protected bars never get bridged."""
     report=stats.setdefault("groove_blocks",{"eligible":0,"scheduled_calls":0,
         "committed_calls":0,"changed":0,"call_bars":[],"response_bars":[],
         "rejected_bars":[],"patterns":{},"blocks":[],
         "rejection_reasons":{},"rejection_samples":[]})
+    from .groove_memory import settings_key
+    motif_store={} if motif_store is None else motif_store
+    for name in ("motif_reused","motif_fallbacks","within_call_reused"):
+        report.setdefault(name,0)
     report["eligible"]+=len(chunk) if fast else 0
     if not fast:
         for i in chunk:trace.setdefault(i,{}).update(engine="native_plain",block_role="non_fast")
@@ -187,13 +224,22 @@ def arrange_chunk(measures,plans,candidates,rows,chunk,phases,hat_full,fast,trac
         streak=[]
         def commit():
             if len(streak)<2:
-                for i,_,_ in streak:
+                for i,_,_,_ in streak:
                     report["rejected_bars"].append(i+1)
                     trace.setdefault(i,{}).update(engine="native_plain",block_role="isolated_call")
                 return
             report["committed_calls"]+=1
-            report["blocks"].append([j+1 for j,_,_ in streak])
-            for j,trial,pattern in streak:
+            report["blocks"].append([j+1 for j,_,_,_ in streak])
+            for j,trial,pattern,info in streak:
+                key,sig,bpm,starts,expected,kind=info
+                if expected and starts==expected:
+                    report["motif_reused" if kind=="section" else "within_call_reused"]+=1
+                    trace.setdefault(j,{})["block_motif_reused"]=kind
+                elif expected:report["motif_fallbacks"]+=1
+                if key is not None:
+                    entries=motif_store.setdefault(key,[])
+                    if len(entries)<12 and not any(_compatible(sig,old[0]) and abs(bpm/old[1]-1)<=.15 for old in entries):
+                        entries.append((sig,bpm,starts))
                 selected[j]=trial
                 report["call_bars"].append(j+1)
                 label="+".join(map(str,pattern))
@@ -202,7 +248,19 @@ def arrange_chunk(measures,plans,candidates,rows,chunk,phases,hat_full,fast,trac
         for i in indices:
             ending=phases[i]%cycle==width-1
             diag={}
-            result=chain_bar(measures[i],plans[i],i,candidates,rows[i],phases[i],cycle,ending,hat_full,diag)
+            sig=_motif_signature(rows[i]);bpm=measures[i].bpm
+            label=section_at(i) if section_at is not None else None
+            key=(label,phases[i]%cycle,settings_key(plans[i]),cycle,width) if label else None
+            entries=motif_store.get(key,[]) if key is not None else []
+            match=next((starts for old,tempo,starts in entries
+                        if tempo>0 and abs(bpm/tempo-1)<=.15 and _compatible(sig,old)),())
+            kind="section"
+            if not match and not ending and streak and i==streak[-1][0]+1:
+                _,old_sig,old_bpm,old_starts,_,_=streak[-1][3]
+                if old_bpm>0 and abs(bpm/old_bpm-1)<=.15 and _compatible(sig,old_sig):
+                    match=old_starts;kind="within_call"
+            result=chain_bar(measures[i],plans[i],i,candidates,rows[i],phases[i],cycle,ending,hat_full,diag,
+                             preferred=match)
             if result is None or (streak and i!=streak[-1][0]+1):
                 commit()
                 streak=[]
@@ -213,7 +271,7 @@ def arrange_chunk(measures,plans,candidates,rows,chunk,phases,hat_full,fast,trac
                 if len(report["rejection_samples"])<5:
                     report["rejection_samples"].append(dict(bar=i+1,**diag))
                 trace.setdefault(i,{}).update(engine="native_plain",block_role="unsafe_call")
-            else:streak.append((i,*result))
+            else:streak.append((i,*result,(key,sig,bpm,diag["starts"],match,kind)))
         commit()
     for i,trial in selected.items():
         old=measures[i].notes

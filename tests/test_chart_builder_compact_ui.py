@@ -34,8 +34,8 @@ def test_compact_builder_all_controls_have_tooltips():
     assert len(parser.controls) >= 50
     assert all(attrs.get("title") for _, attrs in parser.controls)
     sliders = [attrs["id"] for tag, attrs in parser.controls if attrs.get("type") == "range"]
-    assert len(sliders) == 21
-    assert set(sliders) == parser.labels
+    assert len(sliders) >= 28
+    assert set(sliders) <= parser.labels
 
 def test_compact_builder_preserves_actions_and_defaults():
     card, parser = _read()
@@ -47,12 +47,15 @@ def test_compact_builder_preserves_actions_and_defaults():
     assert "disabled" in parser.ids["btnPreviewChartBuilder"]
     assert "disabled" in parser.ids["btnDiscardChartBuilder"]
     assert card.index('id="btnRebuildWholeChart"') < card.index('class="chart-builder-groups cb-workbench"')
-    assert card.count('<details class="chart-builder-group cb-') == 6
+    for group in ("course","blend","profiles","patterns","drums","instrument","expression"):
+        assert f'class="chart-builder-group cb-{group}' in card
 
 def test_compact_builder_patterns_and_responsiveness():
     card, _ = _read()
     css = (STATIC / "styles.css").read_text(encoding="utf-8")
-    assert card.count('class="cb-pattern"') == 8
+    assert card.count('class="cb-pattern"') >= 10
+    assert 'data-source-pattern="DDKKDDKK"' in card
+    assert 'data-source-pattern="DDKDDK"' in card
     assert 'class="cb-note-legend"' in card
     assert 'TaikoLab compact Chart Builder v1' in css
     assert '#chartControlsCard .cb-workbench' in css

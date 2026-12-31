@@ -1,0 +1,15 @@
+const assert=require("node:assert/strict");
+const P=require("../src/taikolab/ui/static/chart-profiles.js");
+const key="__builtin__:MIDI Test - Bass";
+const info={"MIDI Test - Bass":{midi_routing_recipe:{role_weights:{bass:100,drums:0},required_roles:["bass"],blend_mode:"simultaneous"}}};
+const inventory={sha256:"a".repeat(64),tracks:[{id:"t1:ch1",role:"bass"},{id:"t2:ch2",role:"bass"},{id:"t3:ch9",role:"drums"}]};
+const spec=P.midiRouting(key,info,inventory);
+assert.deepEqual(spec.selected_ids,["t1:ch1","t2:ch2"]);
+assert.equal(spec.sha256,inventory.sha256);
+assert.equal(P.midiRouting("ordinary",info,null),undefined);
+assert.equal(P.midiRouting("__builtin__:Legacy",{Legacy:{midi_routing_recipe:null}},null),null);
+assert.throws(()=>P.midiRouting(key,info,null),/Scan/);
+assert.throws(()=>P.midiRouting(key,info,{...inventory,tracks:[inventory.tracks[2]]}),/bass/);
+assert.throws(()=>P.midiRouting(key,info,{...inventory,midi_type:2}),/Scan/);
+assert.equal(P.midiRouting(key,info,{...inventory,sha256:"b".repeat(64)}).sha256,"b".repeat(64));
+console.log("MIDI profile binding passed");

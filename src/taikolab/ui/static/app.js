@@ -147,7 +147,7 @@ function editorSessionStorageKey() {
 function saveEditorSliderSession() {
   if (!state.data || !state.songId) return;
   const sliders = Object.fromEntries(
-    ["laneZoom","laneScroll","waveZoom"].map(id => document.getElementById(id)).filter(Boolean).map((control) => [
+    ["laneZoom","waveZoom"].map(id => document.getElementById(id)).filter(Boolean).map((control) => [
       control.id,
       control.value,
     ]),
@@ -194,9 +194,8 @@ async function restoreEditorSliderSession() {
   renderDiagnostics();
   populateChartControls();
 
-  let restoredViewTime = null;
   for (const [id, value] of Object.entries(session.sliders || {})) {
-    if (!["laneZoom","laneScroll","waveZoom"].includes(id)) continue;
+    if (!["laneZoom","waveZoom"].includes(id)) continue;
     const control = document.getElementById(id);
     const numericValue = Number(value);
     if (
@@ -209,10 +208,6 @@ async function restoreEditorSliderSession() {
       continue;
     }
     control.value = String(numericValue);
-    if (id === "laneScroll") {
-      restoredViewTime = Number(control.value);
-      continue;
-    }
     control.dispatchEvent(new Event("input", { bubbles: true }));
     if (id === "waveZoom" && wavesurfer) {
       const activeWaveSurfer = wavesurfer;
@@ -224,21 +219,6 @@ async function restoreEditorSliderSession() {
       } else {
         activeWaveSurfer.once("ready", restoreWaveZoom);
       }
-    }
-  }
-  if (restoredViewTime !== null) {
-    if (wavesurfer) {
-      const activeWaveSurfer = wavesurfer;
-      const restoreViewTime = () => {
-        if (wavesurfer === activeWaveSurfer) seekToSec(restoredViewTime);
-      };
-      if (activeWaveSurfer.getDuration() > 0) {
-        restoreViewTime();
-      } else {
-        activeWaveSurfer.once("ready", restoreViewTime);
-      }
-    } else {
-      seekToSec(restoredViewTime);
     }
   }
 }
@@ -649,13 +629,21 @@ function seekToSec(t) {
     scroll.max = String(dur || 1);
     scroll.value = String(clamped);
   }
+  if(document.getElementById("motifDestinationMode")?.value==="playhead")refreshMotifPreview();
 }
 
+function courseHighwayTarget(ov,diff=document.getElementById("diffSelect").value){
+  return ov?.target_highway_speed_by_course?.[diff]??ov?.target_highway_speed??DEFAULT_HIGHWAY_SPEED;
+}
+function setCourseHighwayTarget(ov,diff,speed){
+  ov.target_highway_speed_by_course||={};
+  ov.target_highway_speed_by_course[diff]=speed;
+}
 function currentGlobalHighwaySpeed() {
   const speed = Number(
     state.previewHighwaySpeed
-      ?? (getVisibleChartBuilderPreview() ? chartBuilderDraft.overrides.target_highway_speed : null)
-      ?? state.data?.overrides?.target_highway_speed
+      ?? (getVisibleChartBuilderPreview() ? courseHighwayTarget(chartBuilderDraft.overrides) : null)
+      ?? courseHighwayTarget(state.data?.overrides)
       ?? DEFAULT_HIGHWAY_SPEED
   );
   return Number.isFinite(speed) && speed > 0 ? speed : DEFAULT_HIGHWAY_SPEED;
@@ -1002,7 +990,7 @@ function refreshTailTrimControls() {
         : fmtTime(currentCutoff);
       summary.textContent =
         `Currently trimmed after ${curLabel} across ${courseCount} difficulties. ` +
-        (fadeCheck?.checked ? "Audio fades to silence at the chart end." : `Full audio. Extra empty bars in TJA: ${state.data.overrides.outro_bars || 0}.`);
+        (fadeCheck?.checked ? (state.importId ? "Audio fades to silence at the chart end." : "Audio fades after the playable cutoff; no extra chart bars.") : `Full audio. Extra empty bars in TJA: ${state.data.overrides.outro_bars || 0}.`);
     } else {
       summary.textContent =
         "Trim all difficulties together. Leave fade off to keep the full recording.";
@@ -1460,7 +1448,24 @@ function getEffectiveBalloonCounts(course, difficulty) {
   return [...(course?.balloon_counts || [])];
 }
 
+// Sprint 14K2: exact overwrite span is optional on older editor revisions.
+var selectionOverwriteRange=null;
+function overwriteSelectionSignature(){
+  return JSON.stringify([[...(state.selectedKeys||[])].sort(),[...(state.selectedRollKeys||[])].sort()]);
+}
+function rememberOverwriteRange(range,course=getActiveCourse()){
+  selectionOverwriteRange=range&&course?{range:{...range},course,data:state.data,
+    seq:state.editSeq,signature:overwriteSelectionSignature()}:null;
+}
+function getOverwriteRange(course=getActiveCourse()){
+  const r=selectionOverwriteRange;
+  return r&&r.course===course&&r.data===state.data&&r.seq===state.editSeq&&
+    r.signature===overwriteSelectionSignature()?{...r.range}:null;
+}
+
+// Sprint 14K2: selection compatibility
 function clearSelection() {
+  rememberOverwriteRange(null);
   state.selectedKeys.clear();
   state.selectedRollKeys.clear();
   updateSelectionUI();
@@ -1496,6 +1501,7 @@ function selectSectionNotes() {
   showToast(`Selected ${state.selectedKeys.size} notes and ${state.selectedRollKeys.size} rolls in section.`);
 }
 function setSingleNoteSelection(key) {
+  rememberOverwriteRange(null);
   state.selectedKeys.clear();
   state.selectedRollKeys.clear();
   if (key) state.selectedKeys.add(key);
@@ -1503,6 +1509,7 @@ function setSingleNoteSelection(key) {
 }
 
 function setSingleRollSelection(startKey) {
+  rememberOverwriteRange(null);
   state.selectedKeys.clear();
   state.selectedRollKeys.clear();
   if (startKey) state.selectedRollKeys.add(startKey);
@@ -1653,12 +1660,13 @@ async function guidedAlignment(){
   const result=document.getElementById("guidedAlignmentResult");
   alignmentAnchorBusy=true;updateAlignmentAnchorUI();
   const mode=document.getElementById("guidedAlignmentMode").value;
-  result.textContent=(mode==="raw_midi_reseed"?"Reconstructing raw MIDI timing":"Polishing accepted timing")+" from highway #"+start+" at "+a.audio_time_sec.toFixed(4)+"s…";
+  const scope=document.getElementById("guidedAlignmentScope").value;
+  result.textContent=(mode==="raw_midi_reseed"?"Reconstructing raw MIDI timing":"Polishing accepted timing")+" from highway #"+start+" at "+a.audio_time_sec.toFixed(4)+"s"+(scope==="next_anchor"?" to next lock":" to song end")+"…";
   editorDiagnostic("editor",result.textContent+" Locked intro and existing notes preserved.");
   try{
     const res=await fetch(`/api/songs/${encodeURIComponent(state.songId)}/alignment/guided-preview`,{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart,source_bar_index:a.source_bar_index,mode})
+      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart,source_bar_index:a.source_bar_index,mode,scope})
     });
     const data=await res.json();
     if(!timingRequestCurrent(token)){result.textContent="Alignment preview discarded: chart changed.";return;}
@@ -1668,17 +1676,21 @@ async function guidedAlignment(){
     const details=q.mode==="raw_midi_reseed"&&q.source_seed_end_sec!=null
       ? ` Raw MIDI seed end ${q.source_seed_end_sec}s; previous end ${q.existing_end_sec}s; candidate end ${q.proposed_end_sec}s. Seed deviation ${q.max_seed_shift_ms}ms; worse evidence bars ${q.worse_evidence_bars??0}.`
       : "";
-    result.textContent=q.reason+stats+details;
+    const audit=q.match_audit;
+    const auditText=audit? `\nOne-to-one ±${audit.tolerance_ms}ms onset match: ${audit.before_matches}/${audit.expected} → ${audit.after_matches}/${audit.expected} (${audit.status.replaceAll("_"," ")}; flux proxy).` : "";
+    const windows=audit?.regressed_windows?.length ? "\nRegressed windows (1-based): "+audit.regressed_windows.map(w=>w.first_bar+"–"+w.last_bar+" ("+Math.round(w.before*100)+"% → "+Math.round(w.after*100)+"%)").join(", ") : "";
+    const range=`\nSource bar ${q.source_anchor_bar}; highway #${start} through boundary #${q.end_bar}.`;
+    result.textContent=q.reason+stats+details+range+auditText+windows;
     editorDiagnostic("editor","Guided alignment preview: "+result.textContent);
     if(!data.changed){showToast(q.reason);return;}
     const msg=`From highway #${start}: ${q.changed_barlines} barline(s) would move, maximum ${q.max_move_ms} ms.
-${q.evidence_bars} bars had kick/snare evidence.${stats}${details}
+${q.evidence_bars} bars had kick/snare evidence.${stats}${details}${range}${auditText}${windows}
 
 The opening, saved anchors, meter, note patterns and other difficulties stay intact; all difficulties share the corrected timing. Section boundaries and original analysis are not rewritten. This is a timing edit, not a new audio import. Verify by ear after applying. Undo restores the previous grid. Save/export when ready.`;
     if(!await labConfirm("Apply guided realignment?",msg,"Apply timing")){result.textContent="Preview discarded. Grid unchanged.";return;}
     if(!timingRequestCurrent(token)){result.textContent="Alignment preview discarded: chart changed.";return;}
     if(applyTimingBarlines(data.barline_times,"Guided Alignment from Anchor",{},null,false)){
-      result.textContent=`Applied ${q.changed_barlines} barline moves (max ${q.max_move_ms} ms).`+stats;
+      result.textContent=`Applied ${q.changed_barlines} barline moves (max ${q.max_move_ms} ms).`+stats+range+auditText;
       editorDiagnostic("editor",result.textContent);
       showToast("Guided timing applied. Listen, undo if needed, then save/export.");
     }else result.textContent="Grid rejected. Nothing changed.";
@@ -1696,7 +1708,115 @@ function removeAlignmentAnchor(all=false){
   showToast("Alignment lock removed. Timing unchanged.");
 }
 
+var timingReviewState=null;
+var timingReviewBusy=false;
+function timingReviewCurrent(){
+  const r=timingReviewState;
+  return !!r&&r.data===state.data&&r.seq===state.editSeq&&r.song===state.songId&&!state.importId;
+}
+const timingReviewNames={weak:"Weak match",review:"Review",offset_candidate:"Offset candidate",supported:"Supported",low_evidence:"Low evidence",unverified:"Unverified",geometry:"Bar distortion",phase_candidate:"Phase candidate",proxy_only:"Flux only"};
+const timingReviewIssues=new Set(["weak","review","offset_candidate","unverified","geometry","phase_candidate"]);
+function timingReviewMatches(w,filter){
+  return filter==="all"||(filter==="issues"&&timingReviewIssues.has(w.status))||
+    filter===w.status||(filter==="weak"&&(w.captured_status==="weak"||w.detector_status==="weak"))||
+    (filter==="offset_candidate"&&(w.flux_alternative_ms!=null||w.alternative_ms!=null))||
+    (filter==="phase_candidate"&&w.captured_status==="alternative");
+}
+function timingReviewRows(){
+  if(!timingReviewCurrent())return [];
+  const filter=document.getElementById("timingReviewFilter")?.value;
+  return timingReviewState.report.windows.filter(w=>timingReviewMatches(w,filter));
+}
+function refreshTimingReview(rebuild=false){
+  const list=document.getElementById("timingReviewList");
+  if(!list)return;
+  const status=document.getElementById("timingReviewStatus");
+  const btn=document.getElementById("btnScanTimingReview");
+  btn.disabled=timingReviewBusy||!state.data||!!state.importId;
+  if(!timingReviewCurrent()){
+    list.replaceChildren();
+    if(!timingReviewBusy)status.textContent=timingReviewState?"Review stale after chart edit or song change. Scan again.":"Scan the current workspace grid against its audio. No edits.";
+  }else if(rebuild){
+    const prev=list.value,rows=timingReviewRows();
+    list.replaceChildren(...rows.map(w=>new Option(
+      "#"+w.first+"–"+w.last+" · "+timingReviewNames[w.status]+" · "+(w.recall===null?"—":Math.round(w.recall*100)+"%")+
+      (w.alternative_ms!==null?" · "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms":"")+(w.geometry?.length?" · "+w.geometry.map(g=>"#"+g.bar).join(", "):""),String(w.first))));
+    if(rows.some(w=>String(w.first)===prev))list.value=prev;
+    else if(rows.length)list.selectedIndex=0;
+    const report=timingReviewState.report;
+    status.textContent=rows.length+"/"+report.windows.length+" windows · "+report.source+"\n"+report.method+(report.note?"\n"+report.note:"");
+  }
+  const enabled=timingReviewCurrent()&&list.options.length>0;
+  for(const id of ["btnTimingReviewPrev","btnTimingReviewNext","btnTimingReviewJump","btnTimingReviewPin"])
+    document.getElementById(id).disabled=!enabled;
+  const pinBtn=document.getElementById("btnTimingReviewPin");
+  if(pinBtn){
+    const canPin=enabled&&timingReviewState.report.can_pin!==false;
+    pinBtn.disabled=!canPin;
+    pinBtn.title=canPin?"Pin the numbered MIDI source bar.":"Numbered MIDI identities are required to pin from this review.";
+  }
+  const w=enabled?timingReviewRows().find(w=>String(w.first)===list.value):null;
+  document.getElementById("timingReviewDetail").textContent=w?
+    "Highway #"+w.first+"–"+w.last+" · "+(w.status==="unverified"?"Unverified source mapping. Navigation only.":w.matched+"/"+w.expected+" matches (±35ms).")+
+    (w.alternative_ms!==null?" Local "+(w.alternative_ms>0?"+":"")+w.alternative_ms+"ms candidate: "+w.alternative_matches+"/"+w.expected+" matches. Review only.":"")+(w.detail?" "+w.detail:""):"";
+}
+async function scanTimingReview(){
+  if(timingReviewBusy||state.importId||!timingEditAllowed())return;
+  const first=state.data?.chart?.courses?.[0];if(!first?.measures?.length)return;
+  const token=timingRequestStamp(),ov=structuredClone(state.data.overrides);
+  ov.barline_times=timingRawBarlines(first);
+  const status=document.getElementById("timingReviewStatus");
+  timingReviewBusy=true;timingReviewState=null;refreshTimingReview();
+  status.textContent="Scanning audio onset evidence…";
+  try{
+    const res=await fetch("/api/songs/"+encodeURIComponent(state.songId)+"/alignment/review",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({overrides:ov,chart_snapshot:state.data.chart})
+    });
+    const report=await res.json();
+    if(!timingRequestCurrent(token)){status.textContent="Scan discarded: chart or workspace changed.";return;}
+    if(!res.ok)throw Error(typeof report.detail==="string"?report.detail:"Timing review failed.");
+    timingReviewState={data:state.data,seq:state.editSeq,song:state.songId,report};
+    refreshTimingReview(true);
+    editorDiagnostic("editor","Timing review: "+report.windows.length+" windows; "+report.windows.filter(w=>timingReviewIssues.has(w.status)).length+" to review. "+report.source+". Saved detector windows="+(report.detector_windows??0)+"; captured detector windows="+(report.captured_windows??0)+"; geometry bars="+(report.geometry_bars||[]).join(",")+"; "+JSON.stringify(report.status_counts||{})+". No edits.");
+  }catch(e){
+    if(timingRequestCurrent(token)){status.textContent=e.message;editorDiagnostic("error",e.message);}
+  }finally{
+    timingReviewBusy=false;
+    // Preserve the meaningful scan failure/discard message.
+    const msg=status.textContent;
+    refreshTimingReview(!!timingReviewState);
+    if(!timingReviewState)status.textContent=msg;
+  }
+}
+function jumpTimingReview(step=0,pin=false){
+  if(!timingReviewCurrent()){refreshTimingReview();return showToast("Scan again before navigating timing issues.");}
+  const list=document.getElementById("timingReviewList");
+  const rows=timingReviewRows();
+  if(!rows.length)return;
+  if(step)list.selectedIndex=Math.max(0,Math.min(rows.length-1,list.selectedIndex+step));
+  const w=rows.find(w=>String(w.first)===list.value);
+  if(!w)return;
+  if(pin){if(timingReviewState.report.can_pin===false)return showToast("Numbered MIDI source identity unavailable for this workspace.");pinNumberedAlignmentBar(w.first);}
+  else {if(wavesurfer?.isPlaying())wavesurfer.pause();seekToSec(w.start_sec);}
+  refreshTimingReview();
+}
+function drawTimingReview(ctx,xForTime,W,ghostY){
+  if(!timingReviewCurrent()||!document.getElementById("timingReviewOverlay")?.checked||
+      getVisibleChartBuilderPreview()||state.gridPreviewTimes)return;
+  ctx.save();
+  for(const w of timingReviewState.report.windows){
+    const a=xForTime(w.start_sec),b=xForTime(w.end_sec);
+    if(Math.max(a,b)<0||Math.min(a,b)>W)continue;
+    const fill={weak:"#e35c61",review:"#dca94d",offset_candidate:"#e89b40",supported:"#4fbc90",low_evidence:"#707b8d",unverified:"#707b8d",geometry:"#f45f98",phase_candidate:"#f1bc58",proxy_only:"#707b8d"}[w.status];
+    ctx.globalAlpha=.75;ctx.fillStyle=fill;
+    ctx.fillRect(Math.max(0,Math.min(a,b)),ghostY-46,Math.max(0,Math.min(W,Math.max(a,b))-Math.max(0,Math.min(a,b))),3);
+  }
+  ctx.restore();
+}
+
 function updateGridUI() {
+  refreshTimingReview();
   syncShiftAllButton();
   const gridControls = document.getElementById("gridControls");
   const badge = document.getElementById("gridAnchorBadge");
@@ -1738,12 +1858,16 @@ function updateSelectionUI() {
   const selectAllButton = document.getElementById("btnSelectAll");
   if (selectAllButton) selectAllButton.disabled = !state.data;
   document.getElementById("btnSelectSectionNotes").disabled = !selectedSectionRange();
+  document.getElementById("btnFitSelection").disabled=!count;
+  document.getElementById("btnFitSection").disabled=!selectedSectionRange();
+  for(const id of ["btnFitSong","btnFitSongQuick","btnAdvancedSelect","btnAdvancedInvert"])
+    document.getElementById(id).disabled=!getActiveCourse();
   document.getElementById("btnRemoveBigNotes").disabled = !getActiveCourse();
   document.getElementById("btnRemoveSectionBigNotes").disabled = !selectedSectionRange();
   const canTransfer = (state.data?.chart?.courses?.length || 0)>1;
   document.getElementById("btnSendSelection").disabled = !canTransfer || count===0;
   document.getElementById("btnSendSection").disabled = !canTransfer || !selectedSectionRange();
-  for (const id of ["btnApplyKaBalance","btnShuffleKaBalance","btnApplySelectionComplexity","btnSmallSelection"])
+  for (const id of ["btnApplyKaBalance","btnShuffleKaBalance","btnApplySelectionComplexity","btnSmallSelection","btnBigSelection"])
     document.getElementById(id).disabled = state.selectedKeys.size===0;
   document.getElementById("btnInchLeft").disabled = disabled;
   document.getElementById("btnInchRight").disabled = disabled;
@@ -1766,7 +1890,9 @@ function updateSelectionUI() {
   if (mDel) mDel.disabled = disabled;
   updateBalloonControl();
   updateGridUI();
+  refreshComparisonControls();
   globalThis.TaikoSidePanels?.refreshSelection();
+  globalThis.TaikoRhythmPrinterUI?.refresh();
 }
 
 const DEFAULT_ROLL_DENSITY = { easy: 15, normal: 35, hard: 0, oni: 0, ura: 0 };
@@ -1828,11 +1954,12 @@ function populateChartControls(overrideValues = null) {
   if (!state.data || state.importId) return;
   state.previewHighwaySpeed = null;
   const ov = overrideValues || state.data.overrides || {};
+  paintQuickMidiRouting(ov);
   TaikoHoriUI.write(ov.hori_overrides || {});
   const diff = document.getElementById("diffSelect").value;
   document.getElementById("lblCtrlCourseName").textContent = diff.toUpperCase();
 
-  const speed = ov.target_highway_speed ?? 101.343;
+  const speed = courseHighwayTarget(ov,diff);
   document.getElementById("ctrlHighwaySpeed").value = String(speed);
   document.getElementById("lblCtrlSpeed").textContent = Number(speed).toFixed(0);
   const laneSpeedInp = document.getElementById("laneHighwaySpeed");
@@ -1876,6 +2003,10 @@ function populateChartControls(overrideValues = null) {
     : (rollCapLegacy !== undefined && rollCapLegacy !== null ? Math.min(100, Math.round(rollCapLegacy * 15)) : (DEFAULT_ROLL_DENSITY[diff] ?? 0));
   document.getElementById("ctrlCourseRolls").value = String(rollDenPct);
   document.getElementById("lblCtrlRolls").textContent = `${rollDenPct}%`;
+  const breathPct=Math.round(100*(ov.breathing_room_by_course?.[diff]??0));
+  document.getElementById("ctrlBreathingRoom").value=String(breathPct);
+  document.getElementById("ctrlRecoveryCadence").value=ov.recovery_cadence_by_course?.[diff]||"adaptive";
+  document.getElementById("lblCtrlBreath").textContent=breathPct+"%";
 
   const tripleDenRaw = ov.groove_triple_density_by_course?.[diff];
   const tripleDenPct = tripleDenRaw !== undefined && tripleDenRaw !== null
@@ -1947,6 +2078,11 @@ function populateChartControls(overrideValues = null) {
   document.getElementById("btnResetCtrlTripleComp").disabled = compInp.disabled;
   document.getElementById("lblCtrlTripleComp").textContent = `${compPct}%`;
 
+  document.getElementById("ctrlRhythmPulse").value=String(ov.rhythm_pulse_multiplier??1);
+  document.getElementById("ctrlRhythmSpeed").value=ov.rhythm_speed_mode||"auto";
+  const burstValue=ov.burst_speed_ceiling??115;
+  document.getElementById("ctrlBurstCeiling").value=String(burstValue);
+  document.getElementById("lblCtrlBurstCeiling").textContent=burstValue>=120?String(burstValue):"Legacy";
   const maxBpm = Math.round(ov.groove_triple_max_bpm ?? 235);
   document.getElementById("ctrlTripleMaxBpm").value = String(maxBpm);
   document.getElementById("lblCtrlTripleBpm").textContent = String(maxBpm);
@@ -1981,7 +2117,7 @@ function populateChartControls(overrideValues = null) {
   TaikoTomUI.write("ctrlTomControls",ov);
   document.getElementById("ctrlEnableBigNotes").checked = ov.enable_big_notes !== false;
   TaikoControlUI.syncBig("ctrlEnableBigNotes","ctrlBigNote","btnResetCtrlBig");
-  document.getElementById("ctrlFoldBlasts").checked = Boolean(ov.fold_blasts_to_rolls);
+  document.getElementById("ctrlFoldBlasts").checked = false;
   document.getElementById("ctrlDefaultBlendStyle").value = ov.default_blend_style || "simultaneous";
   document.getElementById("ctrlDefaultPhrasingLead").value = ov.default_phrasing_lead || "auto";
   document.getElementById("ctrlSelectivePhraseParts").checked = Boolean(ov.selective_phrase_parts);
@@ -2000,6 +2136,10 @@ function applyChartControlsToOverrides(ov) {
 
   if (!ov.fill_roll_density_by_course) ov.fill_roll_density_by_course = {};
   ov.fill_roll_density_by_course[diff] = parseFloat(document.getElementById("ctrlCourseRolls").value) / 100.0;
+  ov.breathing_room_by_course ||= {};
+  ov.breathing_room_by_course[diff]=Number(document.getElementById("ctrlBreathingRoom").value)/100;
+  ov.recovery_cadence_by_course||={};
+  ov.recovery_cadence_by_course[diff]=document.getElementById("ctrlRecoveryCadence").value||"adaptive";
   if (ov.fill_rolls_by_course && diff in ov.fill_rolls_by_course) {
     delete ov.fill_rolls_by_course[diff];
   }
@@ -2032,6 +2172,10 @@ function applyChartControlsToOverrides(ov) {
   if (diff !== "easy") {
     ov.groove_triple_complexity_by_course[diff] = parseFloat(document.getElementById("ctrlTripleComp").value) / 100.0;
   }
+  ov.rhythm_pulse_multiplier=Number(document.getElementById("ctrlRhythmPulse").value);
+  ov.rhythm_speed_mode=document.getElementById("ctrlRhythmSpeed").value;
+  const burstValue=Number(document.getElementById("ctrlBurstCeiling").value);
+  ov.burst_speed_ceiling=burstValue>=120?burstValue:null;
   ov.groove_triple_max_bpm = parseFloat(document.getElementById("ctrlTripleMaxBpm").value);
   ov.groove_triple_ramp = parseFloat(document.getElementById("ctrlTripleRamp").value) / 100.0;
   ov.groove_triple_max_hits = parseInt(document.getElementById("ctrlTripleMaxHits").value, 10);
@@ -2044,7 +2188,7 @@ function applyChartControlsToOverrides(ov) {
   ov.hihat_mode = document.getElementById("ctrlHihatMode").value;
   Object.assign(ov,TaikoTomUI.read("ctrlTomControls"));
   ov.enable_big_notes = document.getElementById("ctrlEnableBigNotes").checked;
-  ov.fold_blasts_to_rolls = document.getElementById("ctrlFoldBlasts").checked;
+  ov.fold_blasts_to_rolls = false;
   const defBlend = document.getElementById("ctrlDefaultBlendStyle").value;
   ov.default_blend_style = defBlend === "simultaneous" ? null : defBlend;
   const defLead = document.getElementById("ctrlDefaultPhrasingLead").value;
@@ -2120,6 +2264,7 @@ function cloneEditState(actionLabel = "Edit") {
     label: actionLabel,
     activeDifficulty: diff,
     viewTime: getCurrentTimeSec(),
+    selectionRange: getOverwriteRange(),
     selectedKeys: [...state.selectedKeys],
     selectedRollKeys: [...state.selectedRollKeys],
     overrides: sanitizeOverridesForClone(state.data?.overrides || {}),
@@ -2227,6 +2372,8 @@ function restoreEditState(snapshot) {
   updateUndoButtons();
 
   finishLocalNoteEdit();
+  rememberOverwriteRange(snapshot.selectionRange||null,getActiveCourse());
+  updateSelectionUI();
 }
 
 // Find actual changed measures, independent of which difficulty is currently displayed.
@@ -2267,6 +2414,7 @@ function applyHistoryStep(source, destination, verb) {
   destination.push({...current, activeDifficulty:focus});
   trimUndoHistory();
   restoreEditState({...target, activeDifficulty:focus,
+    selectionRange:focus === target.activeDifficulty ? target.selectionRange : null,
     selectedKeys:focus === target.activeDifficulty ? target.selectedKeys : [],
     selectedRollKeys:focus === target.activeDifficulty ? target.selectedRollKeys : []});
   navigateHistoryChange(affected, target);
@@ -2544,12 +2692,20 @@ function refreshEditorAudio() {
   if (wavesurfer) wavesurfer.once("ready", () => seekToSec(timeSec));
 }
 
-function initWaveSurfer(audioUrl) {
+function initWaveSurfer(audioUrl, { resetPosition = false } = {}) {
   resetChartMetronome();
   waveformRegionsReady = false;
   state.lastRegionKey = "";
   if (wavesurfer) {
     wavesurfer.destroy();
+  }
+  if(resetPosition){
+    cancelLaneWheel();
+    state.viewTime=0;state.lastPlayTime=0;state.loopSection=false;
+    state.hitScreenItems=[];state.rollScreenItems=[];state.measureScreenItems=[];
+    HIGHWAY_VISUAL_CLOCK.visualTime=null;
+    HIGHWAY_VISUAL_CLOCK.anchorAudioTime=null;
+    HIGHWAY_VISUAL_CLOCK.lastRawAudioTime=null;
   }
   state.audioUrl = audioUrl;
   const RegionsCls = window.WaveSurfer.Regions || window.WaveSurfer.RegionsPlugin;
@@ -2593,6 +2749,7 @@ function initWaveSurfer(audioUrl) {
   wavesurfer.on("ready", () => {
     if (wavesurfer !== activeWave) return;
     waveformRegionsReady = true;
+    if(resetPosition)seekToSec(state.viewTime||0);
     wavesurfer.setVolume(parseFloat(document.getElementById("musicVol").value || "0.30"));
     const scroll = document.getElementById("laneScroll");
     if (scroll) {
@@ -2603,10 +2760,12 @@ function initWaveSurfer(audioUrl) {
   });
 
   wavesurfer.on("timeupdate", (t) => {
+    if(wavesurfer!==activeWave||!waveformRegionsReady)return;
     state.viewTime = t;
   });
 
   wavesurfer.on("interaction", (t) => {
+    if(wavesurfer!==activeWave||!waveformRegionsReady)return;
     resetChartMetronome();
     state.viewTime = t;
   });
@@ -2615,6 +2774,21 @@ function initWaveSurfer(audioUrl) {
   wavesurfer.on("finish", resetChartMetronome);
 
   regionsPlugin.on("region-clicked", (region, e) => {
+    if (chartBuilderDraft) {
+      // Preview transport is read-only: do not select or edit any section.
+      if (e?.shiftKey) {
+        e.stopPropagation();
+        seekToSec(region.start);
+      } else if (Number.isFinite(e?.clientX)) {
+        const rect=wavesurfer?.getWrapper?.()?.getBoundingClientRect();
+        const duration=wavesurfer?.getDuration?.();
+        if (rect?.width>0 && duration>0) {
+          e.stopPropagation();
+          seekToSec((e.clientX-rect.left)/rect.width*duration);
+        }
+      }
+      return;
+    }
     if (region.id.startsWith("sec-")) {
       const idx = parseInt(region.id.replace("sec-", ""), 10);
       if (!Number.isNaN(idx)) {
@@ -2692,7 +2866,7 @@ function renderRegions(force = false) {
   const sectionLimit = getSectionTrimLimitSec() + offsetDelta;
   const sig = JSON.stringify({
     secs: secs.map(sec => [sec.start_sec, sec.end_sec, sec.label]),
-    taps: taps.map(tp => tp.time_sec), offsetDelta, sectionLimit
+    taps: taps.map(tp => tp.time_sec), offsetDelta, sectionLimit, readOnly: Boolean(chartBuilderDraft)
   });
   if (!force && sig === state.lastRegionKey) return;
   state.lastRegionKey = sig;
@@ -2710,7 +2884,7 @@ function renderRegions(force = false) {
       color: REGION_PALETTE[idx % REGION_PALETTE.length],
       content: sec.label || `Part ${idx + 1}`,
       drag: false,
-      resize: true,
+      resize: !chartBuilderDraft,
     });
   });
 
@@ -2719,7 +2893,7 @@ function renderRegions(force = false) {
       id: `tap-${idx}`,
       start: tp.time_sec,
       color: "rgba(255, 208, 107, 0.95)",
-      drag: true,
+      drag: !chartBuilderDraft,
       resize: false,
     });
   });
@@ -3041,6 +3215,7 @@ function populateInspector() {
       ? "Speed-only edits are not yet supported for imported TJA charts."
       : "Apply only this section's highway speed. Existing notes and other section settings are left unchanged.";
   }
+  populateSectionMidiRouting();
   if (!sec) return;
   const diff = document.getElementById("diffSelect").value;
   const diffRule = sec.difficulty_rules?.[diff] || null;
@@ -3077,7 +3252,7 @@ function populateInspector() {
   document.getElementById("secMaxNps").value = activeRule.max_nps || "";
   document.getElementById("secBigNotes").checked = activeRule.enable_big_notes !== false;
   TaikoControlUI.syncBig("secBigNotes","secBigNoteThresh");
-  document.getElementById("secFoldRolls").checked = activeRule.fold_blasts_to_rolls !== false;
+  document.getElementById("secFoldRolls").checked = false;
   const blendEl = document.getElementById("secBlendStyle");
   const leadEl = document.getElementById("secPhrasingLead");
   if (blendEl && leadEl) {
@@ -3133,6 +3308,8 @@ function populateInspector() {
     }
   };
   setAutoRange("secFillRollDensity", "lblSecRollDen", activeRule.fill_roll_density !== null && activeRule.fill_roll_density !== undefined ? Math.round(activeRule.fill_roll_density * 100) : null, -5, (v) => `${v}%`);
+  setAutoRange("secBreathingRoom","lblSecBreath",activeRule.breathing_room==null?null:Math.round(activeRule.breathing_room*100),-5,v=>v+"%");
+  document.getElementById("secRecoveryCadence").value=activeRule.recovery_cadence||"";
   setAutoRange("secKusudamaDensity", "lblSecKusuDen", activeRule.kusudama_density !== null && activeRule.kusudama_density !== undefined ? Math.round(activeRule.kusudama_density * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secBigNoteThresh", "lblSecBigThresh", activeRule.big_note_threshold, 0.58, (v) => TaikoControlUI.format("secBigNoteThresh", v));
   setAutoRange("secVocalMin", "lblSecVocalMin", activeRule.vocal_min_strength, 0.12, (v) => TaikoControlUI.format("secVocalMin", v));
@@ -3146,6 +3323,9 @@ function populateInspector() {
   setAutoRange("secTripleComp", "lblSecTripleComp", activeRule.groove_triple_complexity !== null && activeRule.groove_triple_complexity !== undefined ? Math.round(activeRule.groove_triple_complexity * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secTripleMaxHits", "lblSecTripleMaxHits", activeRule.groove_triple_max_hits, 3, (v) => String(Math.round(v)));
   setAutoRange("secTripleMaxBpm", "lblSecTripleMaxBpm", activeRule.groove_triple_max_bpm, 115, (v) => String(Math.round(v)));
+  document.getElementById("secRhythmPulse").value=activeRule.rhythm_pulse_multiplier==null?"":String(activeRule.rhythm_pulse_multiplier);
+  document.getElementById("secRhythmSpeed").value=activeRule.rhythm_speed_mode||"";
+  setAutoRange("secBurstCeiling","lblSecBurstCeiling",activeRule.burst_speed_ceiling,115,v=>String(v));
 
   const rideEl = document.getElementById("secRideMode");
   if (rideEl) rideEl.value = activeRule.ride_cymbal_mode || "";
@@ -3166,7 +3346,16 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   const profile = selectedProfile(key);
   if (!key || !profile) return showToast("Select a section profile first.");
   const diff = document.getElementById("diffSelect").value;
+  let routing;
+  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);}
+  catch(error){return showToast(error.message);}
+  if(routing!==undefined){
+    sectionMidiDraft=structuredClone(routing);sectionMidiAdjustment=null;sectionMidiMode().value=routing?"tracks":"legacy";
+    sectionMidiDirty=true;paintSectionMidiRouting();
+  }
   const patch = TaikoProfiles.sectionPatch(profile, diff);
+  if(profile.recovery_cadence_by_course?.[diff])patch.recovery_cadence=profile.recovery_cadence_by_course[diff];
+  if(profile.breathing_room_by_course?.[diff]!=null)patch.breathing_room=profile.breathing_room_by_course[diff];
   if (TaikoTomUI.fields.some(k=>Object.hasOwn(patch,k))) {
     TaikoTomUI.write("secTomControls",{...TaikoTomUI.read("secTomControls"),...patch});
     document.getElementById("secTomControls").dataset.dirty="1";
@@ -3182,10 +3371,11 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   const inputs = {
     density_scale:["secDensityScale",100], groove_triple_density:["secTripleDensity",100],
     groove_double_density:["secDoubleDensity",100], groove_quad_density:["secQuadDensity",100],
-    groove_triple_complexity:["secTripleComp",100], fill_roll_density:["secFillRollDensity",100],
+    groove_triple_complexity:["secTripleComp",100], fill_roll_density:["secFillRollDensity",100], breathing_room:["secBreathingRoom",100], recovery_cadence:["secRecoveryCadence"],
     kusudama_density:["secKusudamaDensity",100], groove_don_kat_balance:["secDonKatBalance",100],
     snare_upbeat_triple_chance:["secSnareUpbeat",100], groove_syncopation_variety:["secSyncopation",100],
     groove_triple_max_hits:["secTripleMaxHits"], groove_triple_max_bpm:["secTripleMaxBpm"],
+    rhythm_pulse_multiplier:["secRhythmPulse"],rhythm_speed_mode:["secRhythmSpeed"],burst_speed_ceiling:["secBurstCeiling"],
     groove_triple_style:["secTripleStyle"], groove_phrase_cadence:["secPhraseCadence"],
     blend_style:["secBlendStyle"], phrasing_lead:["secPhrasingLead"],
     big_note_threshold:["secBigNoteThresh"], vocal_min_strength:["secVocalMin"],
@@ -3233,6 +3423,7 @@ function buildSectionRuleFromInspector() {
   const bpmRaw = parseFloat(document.getElementById("secTripleMaxBpm")?.value ?? "115");
 
   return {
+    ...readSectionMidiRouting(),
     follow_mode: document.getElementById("secFollow").dataset.sourceDirty === "1"
       ? document.getElementById("secFollow").value : (activeRule.follow_mode || "auto"),
     source_policy: document.getElementById("secFollow").dataset.sourceDirty === "1"
@@ -3243,7 +3434,7 @@ function buildSectionRuleFromInspector() {
       : Number(activeRule.vocal_sensitivity ?? 1),
     max_nps: maxNpsStr ? parseFloat(maxNpsStr) : null,
     enable_big_notes: document.getElementById("secBigNotes").checked,
-    fold_blasts_to_rolls: document.getElementById("secFoldRolls").checked,
+    fold_blasts_to_rolls: false,
     scroll_multiplier: parseFloat(document.getElementById("secScrollMult")?.value || "1.0"),
     density_scale: parseFloat(document.getElementById("secDensityScale")?.value || "100") / 100.0,
     big_note_threshold: bigRaw >= 0.60 ? bigRaw : null,
@@ -3267,7 +3458,12 @@ function buildSectionRuleFromInspector() {
     groove_triple_complexity: compRaw >= 0 ? compRaw / 100.0 : null,
     groove_triple_max_hits: hitsRaw >= 4 ? hitsRaw : null,
     groove_triple_max_bpm: bpmRaw >= 120 ? bpmRaw : null,
+    rhythm_pulse_multiplier: document.getElementById("secRhythmPulse").value?Number(document.getElementById("secRhythmPulse").value):null,
+    rhythm_speed_mode: document.getElementById("secRhythmSpeed").value||null,
+    burst_speed_ceiling: Number(document.getElementById("secBurstCeiling").value)>=120?Number(document.getElementById("secBurstCeiling").value):null,
     fill_roll_density: rollRaw >= 0 ? rollRaw / 100.0 : null,
+    breathing_room: Number(document.getElementById("secBreathingRoom").value)>=0?Number(document.getElementById("secBreathingRoom").value)/100:null,
+    recovery_cadence: document.getElementById("secRecoveryCadence").value||null,
     kusudama_density: kusuRaw >= 0 ? kusuRaw / 100.0 : null,
     invert_colors: Boolean(document.getElementById("secInvertColors")?.checked),
     gogo_time: Boolean(document.getElementById("secGogoTime")?.checked),
@@ -3301,17 +3497,20 @@ function readInspectorIntoSelected(targetDifficulties = null) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
       const tomRule = document.getElementById("secTomControls").dataset.dirty === "1" ? TaikoTomUI.pick(rule) : TaikoTomUI.pick(sec.difficulty_rules[d] || {});
-      if (Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null) {
+      const priorMidi=TaikoSectionMidi.courseRule(sec,d,state.data.overrides)||{};
+      const midiRule=sectionMidiDirty?readSectionMidiRouting():{midi_routing_mode:priorMidi.midi_routing_mode||"inherit",midi_routing:priorMidi.midi_routing||null,midi_routing_adjustment:priorMidi.midi_routing_adjustment||null};
+      if (!sectionMidiDirty && midiRule.midi_routing_mode==="inherit" && Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null && rule.rhythm_pulse_multiplier==null && rule.rhythm_speed_mode==null && rule.burst_speed_ceiling==null) {
         delete sec.difficulty_rules[d];
       } else {
         const priorSource = sec.difficulty_rules[d] || sec;
         sec.difficulty_rules[d] = document.getElementById("secFollow").dataset.sourceDirty === "1"
-          ? {...rule,...tomRule} : {...rule,...tomRule, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
+          ? {...rule,...tomRule,...midiRule} : {...rule,...tomRule,...midiRule, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
       }
     }
     return;
   }
 
+  if(sectionMidiDirty)Object.assign(sec,readSectionMidiRouting());
   sec.follow_mode = rule.follow_mode;
   sec.source_policy = rule.source_policy;
   sec.drum_sensitivity = rule.drum_sensitivity;
@@ -3342,7 +3541,10 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.groove_triple_complexity = rule.groove_triple_complexity;
   sec.groove_triple_max_hits = rule.groove_triple_max_hits;
   sec.groove_triple_max_bpm = rule.groove_triple_max_bpm;
+  for(const k of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"])sec[k]=rule[k];
   sec.fill_roll_density = rule.fill_roll_density;
+  sec.breathing_room = rule.breathing_room;
+  sec.recovery_cadence = rule.recovery_cadence;
   sec.kusudama_density = rule.kusudama_density;
   sec.invert_colors = rule.invert_colors;
   sec.gogo_time = rule.gogo_time;
@@ -3884,6 +4086,8 @@ async function rebuildChart(exportToSim = false, locked = null, startupPreroll =
     if(!exportToSim)window.TaikoDiagnostics?.report(payload,state.songId,locked?"Locked rebuild candidate":"Arrangement result");
     if (sentSeq === state.editSeq) {
       editorDiagnostic("rebuild",exportToSim?"Export response accepted":"Rebuild response accepted");
+      const audioDuration=payload.analysis_summary?.audio_duration_report;
+      if(exportToSim&&audioDuration)editorDiagnostic("editor","Audio duration guard: "+JSON.stringify(audioDuration));
       if (locked && !state.importId) {
         if (prior) pushUndoSnapshot(prior);
         state.data = {...state.data, chart:payload.chart, overrides:payload.overrides,
@@ -3894,6 +4098,7 @@ async function rebuildChart(exportToSim = false, locked = null, startupPreroll =
         }
       } else {
         state.data = payload;
+        if(!exportToSim&&!state.importId)void loadInstrumentReferences(state.songId);
       }
       document.getElementById("globalOffsetInput").value = state.data.overrides.global_offset_ms || 0;
       updateTapStatusBadge();
@@ -4056,6 +4261,7 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
   state.data = incoming;
   selectOpeningCourse();
   state.referenceHits = state.data.reference_hits || [];
+  void loadInstrumentReferences(songId);
   state.editUndo = [];
   state.editRedo = [];
   clearSelection();
@@ -4082,7 +4288,7 @@ async function loadSong(songId, { skipSessionRestore = false } = {}) {
   renderDiagnostics();
   populateChartControls();
   updateSongModeBadge();
-  initWaveSurfer(getEditorAudioUrl("mix"));
+  initWaveSurfer(getEditorAudioUrl("mix"), {resetPosition:true});
   if (!skipSessionRestore) await restoreEditorSliderSession();
   checkpoint();
   return true;
@@ -4113,6 +4319,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   state.sourceTjaPath = state.sourceTjaPath || state.data?.analysis_summary?.source_tja_path || null;
   state.activeProjectName = state.data?.analysis_summary?.title || "imported-chart";
   state.referenceHits = [];
+  resetInstrumentReferences();
   state.editUndo = [];
   state.editRedo = [];
   clearSelection();
@@ -4168,7 +4375,7 @@ async function loadImportedTja(importId, sourcePath = null) {
   }
 
   if (hasAudio) {
-    initWaveSurfer(getEditorAudioUrl("mix"));
+    initWaveSurfer(getEditorAudioUrl("mix"), {resetPosition:true});
   } else {
     if (wavesurfer) {
       wavesurfer.destroy();
@@ -4395,9 +4602,119 @@ wireMenuClick("menuDeleteSel", "btnDeleteSelection");
 wireMenuClick("menuResetCourse", "btnResetEdits");
 wireMenuClick("menuToggleSliders", "btnToggleChartControls");
 wireMenuClick("menuSectionMatrix", "btnOpenSectionMatrix");
+function editorNavigationMap(){
+  const course=getActiveCourse();
+  if(!course?.measures?.length)return null;
+  const delta=state.importId?0:(state.data?.overrides?.global_offset_ms||0)/1000;
+  const map=createLaneTimeMap(course,m=>m.start_sec+delta,m=>m.end_sec+delta,currentGlobalHighwaySpeed(),Boolean(state.importId));
+  return TaikoNavigation.monotonic(map)?map:null;
+}
+function selectionFilterScope(kind,course){
+  if(kind==="all")return {note:()=>true,roll:()=>true};
+  if(kind==="selection")return {note:n=>state.selectedKeys.has(n.key),roll:r=>state.selectedRollKeys.has(r.startKey)};
+  let range;
+  if(kind==="section"){
+    const sec=selectedSectionRange();if(!sec)return null;
+    range=sec.map(t=>t+sectionDisplayOffset());
+  }else{
+    const map=state.laneTimeMap,canvas=document.getElementById("taikoCanvas");
+    if(!TaikoNavigation.monotonic(map)||!map.zoom)return null;
+    range=[0,canvas.clientWidth].map(x=>TaikoNavigation.timeAtDistance(map.originDistance+(x-map.hitX)*DEFAULT_HIGHWAY_SPEED/map.zoom,map));
+  }
+  if(!range||!range.every(Number.isFinite))return null;
+  const [lo,hi]=range;
+  return {note:n=>n.time>=lo-1e-8&&n.time<hi-1e-8,roll:r=>r.start<hi&&r.end>lo};
+}
+function applyAdvancedSelection(invert=false){
+  if(!selectionOperationReady())return;
+  const course=getActiveCourse();if(!course)return;
+  const scopeName=document.getElementById("advancedSelectionScope").value;
+  if(invert&&scopeName==="selection")return showToast("Choose course, section or visible range for inversion.");
+  const scope=selectionFilterScope(scopeName,course);
+  if(!scope)return showToast("Choose a valid selection range.");
+  const {notes,rolls}=computeFlattenedEvents(course);
+  const kind=document.getElementById("advancedSelectionKind").value;
+  const subdivision=burstSelectionGrid();
+  const nth=Number(document.getElementById("advancedSelectionNth").value)||2;
+  const sourceFilter=!invert&&["addedHits","addedBursts","sourceHits"].includes(kind);
+  let reference=null;
+  if(sourceFilter){
+    reference=TaikoNavigation.referenceClassification(notes,course.measures,state.data?.analysis_summary?.selection_source_spans,state.referenceHits,state.data?.overrides||{});
+    if(reference.error)return showToast(reference.error+" Selection unchanged.");
+    if(!reference.source.size)return showToast("No matching MIDI source anchors; classification unreliable. Selection unchanged.");
+  }
+  const matched=invert?notes.filter(n=>n.key&&!n.identityAmbiguous&&scope.note(n)&&!state.selectedKeys.has(n.key)):
+    TaikoNavigation.matchingNotes(notes,scope.note,course.measures,rolls,kind,subdivision,nth,includeEighthBursts(),reference);
+  const rollMatches=(invert||kind==="rolls"||kind==="all")?rolls.filter(r=>r.startKey&&!r.identityAmbiguous&&scope.roll(r)&&(!invert||!state.selectedRollKeys.has(r.startKey))):[];
+  selectionOverwriteRange=null; // A filter is not a continuous overwrite span.
+  state.selectedKeys=new Set(matched.map(n=>n.key));
+  state.selectedRollKeys=new Set(rollMatches.map(r=>r.startKey));
+  updateSelectionUI();
+  showToast(`${state.selectedKeys.size} hit(s), ${state.selectedRollKeys.size} roll(s) selected. Chart unchanged.`+(sourceFilter?" Approximate MIDI comparison"+(reference.unknown?"; "+reference.unknown+" unclassified hits":"")+".":""));
+}
+function fitEditorLane(kind){
+  if(!selectionOperationReady())return;
+  const course=getActiveCourse(),map=editorNavigationMap();
+  if(!course||!map)return showToast("Fit requires a forward-scrolling chart.");
+  let start,end;
+  if(kind==="song"){start=0;end=Math.max(getChartDuration(),map.segments.at(-1).end);}
+  else if(kind==="section"){
+    const sec=selectedSectionRange();if(!sec)return showToast("Choose a song section first.");
+    [start,end]=sec.map(t=>t+sectionDisplayOffset());
+  }else{
+    const {notes,rolls}=computeFlattenedEvents(course);
+    const selected=notes.filter(n=>state.selectedKeys.has(n.key));
+    const selectedRolls=rolls.filter(r=>state.selectedRollKeys.has(r.startKey));
+    const values=[...selected.map(n=>n.time),...selectedRolls.flatMap(r=>[r.start,r.end])];
+    if(!values.length)return showToast("Select notes or rolls first.");
+    start=Math.min(...values);end=Math.max(...values);
+    // A single hit (or very short group) fits its enclosing measure.
+    if(end-start<.10){
+      const segment=map.segments[laneSegmentIndexAtTime(start,map)];
+      if(segment){start=segment.start;end=segment.end;}
+    }
+  }
+  start=Math.max(0,start);
+  if(!(end>start))return showToast("Nothing to fit.");
+  const zoom=document.getElementById("laneZoom"),canvas=document.getElementById("taikoCanvas");
+  const distance=laneDistanceAtTime(end,map)-laneDistanceAtTime(start,map);
+  const value=TaikoNavigation.fitZoom(distance,canvas.clientWidth,110,DEFAULT_HIGHWAY_SPEED,Number(zoom.min),Number(zoom.max),Number(zoom.step)||1);
+  if(value===null)return showToast("Unable to fit the selected range.");
+  if(wavesurfer?.isPlaying())wavesurfer.pause();
+  zoom.value=String(value);
+  seekToSec(start);
+  scheduleEditorSliderSessionSave();
+  showToast(value===Number(zoom.min)?"Fit at minimum zoom; long charts may extend past the viewport.":"Highway fit: "+kind+".");
+}
+function panEditorLane(event){
+  const drag=state.drag;if(drag?.kind!=="pan"||drag.pointerId!==event.pointerId)return;
+  const canvas=event.currentTarget,rect=canvas.getBoundingClientRect();
+  const dx=(event.clientX-drag.startClientX)*canvas.clientWidth/Math.max(1,rect.width);
+  const target=TaikoNavigation.timeAtDistance(drag.originDistance-dx*DEFAULT_HIGHWAY_SPEED/drag.zoom,drag.map);
+  if(!Number.isFinite(target))return;
+  drag.target=Math.max(0,Math.min(getChartDuration(),target));
+  if(!drag.frame)drag.frame=requestAnimationFrame(()=>{
+    drag.frame=0;
+    if(state.drag===drag&&drag.data===state.data)seekToSec(drag.target);
+  });
+  event.preventDefault();
+}
+function finishEditorPan(event,commit){
+  const drag=state.drag;if(drag?.kind!=="pan")return false;
+  if(event.pointerId!==drag.pointerId)return true;
+  if(drag.frame)cancelAnimationFrame(drag.frame);
+  state.drag=null;
+  if(commit&&drag.data===state.data&&Number.isFinite(drag.target))seekToSec(drag.target);
+  event.currentTarget.style.cursor="default";
+  event.preventDefault();
+  return true;
+}
+
 function adjustLaneZoom(direction) {
   const zoom = document.getElementById("laneZoom");
-  const next = Math.round(Number(zoom.value) * (direction > 0 ? 1.17 : 1/1.17));
+  const step=Number(zoom.step)||1,old=Number(zoom.value);
+  let next=Math.round(old*(direction>0?1.17:1/1.17)/step)*step;
+  if(next===old)next=old+(direction>0?step:-step);
   zoom.value = String(Math.max(Number(zoom.min), Math.min(Number(zoom.max), next)));
   scheduleEditorSliderSessionSave();
 }
@@ -4908,6 +5225,7 @@ function drawLoop(rafTimestamp) {
     state.laneTimeMap.hitX = hitX;
     state.laneTimeMap.originDistance = laneDistanceAtTime(highwayT, state.laneTimeMap);
     const xForTime = (time) => laneScreenXForTime(time, state.laneTimeMap);
+    drawTimingReview(ctx,xForTime,W,ghostY);
     const isVisibleX = (x, margin = 30) => x >= -margin && x <= W + margin;
     const isVisibleSpan = (x1, x2, margin = 30) => (
       Math.max(x1, x2) >= -margin && Math.min(x1, x2) <= W + margin
@@ -5179,8 +5497,11 @@ function drawLoop(rafTimestamp) {
       }
     }
     ctx.fillStyle = "#8895a8";
-    ctx.fillText("MIDI GHOST REFERENCE", 12, ghostY - 30);
-    for (const hit of state.referenceHits) {
+    const referenceTrack=instrumentReferenceTracks.find(t=>t.id===instrumentReferenceId);
+    ctx.fillText(instrumentReferenceId==="off"?"MIDI REFERENCE OFF":referenceTrack?("MIDI · "+referenceTrack.name.toUpperCase()):"MIDI GHOST REFERENCE",12,ghostY-30);
+    drawDifficultyGhost(ctx,xForTime,W,H,ghostY);
+    if(instrumentReferenceId!=="drums")drawInstrumentReference(ctx,xForTime,W,ghostY,laneZoom);
+    if(instrumentReferenceId==="drums")for (const hit of state.referenceHits) {
       const x = xForTime(hit.time_sec);
       if (!isVisibleX(x, 10)) continue;
       const kick = hit.drum_class === "kick";
@@ -5201,7 +5522,7 @@ function drawLoop(rafTimestamp) {
       ctx.fill();
       ctx.globalAlpha = 1;
     }
-    if (state.referenceHits.length === 0) {
+    if (instrumentReferenceId==="drums" && state.referenceHits.length === 0) {
       ctx.fillStyle = "#707b8d";
       ctx.fillText("No aligned MIDI drum events are available for this song.", 190, ghostY + 4);
     }
@@ -6008,14 +6329,15 @@ function activeSelectedNotes() {
   }
   return {course,selected};
 }
-function applySelectionColorAdjustments(shuffle=false,smallOnly=false) {
+function applySelectionColorAdjustments(shuffle=false,smallOnly=false,bigOnly=false) {
   if(!selectionOperationReady())return;
   const active=activeSelectedNotes();if(!active||!active.selected.length)return;
   const {course,selected}=active;
-  const changes=smallOnly?selected.filter(n=>n.code>2).map(n=>({...n,newCode:n.code-2})):
+  const changes=smallOnly?selected.filter(n=>n.code===3||n.code===4).map(n=>({...n,newCode:n.code-2})):
+    bigOnly?selected.filter(n=>n.code===1||n.code===2).map(n=>({...n,newCode:n.code+2})):
     TaikoSelectionTools.colorPlan(selected,Number(document.getElementById("selectionKa").value),shuffle,shuffle?Math.floor(Math.random()*0xffffffff):0);
   if(!changes.length)return showToast("Selection already matches this color/size setting.");
-  saveUndoPoint(smallOnly?"Make selected notes small":shuffle?"Shuffle selected colors":"Apply selected Ka balance");
+  saveUndoPoint(smallOnly?"Make selected notes small":bigOnly?"Make selected notes big":shuffle?"Shuffle selected colors":"Apply selected Ka balance");
   const ledger=state.data.overrides.note_edits ||= {};
   for(const n of changes){ledger[n.key]=n.newCode;course.measures[n.mIdx].notes[n.sIdx]=n.newCode;}
   finishLocalNoteEdit();
@@ -6304,22 +6626,41 @@ function nudgeSelection(stepDelta) {
 }
 
 function selectMarqueeBox(x1, x2, additive) {
-  const minX = Math.min(x1, x2);
-  const maxX = Math.max(x1, x2);
-  if (!additive) {
-    state.selectedKeys.clear();
-    state.selectedRollKeys.clear();
+  const minX=Math.min(x1,x2),maxX=Math.max(x1,x2);
+  const course=getActiveCourse();
+  if(!course)return;
+  // Only use the current visible frame. Resolve identity against current course
+  // rather than trusting stale keys from a preceding undo or song.
+  const prior=additive?getOverwriteRange(course):null;
+  const nextNotes=new Set(additive?state.selectedKeys:[]);
+  const nextRolls=new Set(additive?state.selectedRollKeys:[]);
+  const {notes,rolls}=computeFlattenedEvents(course);
+  const current=new Set(notes.filter(n=>n.key&&!n.identityAmbiguous).map(n=>n.key));
+  const currentRolls=new Set(rolls.filter(r=>r.startKey&&!r.identityAmbiguous).map(r=>r.startKey));
+  const a=laneMeasureAtX(minX),b=laneMeasureAtX(maxX);
+  const u=a&&a.measure.mIdx+a.position,v=b&&b.measure.mIdx+b.position;
+  const span=Number.isFinite(u)&&Number.isFinite(v)&&Math.abs(u-v)>1e-8?
+    {lo:Math.min(u,v),hi:Math.max(u,v),inclusive:true}:null;
+  for(const note of state.hitScreenItems)
+    if(note.key&&current.has(note.key)&&note.x>=minX&&note.x<=maxX)nextNotes.add(note.key);
+  for(const roll of state.rollScreenItems)
+    if(roll.startKey&&currentRolls.has(roll.startKey)&&roll.spans.some(s=>s.right>=minX&&s.left<=maxX))nextRolls.add(roll.startKey);
+  // Strip stale identities left by a recalculated chart or an undo.
+  state.selectedKeys=new Set([...nextNotes].filter(k=>current.has(k)));
+  state.selectedRollKeys=new Set([...nextRolls].filter(k=>currentRolls.has(k)));
+  let exact=span;
+  if(additive){
+    if(prior&&span&&span.lo<=prior.hi+1e-8&&span.hi>=prior.lo-1e-8)
+      exact={lo:Math.min(prior.lo,span.lo),hi:Math.max(prior.hi,span.hi),inclusive:true};
+    else exact=null;
   }
-  for (const note of state.hitScreenItems) {
-    if (note.key && note.x >= minX && note.x <= maxX) {
-      state.selectedKeys.add(note.key);
-    }
+  // Preserve a range only if its ordinary-note membership matches (avoid
+  // silently overwriting unselected notes with reverse-scroll or ambiguous grids).
+  if(exact){
+    const inSpan=n=>{const pos=n.mIdx+n.sIdx/n.grid;return pos>=exact.lo-1e-8&&pos<=(exact.hi+1e-8);};
+    if(notes.some(n=>inSpan(n)!==state.selectedKeys.has(n.key)))exact=null;
   }
-  for (const roll of state.rollScreenItems) {
-    if (roll.startKey && roll.spans.some((span) => span.right >= minX && span.left <= maxX)) {
-      state.selectedRollKeys.add(roll.startKey);
-    }
-  }
+  rememberOverwriteRange(exact,course);
   updateSelectionUI();
 }
 
@@ -6341,6 +6682,7 @@ function groupDragStepDelta(start, end) {
 }
 
 function finishCanvasEdit(event) {
+  if(finishEditorPan(event,true))return;
   const drag = state.drag;
   if (!drag) return;
   const rect = event.currentTarget.getBoundingClientRect();
@@ -6463,7 +6805,21 @@ function finishCanvasEdit(event) {
 }
 
 function handleCanvasPointerDown(event) {
-  if (!state.data || event.button !== 0) return;
+  if(event.button===1){
+    event.preventDefault();
+    if(!selectionOperationReady())return;
+    const map=editorNavigationMap();
+    if(!map)return;
+    hideLaneContextMenu();cancelLaneWheel();
+    if(wavesurfer?.isPlaying())wavesurfer.pause();
+    const now=getCurrentTimeSec();
+    state.drag={kind:"pan",pointerId:event.pointerId,data:state.data,map,startClientX:event.clientX,
+      originDistance:laneDistanceAtTime(now,map),zoom:Number(document.getElementById("laneZoom").value)||DEFAULT_LANE_ZOOM,target:now,frame:0};
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.style.cursor="grabbing";
+    return;
+  }
+  if (!state.data || state.drag?.kind==="pan" || event.button !== 0) return;
   cancelLaneWheel();
   const canvas = document.getElementById("taikoCanvas");
   const rect = canvas.getBoundingClientRect();
@@ -6473,12 +6829,14 @@ function handleCanvasPointerDown(event) {
   if (wavesurfer?.isPlaying()) wavesurfer.pause();
 
   if (event.ctrlKey || event.metaKey) {
-    state.drag = {kind:"marquee",startX:x,startY:y,currentX:x,currentY:y,additive:event.shiftKey,moved:false};
+    const additive = Boolean(state.selectedKeys.size || state.selectedRollKeys.size || getOverwriteRange());
+    state.drag = {kind:"marquee",startX:x,startY:y,currentX:x,currentY:y,additive,moved:false};
     canvas.setPointerCapture(event.pointerId);
     event.preventDefault();
     return;
   }
-  if (state.activeTool === "grid") {
+  const note = findNoteAt(x, y);
+  if (state.activeTool === "grid" && !note) {
     const barline = findBarlineAt(x);
     if (!barline) return;
     const course = getActiveCourse();
@@ -6508,8 +6866,7 @@ function handleCanvasPointerDown(event) {
     return;
   }
 
-  const note = findNoteAt(x, y);
-  const roll = findRollAt(x, y);
+  const roll = note ? null : findRollAt(x, y);
   if (note?.identityAmbiguous || roll?.identityAmbiguous) {
     showToast("Multiple manual note positions collapse onto this display slot. Rebuild the chart before editing it.");
     return;
@@ -6549,8 +6906,8 @@ function handleCanvasPointerDown(event) {
   const selectedTarget = note
     ? state.selectedKeys.has(note.key)
     : roll && state.selectedRollKeys.has(roll.startKey);
-  // Grid and Erase have already returned above. A selected group can be
-  // moved in every other tool, including Don/Ka after Ctrl+drag selection.
+  // Grid barlines and Erase have already returned. Dragging a selected ordinary
+  // note in Grid mode moves its selection, not the barline underneath.
   if (selectedTarget && totalSel > 1) {
     state.drag = { kind: "group-move", startPoint: point, startX: x, currentPoint: point, moved: false };
     canvas.setPointerCapture(event.pointerId);
@@ -6594,6 +6951,7 @@ function handleCanvasPointerDown(event) {
 }
 
 function handleCanvasPointerMove(event) {
+  if(state.drag?.kind==="pan"){panEditorLane(event);return;}
   const canvas = event.currentTarget;
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
@@ -6605,7 +6963,7 @@ function handleCanvasPointerMove(event) {
     if (event.ctrlKey || event.metaKey) {
       canvas.style.cursor = "crosshair";
     } else if (state.activeTool === "grid") {
-      canvas.style.cursor = findBarlineAt(x) ? "ew-resize" : "default";
+      canvas.style.cursor = findNoteAt(x,y) ? "grab" : findBarlineAt(x) ? "ew-resize" : "default";
     } else if (state.activeTool === "select") {
       const roll = findRollAt(x, y);
       if (roll && (Math.abs(x - roll.x1) <= ROLL_EDGE_HIT_PX || Math.abs(x - roll.x2) <= ROLL_EDGE_HIT_PX)) {
@@ -6679,6 +7037,7 @@ function handleCanvasPointerMove(event) {
 
 function hideLaneContextMenu() {
   document.getElementById("laneContextMenu").hidden=true;
+  globalThis.TaikoRhythmPrinterUI?.hideSub();
 }
 function handleCanvasContextMenu(event) {
   event.preventDefault();
@@ -6698,14 +7057,16 @@ function handleCanvasContextMenu(event) {
     finishLocalNoteEdit();
     return;
   }
-  if(note?.key&&!state.selectedKeys.has(note.key))setSingleNoteSelection(note.key);
-  else if(roll?.startKey&&!state.selectedRollKeys.has(roll.startKey))setSingleRollSelection(roll.startKey);
+  const preserveSelection=state.selectedKeys.size>0||state.selectedRollKeys.size>0||!!getOverwriteRange();
+  if(!preserveSelection&&note?.key)setSingleNoteSelection(note.key);
+  else if(!preserveSelection&&roll?.startKey)setSingleRollSelection(roll.startKey);
   const menu=document.getElementById("laneContextMenu");
   for(const button of menu.querySelectorAll("[data-lane-action]")){
     const id=button.dataset.laneAction, target=document.getElementById(id);
-    button.disabled=id==="selection-adjustments"?state.selectedKeys.size===0:!target||target.disabled;
+    button.disabled=id==="advanced-selection"?false:id==="selection-adjustments"?state.selectedKeys.size===0:!target||target.disabled;
     if(target?.title)button.title=target.title;
   }
+  globalThis.TaikoRhythmPrinterUI?.refresh();
   menu.hidden=false;
   menu.style.left="0px";menu.style.top="0px";
   const w=menu.offsetWidth,h=menu.offsetHeight;
@@ -6719,7 +7080,10 @@ laneContextMenu.addEventListener("click",event=>{
   if(!button||button.disabled)return;
   hideLaneContextMenu();
   const id=button.dataset.laneAction;
-  if(id==="selection-adjustments"){
+  if(id==="advanced-selection"){
+    window.TaikoSidePanels?.open("selection");
+    document.getElementById("advancedSelectionScope").focus({preventScroll:true});
+  }else if(id==="selection-adjustments"){
     window.TaikoSidePanels?.open("selection");
     document.getElementById("selectionKa").focus({preventScroll:true});
   }else document.getElementById(id)?.click();
@@ -6733,7 +7097,7 @@ window.addEventListener("keydown",event=>{
   if(event.code==="Escape"){event.preventDefault();event.stopImmediatePropagation();hideLaneContextMenu();return;}
   if(["ArrowDown","ArrowUp"].includes(event.code)){
     event.preventDefault();event.stopImmediatePropagation();
-    const buttons=[...laneContextMenu.querySelectorAll("button:not(:disabled)")];
+    const buttons=[...laneContextMenu.querySelectorAll("button:not(:disabled)")].filter(b=>!b.closest("[hidden]"));
     const idx=buttons.indexOf(document.activeElement);
     if(buttons.length)buttons[(idx+(event.code==="ArrowDown"?1:-1)+buttons.length)%buttons.length].focus();
   }else if(event.code==="Enter"||event.code==="Space"){
@@ -6759,7 +7123,10 @@ taikoCanvas.addEventListener("pointerdown", handleCanvasPointerDown);
 taikoCanvas.addEventListener("pointermove", handleCanvasPointerMove);
 taikoCanvas.addEventListener("pointerleave", () => { state.hoverX = null; state.hoverY = null; });
 taikoCanvas.addEventListener("pointerup", finishCanvasEdit);
-taikoCanvas.addEventListener("pointercancel", () => {
+taikoCanvas.addEventListener("auxclick",event=>{if(event.button===1)event.preventDefault();});
+taikoCanvas.addEventListener("lostpointercapture",event=>{if(state.drag?.kind==="pan")finishEditorPan(event,false);});
+taikoCanvas.addEventListener("pointercancel", (event) => {
+  if(finishEditorPan(event,false))return;
   taikoCanvas.style.cursor = "default";
   state.drag = null;
   state.gridPreviewTimes = null;
@@ -6779,12 +7146,15 @@ taikoCanvas.addEventListener("wheel", (e) => {
   }
   const laneZoom = Number(document.getElementById("laneZoom").value) || DEFAULT_LANE_ZOOM;
   const pixels = delta * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? taikoCanvas.clientWidth : 1);
-  const speed = laneSpeedAtTime(getCurrentTimeSec());
-  const pixelsPerSecond = Math.max(45, Math.abs(laneZoom * speed / DEFAULT_HIGHWAY_SPEED));
-  const deltaSec = Math.max(-8,Math.min(8,pixels / pixelsPerSecond * .75));
-  const data = state.data;
-  const base = pendingLaneWheel?.data === data ? pendingLaneWheel.time : getCurrentTimeSec();
-  pendingLaneWheel = {data, time:Math.max(0,Math.min(getChartDuration(),base+deltaSec))};
+  const data=state.data;
+  const base=pendingLaneWheel?.data===data?pendingLaneWheel.time:getCurrentTimeSec();
+  const map=state.laneTimeMap;
+  const distanceDelta=pixels*DEFAULT_HIGHWAY_SPEED/laneZoom*.75;
+  const target=TaikoNavigation.monotonic(map)?TaikoNavigation.timeAtDistance(laneDistanceAtTime(base,map)+distanceDelta,map):
+    base+pixels/Math.max(45,Math.abs(laneZoom*laneSpeedAtTime(base)/DEFAULT_HIGHWAY_SPEED))*.75;
+  if(!Number.isFinite(target))return;
+  const deltaSec=Math.max(-30,Math.min(30,target-base));
+  pendingLaneWheel={data,time:Math.max(0,Math.min(getChartDuration(),base+deltaSec))};
   if (!laneWheelFrame) laneWheelFrame = requestAnimationFrame(() => {
     const pending = pendingLaneWheel;
     laneWheelFrame = 0; pendingLaneWheel = null;
@@ -6792,6 +7162,565 @@ taikoCanvas.addEventListener("wheel", (e) => {
   });
 }, { passive: false });
 
+for(const [id,kind] of [["btnFitSelection","selection"],["btnFitSection","section"],["btnFitSong","song"],["btnFitSongQuick","song"]])
+  document.getElementById(id).addEventListener("click",()=>fitEditorLane(kind));
+document.getElementById("btnAdvancedSelect").addEventListener("click",()=>applyAdvancedSelection(false));
+var comparisonCache=null;
+var comparisonGhosts=new Map();
+var motifPreviewStamp="";
+var motifPreviewData=null,motifPreviewCourse=null;
+var motifSourceStamp="";
+function comparisonSelectionSignature(){
+  return JSON.stringify([[...(state.selectedKeys||[])].sort(),[...(state.selectedRollKeys||[])].sort()]);
+}
+function comparisonSelectionRange(course){
+  return typeof getOverwriteRange==="function"?getOverwriteRange(course):null;
+}
+function burstSelectionGrid(){
+  return document.getElementById("advancedSelectionSubdivision")?.value||"auto";
+}
+function includeEighthBursts(){
+  return !!document.getElementById("advancedSelectionEighth")?.checked;
+}
+function ghostChoice(){
+  const key=String(state.songId||"")+"/"+String(state.importId||"");
+  if(!comparisonGhosts)comparisonGhosts=new Map();
+  if(!comparisonGhosts.has(key))comparisonGhosts.set(key,{course:null,enabled:false});
+  return comparisonGhosts.get(key);
+}
+function refreshGhostControls(){
+  const courses=state.data?.chart?.courses||[],choice=ghostChoice(),active=getActiveCourse();
+  if(!courses.some(c=>c.difficulty===choice.course)){
+    choice.course=courses.find(c=>c.difficulty!==active?.difficulty)?.difficulty||courses[0]?.difficulty||null;
+    if(!choice.course)choice.enabled=false;
+  }
+  const signature=courses.map(c=>c.difficulty).join("/");
+  for(const id of ["difficultyGhost","difficultyGhostQuick"]){
+    const select=document.getElementById(id);if(!select)continue;
+    if(select.dataset.signature!==signature||!select.options.length){
+      select.replaceChildren(...courses.map(c=>new Option(c.difficulty==="ura"?"Ura":COURSE_LABELS[c.difficulty]||c.difficulty,c.difficulty)));
+      select.dataset.signature=signature;
+    }
+    select.value=choice.course||"";select.disabled=!courses.length;
+  }
+  for(const id of ["btnDifficultyGhost","btnDifficultyGhostQuick"]){
+    const button=document.getElementById(id);if(!button)continue;
+    button.disabled=!courses.length;button.setAttribute("aria-pressed",String(choice.enabled));
+    button.style.background=choice.enabled?"#245967":"";
+    button.style.borderColor=choice.enabled?"#61b8cb":"";
+    button.style.color=choice.enabled?"#b3f3ff":"";
+    button.title=choice.enabled?"Ghost ON — click to hide. The same difficulty can be displayed.":"Ghost OFF — click to show the selected course.";
+  }
+}
+function selectGhostCourse(value){
+  const choice=ghostChoice();
+  if(!state.data?.chart?.courses?.some(c=>c.difficulty===value))return;
+  choice.course=value;choice.enabled=true;refreshGhostControls();
+}
+function toggleDifficultyGhost(){
+  const choice=ghostChoice();if(!choice.course)return;
+  choice.enabled=!choice.enabled;refreshGhostControls();
+}
+function motifPlayheadBar(course){
+  const times=getBaseBarlinesForCourse(course);
+  if(times.length<2)return -1;
+  const t=getCurrentTimeSec()-sectionDisplayOffset();
+  if(t<times[0]-.001||t>=times.at(-1)-1e-7)return -1;
+  return Math.floor(TaikoSelectionTools.timeUnit(times,t)+1e-7);
+}
+function motifInputs(course,selected){
+  const range=comparisonSelectionRange(course);
+  const bounds=TaikoComparison.motifBounds(selected.map(n=>n.mIdx),range,course.measures.length);
+  if(bounds.error)return bounds;
+  const mode=document.getElementById("motifDestinationMode").value;
+  const field=document.getElementById("motifDestination");
+  const target=mode==="playhead"?motifPlayheadBar(course):mode==="specific"?(field.value.trim()===""?NaN:Number(field.value)):bounds.last;
+  const count=Number(document.getElementById("motifCopies").value);
+  return {...TaikoComparison.motifDestination(bounds,target,count,course.measures.length),range,count,
+    variation:Number(document.getElementById("motifVariation").value),overwrite:document.getElementById("motifOverwrite").checked};
+}
+function refreshMotifPreview(){
+  const label=document.getElementById("motifPreview"),button=document.getElementById("btnRepeatMotif"),mode=document.getElementById("motifDestinationMode"),field=document.getElementById("motifDestination");
+  if(!label||!button||!mode||!field)return;
+  const course=getActiveCourse(),source=JSON.stringify([state.songId,state.importId,course?.difficulty,comparisonSelectionSignature()]);
+  if(source!==motifSourceStamp){
+    if(mode.value==="specific"){mode.value="next";field.value="";}
+    motifSourceStamp=source;
+  }
+  field.disabled=mode.value!=="specific";field.max=String(Math.max(0,(course?.measures.length||1)-1));
+  const stamp=JSON.stringify([source,state.editSeq,comparisonSelectionRange(course),mode.value,field.value,
+    document.getElementById("motifCopies").value,document.getElementById("motifVariation").value,document.getElementById("motifOverwrite").checked,
+    course&&mode.value==="playhead"?motifPlayheadBar(course):null]);
+  if(stamp===motifPreviewStamp&&motifPreviewData===state.data&&motifPreviewCourse===course)return;
+  motifPreviewStamp=stamp;motifPreviewData=state.data;motifPreviewCourse=course;button.disabled=true;
+  const fail=m=>{label.textContent=m;label.style.color="#d9a167";};
+  if(!course||!state.selectedKeys?.size)return fail("Select ordinary notes to define the source bars.");
+  if(state.selectedRollKeys?.size)return fail("Motif repetition supports ordinary hits only.");
+  const {notes,rolls}=computeFlattenedEvents(course);
+  const selected=notes.filter(n=>state.selectedKeys.has(n.key));
+  if(selected.length!==state.selectedKeys.size||selected.some(n=>n.identityAmbiguous||!n.key))return fail("Selection contains stale or ambiguous note positions.");
+  const plan=motifInputs(course,selected);
+  if(plan.error)return fail(plan.error);
+  const {first,last,width,target,stop}=plan;
+  const text="Source #"+first+"–#"+(last-1)+" ("+width+" bars) → Target #"+target+"–#"+(stop-1)+". ";
+  for(let i=0;i<stop-target;i++){
+    const a=course.measures[first+i%width],b=course.measures[target+i];
+    if(a.free_timing||b.free_timing||a.numerator!==b.numerator||a.denominator!==b.denominator)return fail(text+"Meter mismatch or free timing at #"+(target+i)+".");
+  }
+  const overlaps=(a,z)=>rolls.some(r=>r.mIdx<z&&r.endMIdx>=a);
+  if(overlaps(first,last)||overlaps(target,stop))return fail(text+"A roll/balloon touches source or target.");
+  const old=notes.filter(n=>n.mIdx>=target&&n.mIdx<stop).length;
+  if(old&&!plan.overwrite)return fail(text+old+" existing hits; enable Replace target bars.");
+  label.textContent=text+selected.length*plan.count+" copied hits; "+old+" replaced. Exact grid checked on Apply.";
+  label.style.color="#8fd1a1";button.disabled=false;
+}
+function refreshComparisonControls(){
+  refreshGhostControls();refreshMotifPreview();
+  const result=document.getElementById("selectionDnaResult");if(!result)return;
+  const active=getActiveCourse();
+  const stamp=JSON.stringify([state.songId,state.importId,active?.difficulty,state.editSeq,comparisonSelectionSignature(),burstSelectionGrid(),includeEighthBursts()]);
+  if(result.dataset.stamp!==stamp){result.textContent="Analyze selected notes and rolls.";result.dataset.stamp=stamp;}
+}
+// Sprint 15B: visual-only instrument lanes. The original drum data is never replaced.
+const midiFamilyLabels={drums:"Drums",guitar:"All Guitars",bass:"All Bass",keys:"All Keys / Synth",vocals:"All Vocals",percussion:"All Percussion",other:"All Other"};
+let instrumentReferenceData=null;
+function combinedInstrumentTracks(tracks){
+  const groups=[];
+  for(const role of ["guitar","bass","keys","vocals","percussion","other"]){
+    const members=tracks.filter(t=>t.role===role);
+    if(!members.length)continue;
+    const events=members.flatMap(t=>t.events).slice().sort((a,b)=>a.time_sec-b.time_sec);
+    const merged=[];
+    for(const event of events){
+      const previous=merged[merged.length-1];
+      // A family overlay represents coincident attacks once, preserving the
+      // longest actual note-off and strongest attack.
+      if(previous&&Math.abs(event.time_sec-previous.time_sec)<=0.008){
+        previous.duration_sec=Math.max(previous.duration_sec,event.time_sec+event.duration_sec-previous.time_sec);
+        previous.velocity=Math.max(previous.velocity,event.velocity);
+      }else merged.push({...event});
+    }
+    groups.push({id:"family:"+role,role,name:midiFamilyLabels[role],events:merged});
+  }
+  return groups;
+}
+
+function midiDevelopmentControls(prefix,spec,disabled){TaikoProfiles.midiDevelopmentControls(prefix,spec,disabled);}
+function bindMidiDevelopment(prefix,handler){TaikoProfiles.bindMidiDevelopment(prefix,handler);}
+
+function paintQuickMidiRouting(ov){
+  const panel=document.getElementById("cbMidiRows"),status=document.getElementById("cbMidiStatus");
+  if(!panel||!status)return;
+  const tracksOpen=panel.querySelector("details")?.open||false;
+  panel.replaceChildren();
+  const enabled=document.getElementById("cbMidiEnabled"),preset=document.getElementById("cbMidiPreset"),
+        blend=document.getElementById("cbMidiBlend"),data=instrumentReferenceData;
+  const spec=ov?.midi_routing;
+  enabled.checked=!!spec;blend.value=spec?.blend_mode||"simultaneous";
+  const disabled=!state.data||!!state.importId||!data||!!chartBuilderDraft?.applying;
+  enabled.disabled=disabled;preset.disabled=disabled;blend.disabled=disabled;
+  midiDevelopmentControls("cbMidi",spec,disabled||!!(spec&&spec.sha256!==data?.sha256));
+  if(disabled){status.textContent="Verified MIDI inventory required for song-wide routing.";return;}
+  if(spec&&spec.sha256!==data.sha256){
+    status.textContent="Saved routing belongs to another MIDI. Choose a routing preset or turn it off.";
+    blend.disabled=true;return;
+  }
+  const draft=structuredClone(spec||{sha256:data.sha256,selected_ids:data.tracks.map(t=>t.id),
+    role_weights:Object.fromEntries(Object.keys(midiFamilyLabels).map(r=>[r,r==="drums"?100:0])),
+    track_weights:{},blend_mode:"simultaneous"});
+  status.textContent=spec?"Song-wide MIDI routing · explicit section rules take precedence.":"Legacy sources active · adjust a weight to enable MIDI routing.";
+  const commit=()=>stageQuickMidiRouting(draft);
+  const control=(value,change,title)=>{
+    const wrap=document.createElement("span"),input=document.createElement("input"),n=document.createElement("span");
+    wrap.style.cssText="display:flex;gap:5px;align-items:center";
+    input.type="range";input.min=0;input.max=100;input.step=5;input.value=value;input.style.width="90px";input.title=title;input.setAttribute("aria-label",title);
+    n.textContent=value+"%";input.addEventListener("input",()=>{n.textContent=input.value+"%";});
+    input.addEventListener("change",()=>{change(+input.value);commit();});wrap.append(input,n);return wrap;
+  };
+  const line=(name,members,value,change,title)=>{
+    const row=document.createElement("div"),label=document.createElement("label"),cb=document.createElement("input");
+    row.style.cssText="display:flex;justify-content:space-between;gap:7px;align-items:center";
+    cb.type="checkbox";cb.title="Include selected tracks; zero weight excludes the family or track.";cb.checked=members.every(t=>draft.selected_ids.includes(t.id));
+    cb.indeterminate=!cb.checked&&members.some(t=>draft.selected_ids.includes(t.id));
+    cb.addEventListener("change",()=>{const ids=new Set(draft.selected_ids);for(const t of members)cb.checked?ids.add(t.id):ids.delete(t.id);
+      draft.selected_ids=[...ids];commit();});
+    label.append(cb,document.createTextNode(" "+name));row.append(label,control(value,change,title));return row;
+  };
+  for(const role of Object.keys(midiFamilyLabels)){
+    const members=data.tracks.filter(t=>t.role===role);
+    if(members.length)panel.append(line(midiFamilyLabels[role]+" ("+members.length+")",members,draft.role_weights[role]??100,v=>draft.role_weights[role]=v,"Family inclusion after combining duplicate attacks. 0 excludes this family."));
+  }
+  const detail=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Individual tracks";detail.open=tracksOpen;detail.append(summary);
+  for(const t of data.tracks)detail.append(line(instrumentReferenceLabel(t),[t],draft.track_weights[t.id]??100,v=>draft.track_weights[t.id]=v,"Individual track inclusion before family weighting. 0 excludes this track."));
+  panel.append(detail);
+}
+function stageQuickMidiRouting(spec){
+  const draft=beginChartBuilderDraft();
+  if(!draft||draft.applying)return;
+  setChartBuilderLiveEnabled(false);
+  draft.overrides.midi_routing=structuredClone(spec);draft.routingChanged=true;draft.arrangementChanged=true;
+  paintQuickMidiRouting(draft.overrides);invalidateChartBuilderPreview();
+  updateChartBuilderStatus("Song-wide MIDI source changes staged — all existing courses will rebuild.");
+}
+function quickMidiPreset(value){
+  try{return TaikoProfiles.midiPreset(value,instrumentReferenceData);}
+  catch(error){showToast(error.message);return undefined;}
+}
+bindMidiDevelopment("cbMidi",(field,value)=>{
+  const spec=structuredClone((chartBuilderDraft?.overrides||state.data?.overrides)?.midi_routing||quickMidiPreset("drums"));
+  if(!spec)return;spec[field]=value;stageQuickMidiRouting(spec);
+});
+document.getElementById("cbMidiEnabled").addEventListener("change",e=>{
+  if(!e.target.checked)stageQuickMidiRouting(null);
+  else {const spec=quickMidiPreset("drums");if(spec!==undefined)stageQuickMidiRouting(spec);else paintQuickMidiRouting(chartBuilderDraft?.overrides||state.data?.overrides);}
+});
+document.getElementById("cbMidiPreset").addEventListener("change",e=>{
+  const value=e.target.value;e.target.value="";
+  if(!value)return;
+  const spec=quickMidiPreset(value);
+  if(spec!==undefined)stageQuickMidiRouting(spec);
+});
+document.getElementById("cbMidiBlend").addEventListener("change",e=>{
+  const spec=structuredClone((chartBuilderDraft?.overrides||state.data?.overrides)?.midi_routing||quickMidiPreset("drums"));
+  if(!spec)return;spec.blend_mode=e.target.value;stageQuickMidiRouting(spec);
+});
+
+let sectionMidiDraft=null, sectionMidiAdjustment=null, sectionMidiInherited=null;
+let sectionMidiDirty=false, sectionMidiKey="", sectionMidiOwner=null;
+const sectionMidiMode=()=>document.getElementById("secMidiMode");
+function sectionMidiContext(){
+  const overrides=state.data?.overrides;
+  const sec=overrides?.sections?.[state.selectedSectionIdx];
+  const diff=document.getElementById("diffSelect").value;
+  return {sec,diff,local:TaikoSectionMidi.courseRule(sec,diff,overrides),global:overrides?.midi_routing};
+}
+function populateSectionMidiRouting(force=false){
+  const mode=sectionMidiMode();if(!mode)return;
+  const {sec,diff,local,global}=sectionMidiContext();
+  const key=(state.songId||"")+":"+state.selectedSectionIdx+":"+diff;
+  if(sectionMidiDirty&&sectionMidiKey===key&&sectionMidiOwner===sec){paintSectionMidiRouting();return;}
+  sectionMidiKey=key;sectionMidiOwner=sec;sectionMidiDirty=false;
+  mode.disabled=!sec||!!state.importId;
+  mode.value=local?.midi_routing_mode||"inherit";
+  sectionMidiAdjustment=local?.midi_routing_adjustment?structuredClone(local.midi_routing_adjustment):null;
+  sectionMidiInherited=null;sectionMidiDraft=null;
+  try{
+    sectionMidiInherited=TaikoSectionMidi.resolve(sec,global);
+    sectionMidiDraft=TaikoSectionMidi.resolve(local,sectionMidiInherited);
+  }catch(error){
+    // Do not quietly replace a stale or unresolved override on load.
+    if(mode.value==="tracks")sectionMidiDraft=structuredClone(local?.midi_routing||null);
+  }
+  paintSectionMidiRouting();
+}
+function newSectionMidiDraft(){
+  const data=instrumentReferenceData;
+  if(!data)return false;
+  if(!sectionMidiDraft||sectionMidiDraft.sha256!==data.sha256){
+    sectionMidiDraft={sha256:data.sha256,selected_ids:data.tracks.map(t=>t.id),
+      role_weights:Object.fromEntries(Object.keys(midiFamilyLabels).map(r=>[r,r==="drums"?100:0])),track_weights:{},blend_mode:"simultaneous"};
+  }
+  return true;
+}
+function readSectionMidiRouting(){
+  const mode=sectionMidiMode()?.value||"inherit";
+  return {midi_routing_mode:mode,
+    midi_routing:mode==="tracks"?structuredClone(sectionMidiDraft):null,
+    midi_routing_adjustment:mode==="adjust"?structuredClone(sectionMidiAdjustment):null};
+}
+function setSectionMidiValue(field,value,key=null){
+  if(!sectionMidiDraft)return;
+  if(sectionMidiMode().value==="adjust"){
+    if(!sectionMidiAdjustment||!sectionMidiInherited)return;
+    TaikoSectionMidi.set(sectionMidiAdjustment,field,value,key);
+    sectionMidiDraft=TaikoSectionMidi.resolvePatch(sectionMidiInherited,sectionMidiAdjustment);
+  }else{
+    if(key!=null)sectionMidiDraft[field][key]=value;
+    else sectionMidiDraft[field]=structuredClone(value);
+  }
+  sectionMidiDirty=true;
+  document.getElementById("secMidiStatus").textContent="Routing changes staged · Rebuild Section to apply.";
+}
+function paintSectionMidiRouting(){
+  const mode=sectionMidiMode(),data=instrumentReferenceData;
+  if(!mode)return;
+  const panel=document.getElementById("secMidiRows"),status=document.getElementById("secMidiStatus");
+  const preset=document.getElementById("secMidiPreset"),reset=document.getElementById("secMidiResetAdjust");
+  const tracksOpen=panel.querySelector("details")?.open||false;
+  panel.replaceChildren();
+  preset.disabled=mode.disabled||!data;
+  reset.disabled=mode.disabled||mode.value!=="adjust"||!sectionMidiInherited||!data;
+  mode.querySelector('option[value="adjust"]').disabled=!data||sectionMidiInherited?.sha256!==data.sha256;
+  const blend=document.getElementById("secMidiBlend"),editable=["tracks","adjust"].includes(mode.value);
+  const verified=!!(data&&sectionMidiDraft&&sectionMidiDraft.sha256===data.sha256);
+  const enabled=!mode.disabled&&editable&&verified;
+  blend.disabled=!enabled;blend.value=sectionMidiDraft?.blend_mode||"simultaneous";
+  midiDevelopmentControls("secMidi",sectionMidiDraft,!enabled);
+  if(mode.value==="adjust"){
+    for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
+      const label=document.getElementById("secMidi"+suffix+"Value");
+      if(label&&sectionMidiAdjustment?.[field]!=null)label.textContent+=" *";
+    }
+  }
+  if(mode.disabled){status.textContent="Select a section to edit its routing.";return;}
+  if(mode.value==="legacy"){status.textContent="Legacy rhythm controls active for this course.";return;}
+  if(!data){status.textContent="Verified MIDI tracks not available. Full build may be needed.";return;}
+  if(!verified){
+    status.textContent=mode.value==="inherit"&&!sectionMidiDraft?
+      "No inherited MIDI track routing. Choose Custom MIDI tracks to enable it.":
+      "No matching MIDI route. Choose a custom preset or restore the inherited route.";
+    return;
+  }
+  status.textContent=mode.value==="inherit"?"Inherits shared section / song routing. Choose Adjust for local changes.":
+    mode.value==="adjust"?"Only edited values override the inherited route. Reset an individual weight or all adjustments to inherit again.":
+    "Independent track selection and weights for this course and section.";
+  if(mode.value==="adjust"&&sectionMidiAdjustment){
+    const changed=[];
+    if(sectionMidiAdjustment.selected_ids!=null)changed.push("selection");
+    if(Object.keys(sectionMidiAdjustment.role_weights||{}).length)changed.push("family weights");
+    if(Object.keys(sectionMidiAdjustment.track_weights||{}).length)changed.push("track weights");
+    for(const [field,label] of [["blend_mode","blend"],["instrument_development","bursts"],["instrument_phrasing","phrasing"],["handoff_support","handoff accents"],["sustain_rolls","sustain rolls"]]){
+      if(sectionMidiAdjustment[field]!=null)changed.push(label);
+    }
+    status.textContent+=" · Overrides: "+(changed.join(", ")||"none");
+  }
+  const control=(field,key,value,title)=>{
+    const wrap=document.createElement("span"),slider=document.createElement("input"),label=document.createElement("span");
+    wrap.style.cssText="display:flex;align-items:center;gap:5px";
+    slider.type="range";slider.min=0;slider.max=100;slider.step=5;slider.value=value;slider.style.width="100px";slider.title=title;slider.disabled=!enabled;
+    slider.setAttribute("aria-label",title);
+    const overridden=()=>mode.value==="adjust"&&Object.hasOwn(sectionMidiAdjustment?.[field]||{},key);
+    const updateLabel=()=>{label.textContent=slider.value+"%"+(overridden()?" *":"");};
+    const undo=document.createElement("button");undo.type="button";undo.textContent="↺";
+    undo.title="Inherit this weight again";undo.setAttribute("aria-label",undo.title);undo.hidden=mode.value!=="adjust";undo.disabled=!enabled||!overridden();
+    slider.addEventListener("input",()=>{label.textContent=slider.value+"%";});
+    slider.addEventListener("change",()=>{setSectionMidiValue(field,+slider.value,key);updateLabel();undo.disabled=!overridden();});
+    undo.addEventListener("click",()=>{TaikoSectionMidi.clear(sectionMidiAdjustment,field,key);sectionMidiDraft=TaikoSectionMidi.resolvePatch(sectionMidiInherited,sectionMidiAdjustment);sectionMidiDirty=true;paintSectionMidiRouting();});
+    updateLabel();wrap.append(slider,label,undo);return wrap;
+  };
+  const checkbox=(members,labelText)=>{
+    const label=document.createElement("label"),cb=document.createElement("input");
+    cb.type="checkbox";cb.checked=members.every(t=>sectionMidiDraft.selected_ids.includes(t.id));
+    cb.indeterminate=!cb.checked&&members.some(t=>sectionMidiDraft.selected_ids.includes(t.id));
+    cb.disabled=!enabled;cb.title="Include these MIDI tracks in section routing; zero weight still excludes a selected source.";
+    cb.addEventListener("change",()=>{const ids=new Set(sectionMidiDraft.selected_ids);for(const t of members)cb.checked?ids.add(t.id):ids.delete(t.id);setSectionMidiValue("selected_ids",[...ids]);paintSectionMidiRouting();});
+    label.append(cb,document.createTextNode(" "+labelText));return label;
+  };
+  for(const role of Object.keys(midiFamilyLabels)){
+    const rows=data.tracks.filter(t=>t.role===role);if(!rows.length)continue;
+    const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px";
+    row.append(checkbox(rows,midiFamilyLabels[role]),control("role_weights",role,sectionMidiDraft.role_weights[role]??100,"Family inclusion after duplicate attacks are combined. 0 excludes this family."));panel.append(row);
+  }
+  const details=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Individual MIDI tracks";details.open=tracksOpen;details.append(summary);
+  for(const t of data.tracks){
+    const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px";
+    row.append(checkbox([t],instrumentReferenceLabel(t)),control("track_weights",t.id,sectionMidiDraft.track_weights[t.id]??100,"Individual track inclusion before family weighting. 0 excludes this track."));details.append(row);
+  }
+  panel.append(details);
+}
+bindMidiDevelopment("secMidi",(field,value)=>{
+  setSectionMidiValue(field,value);paintSectionMidiRouting();
+});
+document.getElementById("secMidiBlend").addEventListener("change",e=>{
+  setSectionMidiValue("blend_mode",e.target.value);paintSectionMidiRouting();
+});
+document.getElementById("secMidiMode").addEventListener("change",()=>{
+  const mode=sectionMidiMode();sectionMidiDirty=true;
+  if(mode.value==="adjust"){
+    if(!sectionMidiInherited||sectionMidiInherited.sha256!==instrumentReferenceData?.sha256){
+      mode.value="inherit";sectionMidiDraft=sectionMidiInherited?structuredClone(sectionMidiInherited):null;
+      showToast("Enable verified song MIDI routing before choosing Adjust.");
+    }else{
+      sectionMidiAdjustment=TaikoSectionMidi.adjustment(sectionMidiInherited);
+      sectionMidiDraft=TaikoSectionMidi.resolvePatch(sectionMidiInherited,sectionMidiAdjustment);
+    }
+  }else if(mode.value==="inherit"){
+    sectionMidiAdjustment=null;sectionMidiDraft=sectionMidiInherited?structuredClone(sectionMidiInherited):null;
+  }else if(mode.value==="tracks"){
+    sectionMidiAdjustment=null;newSectionMidiDraft();
+  }else{sectionMidiAdjustment=null;sectionMidiDraft=null;}
+  paintSectionMidiRouting();
+});
+document.getElementById("secMidiResetAdjust").addEventListener("click",()=>{
+  if(sectionMidiMode().value!=="adjust"||!sectionMidiInherited)return;
+  sectionMidiAdjustment=TaikoSectionMidi.adjustment(sectionMidiInherited);
+  sectionMidiDraft=TaikoSectionMidi.resolvePatch(sectionMidiInherited,sectionMidiAdjustment);
+  sectionMidiDirty=true;paintSectionMidiRouting();
+});
+document.getElementById("secMidiPreset").addEventListener("change",e=>{
+  const value=e.target.value;e.target.value="";
+  if(!value||!instrumentReferenceData)return;
+  let spec;
+  try{spec=TaikoProfiles.midiPreset(value,instrumentReferenceData);}
+  catch(error){showToast(error.message);return;}
+  sectionMidiDraft=spec;sectionMidiAdjustment=null;
+  sectionMidiMode().value=spec?"tracks":"legacy";
+  sectionMidiDirty=true;paintSectionMidiRouting();
+});
+
+let instrumentReferenceToken=0, instrumentReferenceTracks=[], instrumentReferenceId="drums";
+function instrumentReferenceLabel(track){
+  return track.name+" · "+track.role+" [T"+(track.track_index+1)+"/Ch"+track.channel+"]";
+}
+function resetInstrumentReferences(){
+  instrumentReferenceToken++;
+  instrumentReferenceTracks=[];instrumentReferenceData=null;instrumentReferenceId="drums";
+  const select=document.getElementById("instrumentReferenceSelect");
+  select.replaceChildren(new Option("Drums (combined)","drums"),new Option("Off","off"));
+  select.value="drums";
+  select.title="Aligned MIDI reference. Drum reference audio is unchanged.";
+  populateSectionMidiRouting(true);
+  paintQuickMidiRouting(chartBuilderDraft?.overrides||state.data?.overrides);
+}
+async function loadInstrumentReferences(songId){
+  resetInstrumentReferences();
+  if(!songId||state.importId)return;
+  const token=instrumentReferenceToken;
+  const select=document.getElementById("instrumentReferenceSelect");
+  select.title="Loading aligned MIDI tracks…";
+  try{
+    const response=await fetch("/api/editor/instrument-references/"+encodeURIComponent(songId));
+    if(!response.ok)throw Error("HTTP "+response.status);
+    const data=await response.json();
+    if(token!==instrumentReferenceToken||state.songId!==songId)return;
+    if(data.status!=="aligned"){
+      select.title=data.message||"Individual MIDI references unavailable.";
+      const unavailable=new Option("Individual tracks unavailable","unavailable");unavailable.disabled=true;select.append(unavailable);
+      window.TaikoDiagnostics?.log("editor","Instrument reference: "+select.title,songId);
+      return;
+    }
+    instrumentReferenceData=data;
+    instrumentReferenceTracks=[...combinedInstrumentTracks(data.tracks||[]),...(data.tracks||[])];
+    select.replaceChildren(new Option("Drums (combined)","drums"));
+    for(const track of instrumentReferenceTracks){
+      track.events.sort((a,b)=>a.time_sec-b.time_sec);
+      let furthest=-Infinity;
+      track.endPrefix=track.events.map(e=>furthest=Math.max(furthest,e.time_sec+e.duration_sec));
+      const option=new Option(track.id.startsWith("family:")?track.name:instrumentReferenceLabel(track),track.id);
+      select.append(option);
+    }
+    select.append(new Option("Off","off"));
+    populateSectionMidiRouting(true);
+    paintQuickMidiRouting(chartBuilderDraft?.overrides||state.data?.overrides);
+    select.title="Verified aligned MIDI tracks. Read-only; changes neither chart nor reference audio.";
+    let saved="drums";
+    try{saved=localStorage.getItem("taikolab-instrument-reference:"+songId)||"drums";}catch(_){}
+    if([...select.options].some(o=>o.value===saved)) instrumentReferenceId=select.value=saved;
+  }catch(e){
+    if(token!==instrumentReferenceToken||state.songId!==songId)return;
+    select.title="Instrument reference unavailable: "+e.message;
+  }
+}
+function drawInstrumentReference(ctx,xForTime,W,ghostY,laneZoom){
+  const track=instrumentReferenceTracks.find(t=>t.id===instrumentReferenceId);
+  if(!track||instrumentReferenceId==="off")return;
+  const colors={bass:"#e9b65e",guitar:"#e49c66",vocals:"#bf9de8",keys:"#71c9db",drums:"#72c8a4",percussion:"#72c8a4",other:"#a3b7ca"};
+  const color=colors[track.role]||colors.other;
+  const radius=Math.max(1,5*Math.min(1,laneZoom/180));
+  ctx.save();ctx.fillStyle=color;ctx.strokeStyle=color;
+  // Binary-search the first interval that can reach the left edge, including
+  // a sustained note whose onset is outside the current viewport.
+  let lo=0,hi=track.events.length;
+  while(lo<hi){const m=(lo+hi)>>1;if(xForTime(track.endPrefix[m])<-10)lo=m+1;else hi=m;}
+  for(let i=lo;i<track.events.length;i++){
+    const hit=track.events[i];
+    if(xForTime(hit.time_sec)>W+10)break;
+    const x=xForTime(hit.time_sec), end=xForTime(hit.time_sec+hit.duration_sec);
+    if(Math.max(x,end)<-10||Math.min(x,end)>W+10)continue;
+    // Sustained vocals and other pitched instruments use true MIDI note-off intervals.
+    if(hit.duration_sec>0&&Math.abs(end-x)>radius*2){
+      ctx.globalAlpha=0.38;ctx.fillRect(Math.max(0,Math.min(x,end)),ghostY-radius*.45,
+        Math.max(0,Math.min(W,Math.max(x,end))-Math.max(0,Math.min(x,end))),Math.max(2,radius*.9));
+    }
+    if(x>=-10&&x<=W+10){
+      ctx.globalAlpha=.83;ctx.beginPath();ctx.arc(x,ghostY,radius,0,Math.PI*2);ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+document.getElementById("instrumentReferenceSelect").addEventListener("change",e=>{
+  instrumentReferenceId=e.target.value;
+  if(state.songId&&!state.importId){try{localStorage.setItem("taikolab-instrument-reference:"+state.songId,instrumentReferenceId);}catch(_){}}
+});
+
+function drawDifficultyGhost(ctx,xForTime,W,H,ghostY){
+  const choice=ghostChoice();if(!choice.enabled)return;
+  const difficulty=choice.course;
+  const course=state.data?.chart?.courses?.find(c=>c.difficulty===difficulty);
+  if(!course||getVisibleChartBuilderPreview())return;
+  const offset=state.importId?0:(state.data?.overrides?.global_offset_ms||0)/1000;
+  if(!comparisonCache||comparisonCache.course!==course||comparisonCache.seq!==state.editSeq||comparisonCache.offset!==offset)
+    comparisonCache={course,seq:state.editSeq,offset,...TaikoComparison.ghostEvents(course,offset)};
+  const y=Math.min(H-19,ghostY+19);
+  ctx.save();ctx.globalAlpha=.8;ctx.lineWidth=1;
+  for(const r of comparisonCache.rolls){
+    const a=xForTime(r.start),b=xForTime(r.end);if(Math.max(a,b)<0||Math.min(a,b)>W)continue;
+    ctx.strokeStyle="#d6b454";ctx.beginPath();ctx.moveTo(a,y);ctx.lineTo(b,y);ctx.stroke();
+  }
+  for(const n of comparisonCache.hits){
+    const x=xForTime(n.time);if(x<-5||x>W+5)continue;
+    ctx.strokeStyle=n.code%2?"#f47761":"#64b5f6";
+    ctx.beginPath();ctx.arc(x,y,n.code>=3?4:2.5,0,Math.PI*2);ctx.stroke();
+  }
+  ctx.fillStyle="#a5b9d0";ctx.font="10px sans-serif";ctx.fillText((COURSE_LABELS[difficulty]||difficulty).toUpperCase()+" · COURSE GHOST (READ ONLY)",12,Math.min(H-4,y+13));
+  ctx.restore();
+}
+function analyzeSelectionDna(){
+  const course=getActiveCourse();if(!course)return;
+  const {notes,rolls}=computeFlattenedEvents(course);
+  const exact=comparisonSelectionRange(course);
+  const offset=state.importId?0:(state.data?.overrides?.global_offset_ms||0)/1000;
+  let seconds=null;
+  if(exact){
+    const times=getBaseBarlinesForCourse(course);
+    const at=u=>{const i=Math.floor(u);return i>=times.length-1?times.at(-1):times[i]+(u-i)*(times[i+1]-times[i]);};
+    const a=at(exact.lo),b=at(exact.hi);if(Number.isFinite(a)&&Number.isFinite(b)&&b>a)seconds=[a+offset,b+offset];
+  }
+  const den=burstSelectionGrid();
+  const d=TaikoComparison.dna(notes,rolls,state.selectedKeys,state.selectedRollKeys,course.measures,den,TaikoNavigation,seconds,includeEighthBursts());
+  document.getElementById("selectionDnaResult").textContent=!d.hits&&!d.rolls?"No notes or rolls selected.":
+    d.hits+" hits · "+d.rolls+" rolls · "+d.big+" big · "+(d.hits?Math.round(d.ka/d.hits*100):0)+"% Ka\n"+
+    d.duration.toFixed(2)+" s · Avg NPS "+(d.avg===null?"—":d.avg.toFixed(2))+" · Peak 1s "+d.peak+"\n"+
+    (den==="auto"?"Auto":"1/"+den)+" groups: "+d.groups[2]+" doubles · "+d.groups[3]+" triples · "+d.groups[4]+" quads · "+d.groups[5]+" streams"+
+    (d.partial?" · "+d.partial+" partial groups excluded":"");
+}
+async function repeatSelectedMotif(){
+  if(!selectionOperationReady())return;
+  if(!globalThis.TaikoSelectionTools?.planWrites||!globalThis.TaikoComparison?.motifPlan)return showToast("Exact selection tools unavailable; motif repetition disabled.");
+  if(state.selectedRollKeys.size)return showToast("Motif repetition currently supports ordinary hits only.");
+  if(typeof activeSelectedNotes!=="function")return showToast("Selection editing helper unavailable.");
+  const active=activeSelectedNotes();if(!active||!active.selected.length)return showToast("Select ordinary notes first.");
+  const {course,selected}=active, data=state.data, seq=state.editSeq, signature=comparisonSelectionSignature();
+  const keys=new Set(selected.map(n=>TaikoSelectionTools.key(course.difficulty,n.mIdx,n.sIdx,n.grid)));
+  const options=motifInputs(course,selected);if(options.error)return showToast(options.error);
+  const range=options.range;
+  const plan=TaikoComparison.motifPlan(TaikoSelectionTools,course,keys,range,options.target,options.count,options.variation,options.overwrite,data.overrides.note_edits);
+  if(plan.error)return showToast(plan.error);
+  if(!await labConfirm("Repeat selected motif?",
+    "Source #"+plan.first+"–#"+(plan.last-1)+" → target #"+plan.target+"–#"+(plan.stop-1)+
+    ". Copy "+plan.copied+" hits ("+plan.flipped+" recolored); remove "+plan.removed+" existing destination hits. Whole destination bars are replaced, including rests. Source and other difficulties remain unchanged. One undo step.","Repeat motif"))return;
+  if(state.data!==data||state.editSeq!==seq||getActiveCourse()!==course||signature!==comparisonSelectionSignature()||!selectionOperationReady())return;
+  saveUndoPoint("Repeat selected motif");
+  Object.assign(data.overrides.note_edits ||= {},plan.patch);
+  for(const [i,notes] of plan.arrays)course.measures[i].notes=notes;
+  finishLocalNoteEdit();
+  if(range){rememberOverwriteRange(range,course);updateSelectionUI();}
+  showToast("Repeated motif: "+plan.copied+" hits, "+plan.flipped+" recolored.");
+}
+
+document.getElementById("btnAdvancedInvert").addEventListener("click",()=>applyAdvancedSelection(true));
+document.getElementById("btnSelectionDna").addEventListener("click",analyzeSelectionDna);
+document.getElementById("btnRepeatMotif").addEventListener("click",repeatSelectedMotif);
+document.getElementById("advancedSelectionSubdivision").addEventListener("change",refreshComparisonControls);
+document.getElementById("advancedSelectionEighth").addEventListener("change",refreshComparisonControls);
+for(const id of ["difficultyGhost","difficultyGhostQuick"])
+  document.getElementById(id).addEventListener("change",e=>selectGhostCourse(e.target.value));
+for(const id of ["btnDifficultyGhost","btnDifficultyGhostQuick"])
+  document.getElementById(id).addEventListener("click",toggleDifficultyGhost);
+for(const id of ["motifDestinationMode","motifDestination","motifCopies","motifVariation","motifOverwrite"]){
+  document.getElementById(id).addEventListener("change",refreshMotifPreview);
+  document.getElementById(id).addEventListener("input",refreshMotifPreview);
+}
 const laneScroll = document.getElementById("laneScroll");
 laneScroll.addEventListener("pointerdown", () => { state.scrubbingLane = true; });
 laneScroll.addEventListener("input", (e) => {
@@ -6952,6 +7881,7 @@ document.getElementById("btnSendSection").addEventListener("click",()=>{
   const sec=state.data?.overrides?.sections?.[state.selectedSectionIdx];if(sec)sendChartRange(sec);
 });
 document.getElementById("btnSmallSelection").addEventListener("click",()=>applySelectionColorAdjustments(false,true));
+document.getElementById("btnBigSelection").addEventListener("click",()=>applySelectionColorAdjustments(false,false,true));
 document.getElementById("btnApplyKaBalance").addEventListener("click",()=>applySelectionColorAdjustments());
 document.getElementById("btnShuffleKaBalance").addEventListener("click",()=>applySelectionColorAdjustments(true));
 document.getElementById("btnApplySelectionComplexity").addEventListener("click",applySelectionRhythm);
@@ -7050,7 +7980,7 @@ function getVisibleChartBuilderPreview() {
   return null;
 }
 
-function beginChartBuilderDraft() {
+function beginChartBuilderDraft(showControls = true) {
   if (!state.data || state.importId || state.rebuildInFlight || editorBusy || state.tapArmed || state.drag) {
     showToast("Wait for the current operation, or open a generated song.");
     return null;
@@ -7071,14 +8001,15 @@ function beginChartBuilderDraft() {
       timer: null,
     };
     state.previewHighwaySpeed = null;
+    renderRegions(true);
   }
   // A pending draft must always expose the controls required to resolve it.
-  setChartBuilderVisible(true);
+  if(showControls)setChartBuilderVisible(true);
   return chartBuilderDraft;
 }
 
 function chartBuilderScope() {
-  if (chartBuilderDraft?.horiChanged) return null;
+  if (chartBuilderDraft?.horiChanged || chartBuilderDraft?.routingChanged || chartBuilderDraft?.studioHandoff) return null;
   return document.getElementById("chartBuilderLiveScope").value === "current"
     ? [chartBuilderDraft?.diff || document.getElementById("diffSelect").value] : null;
 }
@@ -7090,14 +8021,14 @@ function chartBuilderCurrent(draft, version) {
 
 function updateChartBuilderStatus(message = "") {
   const draft = chartBuilderDraft;
-  if (draft) setChartBuilderVisible(true);
+  if (draft && (!draft.studioHandoff || draft.studioHandoff.showControls)) setChartBuilderVisible(true);
   const laneSpeed = document.getElementById("laneHighwaySpeed");
   if (laneSpeed && state.data && !state.importId) {
     laneSpeed.disabled = Boolean(draft || state.rebuildInFlight);
   }
   const scope = document.getElementById("chartBuilderLiveScope");
-  scope.disabled = Boolean(draft?.horiChanged || draft?.applying);
-  if (draft?.horiChanged) scope.value = "all";
+  scope.disabled = Boolean(draft?.horiChanged || draft?.routingChanged || draft?.applying);
+  if (draft?.horiChanged || draft?.routingChanged) scope.value = "all";
   TaikoHoriUI.disable(Boolean(draft?.applying));
   const status = document.getElementById("chartBuilderPendingStatus");
   if(message)editorDiagnostic(window.TaikoDiagnostics?.classify(message,"rebuild")||"rebuild",message);
@@ -7136,14 +8067,14 @@ function stageChartControl(id) {
   }
   if (id === "ctrlHighwaySpeed") {
     const speed = Number(document.getElementById("ctrlHighwaySpeed").value);
-    draft.overrides.target_highway_speed = speed;
+    setCourseHighwayTarget(draft.overrides,draft.diff,speed);
   } else {
     // Read the existing controls into a copy, then stage only the field actually edited.
     const values = JSON.parse(JSON.stringify(draft.overrides));
     applyChartControlsToOverrides(values);
     const fields = {
       ctrlBigNote:"big_note_threshold", ctrlQuietThreshold:"quiet_guitar_rms_threshold",
-      ctrlQuietBehavior:"quiet_guitar_behavior", ctrlCourseRolls:"fill_roll_density_by_course",
+      ctrlQuietBehavior:"quiet_guitar_behavior", ctrlCourseRolls:"fill_roll_density_by_course", ctrlBreathingRoom:"breathing_room_by_course",ctrlRecoveryCadence:"recovery_cadence_by_course",
       ctrlCourseTriples:"groove_triple_density_by_course", ctrlCourseDoubles:"groove_double_density_by_course",
       ctrlCourseQuads:"groove_quad_density_by_course", ctrlCourseStreams:"groove_stream_density_by_course", ctrlPhraseCadence:"groove_phrase_cadence",
       ctrlSnareUpbeat:"snare_upbeat_triple_chance", ctrlSyncopation:"groove_syncopation_variety",
@@ -7151,6 +8082,7 @@ function stageChartControl(id) {
       ctrlTripleComp:"groove_triple_complexity_by_course", ctrlTripleMaxBpm:"groove_triple_max_bpm",
       ctrlTripleRamp:"groove_triple_ramp", ctrlTripleMaxHits:"groove_triple_max_hits",
       ctrlTripleStyle:"groove_triple_style", ctrlSectionVariety:"section_phrase_variety",
+      ctrlRhythmPulse:"rhythm_pulse_multiplier",ctrlRhythmSpeed:"rhythm_speed_mode",ctrlBurstCeiling:"burst_speed_ceiling",
       ctrlVocalMin:"vocal_min_strength", ctrlGuitarMin:"guitar_min_strength",
       ctrlCymbalSens:"cymbal_sensitivity", ctrlRideMode:"ride_cymbal_mode", ctrlHihatMode:"hihat_mode",
       ctrlEnableBigNotes:"enable_big_notes", ctrlFoldBlasts:"fold_blasts_to_rolls",
@@ -7208,6 +8140,7 @@ function discardChartBuilderDraft() {
   clearTimeout(draft.timer);
   draft.version += 1;
   chartBuilderDraft = null;
+  renderRegions(true);
   setChartBuilderLiveEnabled(false);
   state.previewHighwaySpeed = null;
   populateChartControls();
@@ -7215,9 +8148,30 @@ function discardChartBuilderDraft() {
   updateChartBuilderStatus("Changes discarded.");
 }
 
+// Sprint 14L: Studio confirmation
+function studioRebuildSummary(draft,difficulties=null){
+  const courses=(draft.snapshot.chartSnapshot?.courses||[]).map(c=>c.difficulty);
+  const scope=courses.filter(c=>!difficulties||difficulties.includes(c));
+  const ov=draft.snapshot.overrides||{},edits=ov.note_edits||{},balloons=ov.balloon_counts_by_course||{};
+  const rows=scope.map(course=>{
+    const keys=Object.keys(edits).filter(k=>k.split(":")[0]===course);
+    return {course,entries:keys.length,bars:new Set(keys.map(k=>k.split(":")[1])).size,balloons:Array.isArray(balloons[course])?balloons[course].length:0};
+  });
+  return {rows,entries:rows.reduce((n,r)=>n+r.entries,0),sections:(draft.overrides.sections||[]).length};
+}
+
 async function requestChartBuilder(draft, difficulties, keepManualEdits, recovery) {
+  if(draft.routingChanged&&draft.overrides.midi_routing){
+    const route=draft.overrides.midi_routing,data=instrumentReferenceData;
+    if(!data||route.sha256!==data.sha256||!data.tracks.some(t=>route.selected_ids.includes(t.id)&&(route.role_weights[t.role]??100)>0&&(route.track_weights[t.id]??100)>0))
+      throw Error("Select at least one verified MIDI track with non-zero weight.");
+  }
   const label=recovery?"Apply grid-locked rebuild":"Temporary grid-locked preview";
-  editorDiagnostic("rebuild",label+" started · "+(difficulties?.join(", ")||"all existing courses"),draft.songId);
+  const review=studioRebuildSummary(draft,difficulties);
+  editorDiagnostic("rebuild",label+" started · "+(difficulties?.join(", ")||"all existing courses")+
+    " · "+(draft.studioHandoff?.profileName?"Studio profile "+draft.studioHandoff.profileName+" (staged controls) · ":"")+
+    (keepManualEdits?"keep compatible manual edits":"CLEAN (replace manual edits)")+
+    " · ledger entries="+review.entries+" · section overrides="+review.sections,draft.songId);
   const response = await fetch(`/api/songs/${encodeURIComponent(draft.songId)}/rebuild-locked`, {
     method: "POST",
     headers: {"Content-Type":"application/json"},
@@ -7285,7 +8239,9 @@ async function applyChartBuilder() {
   if (!draft.arrangementChanged) {
     pushUndoSnapshot(draft.snapshot);
     state.data.overrides.target_highway_speed = draft.overrides.target_highway_speed;
+    state.data.overrides.target_highway_speed_by_course = {...draft.overrides.target_highway_speed_by_course};
     chartBuilderDraft = null;
+    renderRegions(true);
     setChartBuilderLiveEnabled(false);
     state.previewHighwaySpeed = null;
     state.editSeq += 1;
@@ -7299,8 +8255,12 @@ async function applyChartBuilder() {
   draft.previewMode = null;
   renderDiagnostics();
   updateChartBuilderStatus("Awaiting rebuild confirmation — displaying accepted chart.");
-  const result = await labDialog("Apply chart rebuild — timing locked",
-    "Replace notes in the selected difficulties using the staged settings. Existing barlines, section boundaries, audio and offsets stay fixed. This will not export to YataiDON. Cancel discards the experiment.",
+  const studio=draft.studioHandoff;
+  const review=studioRebuildSummary(draft,chartBuilderScope());
+  const result = await labDialog(studio?"Review grid-locked arrangement":"Apply chart rebuild — timing locked",
+    studio?
+      "Profile: "+(studio.profileName||"Custom settings")+". Uses the current staged Studio controls (including any manual slider changes). All existing difficulties will be rebuilt.":
+      "Replace notes in the selected difficulties using the staged settings. Existing barlines, section boundaries, audio and offsets stay fixed. This will not export to YataiDON. Cancel discards the experiment.",
     [["cancel","Cancel and discard",""],["rebuild","Apply rebuild","btn-accent"]], card => {
       const options = document.createElement("div");
       options.className = "chart-rebuild-options";
@@ -7316,16 +8276,41 @@ async function applyChartBuilder() {
       };
       const scope = addSelect("Difficulties", [["current",draft.diff.toUpperCase()+" only"],["all","All existing difficulties"]],
         "Other course notes remain untouched. Shared settings may affect future rebuilds.", chartBuilderScope() ? "current" : "all");
-      if (draft.horiChanged) {
+      if (draft.horiChanged || draft.routingChanged || studio) {
         scope.value = "all";
         scope.disabled = true;
-        scope.title = "Advanced Playability changes rebuild all existing courses to keep settings and notes consistent.";
+        scope.title = "All existing difficulties will be rebuilt.";
       }
-      const edits = addSelect("Manual note edits", [["keep","Keep compatible manual edits"],["replace","Replace manual edits"]],
-        "Replacing clears manual notes and balloon counts only for rebuilt courses.", "keep");
+      if(studio){
+        scope.parentElement.hidden=true;
+        const summary=document.createElement("div");
+        summary.style.cssText="display:grid;gap:4px;width:100%;grid-column:1/-1;margin:2px 0 8px;font-size:13px";
+        const heading=document.createElement("strong");
+        heading.textContent="Existing difficulties · manual edit entries";
+        summary.append(heading);
+        for(const row of review.rows){
+          const line=document.createElement("div");
+          line.textContent=row.course.toUpperCase()+": "+row.entries+" entries across "+row.bars+" bars"+(row.balloons?" · "+row.balloons+" balloon counts":"");
+          summary.append(line);
+        }
+        const preserved=document.createElement("p");
+        preserved.className="hint";
+        preserved.textContent="Timing, meter, audio, offsets and "+review.sections+" existing section overrides stay fixed. No export. No new difficulty is created.";
+        summary.append(preserved);options.append(summary);
+      }
+      const edits = addSelect("Manual note edits", [["keep","Keep compatible manual edits"],["replace","Clean rebuild — discard manual edits"]],
+        "Clean rebuild clears manual note additions, deletions and balloon counts only for the rebuilt difficulties.", "keep");
       const hint = document.createElement("p");
       hint.className = "hint";
-      hint.textContent = "Apply creates one Undo checkpoint and a recovery file containing the original settings and chart.";
+      const updateHint=()=>{
+        const count=studioRebuildSummary(draft,scope.value==="all"?null:[draft.diff]).entries;
+        hint.textContent=(edits.value==="replace"?
+          "CLEAN: "+count+" edit ledger entries (including deletions) and manual balloon counts will be cleared for the selected courses. ":
+          "KEEP: compatible manual edits remain and may limit generated rhythms. ")+
+          "Apply creates one Undo checkpoint and a recovery file containing the original settings and chart.";
+        hint.style.color=edits.value==="replace"?"#e5a46d":"";
+      };
+      edits.addEventListener("change",updateHint);scope.addEventListener("change",updateHint);updateHint();
       options.append(hint); card.append(options);
       return () => ({difficulties: scope.value === "all" ? null : [draft.diff], keep: edits.value === "keep"});
     });
@@ -7341,6 +8326,7 @@ async function applyChartBuilder() {
     pushUndoSnapshot(draft.snapshot);
     state.data = {...state.data, chart:payload.chart, overrides:payload.overrides, diagnostics:payload.diagnostics};
     chartBuilderDraft = null;
+    renderRegions(true);
     setChartBuilderLiveEnabled(false);
     state.previewHighwaySpeed = null;
     state.editSeq += 1;
@@ -7351,7 +8337,10 @@ async function applyChartBuilder() {
     updateChartBuilderStatus("Rebuild applied — Undo and recovery available.");
     showToast("Chart rebuilt. Existing timing and sections preserved.");
   } catch (error) {
-    if (chartBuilderDraft === draft) updateChartBuilderStatus("Apply failed — " + error.message);
+    if (chartBuilderDraft === draft) {
+      if(draft.studioHandoff)draft.studioHandoff.showControls=true;
+      updateChartBuilderStatus("Apply failed — " + error.message);
+    }
   } finally {
     if (chartBuilderDraft === draft) {
       draft.applying = false;
@@ -7393,7 +8382,7 @@ function chartBuilderActionAllowed(target) {
   if (target.closest('#btnToggleChartControls,#menuToggleSliders,[data-menu="menuView"]')) return true;
   if (target.closest("#chartControlsCard")) return !chartBuilderDraft?.applying;
   if (target.closest("#laneHighwaySpeed")) return false;
-  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect"));
+  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveform,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect"));
 }
 for (const type of ["pointerdown","click","change","contextmenu"]) {
   document.addEventListener(type, event => {
@@ -7474,7 +8463,7 @@ function syncLaneSpeedControls(speed) {
 function cancelLaneSpeedAdjustment() {
   state.previewHighwaySpeed = null;
   if (!state.data || state.importId) return;
-  const speed = Number((chartBuilderDraft?.overrides || state.data.overrides).target_highway_speed ?? DEFAULT_HIGHWAY_SPEED);
+  const speed = Number(courseHighwayTarget(chartBuilderDraft?.overrides || state.data.overrides));
   syncLaneSpeedControls(speed);
 }
 
@@ -7497,11 +8486,11 @@ function commitLaneSpeed(input) {
   const speed = readLaneSpeed(input);
   state.previewHighwaySpeed = null;
   if (!laneSpeedEditable() || speed === null) return cancelLaneSpeedAdjustment();
-  const prior = Number(state.data.overrides.target_highway_speed ?? DEFAULT_HIGHWAY_SPEED);
+  const prior = Number(courseHighwayTarget(state.data.overrides));
   if (speed !== Math.round(prior)) {
     saveUndoPoint("Highway speed");
     // #SCROLL target only. No arrangement endpoint, measure or note mutation.
-    state.data.overrides.target_highway_speed = speed;
+    setCourseHighwayTarget(state.data.overrides,document.getElementById("diffSelect").value,speed);
     state.editSeq += 1;
     state.pendingRebuild = null;
   }
@@ -7524,6 +8513,7 @@ bindSliderPair("ctrlBigNote", "lblCtrlBig", (v) => TaikoControlUI.format("ctrlBi
 bindSliderPair("ctrlQuietThreshold", "lblCtrlQuiet", (v) => v.toFixed(2), 0.25, "btnResetCtrlQuiet");
 bindSliderPair("ctrlCourseDensity", "lblCtrlDensity", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlDensity");
 bindSliderPair("ctrlCourseVariation", "lblCtrlVariation", (v) => `${Math.round(v)}%`, 0, "btnResetCtrlVariation");
+bindSliderPair("ctrlBreathingRoom","lblCtrlBreath",v=>Math.round(v)+"%",0,"btnResetCtrlBreath");
 bindSliderPair(
   "ctrlCourseRolls",
   "lblCtrlRolls",
@@ -7571,13 +8561,14 @@ bindSliderPair(
   "btnResetCtrlTripleComp"
 );
 bindSliderPair("ctrlTripleMaxBpm", "lblCtrlTripleBpm", (v) => String(Math.round(v)), 235, "btnResetCtrlTripleBpm");
+bindSliderPair("ctrlBurstCeiling","lblCtrlBurstCeiling",v=>Number(v)>=120?String(v):"Legacy",220,"btnResetCtrlBurstCeiling");
 bindSliderPair("ctrlTripleRamp", "lblCtrlTripleRamp", (v) => `${Math.round(v)}%`, 50, "btnResetCtrlTripleRamp");
 bindSliderPair("ctrlTripleMaxHits", "lblCtrlTripleMaxHits", (v) => String(Math.round(v)), 6, "btnResetCtrlTripleMaxHits");
 bindSliderPair("ctrlSectionVariety", "lblCtrlSecVariety", (v) => `${Math.round(v)}%`, 35, "btnResetCtrlSecVariety");
 bindSliderPair("ctrlVocalMin", "lblCtrlVocalMin", (v) => TaikoControlUI.format("ctrlVocalMin", v), 0.36, "btnResetCtrlVocalMin");
 bindSliderPair("ctrlGuitarMin", "lblCtrlGuitarMin", (v) => TaikoControlUI.format("ctrlGuitarMin", v), 0.58, "btnResetCtrlGuitarMin");
 bindSliderPair("ctrlCymbalSens", "lblCtrlCymbalSens", (v) => `${Math.round(v)}%`, 100, "btnResetCtrlCymbalSens");
-["ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRideMode", "ctrlHihatMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
+["ctrlRhythmPulse","ctrlRhythmSpeed","ctrlTripleStyle", "ctrlPhraseCadence", "ctrlRecoveryCadence", "ctrlRideMode", "ctrlHihatMode", "ctrlEnableBigNotes", "ctrlFoldBlasts", "ctrlDefaultBlendStyle", "ctrlDefaultPhrasingLead", "ctrlSelectivePhraseParts"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
     stageChartControl(id);
   });
@@ -7587,7 +8578,8 @@ let cachedSliderProfiles = {};
 let cachedBuiltinProfiles = {};
 let cachedProfileInfo = {};
 function selectedProfile(key) {
-  return TaikoProfiles.resolve(key, cachedBuiltinProfiles, cachedSliderProfiles);
+  const profile=TaikoProfiles.resolve(key, cachedBuiltinProfiles, cachedSliderProfiles);
+  return profile ? {...profile, enable_big_notes:profile.enable_big_notes??false} : profile;
 }
 function renderProfileDetails(selectId, hostId) {
   const key = document.getElementById(selectId).value;
@@ -7619,6 +8611,9 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   const name = TaikoProfiles.title(key);
   const profile = selectedProfile(key);
   if (!key || !profile || !state.data) return;
+  let routing;
+  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);}
+  catch(error){showToast(error.message);return;}
   const draft = beginChartBuilderDraft();
   if (!draft || draft.applying) return;
   // Choosing a profile is a staging operation, even if Live preview was on.
@@ -7626,11 +8621,12 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   setChartBuilderLiveEnabled(false);
   const starter = TaikoProfiles.isBuiltin(key) && Boolean(cachedProfileInfo[name]);
   const profileFields = [
-    "target_highway_speed", "big_note_threshold", "quiet_guitar_rms_threshold",
-    "quiet_guitar_behavior", "fill_rolls_by_course", "fill_roll_density_by_course",
+    "target_highway_speed", "target_highway_speed_by_course", "big_note_threshold", "quiet_guitar_rms_threshold",
+    "quiet_guitar_behavior", "fill_rolls_by_course", "fill_roll_density_by_course", "breathing_room_by_course", "recovery_cadence_by_course",
     "fill_rolls_per_course", "groove_triple_density_by_course", "groove_double_density_by_course",
     "groove_triples_by_course", "groove_triple_complexity_by_course", "groove_triple_complexity",
     "groove_triple_ramp", "groove_triple_max_bpm", "groove_triple_max_hits",
+    "rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling",
     "section_phrase_variety", "enable_big_notes", "fold_blasts_to_rolls",
     "ride_cymbal_mode", "hihat_mode", "tom_mode", "tom_ka_bias", "tom_alternate", "cymbal_sensitivity", "vocal_min_strength",
     "guitar_min_strength", "default_blend_style", "default_phrasing_lead",
@@ -7639,8 +8635,11 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     "groove_don_kat_balance", "kusudama_density", "difficulty_overrides", "hori_overrides",
   ];
   Object.assign(draft.overrides,TaikoTomUI.defaults);
+  draft.overrides.breathing_room_by_course = {};
+  draft.overrides.recovery_cadence_by_course = {};
   draft.overrides.hihat_mode = "legacy";
   draft.overrides.groove_stream_density_by_course = {}; // Older profiles explicitly reset the new preference.
+  for(const k of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"])draft.overrides[k]=null;
   if (starter) {
     // Clear obsolete competing count caps; the named profiles use percentages.
     draft.overrides.fill_rolls_by_course = {};
@@ -7655,6 +8654,12 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
         : JSON.parse(JSON.stringify(profile[key]));
     }
   }
+  if(!Object.keys(profile.target_highway_speed_by_course||{}).length&&profile.target_highway_speed!=null){
+    const master=Number(profile.target_highway_speed);
+    const factors=TaikoProfiles.isBuiltin(key)?{easy:.70,normal:.82,hard:.93,oni:1,ura:1}:{easy:1,normal:1,hard:1,oni:1,ura:1};
+    draft.overrides.target_highway_speed_by_course=Object.fromEntries(Object.entries(factors).map(([d,f])=>[d,Math.round(Math.max(70,Math.min(280,master*f)))]));
+  }
+  if(routing!==undefined){draft.overrides.midi_routing=routing;draft.routingChanged=true;}
   if (Object.hasOwn(profile, "hori_overrides")) draft.horiChanged = true;
   draft.arrangementChanged = true;
   populateChartControls(draft.overrides);
@@ -7674,17 +8679,23 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
   delete payload.note_edits;
   delete payload.custom_downbeats;
   delete payload.barline_times;
-  const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name.trim())}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (res.ok) {
+  try{
+    const {recipe,broadened}=TaikoProfiles.recipeForRoute(payload.midi_routing,instrumentReferenceData);
+    if(broadened&&!await labConfirm("Save portable routing?","Family weights and routing controls will be saved. Individual track selections and track weights remain specific to this song; loading the profile will select all matching tracks.","Save family profile"))return;
+    delete payload.midi_routing;
+    payload.midi_routing_recipe=recipe;
+    const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name.trim())}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data=await res.json();
+    if(!res.ok)throw Error(data.detail||"Profile save failed.");
     await refreshSliderProfiles();
-    document.getElementById("sliderProfileSelect").value = name.trim().slice(0,60);
+    document.getElementById("sliderProfileSelect").value = data.name;
     renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
-    showToast(`Saved profile '${name.trim()}'`);
-  }
+    showToast(`Saved profile '${data.name}' (portable family routing)`);
+  }catch(error){showToast(error.message);}
 });
 
 document.getElementById("btnDeleteSliderProfile").addEventListener("click", async () => {
@@ -8146,6 +9157,14 @@ document.getElementById("secBlendStyle")?.addEventListener("change", (e) => {
 document.getElementById("btnPinAlignmentBar")?.addEventListener("click",()=>pinNumberedAlignmentBar(Number(document.getElementById("alignmentBarNumber").value)));
 document.getElementById("btnLockAlignmentAnchor")?.addEventListener("click",lockAlignmentPin);
 document.getElementById("btnGuidedAlignment")?.addEventListener("click",guidedAlignment);
+document.getElementById("btnScanTimingReview")?.addEventListener("click",scanTimingReview);
+document.getElementById("timingReviewFilter")?.addEventListener("change",()=>refreshTimingReview(true));
+document.getElementById("timingReviewList")?.addEventListener("change",()=>refreshTimingReview());
+document.getElementById("btnTimingReviewPrev")?.addEventListener("click",()=>jumpTimingReview(-1));
+document.getElementById("btnTimingReviewNext")?.addEventListener("click",()=>jumpTimingReview(1));
+document.getElementById("btnTimingReviewJump")?.addEventListener("click",()=>jumpTimingReview());
+document.getElementById("btnTimingReviewPin")?.addEventListener("click",()=>jumpTimingReview(0,true));
+
 document.getElementById("btnJumpAlignmentAnchor")?.addEventListener("click",()=>{
   const a=selectedAlignmentAnchor();if(a)pinNumberedAlignmentBar(alignmentChartIndex(a));
 });
@@ -8305,6 +9324,9 @@ document.querySelectorAll(".sec-speed-preset").forEach((btn) => {
 document.getElementById("secDensityScale")?.addEventListener("input", (e) => {
   document.getElementById("lblSecDensityScale").textContent = `${Math.round(Number(e.target.value))}%`;
 });
+document.getElementById("secBreathingRoom")?.addEventListener("input", e=>{
+  document.getElementById("lblSecBreath").textContent=Number(e.target.value)<0?"Auto":e.target.value+"%";
+});
 document.getElementById("secFillRollDensity")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
   document.getElementById("lblSecRollDen").textContent = v >= 0 ? `${Math.round(v)}%` : "Auto";
@@ -8337,6 +9359,9 @@ document.getElementById("secTripleComp")?.addEventListener("input", (e) => {
 document.getElementById("secTripleMaxHits")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
   document.getElementById("lblSecTripleMaxHits").textContent = v >= 4 ? String(Math.round(v)) : "Auto";
+});
+document.getElementById("secBurstCeiling")?.addEventListener("input", e=>{
+  document.getElementById("lblSecBurstCeiling").textContent=Number(e.target.value)>=120?e.target.value:"Auto";
 });
 document.getElementById("secTripleMaxBpm")?.addEventListener("input", (e) => {
   const v = Number(e.target.value);
@@ -8382,6 +9407,11 @@ document.getElementById("btnConfirmApplySection").addEventListener("click", asyn
   }
   if (state.importId || state.rebuildInFlight || editorBusy || chartBuilderDraft)
     return showToast("Finish the current operation; section rebuild requires cached analysis.");
+  if(sectionMidiDirty&&["tracks","adjust"].includes(sectionMidiMode().value)){
+    const draft=sectionMidiDraft,data=instrumentReferenceData;
+    if((sectionMidiMode().value==="adjust"&&!sectionMidiAdjustment)||!draft||!data||draft.sha256!==data.sha256||!data.tracks.some(t=>draft.selected_ids.includes(t.id)&&(draft.role_weights[t.role]??100)>0&&(draft.track_weights[t.id]??100)>0))
+      return showToast("Select at least one verified MIDI track with non-zero weight.");
+  }
   const snapshot = cloneEditState("Rebuild Section");
   const acceptedSeq = state.editSeq;
   const accepted = state.data.overrides;
@@ -8447,7 +9477,9 @@ document.getElementById("btnApplyTailTrim").addEventListener("click", async () =
     : null;
   const outroBars = fadeDurationSec ? 0 : Number(document.getElementById("outroBars").value);
   const fadeText = fadeDurationSec
-    ? `\nShorten the audio and fade to silence over the last ${fadeDurationSec} seconds.`
+    ? (state.importId
+      ? `\nShorten the audio and fade to silence over the last ${fadeDurationSec} seconds.`
+      : `\nAfter the last playable bar, fade for up to ${fadeDurationSec} seconds. The chart ends at the cutoff; the fade affects audio only.`)
     : `\nKeep the full recording. Add ${outroBars} empty bars in the TJA. No extra hits.`;
   const confirmLabel = info.barIdx > 0
     ? `Bar #${info.lastKeptBar} (at #${info.barIdx})`
@@ -9086,6 +10118,8 @@ function renderSectionMatrixModal() {
             <option value="groove_aware" ${tStyleVal === "groove_aware" ? "selected" : ""} title="Opt-in Hard/Oni/Ura drums: recognize stable 4/4 backbeats (midtempo rock, driving grooves and gallops) across one- or two-bar patterns from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Shape Hits)</option>
             <option value="groove_expanded" ${tStyleVal === "groove_expanded" ? "selected" : ""} title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors. Confirmed fast grooves can use connected double/triple chains with rests and GP-relative repetition; ordinary kick/snare colors may change. Preserve backbeat timing, accents, fills and strict rules. Physical spacing and course density limits still apply. Falls back to Groove-Aware thinning within confirmed runs if expansion is unsafe. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Add Bursts)</option>
             <option value="groove_blocks" ${tStyleVal === "groove_blocks" ? "selected" : ""} title="Fast Hard/Oni/Ura drum grooves only. Alternate contiguous triple-chain calls and unchanged source-groove responses. Triples sets call duration; complexity sets color variation. Double/quad/stream sliders are not used in this experimental mode. Unsafe or unrecognized passages retain the source mapping.">Groove-Aware (Multi-Measure Calls)</option>
+            <option value="dense_meter" ${tStyleVal === "dense_meter" ? "selected" : ""} title="Add source-anchored subdivisions using existing density, complexity and pattern sliders, without changing BPM or meter. Hard/Oni/Ura; preferred sources.">Dense Meter Development</option>
+            <option value="compound_overlay" ${tStyleVal === "compound_overlay" ? "selected" : ""} title="Develop six equally spaced subdivisions per measure and finer multiples without changing bar duration, BPM or meter. Hard/Oni/Ura; preferred sources.">Compound Feel (Keep Meter)</option>
           </select>
           <select class="mx-cadence" title="Multi-Bar Cadence">
             <option value="" ${cadenceVal === "" ? "selected" : ""}>Cadence: Auto</option>
@@ -9143,8 +10177,13 @@ function renderSectionMatrixModal() {
     const controls = [...tr.querySelectorAll("input,select, [data-tom=reset]")].filter(el => el !== profileSelect);
     let priorDirty = "0";
     let priorDisabled = [];
+    let lastProfileKey="";
     profileSelect.addEventListener("change", () => {
       const profile = selectedProfile(profileSelect.value);
+      let routing;
+      try{routing=TaikoProfiles.midiRouting(profileSelect.value,cachedProfileInfo,instrumentReferenceData,profile);}
+      catch(error){profileSelect.value=lastProfileKey;return showToast(error.message);}
+      lastProfileKey=profileSelect.value;tr._stagedMidi=routing;
       if (profile && !tr._stagedProfile) {
         priorDirty = tr.dataset.dirty;
         priorDisabled = controls.map(el => el.disabled);
@@ -9233,6 +10272,10 @@ function applySectionMatrixToOverrides() {
       for (const d of targetDiffs) {
         const prior = sec.difficulty_rules[d] || sec;
         const patch = TaikoProfiles.sectionPatch(tr._stagedProfile, d);
+        if(tr._stagedMidi!==undefined){
+          patch.midi_routing_mode=tr._stagedMidi?"tracks":"legacy";
+          patch.midi_routing=structuredClone(tr._stagedMidi);
+        }
         // Only arrangement fields, preserve per-course effects, speed and timing.
         sec.difficulty_rules[d] = {...prior, ...patch};
         for (const k of ["difficulty_rules","start_sec","end_sec","label","bpm","bpm_multiplier","offset_shift_ms","numerator","denominator"]) {
@@ -9340,8 +10383,9 @@ function applySectionMatrixToOverrides() {
     for (const d of targetDiffs) {
       const prior = sec.difficulty_rules[d] || sec;
       const tomRule=tr.dataset.tomDirty==="1"?TaikoTomUI.read(tr.querySelector(".mx-tom-controls")):TaikoTomUI.pick(sec.difficulty_rules[d] || {});
-      sec.difficulty_rules[d] = tr.dataset.sourceDirty === "1" ? {...newRule,...tomRule}
-        : {...newRule,...tomRule, follow_mode:prior.follow_mode || "auto", source_policy:prior.source_policy || null};
+      const retainedPulse=Object.fromEntries(["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"].map(k=>[k,prior[k]??null]));
+      sec.difficulty_rules[d] = tr.dataset.sourceDirty === "1" ? {...newRule,...tomRule,...retainedPulse}
+        : {...newRule,...tomRule,...retainedPulse, follow_mode:prior.follow_mode || "auto", source_policy:prior.source_policy || null};
     }
   });
   return dirtyCount;
@@ -9416,6 +10460,7 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
     sec.scroll_multiplier = 1.0;
     sec.density_scale = 1.0;
     sec.groove_triple_style = null;
+    sec.rhythm_pulse_multiplier=null;sec.rhythm_speed_mode=null;sec.burst_speed_ceiling=null;
     sec.groove_phrase_cadence = null;
     sec.groove_triple_density = null;
     sec.groove_double_density = null;
@@ -9425,6 +10470,8 @@ document.getElementById("btnResetSectionMatrix").addEventListener("click", async
     sec.snare_upbeat_triple_chance = null;
     sec.groove_don_kat_balance = null;
     sec.fill_roll_density = null;
+    sec.breathing_room = null;
+    sec.recovery_cadence = null;
     sec.kusudama_density = null;
     sec.groove_triple_max_hits = null;
     sec.invert_colors = false;
@@ -9551,6 +10598,7 @@ async function adoptNewSong(payload) {
   state.editUndo = [];
   state.editRedo = [];
   state.referenceHits = payload.reference_hits || [];
+  void loadInstrumentReferences(payload.song_id);
   state.selectedSectionIdx = 0;
   state.lastRegionKey = "";
   clearSelection();
@@ -9881,6 +10929,7 @@ bindRhythmSourceChecks();
   refreshActionStates();
   function refreshSelection(){
     if(active!=="selection")return;
+    refreshComparisonControls();
     refreshActionStates();
     const target=document.getElementById("sideSelectionStats");
     const count=state.selectedKeys.size,rollCount=state.selectedRollKeys.size,course=getActiveCourse();
@@ -9955,22 +11004,28 @@ function consumeArrangementStudioHandoff(){
     showToast("Arrangement Studio target or grid changed. Reopen the correct saved chart and try again.");
     return;
   }
-  const draft=beginChartBuilderDraft();
+  const draft=beginChartBuilderDraft(false);
   if(!draft)return;
+  draft.studioHandoff={profileName:typeof handoff.profileName==="string"?handoff.profileName.slice(0,100):"",showControls:false};
+  setChartBuilderLiveEnabled(false);
+  setChartBuilderVisible(false);
   // The handoff contains only changed arrangement fields, never note edits, sections, or timing.
   const scalar=new Set([
     "target_highway_speed","big_note_threshold","quiet_guitar_rms_threshold","quiet_guitar_behavior",
     "groove_phrase_cadence","snare_upbeat_triple_chance","groove_syncopation_variety","groove_don_kat_balance",
     "kusudama_density","groove_triple_ramp","groove_triple_style","groove_triple_max_hits","groove_triple_max_bpm",
+    "rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling",
     "section_phrase_variety","enable_big_notes","fold_blasts_to_rolls","ride_cymbal_mode","hihat_mode",
     "vocal_min_strength","guitar_min_strength","cymbal_sensitivity","default_blend_style","default_phrasing_lead",
     "selective_phrase_parts",...Object.keys(TaikoTomUI.defaults||{})
   ]);
-  const maps=new Set(["fill_roll_density_by_course","groove_triple_density_by_course","groove_double_density_by_course",
+  const maps=new Set(["target_highway_speed_by_course","breathing_room_by_course","recovery_cadence_by_course","fill_roll_density_by_course","groove_triple_density_by_course","groove_double_density_by_course",
     "groove_quad_density_by_course","groove_stream_density_by_course","groove_triple_complexity_by_course"]);
   const courses=new Set(["easy","normal","hard","oni","ura"]);
   for(const [key,value] of Object.entries(handoff.changes||{})){
-    if(key==="hori_overrides"){
+    if(key==="midi_routing"){
+      draft.overrides.midi_routing=value;
+    }else if(key==="hori_overrides"){
       draft.overrides.hori_overrides=value;
       draft.horiChanged=true;
     }else if(scalar.has(key))draft.overrides[key]=value;
@@ -9991,10 +11046,19 @@ function consumeArrangementStudioHandoff(){
       }
     }
   }
+  // A Studio stage is an explicit rebuild request, even when all displayed
+  // controls already match the accepted chart.
   draft.arrangementChanged=true;
   document.getElementById("chartBuilderLiveScope").value="all";
   populateChartControls(draft.overrides);
   invalidateChartBuilderPreview();
-  updateChartBuilderStatus("Arrangement Studio settings staged — grid locked. Preview or Apply rebuild.");
-  showToast("Studio settings loaded. No notes changed yet.");
+  updateChartBuilderStatus("Studio settings staged — "+(draft.studioHandoff.profileName||"Custom settings")+" · all existing difficulties.");
+  // The existing confirmation is the sole decision point. No generation or
+  // accepted-state mutation occurs until the user explicitly applies it.
+  void applyChartBuilder().catch(error=>{
+    if(chartBuilderDraft===draft){
+      draft.applying=false;draft.studioHandoff.showControls=true;
+      updateChartBuilderStatus("Review failed — "+error.message);
+    }
+  });
 }

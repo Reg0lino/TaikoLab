@@ -21,7 +21,10 @@ def test_section_shift_and_manual_note_edits_api(tmp_path: Path, monkeypatch):
     song_dir = tmp_path / "ui_test_song"
     song_dir.mkdir()
     sr = 22050
-    sf.write(str(song_dir / "audio.wav"), np.zeros(sr * 4, dtype=np.float32), sr)
+    import wave
+    with wave.open(str(song_dir / "audio.wav"), "wb") as wav:
+        wav.setparams((1, 2, sr, 0, "NONE", ""))
+        wav.writeframes(bytes(2 * sr * 4))
 
     analysis = SongAnalysis(
         song_id="ui_test_song",
@@ -29,6 +32,7 @@ def test_section_shift_and_manual_note_edits_api(tmp_path: Path, monkeypatch):
         artist="Tester",
         audio_path="audio.wav",
         duration_sec=4.0,
+        energy_curve=[{"time_sec": 0.0}],
         beats=[BeatEvent(time_sec=i * 0.5, is_downbeat=(i % 4 == 0)) for i in range(8)],
         tempo_regions=[TempoRegion(start_sec=0.0, end_sec=4.0, bpm=120.0, numerator=4, denominator=4)],
         drum_hits=[DrumHit(time_sec=0.5, drum_class="kick", velocity=0.9, source="tab")],
@@ -52,6 +56,9 @@ def test_section_shift_and_manual_note_edits_api(tmp_path: Path, monkeypatch):
     assert r_list.status_code == 200
     assert any(s["song_id"] == "ui_test_song" for s in r_list.json()["songs"])
 
+    assert client.get("/api/songs/ui_test_song").status_code == 409
+    published = client.post("/api/songs/ui_test_song/arrange", json=SongOverrides(song_id="ui_test_song").model_dump())
+    assert published.status_code == 200, published.text
     r_get = client.get("/api/songs/ui_test_song")
     assert r_get.status_code == 200
     payload = r_get.json()
@@ -121,7 +128,10 @@ def test_wizard_overrides_populate_default_sections_and_apply_chart_controls(tmp
     song_dir = tmp_path / "wizard_song"
     song_dir.mkdir()
     sr = 22050
-    sf.write(str(song_dir / "audio.wav"), np.zeros(sr * 4, dtype=np.float32), sr)
+    import wave
+    with wave.open(str(song_dir / "audio.wav"), "wb") as wav:
+        wav.setparams((1, 2, sr, 0, "NONE", ""))
+        wav.writeframes(bytes(2 * sr * 4))
 
     analysis = SongAnalysis(
         song_id="wizard_song",
@@ -129,6 +139,7 @@ def test_wizard_overrides_populate_default_sections_and_apply_chart_controls(tmp
         artist="Tester",
         audio_path="audio.wav",
         duration_sec=4.0,
+        energy_curve=[{"time_sec": 0.0}],
         beats=[BeatEvent(time_sec=i * 0.5, is_downbeat=(i % 4 == 0)) for i in range(8)],
         tempo_regions=[TempoRegion(start_sec=0.0, end_sec=4.0, bpm=120.0, numerator=4, denominator=4)],
         drum_hits=[DrumHit(time_sec=0.5, drum_class="kick", velocity=0.82, source="tab")],
@@ -158,6 +169,13 @@ def test_wizard_overrides_populate_default_sections_and_apply_chart_controls(tmp
     monkeypatch.setattr(srv_mod, "load_config", fake_load)
 
     client = TestClient(create_app())
+    assert client.get("/api/songs/wizard_song").status_code == 409
+    # Explicit generation from the saved wizard settings (GET must stay read-only).
+    from taikolab.ui.server import _default_sections_from_analysis
+    settings = SongOverrides.model_validate_json((song_dir / "overrides.json").read_text(encoding="utf-8"))
+    settings.sections = _default_sections_from_analysis(analysis)
+    published = client.post("/api/songs/wizard_song/arrange", json=settings.model_dump())
+    assert published.status_code == 200, published.text
     r_get = client.get("/api/songs/wizard_song")
     assert r_get.status_code == 200
     payload = r_get.json()

@@ -140,6 +140,24 @@ def format_chart_report(chart: TaikoChart) -> str:
     courses = {course.difficulty: course for course in chart.courses}
     if "oni" in courses and "ura" in courses:
         same = _same_note_layout(courses["oni"], courses["ura"])
+        from fractions import Fraction
+        oni,ura=courses["oni"],courses["ura"]
+        def positions(m):
+            return {Fraction(i,len(m.notes)):int(n) for i,n in enumerate(m.notes) if 1<=int(n)<=4}
+        total_bars=max(len(oni.measures),len(ura.measures))
+        timing_bars=color_bars=added=removed=recolored=0
+        for a,b in zip(oni.measures,ura.measures):
+            x,y=positions(a),positions(b)
+            plus=y.keys()-x.keys()
+            minus=x.keys()-y.keys()
+            colors=sum(x[k]!=y[k] for k in x.keys()&y.keys())
+            timing_bars+=bool(plus or minus or abs(a.start_sec-b.start_sec)>1e-6
+                              or abs(a.end_sec-b.end_sec)>1e-6)
+            color_bars+=bool(colors)
+            added+=len(plus);removed+=len(minus);recolored+=colors
+        lines.append(f"[TaikoLab Arrangement] Oni/Ura differences: timing/placement bars={timing_bars}/{total_bars},"
+                     f" color/size bars={color_bars}/{total_bars}, Ura-only hits={added},"
+                     f" Oni-only hits={removed}, recolored/resized={recolored}")
         lines.append("[TaikoLab Arrangement] Oni/Ura note layout: " + (
             "IDENTICAL — source/layout may legitimately match; inspect rule_course and limits above."
             if same else "DISTINCT"))

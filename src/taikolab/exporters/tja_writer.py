@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import shutil
 import tempfile
 from pathlib import Path
@@ -226,12 +227,14 @@ def render_tja_text(
                 base_scroll=base_scroll,
                 bpm_deadzone=bpm_deadzone,
                 normalize_scroll=normalize_scroll,
-                target_highway_speed=target_highway_speed,
+                target_highway_speed=(kwargs.get("target_highway_speed_by_course") or {}).get(course.difficulty, target_highway_speed),
             )
         )
         bars = kwargs.get("outro_bars", 0)
-        if bars and body[-1].strip() == "#END":
-            body[-1:-1] = ["#BARLINEOFF", *(["0,"] * bars)]
+        if body[-1].strip() == "#END":
+            # A fade is audio-only: it must never extend gameplay.
+            if bars and not kwargs.get("fade_tail_sec", 0):
+                body[-1:-1] = ["#BARLINEOFF", *(["0,"] * bars)]
         body.append("")
 
     return "\n".join(header + body).rstrip() + "\n"
@@ -253,7 +256,9 @@ def write_tja_file(
         bpm_deadzone=bpm_deadzone,
         normalize_scroll=normalize_scroll,
         target_highway_speed=target_highway_speed,
+        target_highway_speed_by_course=kwargs.get("target_highway_speed_by_course"),
         outro_bars=kwargs.get("outro_bars", 0),
+        fade_tail_sec=kwargs.get("fade_tail_sec", 0),
     )
     # Keep the workspace TJA playable against its original audio. Persist an
     # explicit setting comment before the workspace snapshot is hashed.
@@ -266,7 +271,8 @@ def write_tja_file(
         except FileExistsError:
             return output_path  # Another process owns the chart/snapshot.
     else:
-        output_path.write_text(text, encoding="utf-8")
+        from taikolab.exporters.publish_guard import atomic_write_bytes
+        atomic_write_bytes(output_path,text.encode("utf-8"))
     from taikolab.exporters.chart_snapshot import write_workspace_snapshot
     write_workspace_snapshot(chart, output_path)
     return output_path
@@ -520,6 +526,63 @@ def export_audio_name(artist: str, title: str, fallback: str = "Untitled") -> st
     safe_title = safe_part(title, fallback)
     return f"{safe_artist}_{safe_title}.wav"
 
+def _remove_legacy_generated_tails(text: str) -> tuple[str, int]:
+    import re
+    pattern = (
+        r"(?m)^// TaikoLab (?:explicit post-chart fade|playback tail: full recording protection)[ \t]*\r?\n"
+        r"#BARLINEOFF[ \t]*\r?\n"
+        r"#BPMCHANGE 120(?:\.0+)?[ \t]*\r?\n"
+        r"(?:(?:#MEASURE (?:4/4|1/4)|0,)[ \t]*\r?\n)+"
+        r"(?=#END[ \t]*(?:\r?\n|$))"
+    )
+    return re.subn(pattern, "", text)
+
+
+def _log_generated_chart_end(text: str, exported_audio_sec: float) -> None:
+    """Read-only diagnostic for linear generated TJAs, no notes printed."""
+    import re
+    if "// TaikoLab startup preroll setting:" not in text:
+        return
+    header_bpm = None
+    offset = 0.0
+    course = "unknown"
+    active = False
+    clock = 0.0
+    last_bar = None
+    meter = (4, 4)
+    for raw in text.splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if not active:
+            if line.startswith("BPM:"):
+                header_bpm = float(line.split(":", 1)[1])
+            elif line.startswith("OFFSET:"):
+                offset = float(line.split(":", 1)[1])
+            elif line.startswith("COURSE:"):
+                course = line.split(":", 1)[1]
+            elif line == "#START" and header_bpm:
+                active = True
+                bpm = header_bpm
+                clock = -offset
+                meter = (4, 4)
+                last_bar = None
+            continue
+        if line.startswith("#BPMCHANGE "):
+            bpm = float(line.split()[1])
+        elif line.startswith("#MEASURE "):
+            meter = tuple(map(int, line.split()[1].split("/")))
+        elif line.startswith("#DELAY "):
+            clock += float(line.split()[1])
+        elif re.fullmatch(r"[0-9]+,", line):
+            last_bar = clock
+            clock += 240.0 * meter[0] / (meter[1] * bpm)
+        elif line == "#END":
+            print(f"[TaikoLab Ending] {course}: last barline={last_bar}s; #END={clock:.3f}s; WAV={exported_audio_sec:.3f}s; audio after #END={exported_audio_sec-clock:.3f}s")
+            active = False
+        elif line and not line.startswith(("#SCROLL ", "#GOGO", "#BARLINE")):
+            print("[TaikoLab Ending] Endpoint diagnostic skipped: non-linear or unsupported TJA.")
+            return
+
+
 def export_to_opentaiko(
     tja_path: Path,
     audio_path: Path | None,
@@ -527,18 +590,21 @@ def export_to_opentaiko(
     folder_name: str | None = None,
     *,
     startup_preroll_sec: int = 2,
+    protect_audio_tail: bool = False,
+    duration_report: dict | None = None,
 ) -> Path | None:
     if startup_preroll_sec not in (0, 2):
         raise ValueError("Startup preroll must be 0 or 2 seconds.")
     box_root = resolve_opentaiko_box_dir(opentaiko_songs_dir)
     if box_root is None:
         return None
+    if audio_path is not None and not audio_path.is_file():
+        raise ValueError(f"Simulator export requires the source audio: {audio_path}")
     box_root.mkdir(parents=True, exist_ok=True)
     box_def = box_root / "box.def"
     if not box_def.exists():
         box_def.write_text(DEFAULT_BOX_DEF, encoding="utf-8")
-    dest_tja = (export_target_tja(opentaiko_songs_dir, folder_name or tja_path.stem, tja_path.name)
-                if audio_path is not None else box_root / (folder_name or tja_path.stem) / tja_path.name)
+    dest_tja = export_target_tja(opentaiko_songs_dir, folder_name or tja_path.stem, tja_path.name)
     assert dest_tja is not None
     dest_dir = dest_tja.parent
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -571,26 +637,50 @@ def export_to_opentaiko(
                 export_preroll(staged_tja, staged_audio, strict=True)
             else:
                 print("[TaikoLab Audio] Startup preroll disabled for this workspace.")
-            # If the TJA cannot be committed, restore the previous WAV.
-            old_audio = stage / ".previous-audio"
-            if dest_audio.exists():
-                shutil.copy2(dest_audio, old_audio)
-            staged_audio.replace(dest_audio)
+            # Verify the real staged output before replacing anything in the simulator.
+            from taikolab.exporters.audio_duration_guard import verify_export_duration
+            export_seconds = verify_export_duration(audio_path, staged_audio, startup_preroll_sec)
+            text, encoding = _decode_tja(staged_tja.read_bytes())
+            cleaned, removed = _remove_legacy_generated_tails(text)
+            if removed:
+                staged_tja.write_bytes(cleaned.encode(encoding))
+                print(f"[TaikoLab Ending] Removed {removed} previously generated empty playback tails.")
             try:
-                staged_tja.replace(dest_tja)
-            except OSError:
-                if old_audio.exists():
-                    old_audio.replace(dest_audio)
-                else:
-                    dest_audio.unlink(missing_ok=True)
-                raise
-        # Remove legacy simulator filenames from folders exported by earlier builds.
-        legacy_audio = dest_dir / "audio.wav"
-        if legacy_audio != dest_audio:
-            legacy_audio.unlink(missing_ok=True)
-        legacy_clean_audio = dest_dir / "audio_clean.wav"
-        if legacy_clean_audio != dest_audio:
-            legacy_clean_audio.unlink(missing_ok=True)
+                _log_generated_chart_end(cleaned, export_seconds)
+            except (ValueError, ZeroDivisionError, IndexError, TypeError):
+                print("[TaikoLab Ending] Endpoint diagnostic unavailable; export unchanged.")
+            if duration_report is not None:
+                duration_report["exported_audio_sec"] = round(export_seconds,3)
+                duration_report["preroll_sec"] = startup_preroll_sec
+            if duration_report is not None:
+                duration_report["tail_protection"] = "disabled; explicit chart endpoint retained"
+            print("[TaikoLab Playback Tail] No automatic playback padding; exported chart endpoint retained.")
+            # If the TJA cannot be committed, restore the previous WAV.
+            rollback_dir = Path(tempfile.mkdtemp(prefix=".taikolab-export-rollback-",dir=dest_dir))
+            old_audio = rollback_dir / dest_audio.name
+            keep_rollback = False
+            try:
+                if dest_audio.exists():
+                    shutil.copy2(dest_audio, old_audio)
+                staged_audio.replace(dest_audio)
+                try:
+                    staged_tja.replace(dest_tja)
+                except OSError as exc:
+                    try:
+                        if old_audio.exists():
+                            old_audio.replace(dest_audio)
+                        else:
+                            dest_audio.unlink(missing_ok=True)
+                    except OSError as rollback_exc:
+                        keep_rollback = True
+                        raise OSError(f"Simulator export rollback failed. Backup retained at {rollback_dir}: {rollback_exc}") from exc
+                    raise
+            finally:
+                if not keep_rollback:
+                    shutil.rmtree(rollback_dir,ignore_errors=True)
+        # Keep earlier audio names: another asset may reference them. An
+        # optional cleanup must never turn a completed export into a failure.
     else:
-        dest_tja.write_bytes(incoming)
+        from taikolab.exporters.publish_guard import atomic_write_bytes
+        atomic_write_bytes(dest_tja,incoming)
     return dest_tja

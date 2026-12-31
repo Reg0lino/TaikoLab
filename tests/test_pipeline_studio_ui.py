@@ -38,8 +38,13 @@ def test_wizard_controls_and_matrix_remain_available():
     page.feed((STATIC / "wizard.html").read_text(encoding="utf-8"))
     assert not [key for key, count in Counter(page.ids).items() if count > 1]
     assert page.matrix == 1 and not page.tabs
-    assert len(page.ranges) == len(page.resets) == 39
-    for course in ("Easy", "Normal", "Hard", "Oni"):
+    # Routes have their own reset-weights controls, and burst ceiling uses its
+    # profile/global default. Every other static slider has a dedicated reset.
+    shared = {"midiRoutingDevelopment", "midiRoutingPhrasing", "midiRoutingSupport",
+              "midiRoutingSustain", "burstCeilingInput"}
+    assert set(page.ranges) - shared == {key + "Input" for key in page.resets}
+    assert not [key for key, count in Counter(page.resets).items() if count > 1]
+    for course in ("Easy", "Normal", "Hard", "Oni", "Ura"):
         for prefix in ("density", "rolls", "triples", "doubles", "quads"):
             assert f"{prefix}{course}Input" in page.ids
         assert f"follow{course}Select" in page.ids

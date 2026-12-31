@@ -90,15 +90,17 @@ class TestEditorFiles(unittest.TestCase):
 
     def test_overwrite_and_preview(self):
         tja = self.folder / (self.key+".tja")
-        tja.write_text("original", encoding="utf-8")
+        from taikolab.exporters.tja_writer import write_tja_file
+        write_tja_file(self.chart, tja)
+        original = tja.read_bytes()
         url = "/api/songs/"+self.key
         self.assertEqual(self.client.get(url).status_code, 200)
         self.assertEqual(self.client.post(url+"/arrange?preview_only=true", json=self.ov.model_dump()).status_code, 200)
-        self.assertEqual(tja.read_text(), "original")
+        self.assertEqual(tja.read_bytes(), original)
         self.assertFalse((self.folder/"overrides.json").exists())
         payload = dict(overrides=self.ov.model_dump(), chart_snapshot=self.chart.model_dump())
         path = Path(self.confirm("POST", url+"/export-editor", json=payload)["exported_path"])
-        self.assertEqual(Path(str(tja)+".bak").read_text(), "original")
+        self.assertEqual(Path(str(tja)+".bak").read_bytes(), original)
         pending = self.client.post(url+"/export-editor", json=payload)
         self.assertEqual(pending.status_code, 409)
         token = pending.json()["detail"]["token"]
@@ -150,17 +152,20 @@ class TestEditorFiles(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/songs/saved_projects").status_code, 422)
         self.assertEqual(len(self.client.get("/api/projects").json()["projects"]), 1)
 
-    def test_first_open_creates_once_and_draft_preview_does_not(self):
+    def test_open_requires_published_chart_and_draft_preview_does_not_publish(self):
         url = "/api/songs/" + self.key
         target = self.folder / (self.key + ".tja")
         r = self.client.post(url + "/arrange?preview_only=true", json=self.ov.model_dump())
         self.assertEqual(r.status_code, 200)
         self.assertFalse(target.exists())
-        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 409)
+        self.assertFalse(target.exists())
+        self.assertEqual(self.client.post(url + "/arrange", json=self.ov.model_dump()).status_code, 200)
         self.assertIn("TITLE:" + self.title, target.read_text(encoding="utf-8"))
-        target.write_bytes(b"custom edits")
+        edited = target.read_bytes() + b"\n// custom edits\n"
+        target.write_bytes(edited)
         self.assertEqual(self.client.get(url).status_code, 200)
-        self.assertEqual(target.read_bytes(), b"custom edits")
+        self.assertEqual(target.read_bytes(), edited)
 
     def test_two_matching_simulator_folders_stop_deletion(self):
         for root in [self.box, self.box.parent]:

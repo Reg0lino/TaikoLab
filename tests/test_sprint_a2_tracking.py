@@ -16,7 +16,7 @@ class TestTrackingDefaultsAndBackground(unittest.TestCase):
             with wave.open(str(audio), "wb") as out:
                 out.setparams((1, 2, 8000, 0, "NONE", ""))
                 out.writeframes(bytes(16000))
-            source.write_text("TITLE:Song v2\nSUBTITLE:--Band\nBPM:120\nWAVE:audio_clean.wav\nSCENEPRESET:MARIO\nCOURSE:Oni\nLEVEL:4\n#START\n1000,\n#END\n", encoding="utf-8")
+            source.write_text("TITLE:Song v2\nSUBTITLE:--Band\nBPM:120\nOFFSET:0\nWAVE:audio_clean.wav\nSCENEPRESET:MARIO\nCOURSE:Oni\nLEVEL:4\n#START\n1000,\n#END\n", encoding="utf-8")
             dest = export_to_opentaiko(source, audio, str(root / "Songs"), "chart-id")
             text = dest.read_text(encoding="utf-8")
             dest.write_text(text.replace("COURSE:Oni", "BGMOVIE:../../VideoLibrary/clip.mp4\nMOVIEOFFSET:1.25\nBGIMAGE:art.png\nCOURSE:Oni"), encoding="utf-8")
@@ -26,7 +26,10 @@ class TestTrackingDefaultsAndBackground(unittest.TestCase):
             for value in ("BGMOVIE:../../VideoLibrary/clip.mp4", "MOVIEOFFSET:1.25", "BGIMAGE:art.png", "SCENEPRESET:Clouds", "WAVE:Band_Song v2.wav"):
                 self.assertIn(value, text)
             self.assertEqual(text.count("BGMOVIE:"), 1)
-            self.assertEqual(audio.read_bytes(), (dest.parent / "Band_Song v2.wav").read_bytes())
+            with wave.open(str(audio), "rb") as original, wave.open(str(dest.parent / "Band_Song v2.wav"), "rb") as exported:
+                self.assertEqual(exported.getnframes(), original.getnframes() + 2 * original.getframerate())
+                self.assertEqual(exported.readframes(2 * original.getframerate()), bytes(2 * original.getframerate() * 2))
+                self.assertEqual(exported.readframes(original.getnframes()), original.readframes(original.getnframes()))
             # External video edit after opening the chart must win at imported save.
             document = load_tja(dest)
             dest.write_text(text.replace("clip.mp4", "new.mp4"), encoding="utf-8")

@@ -32,8 +32,10 @@ def _cmd_analyze(args: argparse.Namespace) -> None:
 
 def _cmd_import_tab(args: argparse.Namespace) -> None:
     from taikolab.ingest.tab_sync import AudioDecodeError, import_midi_aligned
+    from taikolab.ingest.alignment.alignment_stage_cache import configure
 
     cfg = load_config(args.preset)
+    configure(cfg.root_dir, not getattr(args, "no_alignment_cache", False))
     song_dir = cfg.song_dir(args.song)
     use_stems = bool(getattr(args, "use_stems", False))
     ingest_mode = getattr(args, "ingest_mode", None)
@@ -53,10 +55,22 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
             gp_path=Path(args.gp) if getattr(args, "gp", None) else find_staged_gp_input(song_dir),
             **({"musicxml_path": Path(args.musicxml)} if getattr(args, "musicxml", None) else {}),
             **({"edge_refine": True} if getattr(args, "edge_refine", False) else {}),
+            **({"targeted_repair": args.alignment_engine} if getattr(args, "alignment_engine", "legacy") in ("targeted_compare", "targeted_geometry", "targeted_drift") else {}),
+            **({"phase_repair": args.alignment_engine} if getattr(args, "alignment_engine", "legacy") in ("phase_compare", "phase_guarded", "phase_seeded", "phase_seeded_compare") else {}),
+            **({"automatic_alignment": args.alignment_engine} if getattr(args, "alignment_engine", "legacy") in ("automatic", "automatic_compare") else {}),
         )
     except AudioDecodeError as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from None
+    # Experimental alignment is invoked only after an explicit MIDI import.
+    if getattr(args, "alignment_engine", "legacy") != "legacy" and args.offset is not None:
+        print("[TaikoLab Alignment] Explicit manual offset protected; experimental pass skipped.", flush=True)
+    elif getattr(args, "alignment_engine", "legacy") not in ("legacy", "targeted_compare", "targeted_geometry", "targeted_drift", "phase_compare", "phase_guarded", "phase_seeded", "phase_seeded_compare", "automatic", "automatic_compare"):
+        try:
+            from taikolab.ingest.alignment.experimental_alignment import run_pipeline_alignment
+            run_pipeline_alignment(song_dir, cfg.root_dir, args.alignment_engine)
+        except Exception as exc:
+            print(f"[TaikoLab Experimental Alignment] Fallback: {exc}", flush=True)
     _cmd_arrange(args)
 
 
@@ -129,14 +143,18 @@ def _cmd_arrange(args: argparse.Namespace) -> None:
         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
         target_highway_speed=cfg.settings.target_highway_speed,
+        target_highway_speed_by_course=cfg.settings.target_highway_speed_by_course,
         startup_preroll_sec=overrides.startup_preroll_sec,
     )
     print(format_chart_report(chart))
     print(f"\n[TaikoLab] Wrote chart -> {tja_path}")
 
     audio_file = song_dir / analysis.audio_path
+    from taikolab.exporters.audio_duration_guard import workspace_full_duration
+    duration_report = workspace_full_duration(song_dir, audio_file, analysis.duration_sec)
     copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
-                                 folder_name=args.song, startup_preroll_sec=overrides.startup_preroll_sec)
+                                 folder_name=args.song, startup_preroll_sec=overrides.startup_preroll_sec,
+                                 protect_audio_tail=True, duration_report=duration_report)
     if copied:
         print(f"[TaikoLab] Exported to Simulator -> {copied}")
 
@@ -192,6 +210,10 @@ def main() -> None:
     p_tab.add_argument("--musicxml", default=None, help="Optional matching MusicXML score for structural protection")
     p_tab.add_argument("--edge-refine", action="store_true",
                        help="Experimental pitched-onset refinement of the intro and outro")
+    p_tab.add_argument("--alignment-engine", default="automatic",
+                       choices=("automatic", "automatic_compare", "legacy", "adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare", "targeted_compare", "targeted_geometry", "targeted_drift", "phase_compare", "phase_guarded", "phase_seeded", "phase_seeded_compare"),
+                       help="Automatic guarded MIDI alignment by default; legacy and comparison modes remain available")
+    p_tab.add_argument("--no-alignment-cache", action="store_true", help="Recompute expensive audio-only alignment stages instead of reusing results")
     p_tab.set_defaults(func=_cmd_import_tab)
 
     p_ar = sub.add_parser("arrange", help="Generate .tja quickly from cached analysis.json")

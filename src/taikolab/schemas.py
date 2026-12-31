@@ -13,7 +13,7 @@ RhythmSourcePolicy = Literal["strict", "preferred", "automatic"]
 TomMode = Literal["legacy", "faithful", "creative"]
 BlendStyle = Literal["simultaneous", "alt_2bar", "alt_4bar", "adaptive"]
 PhrasingLead = Literal["auto", "vocals", "drums", "instruments"]
-GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases", "musical_hybrid", "groove_aware", "groove_expanded", "groove_blocks"]
+GrooveTripleStyle = Literal["pockets", "full_phrases", "hybrid", "universal", "source_patterns", "evidence_phrases", "musical_hybrid", "groove_aware", "groove_expanded", "groove_blocks", "dense_meter", "compound_overlay"]
 PhraseCadence = Literal["classic_4bar", "turnaround", "escalate_4bar", "call_resp_8bar", "asymmetric"]
 FollowMode = Literal[
     "auto",
@@ -165,7 +165,62 @@ class TempoAnchor(BaseModel):
     denominator: int = Field(default=4, ge=1, le=32)
 
 
+class MidiTrackRouting(BaseModel):
+    instrument_development: int = Field(default=0, ge=0, le=100)
+    instrument_phrasing: int = Field(default=0, ge=0, le=100)
+    sustain_rolls: int = Field(default=0, ge=0, le=100)
+    handoff_support: int = Field(default=0, ge=0, le=100)
+    blend_mode: Literal["simultaneous","phrase_focus","adaptive_handoff"] = "simultaneous"
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    selected_ids: list[str] = Field(min_length=1, max_length=512)
+    role_weights: dict[str, int] = Field(default_factory=dict)
+    track_weights: dict[str, int] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_routing(self):
+        import re
+        if len(set(self.selected_ids)) != len(self.selected_ids):
+            raise ValueError("Duplicate MIDI track selection.")
+        if any(not re.fullmatch(r"t\d+:ch(?:[0-9]|1[0-5])", key) for key in [*self.selected_ids,*self.track_weights]):
+            raise ValueError("Invalid MIDI track ID.")
+        if set(self.role_weights)-{"drums","bass","guitar","keys","vocals","percussion","other"}:
+            raise ValueError("Unknown MIDI instrument weight.")
+        if any(not 0<=w<=100 for w in [*self.role_weights.values(),*self.track_weights.values()]):
+            raise ValueError("MIDI inclusion values must be 0–100.")
+        return self
+
+
+class MidiRoutingAdjustment(BaseModel):
+    """Sparse section overrides; absent fields and weight keys inherit."""
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    selected_ids: list[str] | None = Field(default=None, min_length=1, max_length=512)
+    role_weights: dict[str, int] = Field(default_factory=dict)
+    track_weights: dict[str, int] = Field(default_factory=dict)
+    blend_mode: Literal["simultaneous","phrase_focus","adaptive_handoff"] | None = None
+    instrument_development: int | None = Field(default=None, ge=0, le=100)
+    instrument_phrasing: int | None = Field(default=None, ge=0, le=100)
+    sustain_rolls: int | None = Field(default=None, ge=0, le=100)
+    handoff_support: int | None = Field(default=None, ge=0, le=100)
+
+    def resolve(self, inherited: MidiTrackRouting | None) -> MidiTrackRouting:
+        if inherited is None:
+            raise ValueError("Section MIDI adjustments require inherited MIDI routing. Enable song routing or choose Custom MIDI tracks.")
+        if inherited.sha256 != self.sha256:
+            raise ValueError("Section MIDI adjustments belong to another MIDI source. Re-select section routing.")
+        data = inherited.model_dump()
+        patch = self.model_dump(exclude_none=True)
+        for field in ("role_weights", "track_weights"):
+            data[field].update(patch.pop(field, {}))
+        data.update(patch)
+        return MidiTrackRouting.model_validate(data)
+
+
 class SectionDifficultyRule(BaseModel):
+    midi_routing_mode: Literal["inherit","legacy","tracks","adjust"] = "inherit"
+    midi_routing: MidiTrackRouting | None = None
+    midi_routing_adjustment: MidiRoutingAdjustment | None = None
+    recovery_cadence: Literal["adaptive","4","8","16","sections"] | None = None
+    breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
     tom_ka_bias: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_alternate: bool | None = None
@@ -190,6 +245,9 @@ class SectionDifficultyRule(BaseModel):
     groove_triple_complexity: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_triple_max_hits: int | None = Field(default=None, ge=4, le=10)
     groove_triple_max_bpm: float | None = Field(default=None, ge=120.0, le=300.0)
+    rhythm_pulse_multiplier: Literal[0.5, 1.0, 2.0] | None = None
+    rhythm_speed_mode: Literal["auto", "regular", "mixed", "double"] | None = None
+    burst_speed_ceiling: float | None = Field(default=None, ge=120.0, le=300.0)
     groove_triple_style: GrooveTripleStyle | None = None
     groove_phrase_cadence: PhraseCadence | None = None
     groove_quad_density: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -207,6 +265,11 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    midi_routing_mode: Literal["inherit","legacy","tracks","adjust"] = "inherit"
+    midi_routing: MidiTrackRouting | None = None
+    midi_routing_adjustment: MidiRoutingAdjustment | None = None
+    recovery_cadence: Literal["adaptive","4","8","16","sections"] | None = None
+    breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
     tom_ka_bias: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_alternate: bool | None = None
@@ -239,6 +302,9 @@ class SectionOverride(BaseModel):
     groove_triple_complexity: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_triple_max_hits: int | None = Field(default=None, ge=4, le=10)
     groove_triple_max_bpm: float | None = Field(default=None, ge=120.0, le=300.0)
+    rhythm_pulse_multiplier: Literal[0.5, 1.0, 2.0] | None = None
+    rhythm_speed_mode: Literal["auto", "regular", "mixed", "double"] | None = None
+    burst_speed_ceiling: float | None = Field(default=None, ge=120.0, le=300.0)
     fill_roll_density: float | None = Field(default=None, ge=0.0, le=1.0)
     kusudama_density: float | None = Field(default=None, ge=0.0, le=1.0)
     invert_colors: bool = False
@@ -306,12 +372,16 @@ class HoriOverrides(BaseModel):
 
 
 class ChartControlSettings(BaseModel):
+    midi_routing: MidiTrackRouting | None = None
+    recovery_cadence_by_course: dict[DifficultyLevel, Literal["adaptive","4","8","16","sections"]] = Field(default_factory=dict)
+    breathing_room_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
     hori_overrides: HoriOverrides = Field(default_factory=HoriOverrides)
     tom_mode: TomMode = "legacy"
     tom_ka_bias: float = Field(default=0.5, ge=0.0, le=1.0)
     tom_alternate: bool = False
     hihat_mode: Literal["legacy", "full", "adaptive", "accents", "ignore"] = "legacy"
     target_highway_speed: float | None = Field(default=None, ge=70.0, le=280.0)
+    target_highway_speed_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
     big_note_threshold: float | None = Field(default=None, ge=0.6, le=0.98)
     quiet_guitar_rms_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     quiet_guitar_behavior: Literal["downbeat", "empty"] | None = None
@@ -325,6 +395,9 @@ class ChartControlSettings(BaseModel):
     groove_triple_complexity: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_triple_ramp: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_triple_max_bpm: float | None = Field(default=None, ge=120.0, le=300.0)
+    rhythm_pulse_multiplier: Literal[0.5, 1.0, 2.0] | None = None
+    rhythm_speed_mode: Literal["auto", "regular", "mixed", "double"] | None = None
+    burst_speed_ceiling: float | None = Field(default=None, ge=120.0, le=300.0)
     groove_triple_max_hits: int | None = Field(default=None, ge=4, le=10)
     section_phrase_variety: float | None = Field(default=None, ge=0.0, le=1.0)
     auto_section_on_build: bool | None = None
@@ -353,6 +426,12 @@ class ChartControlSettings(BaseModel):
 
     @model_validator(mode="after")
     def _validate_course_roll_caps(self) -> ChartControlSettings:
+        for difficulty, strength in self.breathing_room_by_course.items():
+            if not 0.0 <= strength <= 1.0:
+                raise ValueError(f"Breathing room for {difficulty} must be between 0 and 1")
+        for difficulty, speed in self.target_highway_speed_by_course.items():
+            if not 70.0 <= speed <= 280.0:
+                raise ValueError(f"Highway speed for {difficulty} must be between 70 and 280")
         for difficulty, cap in self.fill_rolls_by_course.items():
             if not 0 <= cap <= 12:
                 raise ValueError(

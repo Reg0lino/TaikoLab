@@ -108,14 +108,18 @@ def _local_asset(folder,value,old_id=""):
 
 def _fingerprint(item):
     folder=item["folder"]
-    names=[item["chart"],*(folder/n for n in ("analysis.json","overrides.json","chart_snapshot.json","build_manifest.json"))]
+    # Include audio, MIDI, GP, XML, stems and all other local assets, not just
+    # TJA metadata. A changed source invalidates the inspection token.
     data=[]
-    for p in names:
-        if p and p.is_file() and not _link(p):
+    for root,dirs,files in os.walk(folder,followlinks=False):
+        root=Path(root)
+        dirs[:]=sorted(d for d in dirs if not _link(root/d))
+        for name in sorted(files):
+            p=root/name
+            if _link(p) or not p.is_file():continue
             st=p.stat()
-            data.append((p.name,st.st_size,st.st_mtime_ns))
-    return sha256(repr(data).encode()).hexdigest()
-
+            data.append((p.relative_to(folder).as_posix(),st.st_size,st.st_mtime_ns))
+    return sha256(repr(sorted(data)).encode()).hexdigest()
 
 def _inspect(cfg,item,validate):
     from taikolab.schemas import SongAnalysis, SongOverrides
@@ -166,6 +170,8 @@ def _inspect(cfg,item,validate):
         audio_rel=_local_asset(folder,analysis.audio_path,analysis.song_id)
         if audio_rel is None:
             raise ValueError("The exact analysis audio is missing from this archive.")
+        if not wave_rel:
+            warnings.append("Original analysis audio is available. The published WAVE is missing; inspect and re-export before playing in the simulator.")
         settings=load_config(overrides.preset)
         apply_chart_controls_to_config(settings,overrides)
         chart,source=load_published_chart(path,analysis,settings,overrides)

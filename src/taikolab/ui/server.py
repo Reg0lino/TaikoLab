@@ -65,380 +65,17 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 from taikolab.ui.chart_profiles import BUILTIN_PROFILES, PROFILE_INFO
 
-LEGACY_SLIDER_PROFILES: dict[str, dict[str, object]] = {
-    "Pure Drums - Zero Triples - Fast Scroll": {
-        "target_highway_speed": 180.0,
-        "big_note_threshold": 0.94,
-        "quiet_guitar_rms_threshold": 0.35,
-        "quiet_guitar_behavior": "empty",
-        "fill_roll_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "classic_4bar",
-        "snare_upbeat_triple_chance": 0.0,
-        "groove_syncopation_variety": 0.0,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.0,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 0.80,
-        "ride_cymbal_mode": "ignore",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-        },
-    },
-    "1. Raw Transcription - 1:1 Drum Hits (Zero Phrasing)": {
-        "target_highway_speed": 180.0,
-        "big_note_threshold": 0.94,
-        "quiet_guitar_rms_threshold": 0.35,
-        "quiet_guitar_behavior": "empty",
-        "fill_roll_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "classic_4bar",
-        "snare_upbeat_triple_chance": 0.0,
-        "groove_syncopation_variety": 0.0,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.0,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 0.80,
-        "ride_cymbal_mode": "ignore",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums", "density_scale": 1.0, "phrase_variation": 0.0},
-        },
-    },
-    "2. Classic Arcade - Clean 4-Bar Call & Response": {
-        "target_highway_speed": 165.0,
-        "big_note_threshold": 0.88,
-        "quiet_guitar_rms_threshold": 0.25,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.35, "normal": 0.25, "hard": 0.0, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.40, "oni": 0.60},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.10},
-        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.25, "oni": 0.45},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "classic_4bar",
-        "snare_upbeat_triple_chance": 0.15,
-        "groove_syncopation_variety": 0.20,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.15,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.0,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.00, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums", "density_scale": 1.10, "phrase_variation": 0.05},
-        },
-    },
-    "3. Mid-Tempo Surf & Skate Punk (Don Triples + Upbeat Snares)": {
-        "target_highway_speed": 175.0,
-        "big_note_threshold": 0.90,
-        "quiet_guitar_rms_threshold": 0.30,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.35, "hard": 0.10, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.20, "hard": 0.50, "oni": 0.70},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.20},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.15},
-        "groove_triple_complexity_by_course": {"normal": 0.05, "hard": 0.15, "oni": 0.30},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "escalate_4bar",
-        "snare_upbeat_triple_chance": 0.55,
-        "groove_syncopation_variety": 0.25,
-        "groove_don_kat_balance": 0.20,
-        "groove_triple_max_bpm": 250.0,
-        "groove_triple_ramp": 0.60,
-        "groove_triple_max_hits": 6,
-        "kusudama_density": 0.15,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 0.90,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.00, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
-        },
-    },
-    "4. Fast Punk / Melodic Hardcore (High Speed & Breathable Verses)": {
-        "target_highway_speed": 215.0,
-        "big_note_threshold": 0.94,
-        "quiet_guitar_rms_threshold": 0.35,
-        "quiet_guitar_behavior": "empty",
-        "fill_roll_density_by_course": {"easy": 0.60, "normal": 0.45, "hard": 0.10, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.45, "oni": 0.65},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.30},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.25, "oni": 0.50},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "turnaround",
-        "snare_upbeat_triple_chance": 0.20,
-        "groove_syncopation_variety": 0.30,
-        "groove_don_kat_balance": 0.30,
-        "groove_triple_max_bpm": 280.0,
-        "groove_triple_ramp": 0.70,
-        "groove_triple_max_hits": 7,
-        "kusudama_density": 0.20,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": True,
-        "cymbal_sensitivity": 0.95,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.85, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 0.90, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.00, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "drums", "density_scale": 1.10, "phrase_variation": 0.10},
-        },
-    },
-    "5. Technical Mathcore & Extreme Metal (Asymmetric Chains & Quads)": {
-        "target_highway_speed": 195.0,
-        "big_note_threshold": 0.92,
-        "cymbal_sensitivity": 1.25,
-        "ride_cymbal_mode": "full_kat",
-        "vocal_min_strength": 0.40,
-        "guitar_min_strength": 0.45,
-        "fill_roll_density_by_course": {"easy": 0.40, "normal": 0.35, "hard": 0.10, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.25, "hard": 0.65, "oni": 0.90},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.20, "oni": 0.45},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.35, "oni": 0.70},
-        "groove_triple_complexity_by_course": {"normal": 0.25, "hard": 0.55, "oni": 0.85},
-        "groove_triple_style": "full_phrases",
-        "groove_phrase_cadence": "asymmetric",
-        "snare_upbeat_triple_chance": 0.25,
-        "groove_syncopation_variety": 0.80,
-        "groove_don_kat_balance": 0.45,
-        "groove_triple_max_hits": 10,
-        "groove_triple_max_bpm": 290.0,
-        "kusudama_density": 0.30,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 1.00, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums_vocals", "density_scale": 1.05, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.25, "phrase_variation": 0.10},
-            "oni": {"follow_mode": "all_balanced", "density_scale": 1.45, "phrase_variation": 0.25},
-        },
-    },
-    "6. Vocal Lead - Pop & Melodic Alternating (4-Bar)": {
-        "target_highway_speed": 145.0,
-        "big_note_threshold": 0.86,
-        "quiet_guitar_rms_threshold": 0.30,
-        "quiet_guitar_behavior": "downbeat",
-        "default_blend_style": "alt_4bar",
-        "default_phrasing_lead": "vocals",
-        "selective_phrase_parts": True,
-        "vocal_min_strength": 0.30,
-        "guitar_min_strength": 0.50,
-        "fill_roll_density_by_course": {"easy": 0.85, "normal": 0.65, "hard": 0.30, "oni": 0.20},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.20, "oni": 0.30},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.05, "oni": 0.10},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "turnaround",
-        "snare_upbeat_triple_chance": 0.05,
-        "groove_syncopation_variety": 0.15,
-        "groove_don_kat_balance": 0.50,
-        "kusudama_density": 0.25,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "vocals", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "vocals", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums_vocals", "density_scale": 1.00, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "drums_vocals", "density_scale": 1.10, "phrase_variation": 0.05},
-        },
-    },
-    "7. 8-Bar Rock Anthem (Heavy Call & Response Motif)": {
-        "target_highway_speed": 170.0,
-        "big_note_threshold": 0.90,
-        "quiet_guitar_rms_threshold": 0.28,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.40, "hard": 0.15, "oni": 0.05},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.20, "hard": 0.55, "oni": 0.75},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.35},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.35},
-        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.30, "oni": 0.60},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "call_resp_8bar",
-        "snare_upbeat_triple_chance": 0.20,
-        "groove_syncopation_variety": 0.40,
-        "groove_don_kat_balance": 0.30,
-        "kusudama_density": 0.20,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.0,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "drums", "density_scale": 1.15, "phrase_variation": 0.10},
-        },
-    },
-    "8. Double-Bass Drive & Turnaround Doubles (Metalcore)": {
-        "target_highway_speed": 185.0,
-        "big_note_threshold": 0.92,
-        "quiet_guitar_rms_threshold": 0.30,
-        "quiet_guitar_behavior": "empty",
-        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.30, "hard": 0.0, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.35, "oni": 0.55},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.20},
-        "groove_triple_complexity_by_course": {"normal": 0.10, "hard": 0.35, "oni": 0.70},
-        "groove_triple_style": "full_phrases",
-        "groove_phrase_cadence": "escalate_4bar",
-        "snare_upbeat_triple_chance": 0.0,
-        "groove_syncopation_variety": 0.35,
-        "groove_don_kat_balance": 0.20,
-        "kusudama_density": 0.15,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": True,
-        "cymbal_sensitivity": 0.90,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "drums", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "drums", "density_scale": 1.20, "phrase_variation": 0.10},
-        },
-    },
-    "9. Funk & Shuffle Groove (High Syncopation & Offbeats)": {
-        "target_highway_speed": 160.0,
-        "big_note_threshold": 0.88,
-        "quiet_guitar_rms_threshold": 0.25,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.40, "normal": 0.30, "hard": 0.05, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.20, "hard": 0.50, "oni": 0.75},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.10, "hard": 0.25, "oni": 0.40},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_triple_complexity_by_course": {"normal": 0.25, "hard": 0.50, "oni": 0.80},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "asymmetric",
-        "snare_upbeat_triple_chance": 0.30,
-        "groove_syncopation_variety": 0.75,
-        "groove_don_kat_balance": 0.50,
-        "kusudama_density": 0.10,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.10,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "hybrid", "density_scale": 1.00, "phrase_variation": 0.05},
-            "hard": {"follow_mode": "drums", "density_scale": 1.10, "phrase_variation": 0.10},
-            "oni": {"follow_mode": "all_balanced", "density_scale": 1.25, "phrase_variation": 0.15},
-        },
-    },
-    "10. Full Cymbal Crash & Ride Lead (High Kat Balance)": {
-        "target_highway_speed": 175.0,
-        "big_note_threshold": 0.90,
-        "quiet_guitar_rms_threshold": 0.25,
-        "quiet_guitar_behavior": "downbeat",
-        "fill_roll_density_by_course": {"easy": 0.50, "normal": 0.35, "hard": 0.10, "oni": 0.0},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.45, "oni": 0.65},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.30},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.20},
-        "groove_triple_complexity_by_course": {"normal": 0.15, "hard": 0.35, "oni": 0.60},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "classic_4bar",
-        "snare_upbeat_triple_chance": 0.20,
-        "groove_syncopation_variety": 0.35,
-        "groove_don_kat_balance": 0.70,
-        "kusudama_density": 0.20,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.35,
-        "ride_cymbal_mode": "full_kat",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "hybrid", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "drums", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "drums", "density_scale": 1.05, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "drums", "density_scale": 1.15, "phrase_variation": 0.10},
-        },
-    },
-    "11. Minimalist Indie / Acoustic Guitar Lead": {
-        "target_highway_speed": 135.0,
-        "big_note_threshold": 0.85,
-        "quiet_guitar_rms_threshold": 0.45,
-        "quiet_guitar_behavior": "downbeat",
-        "default_blend_style": "alt_2bar",
-        "default_phrasing_lead": "instruments",
-        "selective_phrase_parts": True,
-        "vocal_min_strength": 0.35,
-        "guitar_min_strength": 0.40,
-        "fill_roll_density_by_course": {"easy": 0.60, "normal": 0.45, "hard": 0.20, "oni": 0.10},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.15, "oni": 0.25},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.05, "oni": 0.10},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.0, "oni": 0.0},
-        "groove_triple_complexity_by_course": {"normal": 0.0, "hard": 0.10, "oni": 0.20},
-        "groove_triple_style": "pockets",
-        "groove_phrase_cadence": "turnaround",
-        "snare_upbeat_triple_chance": 0.05,
-        "groove_syncopation_variety": 0.10,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.15,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "guitar", "density_scale": 0.85, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "vocals_guitar", "density_scale": 0.90, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "hybrid", "density_scale": 0.95, "phrase_variation": 0.0},
-            "oni": {"follow_mode": "hybrid", "density_scale": 1.00, "phrase_variation": 0.05},
-        },
-    },
-    "12. Balanced Arcade Climax (Full Multi-Stem + Kusudama 9)": {
-        "target_highway_speed": 160.0,
-        "big_note_threshold": 0.88,
-        "quiet_guitar_rms_threshold": 0.25,
-        "quiet_guitar_behavior": "downbeat",
-        "default_blend_style": "adaptive",
-        "default_phrasing_lead": "auto",
-        "selective_phrase_parts": True,
-        "section_phrase_variety": 0.50,
-        "fill_roll_density_by_course": {"easy": 0.85, "normal": 0.85, "hard": 0.55, "oni": 0.45},
-        "groove_triple_density_by_course": {"easy": 0.0, "normal": 0.15, "hard": 0.40, "oni": 0.60},
-        "groove_double_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_quad_density_by_course": {"easy": 0.0, "normal": 0.0, "hard": 0.10, "oni": 0.25},
-        "groove_triple_complexity_by_course": {"normal": 0.15, "hard": 0.25, "oni": 0.50},
-        "groove_triple_style": "hybrid",
-        "groove_phrase_cadence": "escalate_4bar",
-        "snare_upbeat_triple_chance": 0.20,
-        "groove_syncopation_variety": 0.35,
-        "groove_don_kat_balance": 0.35,
-        "kusudama_density": 0.45,
-        "enable_big_notes": True,
-        "fold_blasts_to_rolls": False,
-        "cymbal_sensitivity": 1.05,
-        "ride_cymbal_mode": "accents_and_solo",
-        "difficulty_overrides": {
-            "easy": {"follow_mode": "all_balanced", "density_scale": 0.90, "phrase_variation": 0.0},
-            "normal": {"follow_mode": "all_balanced", "density_scale": 0.95, "phrase_variation": 0.0},
-            "hard": {"follow_mode": "all_balanced", "density_scale": 1.05, "phrase_variation": 0.05},
-            "oni": {"follow_mode": "all_balanced", "density_scale": 1.20, "phrase_variation": 0.15},
-        },
-    },
-}
+BUILTIN_SLIDER_PROFILES = dict(BUILTIN_PROFILES)
 
+def _planned_post_chart_fade(source_path, trim_end_sec, fade_duration_sec, global_offset_ms=0.0):
+    if trim_end_sec is None or fade_duration_sec is None:
+        return 0.0, 0.0
+    from taikolab.exporters.audio_duration_guard import post_chart_fade_window
+    try:
+        return post_chart_fade_window(source_path, trim_end_sec + global_offset_ms / 1000.0, fade_duration_sec)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-BUILTIN_SLIDER_PROFILES = {**BUILTIN_PROFILES, **LEGACY_SLIDER_PROFILES}
 
 def _render_trimmed_audio(
     source_path: Path,
@@ -446,6 +83,8 @@ def _render_trimmed_audio(
     fade_duration_sec: float | None,
     global_offset_ms: float = 0.0,
     output_dir: Path | None = None,
+    *,
+    post_cutoff: bool = False,
 ) -> Path:
     if trim_end_sec is None:
         if fade_duration_sec is not None:
@@ -454,10 +93,16 @@ def _render_trimmed_audio(
     # A shared chart endpoint alone must leave the recording intact.
     if fade_duration_sec is None:
         return source_path
+    end_sec = trim_end_sec + global_offset_ms / 1000.0
+    if post_cutoff:
+        end_sec, fade_duration_sec = _planned_post_chart_fade(
+            source_path, trim_end_sec, fade_duration_sec, global_offset_ms)
+        if fade_duration_sec <= 0:
+            return source_path
     try:
         return render_tail_audio(
             source_path,
-            trim_end_sec + global_offset_ms / 1000.0,
+            end_sec,
             fade_duration_sec,
             output_dir=output_dir,
         )
@@ -512,11 +157,17 @@ class AlignmentAnchorRequest(BaseModel):
     chart_bar_index: int
 
 
+class TimingReviewRequest(BaseModel):
+    overrides: SongOverrides
+    chart_snapshot: TaikoChart
+
+
 class GuidedAlignmentRequest(BaseModel):
     overrides: SongOverrides
     chart_snapshot: TaikoChart
     source_bar_index: int
     mode: str = "raw_midi_reseed"
+    scope: str = "to_end"
 
 
 class MeterPairRequest(BaseModel):
@@ -937,6 +588,7 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             overrides.audio_fade_duration_sec,
             overrides.global_offset_ms or 0.0,
             output_dir=song_dir,
+            post_cutoff=True,
         )
         chart.wave_filename = audio_file.name
     elif not loading_existing and overrides.audio_fade_duration_sec is not None:
@@ -959,28 +611,49 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             targets += [target_tja, dest / export_audio_name(chart.subtitle or "", chart.title, song_id),
                         dest / "audio.wav", dest / "audio_clean.wav"]
         backup_files(confirm_files(targets, confirmation, note=f"Export {chart.title} — {chart.subtitle or ''}. Backups will be kept."))
-    # Opening or previewing never publishes or regenerates a missing chart.
-    if not preview_only:
-        if persist_overrides and overrides is not None:
-            overrides_path.write_text(overrides.model_dump_json(indent=2), encoding="utf-8")
-        write_tja_file(
-            chart,
-            tja_path,
-            outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
-            startup_preroll_sec=overrides.startup_preroll_sec,
-            bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
-            normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
-            target_highway_speed=cfg.settings.target_highway_speed,
-        )
+    fade_tail_sec = 0.0
+    if not preview_only and overrides.trim_end_sec is not None and overrides.audio_fade_duration_sec is not None:
+        _, fade_tail_sec = _planned_post_chart_fade(
+            song_dir / analysis.audio_path, overrides.trim_end_sec,
+            overrides.audio_fade_duration_sec, overrides.global_offset_ms or 0.0)
+        print(f"[TaikoLab Playback Tail] Explicit post-cutoff fade: {fade_tail_sec:.3f}s.")
+    audio_duration_report = None
+    from taikolab.exporters.publish_guard import workspace_publish_guard, atomic_write_bytes
+    try:
+        with workspace_publish_guard((tja_path, overrides_path, song_dir / "chart_snapshot.json"),
+                                     enabled=not preview_only):
+            # Opening or previewing never publishes or regenerates a missing chart.
+            if not preview_only:
+                if persist_overrides and overrides is not None:
+                    atomic_write_bytes(overrides_path, overrides.model_dump_json(indent=2).encode("utf-8"))
+                write_tja_file(
+                    chart,
+                    tja_path,
+                    outro_bars=overrides.outro_bars if overrides.trim_end_sec and not overrides.audio_fade_duration_sec else 0,
+                    fade_tail_sec=fade_tail_sec,
+                    startup_preroll_sec=overrides.startup_preroll_sec,
+                    bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
+                    normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
+                    target_highway_speed=cfg.settings.target_highway_speed,
+                    target_highway_speed_by_course=cfg.settings.target_highway_speed_by_course,
+                )
 
-    exported_str = None
-    if export_sim:
-        try:
-            copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
-                                         folder_name=song_id, startup_preroll_sec=overrides.startup_preroll_sec)
-        except (OSError, ValueError) as exc:
-            raise HTTPException(422, str(exc)) from exc
-        exported_str = str(copied) if copied else None
+            exported_str = None
+            if export_sim:
+                try:
+                    from taikolab.exporters.audio_duration_guard import workspace_full_duration
+                    audio_duration_report = workspace_full_duration(song_dir, song_dir / analysis.audio_path,
+                                                                   analysis.duration_sec)
+                    audio_duration_report["explicit_fade"] = overrides.audio_fade_duration_sec is not None
+                    copied = export_to_opentaiko(tja_path, audio_file, cfg.settings.opentaiko_songs_dir,
+                                                 folder_name=song_id, startup_preroll_sec=overrides.startup_preroll_sec,
+                                                 protect_audio_tail=overrides.audio_fade_duration_sec is None,
+                                                 duration_report=audio_duration_report)
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                exported_str = str(copied) if copied else None
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     exported_preroll = None
     saved_preroll = None
     try:
@@ -1005,52 +678,42 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
     if analysis.stems.instruments and Path(analysis.stems.instruments).exists():
         stems_avail.append("instruments")
 
-    manifest = {}
-    manifest_path = song_dir / "build_manifest.json"
-    if manifest_path.is_file():
+    from taikolab.ui.source_recovery import resolve_sources, LABELS
+    source_details = resolve_sources(song_dir, analysis.audio_path, root=cfg.root_dir, legacy=load_wizard_preferences(cfg.root_dir))
+    source_audio_path = source_details["audio"]["path"]
+    source_midi_path = source_details["midi"]["path"]
+    source_gp_path = source_details["gp"]["path"]
+    source_musicxml_path = source_details["musicxml"]["path"]
+    source_warnings = [f"{LABELS[kind]}: {item['message']}" for kind, item in source_details.items()
+                       if item["status"] in ("fallback", "decoded", "missing")]
+    # Read-only reference geometry for selection filters. Never alter the chart.
+    selection_source_spans = []
+    selection_source_kind = "unavailable"
+    if any(hit.source == "tab" for hit in analysis.drum_hits):
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            from taikolab.arranger.quantizer import midi_grid_problem, _build_unwarped_measure_slots
+            problem = midi_grid_problem(analysis)
+            if problem is None:
+                slots = analysis.midi_measure_spans
+                selection_source_kind = "captured"
+            elif problem == "no captured MIDI measure grid":
+                slots = _build_unwarped_measure_slots(analysis, None)
+                selection_source_kind = "legacy reconstructed"
+            else:
+                slots = []
+            selection_source_spans = [
+                {"start_sec": m.start_sec, "end_sec": m.end_sec,
+                 "numerator": m.numerator, "denominator": m.denominator}
+                for m in slots
+            ]
         except Exception:
-            manifest = {}
-    source_audio_path = manifest.get("audio_source_path") or ""
-    if not source_audio_path and manifest.get("audio_source_name"):
-        prefs = load_wizard_preferences(cfg.root_dir)
-        last_dir = str(prefs.get("last_audio_directory") or "").strip()
-        if last_dir:
-            cand_src = Path(last_dir) / str(manifest["audio_source_name"])
-            if cand_src.is_file():
-                source_audio_path = str(cand_src)
-
-    def available_source(original: str, candidates: list[Path]) -> str:
-        if original and Path(original).is_file():
-            return original
-        return next((str(p.resolve()) for p in candidates if p.is_file()), "")
-
-    audio_candidates = [song_dir / f"audio{ext}" for ext in (".flac", ".mp3", ".wav", ".ogg")]
-    source_audio_path = available_source(source_audio_path, audio_candidates + [song_dir / "audio_clean.wav"])
-    source_midi_path = available_source(manifest.get("midi_source_path") or "", [song_dir / "input.mid", song_dir / "input.midi"])
-    source_gp_path = available_source(manifest.get("gp_source_path") or "", [song_dir / f"input{ext}" for ext in (".gp", ".gpx", ".gp5", ".gp4", ".gp3")])
-
-    # Prefer the exact staged score to a potentially edited or moved original.
-    source_musicxml_path = available_source("", [
-        song_dir / f"input{ext}" for ext in (".musicxml", ".xml", ".mxl")
-    ]) or available_source(manifest.get("musicxml_source_path") or "", [])
-
-    source_warnings = []
-    for kind, original, resolved in (
-        ("Audio", manifest.get("audio_source_path"), source_audio_path),
-        ("MIDI", manifest.get("midi_source_path"), source_midi_path),
-        ("GP", manifest.get("gp_source_path"), source_gp_path),
-        ("MusicXML", manifest.get("musicxml_source_path"), source_musicxml_path),
-    ):
-        if original and not Path(original).is_file():
-            source_warnings.append(f"{kind}: original unavailable; " + ("using staged copy" if resolved else "no staged file found"))
-        elif kind == "Audio" and not resolved:
-            source_warnings.append("Audio source unavailable")
+            selection_source_spans = []
+            selection_source_kind = "unavailable"
     return ArrangeResponse(
         song_id=song_id,
         analysis_summary={
             "source_warnings": source_warnings,
+            "source_details": source_details,
             "title": analysis.title,
             "artist": analysis.artist,
             "duration_sec": analysis.duration_sec,
@@ -1062,6 +725,9 @@ def _build_chart_payload(song_id: str, overrides: SongOverrides | None = None, e
             "chart_source": chart_source,
             "alignment_id": analysis.alignment_id,
             "source_grid_count": len(analysis.midi_measure_spans or ()),
+            "selection_source_spans": selection_source_spans,
+            "selection_source_kind": selection_source_kind,
+            "audio_duration_report": audio_duration_report,
             "startup_preroll_saved_sec": saved_preroll,
             "startup_preroll_exported_sec": exported_preroll,
             "background": background,
@@ -1093,6 +759,7 @@ def create_app() -> FastAPI:
     uploaded_tja_ids: set[str] = set()
     build_jobs: dict[str, dict] = {}
     build_jobs_lock = threading.Lock()
+    build_start_lock = threading.Lock()
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -1152,14 +819,17 @@ def create_app() -> FastAPI:
         edition = get_install_edition(cfg.root_dir)
         prefs = load_wizard_preferences(cfg.root_dir)
         controls = prefs.get("chart_controls") or {}
+        from taikolab.ui.source_folders import remembered_folder
+        workspace_root = cfg.song_dir("placeholder").parent
         from taikolab.metadata import get_saved_audiometa_api_key
         return {
             "songs_dir": cfg.settings.opentaiko_songs_dir,
+            "source_libraries": __import__("taikolab.ui.source_recovery", fromlist=["library_roots"]).library_roots(cfg.root_dir),
             "audiometa_key_saved": bool(get_saved_audiometa_api_key()),
-            "audio_directory": prefs.get("last_audio_directory", ""),
-            "midi_directory": prefs.get("last_midi_directory", ""),
-            "gp_directory": prefs.get("last_gp_directory", ""),
-            "musicxml_directory": prefs.get("last_musicxml_directory", ""),
+            "audio_directory": remembered_folder(cfg.root_dir, workspace_root, "audio", prefs),
+            "midi_directory": remembered_folder(cfg.root_dir, workspace_root, "midi", prefs),
+            "gp_directory": remembered_folder(cfg.root_dir, workspace_root, "gp", prefs),
+            "musicxml_directory": remembered_folder(cfg.root_dir, workspace_root, "musicxml", prefs),
             "scene_preset": controls.get("scene_preset", "MARIO"),
             "chart_controls": controls,
             "edition": edition,
@@ -1171,6 +841,17 @@ def create_app() -> FastAPI:
             "builtin_profiles": BUILTIN_SLIDER_PROFILES,
             "builtin_profile_info": PROFILE_INFO,
         }
+
+    @app.post("/api/wizard/source-libraries")
+    def save_source_libraries(payload: dict):
+        from taikolab.ui.source_recovery import save_library_roots
+        cfg=load_config()
+        try:
+            roots=save_library_roots(cfg.root_dir,cfg.song_dir("placeholder").parent,payload)
+        except (ValueError,OSError) as exc:
+            raise HTTPException(status_code=422,detail=str(exc)) from exc
+        print(f"[TaikoLab Sources] Library folders saved: {roots}",flush=True)
+        return roots
 
     @app.post("/api/wizard/settings")
     def save_wizard_settings(payload: dict):
@@ -1206,14 +887,14 @@ def create_app() -> FastAPI:
         title = ""
         artist = ""
         start_dir = initialdir if initialdir and Path(initialdir).is_dir() else None
-        # MusicXML selection must survive closing/reopening the wizard,
-        # even when the user has not yet started a successful build.
-        if kind == "musicxml":
-            cfg = load_config()
+        from taikolab.ui.source_recovery import EXTENSIONS, inside
+        cfg = load_config()
+        workspace_root = cfg.song_dir("placeholder").parent
+        from taikolab.ui.source_folders import initial_folder, remember_folder
+        if kind in EXTENSIONS:
             prefs = load_wizard_preferences(cfg.root_dir)
-            saved_dir = prefs.get("last_musicxml_directory")
-            if isinstance(saved_dir, str) and saved_dir and Path(saved_dir).is_dir():
-                start_dir = saved_dir
+            start_dir = initial_folder(cfg.root_dir, workspace_root, kind, prefs, start_dir)
+            print(f"[TaikoLab Sources] {kind} Browse starts in: {start_dir}", flush=True)
 
         if kind == "audio":
             path_str = filedialog.askopenfilename(
@@ -1247,12 +928,16 @@ def create_app() -> FastAPI:
                 filetypes=[("MusicXML scores", "*.musicxml *.xml *.mxl"), ("All files", "*.*")],
                 initialdir=start_dir,
             )
-            if path_str:
-                try:
-                    save_wizard_preferences(cfg.root_dir,
-                                            last_musicxml_directory=str(Path(path_str).parent))
-                except (OSError, ValueError) as exc:
-                    print(f"[TaikoLab] Could not save MusicXML browse directory: {exc}")
+        elif kind == "source_folder":
+            print(f"[TaikoLab Sources] Opening folder picker: {start_dir}", flush=True)
+            try:
+                path_str = filedialog.askdirectory(parent=root, title="Search local source files",
+                                                  initialdir=start_dir or str(Path.home()), mustexist=True)
+            except Exception as exc:
+                root.destroy()
+                print(f"[TaikoLab Sources] Folder picker failed: {exc}", flush=True)
+                raise HTTPException(status_code=500, detail=f"Folder picker failed: {exc}")
+            print(f"[TaikoLab Sources] Folder picker: {path_str or 'cancelled'}", flush=True)
         elif kind == "folder":
             path_str = filedialog.askdirectory(title="Choose OpenTaiko / YataiDON Songs folder")
         elif kind == "exe":
@@ -1266,8 +951,79 @@ def create_app() -> FastAPI:
                 except Exception:
                     path_str = sel_exe
 
+        remembered_directory = ""
+        if path_str and kind in EXTENSIONS:
+            directory = str(Path(path_str).parent)
+            if not inside(directory, workspace_root):
+                try:
+                    remembered_directory = remember_folder(cfg.root_dir, workspace_root, kind, path_str)
+                    if remembered_directory:
+                        print(f"[TaikoLab Sources] {kind} Browse remembered: {remembered_directory}", flush=True)
+                except (OSError, ValueError) as exc:
+                    print(f"[TaikoLab Sources] Could not save {kind} browse directory: {exc}")
         root.destroy()
-        return {"path": path_str, "title": title, "artist": artist}
+        return {"path": path_str, "title": title, "artist": artist,
+                "remembered_directory": remembered_directory}
+
+    @app.get("/api/editor/instrument-references/{song_id}")
+    def instrument_references_api(song_id: str):
+        from taikolab.ingest.instrument_reference import load_references
+        cfg = load_config()
+        folder = cfg.song_dir(song_id)
+        if not song_id or Path(song_id).name != song_id or song_id.startswith((".", "_")) or folder.resolve().parent != cfg.song_dir("placeholder").parent.resolve():
+            raise HTTPException(status_code=422, detail="Invalid workspace.")
+        if not (folder / "analysis.json").is_file():
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        try:
+            result = load_references(folder)
+        except (OSError, ValueError, KeyError, TypeError, EOFError, ImportError) as exc:
+            return {"status":"unavailable","tracks":[],"message":str(exc)}
+        print(f"[TaikoLab Instrument Reference] {song_id}: {len(result['tracks'])} verified aligned tracks.", flush=True)
+        return result
+
+    @app.post("/api/wizard/midi-tracks")
+    def midi_tracks_api(payload: dict):
+        from taikolab.ingest.midi_tracks import scan_midi
+        path = payload.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise HTTPException(status_code=422, detail="Select a MIDI file.")
+        try:
+            result = scan_midi(path.strip())
+        except ImportError as exc:
+            raise HTTPException(status_code=503, detail="MIDI scan requires the existing mido dependency.") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Cannot scan MIDI: {exc}") from exc
+        print(f"[TaikoLab MIDI Scan] {len(result['tracks'])} track/channel entries, {result['note_count']} attacks; SHA256={result['sha256']}", flush=True)
+        return result
+
+    @app.post("/api/wizard/source-candidates")
+    def source_candidates_api(payload: dict):
+        from taikolab.ui.source_recovery import EXTENSIONS, find_candidates, resolve_sources, read_json
+        cfg = load_config()
+        kind = str(payload.get("kind", ""))
+        song_id = str(payload.get("song_id", ""))
+        if kind not in EXTENSIONS or not song_id or Path(song_id).name != song_id or song_id.startswith((".", "_")):
+            raise HTTPException(status_code=422, detail="Invalid source search request.")
+        folder = cfg.song_dir(song_id)
+        workspace = cfg.song_dir("placeholder").parent.resolve()
+        if folder.resolve().parent != workspace or not (folder / "analysis.json").is_file():
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        analysis = read_json(folder / "analysis.json")
+        details = resolve_sources(folder)
+        original = details[kind]["original"]
+        prefs = load_wizard_preferences(cfg.root_dir)
+        directory = str(payload.get("directory") or "")
+        from taikolab.ui.source_folders import remembered_folder
+        from taikolab.ui.source_recovery import search_roots
+        roots = [directory] if directory else search_roots(cfg.root_dir, workspace, kind, prefs, original)
+        if directory and not Path(directory).is_dir():
+            raise HTTPException(status_code=422, detail="Folder does not exist or is inaccessible.")
+        artist = str(payload.get("artist") or analysis.get("artist") or "")
+        title = str(payload.get("title") or analysis.get("title") or "")
+        print(f"[TaikoLab Sources] {song_id} {kind}: searching {roots!r} for {artist} - {title}", flush=True)
+        result = find_candidates(kind, roots, artist, title, float(analysis.get("duration_sec") or 0), workspace)
+        print(f"[TaikoLab Sources] {song_id} {kind}: {len(result['results'])} candidates; {result['scanned']} entries; capped={result['limited']}", flush=True)
+        return result
 
     @app.post("/api/wizard/search-metadata")
     def search_metadata_api(payload: dict):
@@ -1310,8 +1066,46 @@ def create_app() -> FastAPI:
                 "error": job["error"],
             }
 
+    @app.post("/api/wizard/build-cancel/{job_id}")
+    def cancel_build_api(job_id: str):
+        # Serialize cancellation with child creation and final manifest publication.
+        with build_jobs_lock:
+            job = build_jobs.get(job_id)
+            if job is None:
+                raise HTTPException(404, "Build job not found.")
+            if job["status"] == "cancelling":
+                return {"status": "cancelling"}
+            if job["status"] != "running":
+                raise HTTPException(409, "Build has already finished or is finalizing.")
+            process = job.get("process")
+            if process is not None:
+                if process.poll() is not None:
+                    raise HTTPException(409, "Pipeline already exited; wait for finalization.")
+                try:
+                    if os.name == "nt":
+                        killed = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                        if killed.returncode != 0:
+                            raise OSError(killed.stdout.decode(errors="replace").strip() or "taskkill failed")
+                    else:
+                        import signal
+                        os.killpg(process.pid, signal.SIGKILL)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise HTTPException(409, f"Could not stop the entire build process: {exc}. No cancellation cleanup attempted.") from exc
+            job["status"] = "cancelling"
+            job["logs"].append("[BUILD CANCEL] Stop requested; waiting for pipeline to exit before removing staged output.")
+            return {"status": "cancelling"}
+
     @app.post("/api/wizard/build")
     def build_chart_api(payload: dict):
+        with build_start_lock:
+            with build_jobs_lock:
+                if any(j["status"] in ("running", "cancelling", "finalizing") for j in build_jobs.values()):
+                    raise HTTPException(409, "A chart build is already active. Wait for it or cancel it first.")
+            return _start_build_chart(payload)
+
+    def _start_build_chart(payload: dict):
         import shutil
 
         from taikolab.song_setup import (
@@ -1359,6 +1153,19 @@ def create_app() -> FastAPI:
         try:
             songs_dir = normalize_songs_directory(Path(songs_dir_value))
             chart_controls = ChartControlSettings.model_validate(payload.get("chart_controls") or {})
+            routing = chart_controls.midi_routing
+            if routing is not None:
+                if midi_src is None:
+                    raise ValueError("MIDI routing requires a MIDI file.")
+                from taikolab.ingest.midi_tracks import scan_midi
+                from taikolab.arranger.midi_routing import route_weight
+                scanned = scan_midi(midi_src)
+                if scanned["midi_type"] == 2 or routing.sha256 != scanned["sha256"]:
+                    raise ValueError("MIDI routing source changed or has independent timelines. Scan the current MIDI.")
+                if not set(routing.selected_ids) <= {t["id"] for t in scanned["tracks"]}:
+                    raise ValueError("MIDI routing contains unavailable track IDs.")
+                if not any(route_weight(routing,t)>0 for t in scanned["tracks"]):
+                    raise ValueError("Select at least one MIDI track with non-zero inclusion.")
             song_id = make_song_id(artist, title)
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1369,6 +1176,14 @@ def create_app() -> FastAPI:
         if existing_action not in (None, "new_version", "replace"):
             raise HTTPException(status_code=422, detail="Invalid existing chart action.")
 
+        source_provenance = {}
+        previous_id = str(payload.get("source_workspace_id") or "")
+        if previous_id and Path(previous_id).name == previous_id and not previous_id.startswith((".", "_")):
+            previous_folder = cfg.song_dir(previous_id)
+            if previous_folder.resolve().parent == cfg.song_dir("placeholder").parent.resolve():
+                from taikolab.ui.source_recovery import carry_provenance
+                source_provenance = carry_provenance(previous_folder, {
+                    "audio": audio_src, "midi": midi_src, "gp": gp_src, "musicxml": musicxml_src})
         base_song_id = song_id
         box_root = resolve_opentaiko_box_dir(str(songs_dir))
         simulator_roots = tuple(dict.fromkeys(
@@ -1378,6 +1193,32 @@ def create_app() -> FastAPI:
         ))
         workspace_dir = cfg.song_dir(base_song_id).parent
         next_version = detect_next_version(base_song_id, workspace_dir, simulator_roots)
+        live_next_version = next_version
+        def _historical_next_version(base_song_id, workspace_dir, songs_dir, simulator_roots, live_next):
+            """Consider archived version names without renaming/deleting any outputs."""
+            import re
+            name = re.escape(base_song_id)
+            live_pattern = re.compile(rf"^{name}-v([0-9]+)$", re.IGNORECASE)
+            archive_pattern = re.compile(rf"^{name}-v([0-9]+)(?:_[0-9]{{8}}_[0-9]{{6}}(?:_[0-9]+)?|_deleted_[a-f0-9]+)?$", re.IGNORECASE)
+            # Workspace archives have timestamp suffixes; simulator archive root is
+            # keyed by the exact original song ID.
+            seen = []
+            folders=[(workspace_dir,live_pattern),
+                     (workspace_dir/"_backups",archive_pattern),
+                     (songs_dir.parent/"_TaikoLabBackups",live_pattern)]
+            folders.extend((root,live_pattern) for root in simulator_roots)
+            for folder,pattern in folders:
+                try:
+                    for child in folder.iterdir():
+                        m=pattern.fullmatch(child.name)
+                        if m and child.is_dir():
+                            seen.append(int(m.group(1)))
+                except OSError:
+                    continue
+            return max(2,live_next,max(seen,default=1)+1)
+        
+        next_version = _historical_next_version(base_song_id, workspace_dir, songs_dir,
+                                                 simulator_roots, live_next_version)
 
         def output_exists(candidate_id: str) -> bool:
             return cfg.song_dir(candidate_id).exists() or any(
@@ -1479,6 +1320,9 @@ def create_app() -> FastAPI:
                 song_dir, audio_src, midi_src, gp_source=gp_src,
                 musicxml_source=musicxml_src,
             )
+            if source_provenance:
+                (song_dir / "source_provenance.json").write_text(
+                    json.dumps(source_provenance, indent=2), encoding="utf-8")
         except (OSError, ValueError) as exc:
             recovery_errors = restore_replaced_outputs()
             detail = str(exc)
@@ -1547,11 +1391,8 @@ def create_app() -> FastAPI:
             save_wizard_preferences(
                 cfg.root_dir,
                 str(songs_dir),
-                last_audio_directory=str(audio_src.parent),
-                last_midi_directory=str(midi_src.parent) if midi_src else None,
-                last_gp_directory=str(gp_src.parent) if gp_src else None,
-                last_musicxml_directory=str(musicxml_src.parent) if musicxml_src else None,
-                chart_controls=controls_dump,
+                # Source browse folders are persisted only by explicit Browse actions.
+                chart_controls={k:v for k,v in controls_dump.items() if k!="midi_routing"},
                 append_version_tag=append_version,
                 ingest_mode=ingest_mode,
                 demucs_model=demucs_model,
@@ -1592,6 +1433,12 @@ def create_app() -> FastAPI:
                 cmd.extend(("--gp", str(song_dir / f"input{gp_src.suffix.lower()}")))
             if musicxml_src is not None:
                 cmd.extend(("--musicxml", str(song_dir / f"input{musicxml_src.suffix.lower()}")))
+            alignment_engine = str(payload.get("alignment_engine", "automatic"))
+            if alignment_engine not in ("automatic", "automatic_compare", "legacy", "adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare", "targeted_compare", "targeted_geometry", "targeted_drift", "phase_compare", "phase_guarded", "phase_seeded", "phase_seeded_compare"):
+                alignment_engine = "legacy"
+            cmd.extend(("--alignment-engine", alignment_engine))
+            if payload.get("reuse_alignment_cache", True) is False:
+                cmd.append("--no-alignment-cache")
             if ingest_mode == "gpu_full":
                 cmd.append("--use-stems")
         else:
@@ -1607,10 +1454,11 @@ def create_app() -> FastAPI:
             job_id = uuid.uuid4().hex
             with build_jobs_lock:
                 for previous_job_id in list(build_jobs):
-                    if build_jobs[previous_job_id]["status"] != "running":
+                    if build_jobs[previous_job_id]["status"] not in ("running", "cancelling", "finalizing"):
                         del build_jobs[previous_job_id]
                 build_jobs[job_id] = {
                     "status": "running",
+                    "process": None,
                     "logs": [],
                     "result": None,
                     "error": None,
@@ -1622,7 +1470,51 @@ def create_app() -> FastAPI:
 
             def finish_build_job(status: str, result: dict | None = None, error: str | None = None) -> None:
                 with build_jobs_lock:
-                    build_jobs[job_id].update(status=status, result=result, error=error)
+                    build_jobs[job_id].update(status=status, result=result, error=error, process=None)
+
+            def finish_cancelled_build() -> None:
+                # Called only by the worker after its child has exited (or never started).
+                errors = []
+                targets = [song_dir] + [root / song_id for root in simulator_roots]
+                for target in targets:
+                    try:
+                        if target.name != song_id or target.is_symlink() or getattr(target, "is_junction", lambda: False)():
+                            raise ValueError(f"Unsafe cleanup target: {target}")
+                        if target.is_dir():
+                            shutil.rmtree(target)
+                            append_build_log(f"[BUILD CANCEL] Removed partial output: {target}")
+                        elif target.exists():
+                            raise ValueError(f"Unexpected non-directory cleanup target: {target}")
+                    except (OSError, ValueError) as exc:
+                        errors.append(str(exc))
+                errors.extend(restore_replaced_outputs())
+                detail = "; ".join(errors) if errors else None
+                if detail:
+                    append_build_log(f"[BUILD CANCELLED] Cleanup/restore warnings: {detail}")
+                else:
+                    append_build_log("[BUILD CANCELLED] Partial build removed; any replaced workspace and simulator output restored.")
+                finish_build_job("cancelled", error=detail)
+
+            def claim_finalization() -> bool:
+                with build_jobs_lock:
+                    if build_jobs[job_id]["status"] == "cancelling":
+                        return False
+                    build_jobs[job_id]["status"] = "finalizing"
+                    return True
+
+            def start_child():
+                with build_jobs_lock:
+                    if build_jobs[job_id]["status"] == "cancelling":
+                        return None
+                    process = subprocess.Popen(
+                        cmd, cwd=str(cfg.root_dir), env=env, stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                        encoding="utf-8", errors="replace", bufsize=1,
+                        **({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+                           if os.name == "nt" else {"start_new_session": True}),
+                    )
+                    build_jobs[job_id]["process"] = process
+                    return process
 
             def run_build_in_background() -> None:
                 if workspace_backup:
@@ -1631,21 +1523,17 @@ def create_app() -> FastAPI:
                     append_build_log(
                         f"[TaikoLab] Archived simulator output from {original} to {backup}."
                     )
+                append_build_log(f"[TaikoLab Version] base={base_song_id}; action={existing_action or 'new'}; "
+                                 f"live_next={live_next_version}; historical_next={next_version}; selected={song_id}; "
+                                 f"display_append={version_tag if append_version else '(none)'}.")
                 append_build_log(f"[TaikoLab] Inputs staged in {song_dir}.")
                 append_build_log("[TaikoLab] Starting pipeline; live output follows.")
+                process = None
                 try:
-                    process = subprocess.Popen(
-                        cmd,
-                        cwd=str(cfg.root_dir),
-                        env=env,
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        bufsize=1,
-                    )
+                    process = start_child()
+                    if process is None:
+                        finish_cancelled_build()
+                        return
                     if process.stdout is None:
                         raise subprocess.SubprocessError("Pipeline output stream was not available.")
                     line_buffer = ""
@@ -1669,7 +1557,15 @@ def create_app() -> FastAPI:
                     if line_buffer:
                         append_build_log(line_buffer)
                     returncode = process.wait()
+                    process.stdout.close()
                 except (OSError, subprocess.SubprocessError) as exc:
+                    # A cancelled pipeline may close its output while being read.
+                    if not claim_finalization():
+                        if process is not None:
+                            process.wait()
+                            if process.stdout is not None: process.stdout.close()
+                        finish_cancelled_build()
+                        return
                     recovery_errors = restore_replaced_outputs()
                     detail = f"Could not run the pipeline build: {exc}"
                     if recovery_errors:
@@ -1678,6 +1574,9 @@ def create_app() -> FastAPI:
                     finish_build_job("failed", error=detail)
                     return
 
+                if not claim_finalization():
+                    finish_cancelled_build()
+                    return
                 if returncode != 0:
                     try:
                         write_build_manifest(
@@ -2195,9 +2094,14 @@ def create_app() -> FastAPI:
                         draft_chart,
                         draft_path,
                         outro_bars=saved.overrides.outro_bars if saved.overrides.trim_end_sec and not saved.overrides.audio_fade_duration_sec else 0,
+                        fade_tail_sec=_planned_post_chart_fade(
+                            analysis_path.parent / analysis.audio_path,
+                            saved.overrides.trim_end_sec, saved.overrides.audio_fade_duration_sec,
+                            saved.overrides.global_offset_ms or 0.0)[1],
                         bpm_deadzone=cfg.settings.smooth_bpm_deadzone,
                         normalize_scroll=cfg.settings.normalize_scroll_on_bpm_change,
                         target_highway_speed=cfg.settings.target_highway_speed,
+                        target_highway_speed_by_course=cfg.settings.target_highway_speed_by_course,
                     )
         except Exception:
             pass  # Project JSON is already safely saved
@@ -2563,6 +2467,28 @@ def create_app() -> FastAPI:
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @app.post("/api/songs/{song_id}/alignment/review")
+    def timing_review_api(song_id: str, req: TimingReviewRequest):
+        from taikolab.arranger.timing_review import timing_review
+        try:
+            storage_id(song_id)
+            if req.overrides.song_id != song_id:
+                raise ValueError("Review request does not match the workspace.")
+            cfg = load_config(req.overrides.preset)
+            folder = cfg.song_dir(song_id)
+            path = folder / "analysis.json"
+            if not path.is_file():
+                raise HTTPException(404, "Cached MIDI analysis not found.")
+            analysis = SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+            if analysis.song_id != song_id:
+                raise ValueError("Cached analysis belongs to another workspace.")
+            audio = folder / analysis.audio_path
+            if not audio.is_file():
+                raise HTTPException(404, "Original decoded workspace audio not found.")
+            return timing_review(analysis,req.overrides,req.chart_snapshot,audio,folder)
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,str(exc)) from exc
+
     @app.post("/api/songs/{song_id}/alignment/guided-preview")
     def guided_alignment_api(song_id: str, req: GuidedAlignmentRequest):
         from taikolab.arranger.guided_alignment import guided_preview
@@ -2582,7 +2508,7 @@ def create_app() -> FastAPI:
             if not audio.is_file():
                 raise HTTPException(404, "Original decoded workspace audio not found.")
             return guided_preview(analysis, req.overrides, req.chart_snapshot,
-                                  req.source_bar_index, audio, folder=folder, mode=req.mode)
+                                  req.source_bar_index, audio, folder=folder, mode=req.mode, scope=req.scope)
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -2736,6 +2662,7 @@ def create_app() -> FastAPI:
             trim_end_sec,
             fade_duration_sec,
             global_offset_ms,
+            post_cutoff=True,
         )
         return FileResponse(str(target))
 
@@ -2751,14 +2678,14 @@ def create_app() -> FastAPI:
         clean_name = name.strip()[:60]
         if not clean_name:
             raise HTTPException(status_code=422, detail="Profile name is required.")
-        try:
-            validated_controls = ChartControlSettings.model_validate(controls)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
         cfg = load_config()
         prefs = load_wizard_preferences(cfg.root_dir)
         profiles = dict(prefs.get("slider_profiles") or {})
-        profiles[clean_name] = validated_controls.model_dump(exclude_none=True)
+        from taikolab.ui.profile_recipes import saved_profile
+        try:
+            profiles[clean_name] = saved_profile(controls, profiles.get(clean_name))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         save_wizard_preferences(cfg.root_dir, slider_profiles=profiles)
         return {"name": clean_name, "profiles": profiles}
 

@@ -169,6 +169,35 @@ def _make_sparse_fill_analysis() -> SongAnalysis:
     )
 
 
+def _make_qualified_hand_fill_analysis() -> SongAnalysis:
+    """Actual snare/tom fills replace the kick groove, with space to recover."""
+    analysis = _make_sparse_fill_analysis()
+    drums = []
+    for measure_idx in range(13):
+        start = measure_idx * 1.2
+        if measure_idx in (0, 4, 8, 12):
+            drums.append(DrumHit(time_sec=start, drum_class="kick", velocity=.85))
+            for j in range(8):
+                drums.append(DrumHit(time_sec=start + .3 + j * .075,
+                                     drum_class="snare" if j % 2 == 0 else "tom",
+                                     velocity=.9))
+        else:
+            drums.extend(DrumHit(time_sec=start + j * .3, drum_class="kick", velocity=.8)
+                         for j in range(4))
+    analysis.drum_hits = drums
+    return analysis
+
+
+def test_repeated_kick_snare_groove_does_not_become_fill_rolls():
+    analysis = _make_sparse_fill_analysis()
+    chart = arrange_song(analysis, load_config("punk_gallop"), overrides=SongOverrides(
+        song_id=analysis.song_id, fill_rolls_by_course=dict.fromkeys(("easy", "normal", "hard", "oni"), 3)))
+    for course in chart.courses:
+        assert not any(n in (5, 6, 7, 9) for m in course.measures for n in m.notes)
+        assert course.build_report["roll_evidence"]["rejections"].get("repeating_groove", 0) > 0
+        assert any(n in (1, 2, 3, 4) for m in course.measures for n in m.notes)
+
+
 def test_byob_synthetic_meter_and_zero_drift(tmp_path: Path):
     cfg = load_config("punk_gallop")
     analysis = _make_byob_like_analysis()
@@ -570,7 +599,7 @@ def test_density_slider_reduces_the_course_note_limit():
 
 def test_easy_and_normal_get_at_most_three_midi_fill_rolls_and_easy_pauses():
     cfg = load_config("punk_gallop")
-    chart = arrange_song(_make_sparse_fill_analysis(), cfg)
+    chart = arrange_song(_make_qualified_hand_fill_analysis(), cfg)
     courses = {course.difficulty: course for course in chart.courses}
     easy_rolls = [m for m in courses["easy"].measures if TaikoNote.DRUMROLL.value in m.notes]
     normal_rolls = [m for m in courses["normal"].measures if TaikoNote.DRUMROLL.value in m.notes]
@@ -588,13 +617,17 @@ def test_easy_and_normal_get_at_most_three_midi_fill_rolls_and_easy_pauses():
         == 1
         for m in easy_rolls + normal_rolls
     )
-    assert any(not any(m.notes) for m in courses["easy"].measures)
+    # Easy recovery keeps an authored downbeat instead of erasing it.
+    assert any(m.notes[0] in (1, 2, 3, 4) and not any(m.notes[1:])
+               for m in courses["easy"].measures)
+    assert all(c.build_report["roll_spacing"]["after"]["violations"] == 0
+               for c in courses.values())
     assert [m.start_sec for m in courses["easy"].measures] == [m.start_sec for m in courses["normal"].measures]
     assert [m.end_sec for m in courses["easy"].measures] == [m.end_sec for m in courses["normal"].measures]
 
 
 def test_fill_roll_control_creates_capped_game_rolls_at_measure_ends():
-    analysis = _make_sparse_fill_analysis()
+    analysis = _make_qualified_hand_fill_analysis()
     chart = arrange_song(
         analysis,
         load_config("taiko_auto"),
@@ -641,7 +674,7 @@ def test_fill_roll_control_creates_capped_game_rolls_at_measure_ends():
 
 def test_per_course_fill_roll_control_only_affects_selected_courses():
     chart = arrange_song(
-        _make_sparse_fill_analysis(),
+        _make_qualified_hand_fill_analysis(),
         load_config("punk_gallop"),
         overrides=SongOverrides(
             song_id="test-fill-rolls",
@@ -687,7 +720,7 @@ def test_california_uber_alles_normal_follows_vocals_hard_follows_drums():
     assert oni_stats.avg_nps <= cfg.hori.max_nps_oni + 0.5
 
 
-def test_spazz_blast_beat_folds_to_valid_closed_drumrolls():
+def test_spazz_blast_beat_preserved_unless_explicit_chaos_roll():
     cfg = load_config("powerviolence")
     beats = [BeatEvent(time_sec=i * 0.25, is_downbeat=(i % 4 == 0)) for i in range(16)]
     drums = [
@@ -709,10 +742,20 @@ def test_spazz_blast_beat_folds_to_valid_closed_drumrolls():
         drum_hits=drums,
     )
     chart = arrange_song(analysis, cfg, overrides=SongOverrides(song_id="spazz_synth", preset="powerviolence"))
-    tja = render_tja_text(chart)
+    oni = next(c for c in chart.courses if c.difficulty == "oni")
+    assert analyze_course(oni).roll_count == 0
+    assert oni.build_report["roll_evidence"]["rejections"]["auto_blast_simplified"] > 0
+    assert any(n in (1, 2, 3, 4) for m in oni.measures for n in m.notes)
 
-    oni_stats = analyze_course([c for c in chart.courses if c.difficulty == "oni"][0])
-    assert oni_stats.roll_count >= 1
+    explicit = SongOverrides(song_id=analysis.song_id, preset="powerviolence",
+        difficulty_overrides={"oni": DifficultyRuleOverride(follow_mode="chaos_roll",
+            source_policy="strict", honor_section_sources=False)})
+    chart = arrange_song(analysis, cfg, overrides=explicit)
+    tja = render_tja_text(chart)
+    oni = next(c for c in chart.courses if c.difficulty == "oni")
+    assert analyze_course(oni).roll_count >= 1
+    assert oni.build_report["roll_spacing"]["after"]["malformed"] == 0
+    assert oni.build_report["roll_spacing"]["after"]["violations"] == 0
 
     oni_rows = "".join(re.findall(r"^[0-8]+,$", tja.split("COURSE:Oni")[1], flags=re.MULTILINE))
     assert oni_rows.count(str(TaikoNote.DRUMROLL.value)) == oni_rows.count(str(TaikoNote.END.value))
@@ -907,10 +950,28 @@ def test_mixed_snare_tom_fill_triggers_climax_balloon_before_crash():
         ),
     )
     hard = next(c for c in chart.courses if c.difficulty == "hard")
+    # A late retained hit leaves too little room for a balloon: convert to a
+    # shorter roll rather than erase the following musical accent.
+    assert TaikoNote.BALLOON.value not in hard.measures[0].notes
+    assert TaikoNote.DRUMROLL.value in hard.measures[0].notes
+    assert hard.build_report["roll_spacing"]["balloon_to_roll"] == 1
+    assert hard.build_report["roll_spacing"]["after"]["violations"] == 0
+    assert not hard.balloon_counts
+
+    # Earlier hand fill with genuine clearance should still produce a balloon.
+    earlier = analysis.model_copy(deep=True)
+    for hit in earlier.drum_hits:
+        if hit.drum_class in ("snare", "tom"):
+            hit.time_sec -= .20
+    chart = arrange_song(earlier, cfg, overrides=SongOverrides(
+        song_id=earlier.song_id, target_highway_speed=240.0,
+        fill_rolls_by_course={"easy": 1, "normal": 1, "hard": 1, "oni": 1}))
+    hard = next(c for c in chart.courses if c.difficulty == "hard")
     assert TaikoNote.BALLOON.value in hard.measures[0].notes
     assert TaikoNote.END.value in hard.measures[0].notes
     assert len(hard.balloon_counts) == 1
     assert 5 <= hard.balloon_counts[0] <= 22
+    assert hard.build_report["roll_spacing"]["after"]["violations"] == 0
 def test_4bar_repeated_phrases_get_ride_accents_and_protect_downbeats():
     cfg = load_config("punk_gallop")
     bar_dur = 1.6
@@ -1218,7 +1279,7 @@ def test_decoupled_hard_vs_oni_complexity_and_roll_exit_pause():
     assert [m.notes for m in hard.measures] != [m.notes for m in oni.measures]
 
     fill_chart = arrange_song(
-        _make_sparse_fill_analysis(),
+        _make_qualified_hand_fill_analysis(),
         cfg,
         overrides=SongOverrides(
             song_id="sparse_fills",

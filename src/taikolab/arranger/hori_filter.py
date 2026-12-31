@@ -31,6 +31,22 @@ def _is_on_strong_subdivision(s_idx: int, grid_size: int, numerator: int = 4, de
     return (s_idx % step) == 0
 
 
+def _rhythm_priority(slot, plan, difficulty, s_idx):
+    if plan.free_timing:
+        return 0.0
+    if difficulty not in ("easy", "normal"):
+        return 0.50 if _is_on_strong_subdivision(s_idx, slot.grid_size, slot.numerator, slot.denominator) else 0.0
+    if s_idx == 0:
+        return 2.5 if difficulty == "easy" else 1.5
+    # Exact pulse positions. 6/8, 9/8, 12/8 use dotted-quarter
+    # pulses; irregular meters retain quarter/eighth pulse geometry.
+    n,d=slot.numerator,slot.denominator
+    pulses=n//3 if d==8 and n>=6 and n%3==0 else n
+    if (s_idx*pulses)%max(1,slot.grid_size)==0:
+        return 0.95 if difficulty=="easy" else 0.70
+    return 0.0
+
+
 def _find_fill_roll_span(
     bar_dict: dict[int, PlacedCandidate],
     slot: MeasureSlot,
@@ -38,7 +54,7 @@ def _find_fill_roll_span(
 ) -> tuple[int, int, int, float, float] | None:
     """Return (start_slot, end_slot, hit_count, span_sec, avg_priority) for late-bar drum fills."""
     min_hits = 5
-    max_span_sec = min(1.35, (slot.end_sec - slot.start_sec) * 0.85)
+    max_span_sec = slot.end_sec - slot.start_sec
     drum_events = sorted(
         (
             (s_idx, candidate)
@@ -220,8 +236,14 @@ def build_ergonomic_measures_with_balloons(
     overrides: SongOverrides | None = None,
     *, protected_phrase_bars: set[int] | None = None,
     audit=None,
+    roll_evidence_report=None,
 ) -> tuple[list[ChartMeasure], list[int]]:
     """Apply Hori limits, phrasing, multi-drum fill rolls, and climax balloons."""
+    from .roll_evidence import RollEvidence
+    from collections import Counter
+    evidence = RollEvidence(slots, analysis)
+    rejected_rolls = Counter()
+    accepted_rolls = Counter()
     med_bar_hits, bar_drum_stats = _compute_song_drum_stats(analysis, slots)
     by_measure: list[dict[int, PlacedCandidate]] = [{} for _ in slots]
     for (m_idx, s_idx), cand in candidates.items():
@@ -230,13 +252,18 @@ def build_ergonomic_measures_with_balloons(
 
     roll_measures: set[int] = set()
     for m_idx, (slot, plan) in enumerate(zip(slots, plans)):
-        if plan.follow_mode == "chaos_roll" or (
-            plan.is_blast_zone and plan.fold_blasts_to_rolls and plan.max_nps >= 8.0
-        ):
+        # Explicit chaos-roll source mode remains available. Dense blast
+        # detection no longer automatically converts a bar into a roll.
+        if plan.is_blast_zone and plan.follow_mode != "chaos_roll":
+            rejected_rolls["auto_blast_simplified"] += 1
+        if plan.follow_mode == "chaos_roll":
             bar_dur = slot.end_sec - slot.start_sec
             if bar_dur >= cfg.hori.min_roll_duration_sec * 0.8 and len(by_measure[m_idx]) >= 4:
                 roll_measures.add(m_idx)
 
+    lower_downbeat_candidates={i for i,(slot,plan) in enumerate(zip(slots,plans))
+                              if not plan.free_timing and i not in roll_measures and 0 in by_measure[i]}
+    recovery_downbeats=0
     if difficulty == "easy":
         active_streak = 0
         for m_idx in range(len(slots)):
@@ -246,7 +273,15 @@ def build_ergonomic_measures_with_balloons(
             if len(by_measure[m_idx]) > 0:
                 active_streak += 1
                 if active_streak > 2:
-                    by_measure[m_idx] = {}
+                    # Keep the real downbeat if the selected source already
+                    # supplied one, but leave the rest of this recovery bar empty.
+                    hit=by_measure[m_idx].get(0)
+                    if (hit is not None and not plans[m_idx].free_timing
+                            and m_idx not in roll_measures):
+                        by_measure[m_idx]={0:hit}
+                        recovery_downbeats+=1
+                    else:
+                        by_measure[m_idx] = {}
                     active_streak = 0
             else:
                 active_streak = 0
@@ -273,7 +308,10 @@ def build_ergonomic_measures_with_balloons(
             )
 
             found = None
-            if is_fill_outlier or plan.gp_tremolo:
+            if evidence.kinds[m_idx] in ("repeating_groove", "mixed_blast"):
+                rejected_rolls[evidence.kinds[m_idx]] += 1
+                continue
+            if hand_h >= 4 or plan.gp_tremolo:
                 found = _find_fill_roll_span(
                     bar_dict,
                     slot,
@@ -286,6 +324,13 @@ def build_ergonomic_measures_with_balloons(
                     sp = _slot_time(slot, s1) - _slot_time(slot, s0)
                     if sp >= cfg.hori.min_roll_duration_sec:
                         found = (s0, s1, len(keys), sp, 0.86)
+            if found is not None:
+                valid, reason = evidence.window(m_idx, _slot_time(slot, found[0]), _slot_time(slot, found[1]))
+                if not valid:
+                    rejected_rolls[reason] += 1
+                    found = None
+                else:
+                    accepted_rolls["hand_fill_candidates"] += 1
             if found is None:
                 found = _find_sustained_break_roll(
                     m_idx, bar_dict, slot, plan, analysis, cfg.hori.min_roll_duration_sec, overrides
@@ -424,9 +469,24 @@ def build_ergonomic_measures_with_balloons(
             roll_code = TaikoNote.DRUMROLL.value
 
         fill_roll_types[m_idx] = (start_slot, end_slot, roll_code)
-        for s_idx in range(start_slot, slots[m_idx].grid_size):
+        for s_idx in range(start_slot, end_slot + 1):
             by_measure[m_idx].pop(s_idx, None)
 
+    if roll_evidence_report is not None:
+        densities = [p.fill_roll_density for p in plans if p.fill_roll_density is not None]
+        roll_evidence_report.update({
+            "source_bar_types": dict(Counter(evidence.kinds)),
+            "requested_density": (getattr(overrides,"fill_roll_density_by_course",{}) or {}).get(difficulty),
+            "planned_density_range": [min(densities),max(densities)] if densities else None,
+            "legacy_roll_caps": sorted({p.max_fill_rolls for p in plans}),
+            "legacy_candidates": len(roll_candidates),
+            "legacy_selected": len(fill_roll_types),
+            "explicit_chaos_bars": len(roll_measures),
+            "accepted": dict(accepted_rolls),
+            "rejections": dict(rejected_rolls),
+            "selected_bars": [i+1 for i in sorted(fill_roll_types)],
+        })
+        print(f"[TaikoLab Roll Evidence] {difficulty}: {roll_evidence_report}",flush=True)
     if audit is not None:
         audit.pool("roll_pool", by_measure, roll_measures)
     items: list[tuple[float, float, int, int, PlacedCandidate]] = []
@@ -437,7 +497,7 @@ def build_ergonomic_measures_with_balloons(
         num_m, den_m = slots[m_idx].numerator, slots[m_idx].denominator
         for s_idx, cand in bar_dict.items():
             t = _slot_time(slots[m_idx], s_idx)
-            beat_bonus = 0.0 if plans[m_idx].free_timing else (0.50 if _is_on_strong_subdivision(s_idx, grid_sz, num_m, den_m) else 0.0)
+            beat_bonus = _rhythm_priority(slots[m_idx], plans[m_idx], difficulty, s_idx)
             items.append((cand.priority + beat_bonus, t, m_idx, s_idx, cand))
 
     items.sort(key=lambda x: (-x[0], x[1]))
@@ -501,7 +561,7 @@ def build_ergonomic_measures_with_balloons(
         while len(bar_dict) > max_notes:
             worst_key = min(
                 bar_dict.keys(),
-                key=lambda s: bar_dict[s].priority + (0.0 if plan.free_timing else (0.5 if _is_on_strong_subdivision(s, slot.grid_size, slot.numerator, slot.denominator) else 0.0)),
+                key=lambda s: bar_dict[s].priority + _rhythm_priority(slot, plan, difficulty, s),
             )
             del bar_dict[worst_key]
 
@@ -515,6 +575,11 @@ def build_ergonomic_measures_with_balloons(
 
     if audit is not None:
         audit.pool("phrase_priority", filtered_by_measure, roll_measures)
+    if difficulty in ("easy","normal"):
+        available=lower_downbeat_candidates-roll_measures-set(fill_roll_types)
+        kept_downbeats=sum(0 in filtered_by_measure[i] for i in available)
+        print(f"[TaikoLab Pulse Priority] {difficulty}: retained {kept_downbeats}/{len(available)} "
+              f"eligible source downbeats; Easy recovery downbeats={recovery_downbeats}; no synthetic hits")
     measures: list[ChartMeasure] = []
     for m_idx, slot in enumerate(slots):
         grid = [TaikoNote.REST.value] * slot.grid_size

@@ -156,10 +156,24 @@ def rebuild_locked_chart(
                 "groove": report.get("groove") or {},
                 "section_motifs": report.get("section_motifs") or {},
                 "effective_limits": report.get("effective_limits"),
+                "active_recovery": report.get("active_recovery"),
+                "roll_spacing": report.get("roll_spacing"),
+                "extended_rolls": report.get("extended_rolls"),
+                "roll_evidence": report.get("roll_evidence"),
+                "effective_controls": report.get("effective_controls"),
+                "midi_routing": report.get("midi_routing"),
                 "course_unlinked_from": ura_previous_source if old.difficulty == "ura" else None,
             })
         if section_ranges is not None:
             rebuilt = _replace_section_measures(old, rebuilt, masks[old.difficulty])
+            from .roll_spacing import enforce as enforce_roll_spacing
+            before_counts = dict(zip(balloon_positions(rebuilt.measures), rebuilt.balloon_counts))
+            scope_indices = {i for i, m in enumerate(rebuilt.measures) if m.measure_idx in masks[old.difficulty]}
+            scoped_spacing = enforce_roll_spacing(rebuilt.measures, old.difficulty, ov,
+                min_roll=cfg.hori.min_roll_duration_sec, scope=scope_indices)
+            rebuilt.balloon_counts = [before_counts.get(pos, 10) for pos in balloon_positions(rebuilt.measures)]
+            if diagnostic_events is not None:
+                diagnostic_events[-1]["scoped_roll_spacing"] = scoped_spacing
             # Course-level rating should not be replaced by a rating for a different,
             # entirely regenerated chart. The scoped edit updates actual diagnostics.
             rebuilt.level_stars = old.level_stars

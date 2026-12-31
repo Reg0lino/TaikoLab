@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/tom-controls.css?v=2" />
   <link rel="stylesheet" href="/static/control-mapping.css?v=2" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=2" />
+<style id="sourceRecoveryVisibility">#sourceRecoveryPanel[hidden]{display:none!important}</style>
 </head>
 <body class="wizard-page" data-theme="taiko-dark" data-scale="100">
   <main class="wizard-layout">
@@ -64,7 +65,9 @@
                 <div class="dropzone-row">
                   <input type="text" id="audioPathInput" placeholder="Choose .mp3, .ogg, .wav, .flac" />
                   <button type="button" id="btnBrowseAudio">Browse...</button>
+                  <button type="button" id="btnFindAudio" title="Find local replacement by filename and available metadata.">Find</button>
                 </div>
+              <span id="sourceNoteAudio" class="hint" role="status" style="display:block;overflow-wrap:anywhere"></span>
               </label>
             </div>
 
@@ -74,16 +77,20 @@
                   <div class="dropzone-row">
                     <input type="text" id="midiPathInput" placeholder="Optional .mid" />
                     <button type="button" id="btnBrowseMidi">Browse</button>
+                    <button type="button" id="btnFindMidi" title="Find local replacement by filename and available metadata.">Find</button>
                   </div>
-                </label>
+                <span id="sourceNoteMidi" class="hint" role="status" style="display:block;overflow-wrap:anywhere"></span>
+              </label>
               </div>
               <div class="dropzone-box">
                 <label>Guitar Pro File (.gp)
                   <div class="dropzone-row">
                     <input type="text" id="gpPathInput" placeholder="Optional .gp" />
                     <button type="button" id="btnBrowseGp">Browse</button>
+                    <button type="button" id="btnFindGp" title="Find local replacement by filename and available metadata.">Find</button>
                   </div>
-                </label>
+                <span id="sourceNoteGp" class="hint" role="status" style="display:block;overflow-wrap:anywhere"></span>
+              </label>
               </div>
             </div>
 
@@ -92,12 +99,66 @@
                 <div class="dropzone-row">
                   <input type="text" id="musicxmlPathInput" placeholder="Matching .musicxml, .xml, .mxl" />
                   <button type="button" id="btnBrowseMusicxml">Browse</button>
+                  <button type="button" id="btnFindMusicxml" title="Find local replacement by filename and available metadata.">Find</button>
                   <button type="button" id="btnClearMusicxml" title="Remove MusicXML from the next build.">Clear</button>
                 </div>
+              <span id="sourceNoteMusicxml" class="hint" role="status" style="display:block;overflow-wrap:anywhere"></span>
               </label>
               <span class="hint">Requires matching MIDI; structural verification.</span>
             </div>
 
+            <details class="dropzone-box">
+              <summary>Source libraries</summary>
+              <label>Music library <input type="text" id="musicLibraryRoot" placeholder="External music root" title="Optional machine-local music folder; includes subfolders." /></label>
+              <label>Score library <input type="text" id="scoreLibraryRoot" placeholder="External MIDI / GP / MusicXML root" title="Optional machine-local score folder; includes subfolders." /></label>
+              <button type="button" id="btnSaveSourceLibraries" title="Save library roots independently of remembered Browse folders. Reopen a workspace to refresh its sources.">Save library folders</button>
+              <span id="sourceLibraryStatus" class="hint" role="status">Reopen the workspace after saving to refresh sources.</span>
+            </details>
+            <div class="dropzone-box" id="sourceRecoveryPanel" hidden>
+              <strong id="sourceRecoveryTitle">Find source</strong>
+              <div class="hint" id="sourceRecoveryStatus" role="status"></div>
+              <div class="slider-row"><input type="text" id="sourceFolderPath" placeholder="Optional: paste a folder path" title="Search this folder. Does not change remembered Browse folders." />
+              <button type="button" id="btnScanSourcePath">Scan path</button></div>
+              <select id="sourceCandidateSelect" size="4" style="width:100%" aria-label="Local source candidates"></select>
+              <div class="dropzone-row">
+                <button type="button" id="btnUseSource">Use selected</button>
+                <button type="button" id="btnSearchSourceFolder">Search folder…</button>
+                <button type="button" id="btnCloseSourceRecovery">Close</button>
+              </div>
+            </div>
+            <div class="dropzone-box">
+              <label>Grid Alignment Engine (MIDI builds only)
+                <select id="alignmentEngineSelect" title="Automatic runs guarded geometry, harmonic/percussive phase and detector refinement for fresh MIDI builds. Legacy bypasses these additional stages. Compare keeps the baseline. Locked-grid rebuilds do not run alignment.">
+                  <option value="automatic" selected>Automatic Alignment (Recommended)</option>
+                  <option value="legacy">Legacy (Stable Fallback)</option>
+                  <option value="automatic_compare">Compare Automatic (Diagnostics Only)</option>
+                  <optgroup label="Advanced / Experimental">
+                  <option value="adaptive">Adaptive Fusion (Experimental)</option>
+                  <option value="combined">Fixed Harmonic + Percussion (Experimental)</option>
+                  <option value="harmonic">Harmonic (Experimental)</option>
+                  <option value="percussion">Percussion (Experimental)</option>
+                  <option value="compare">Compare Global Methods (Diagnostics Only)</option>
+                  <option value="local_geometry" title="Structural-only experiment: repair very strong adjacent stretched/compressed pairs with unchanged endpoints. No audio proof; verify by ear.">Local: Geometry Repair (Experimental)</option>
+                  <option value="local_audio" title="Multiband onset and harmonic evidence in suspect regions only; preserve outer anchors.">Local: Audio Repair (Experimental)</option>
+                  <option value="local_guarded" title="Audio evidence with stronger source-tempo protection; conservative regional acceptance.">Local: Source-Guarded (Experimental)</option>
+                  <option value="local_drift" title="Source-guarded repair plus scans of regular eight-bar windows, to catch subtle local drift.">Local: Drift Scan (Experimental)</option>
+                  <option value="local_compare" title="Report geometry and audio candidates, including regular drift windows. Does not apply grid corrections.">Compare Local Methods (Diagnostics Only)</option>
+                  <option value="targeted_compare" title="Scan source-relative geometry and weak windows with the existing class-aware drum detector. Report only; do not alter the grid.">Targeted Repair (Compare Only)</option>
+                  <option value="targeted_geometry" title="Repair distorted bars before event warping only when detector evidence and source geometry support the change. Protect opening and region endpoints.">Targeted Repair (Geometry)</option>
+                  <option value="targeted_drift" title="Also test up to eight weak four-bar windows with the same guarded detector search. This is experimental.">Targeted Repair (Geometry + Drift)</option>
+                  <option value="phase_compare" title="Compare broader phase shifts using independent harmonic and percussion evidence, with recording duration and opening checks. Does not change the grid.">Phase Verification (Compare Only)</option>
+                  <option value="phase_guarded" title="Apply a coherent phase shift only if both held-out audio proxies improve, class-aware drum evidence does not regress, and source geometry and authored opening remain safe. Independent from Targeted Repair.">Phase Repair (Guarded)</option>
+                  <option value="phase_seeded_compare" title="Try coarse phase alternatives, then independently refine within a maximum 120ms corridor using existing kick/snare detections. Compare only, no corrections applied.">Phase-Seeded Realignment (Compare Only)</option>
+                  <option value="phase_seeded" title="Try phase-seeded narrow detector realignment before MIDI and GP warping. A candidate must pass the existing phase, geometry, opening and recording guards. No extra neural transcription.">Phase-Seeded Realignment (Guarded)</option>
+                  </optgroup>
+                </select>
+              </label>
+            </div>
+            <div class="dropzone-box">
+              <label title="Reuse exact-input CPU HPSS drum detections, BeatThis! results, and harmonic DTW priors from successful earlier builds. Uncheck to recompute them when comparing timing or changing models. Lightweight audio feature caches are separate.">
+                <input type="checkbox" id="chkReuseAlignmentCache" checked /> Reuse expensive alignment results
+              </label>
+            </div>
             <div class="two-col-row hidden" id="mlPipelineOptions">
               <label>Alignment / GPU Mode
                 <select id="ingestModeSelect" title="Fast CPU: standard HPSS-based analysis. Balanced GPU: separate selected anchor passages. Full GPU: separate full-song stems, with additional compute and storage. GPU modes require the ML edition.">
@@ -224,6 +285,7 @@
               <img src="/static/assets/drum.png" style="width:20px; height:20px; object-fit:contain;" alt="" />
               <span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>
             </button>
+            <button type="button" id="btnCancelRunningBuild" class="hidden" style="background:#b32638;color:#fff;border:1px solid #ff5b66;font-weight:700;width:100%;margin-top:6px" title="Stop the active build and remove only incomplete output; restore any chart archived for replacement.">CANCEL BUILD</button>
           </div>
         </section>
       </div>
@@ -244,7 +306,7 @@
                 <option value="">-- Choose Profile --</option>
               </select>
               <button type="button" id="btnLoadProfile" class="btn-xs btn-primary" title="Load the selected profile into the controls. Does not start a build.">Load</button>
-              <button type="button" id="btnSaveProfile" class="btn-xs" title="Save the current arrangement controls as a reusable named profile.">Save</button>
+              <button type="button" id="btnSaveProfile" class="btn-xs" title="Save arrangement controls and portable MIDI family settings. Individual track IDs and track weights stay with the song.">Save</button>
               <button type="button" id="btnDeleteProfile" class="btn-xs btn-danger" title="Delete the selected saved profile, not the song or chart.">Del</button>
               <button type="button" id="btnResetAllStudio" class="btn-xs btn-warn" title="Restore the default chart control settings. Does not change the staged source files.">Reset All</button>
             </div>
@@ -370,7 +432,7 @@
                   <button type="button" class="btn-xs" data-reset="densityUra" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset densityUra">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="densityUraInput" aria-label="Ura Density" min="50" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." /></div>
-              </div></td></tr><tr><th scope="row" title="Two-hit accent preference">Doubles</th><td><div class="slider-field matrix-range">
+              </div></td></tr><tr><th scope="row" title="Independent visual scroll targets">Highway Speed</th><td><div class="slider-field matrix-range"><div class="slider-header-row"><div class="slider-header-left"><span>Easy Speed</span><span id="lblSpeedEasy" class="slider-badge">70</span></div><button type="button" class="btn-xs" data-reset="speedEasy" data-default="70" title="Restore a difficulty-specific speed based on the master speed.">↺</button></div><div class="slider-row"><input type="range" id="speedEasyInput" aria-label="Easy highway speed" min="70" max="280" step="1" value="70" title="Independent visual scroll speed for Easy; audio, note placement and section scroll multipliers are unchanged." /></div></div></td><td><div class="slider-field matrix-range"><div class="slider-header-row"><div class="slider-header-left"><span>Normal Speed</span><span id="lblSpeedNormal" class="slider-badge">83</span></div><button type="button" class="btn-xs" data-reset="speedNormal" data-default="83" title="Restore a difficulty-specific speed based on the master speed.">↺</button></div><div class="slider-row"><input type="range" id="speedNormalInput" aria-label="Normal highway speed" min="70" max="280" step="1" value="83" title="Independent visual scroll speed for Normal; audio, note placement and section scroll multipliers are unchanged." /></div></div></td><td><div class="slider-field matrix-range"><div class="slider-header-row"><div class="slider-header-left"><span>Hard Speed</span><span id="lblSpeedHard" class="slider-badge">94</span></div><button type="button" class="btn-xs" data-reset="speedHard" data-default="94" title="Restore a difficulty-specific speed based on the master speed.">↺</button></div><div class="slider-row"><input type="range" id="speedHardInput" aria-label="Hard highway speed" min="70" max="280" step="1" value="94" title="Independent visual scroll speed for Hard; audio, note placement and section scroll multipliers are unchanged." /></div></div></td><td><div class="slider-field matrix-range"><div class="slider-header-row"><div class="slider-header-left"><span>Oni Speed</span><span id="lblSpeedOni" class="slider-badge">101</span></div><button type="button" class="btn-xs" data-reset="speedOni" data-default="101" title="Restore a difficulty-specific speed based on the master speed.">↺</button></div><div class="slider-row"><input type="range" id="speedOniInput" aria-label="Oni highway speed" min="70" max="280" step="1" value="101" title="Independent visual scroll speed for Oni; audio, note placement and section scroll multipliers are unchanged." /></div></div></td><td><div class="slider-field matrix-range"><div class="slider-header-row"><div class="slider-header-left"><span>Ura Speed</span><span id="lblSpeedUra" class="slider-badge">101</span></div><button type="button" class="btn-xs" data-reset="speedUra" data-default="101" title="Restore a difficulty-specific speed based on the master speed.">↺</button></div><div class="slider-row"><input type="range" id="speedUraInput" aria-label="Ura highway speed" min="70" max="280" step="1" value="101" title="Independent visual scroll speed for Ura; audio, note placement and section scroll multipliers are unchanged." /></div></div></td></tr><tr><th scope="row" title="Two-hit accent preference">Doubles</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Doubles</span><span id="lblDoublesEasy" class="slider-badge">0%</span></div>
                   <button type="button" class="btn-xs" data-reset="doublesEasy" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset doublesEasy">↺</button>
@@ -547,6 +609,36 @@
                   <button type="button" class="btn-xs" data-reset="rollsUra" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset rollsUra">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="rollsUraInput" aria-label="Ura Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for fill rolls and balloons in eligible phrases." /></div>
+              </div></td></tr><tr><th scope="row" title="Phrase-tail recovery and sustained vocal breath">Breathing room</th><td><div class="slider-field matrix-range">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Easy Breathing Room</span><span id="lblBreathEasy" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="breathEasy" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset breathEasy">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="breathEasyInput" aria-label="Easy Breathing Room" min="0" max="100" step="5" value="0" title="0% preserves existing charts. Higher values allow phrase-end rests. Roll density independently governs eligible vocal and quiet-passage rolls. Safe roll clearance is always enforced." /></div><select id="recoveryEasySelect" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select>
+              </div></td><td><div class="slider-field matrix-range">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Normal Breathing Room</span><span id="lblBreathNormal" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="breathNormal" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset breathNormal">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="breathNormalInput" aria-label="Normal Breathing Room" min="0" max="100" step="5" value="0" title="0% preserves existing charts. Higher values allow phrase-end rests. Roll density independently governs eligible vocal and quiet-passage rolls. Safe roll clearance is always enforced." /></div><select id="recoveryNormalSelect" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select>
+              </div></td><td><div class="slider-field matrix-range">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Hard Breathing Room</span><span id="lblBreathHard" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="breathHard" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset breathHard">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="breathHardInput" aria-label="Hard Breathing Room" min="0" max="100" step="5" value="0" title="0% preserves existing charts. Higher values allow phrase-end rests. Roll density independently governs eligible vocal and quiet-passage rolls. Safe roll clearance is always enforced." /></div><select id="recoveryHardSelect" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select>
+              </div></td><td><div class="slider-field matrix-range">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Oni Breathing Room</span><span id="lblBreathOni" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="breathOni" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset breathOni">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="breathOniInput" aria-label="Oni Breathing Room" min="0" max="100" step="5" value="0" title="0% preserves existing charts. Higher values allow phrase-end rests. Roll density independently governs eligible vocal and quiet-passage rolls. Safe roll clearance is always enforced." /></div><select id="recoveryOniSelect" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select>
+              </div></td><td><div class="slider-field matrix-range">
+                <div class="slider-header-row">
+                  <div class="slider-header-left"><span>Ura Breathing Room</span><span id="lblBreathUra" class="slider-badge">0%</span></div>
+                  <button type="button" class="btn-xs" data-reset="breathUra" data-default="0" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset breathUra">↺</button>
+                </div>
+                <div class="slider-row"><input type="range" id="breathUraInput" aria-label="Ura Breathing Room" min="0" max="100" step="5" value="0" title="0% preserves existing charts. Higher values allow phrase-end rests. Roll density independently governs eligible vocal and quiet-passage rolls. Safe roll clearance is always enforced." /></div><select id="recoveryUraSelect" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select>
               </div></td></tr></tbody></table></div><section class="global-settings"><h2 class="workbench-heading">Phrasing &amp; arrangement</h2><div class="workbench-global-grid mapping-grid"><div class="slider-field">
                 <label>Default Phrasing Blend
                   <select id="blendStyleSelect" title="Simultaneous: layer permitted sources. Alternating 2/4-bar: rotate sources every two/four bars. Adaptive: follow phrase context. Source policy still applies.">
@@ -578,6 +670,8 @@
                     <option value="groove_aware" title="Opt-in Hard/Oni/Ura drums: recognize stable 4/4 backbeats (midtempo rock, driving grooves and gallops) across one- or two-bar patterns from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Shape Hits)</option>
                     <option value="groove_expanded" title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors. Confirmed fast grooves can use connected double/triple chains with rests and GP-relative repetition; ordinary kick/snare colors may change. Preserve backbeat timing, accents, fills and strict rules. Physical spacing and course density limits still apply. Falls back to Groove-Aware thinning within confirmed runs if expansion is unsafe. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Add Bursts)</option>
                     <option value="groove_blocks" title="Fast Hard/Oni/Ura drum grooves only. Alternate contiguous triple-chain calls and unchanged source-groove responses. Triples sets call duration; complexity sets color variation. Double/quad/stream sliders are not used in this experimental mode. Unsafe or unrecognized passages retain the source mapping.">Groove-Aware (Multi-Measure Calls)</option>
+                    <option value="dense_meter" title="Add source-anchored subdivisions using existing density, complexity and pattern sliders, without changing BPM or meter. Hard/Oni/Ura; preferred sources.">Dense Meter Development</option>
+                    <option value="compound_overlay" title="Develop six equally spaced subdivisions per measure and finer multiples without changing bar duration, BPM or meter. Hard/Oni/Ura; preferred sources.">Compound Feel (Keep Meter)</option>
                   </select>
                 </label>
               </div><div class="slider-field">
@@ -612,7 +706,7 @@
               </label><div class="mapping-hint">Alternate eligible verses/breaks; keep choruses layered.</div></div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
-                    <span>Highway Speed</span>
+                    <span>Master Speed (set all)</span>
                     <span id="lblSpeed" class="slider-badge">101</span>
                   </div>
                   <button type="button" class="btn-xs" data-reset="highwaySpeed" data-default="101.343" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset highwaySpeed">↺</button>
@@ -645,7 +739,41 @@
                   <button type="button" class="btn-xs" data-reset="cymbalSens" data-default="100" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset cymbalSens">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="cymbalSensInput" min="0" max="150" step="5" value="100" title="Higher increases cymbal velocity eligibility (hi-hat, ride, crash) only. 100% is neutral; 0% suppresses cymbal mapping. Does not scale kick, snare or tom hits." /></div>
-              </div></div></details><details class="workbench-details mapping-group"><summary>Instrument &amp; vocal detection</summary><div class="workbench-global-grid mapping-grid"><div class="slider-field">
+              </div></div></details><details class="workbench-details mapping-group" open><summary>Instrument &amp; vocal detection</summary>            <div class="dropzone-box" id="midiInventoryPanel">
+              <div class="slider-row">
+                <strong>MIDI tracks</strong>
+                <button type="button" id="btnScanMidiTracks" title="Read the selected local MIDI without changing the chart or running alignment.">Scan MIDI</button>
+              </div>
+              <div id="midiInventoryStatus" class="hint" role="status">Select a MIDI to inspect instrument tracks.</div>
+              <label class="inline-check"><input type="checkbox" id="chkMidiTrackRouting" disabled /> Use selected MIDI tracks</label>
+              <select id="midiRoutingPreset" title="Test routing against detected instrument families. Does not change your arrangement profile."><option value="">Choose routing preset…</option>
+<option value="legacy">Baseline — Legacy routing</option>
+<option value="drums">All Drums</option>
+<option value="guitar">All Guitars</option>
+<option value="bass">All Bass</option>
+<option value="keys">All Keys / Synth</option>
+<option value="vocals">All Vocals</option>
+<option value="blend">Drum-led Blend</option>
+<option value="phrase_blend">Adaptive Phrase Blend</option>
+<option value="guitar_lead">Guitar Lead + Drums</option>
+<option value="bass_lead">Bass Lead + Drums</option>
+<option value="keys_lead">Keys Lead + Drums</option>
+<option value="vocal_accents">Drums + Vocal Accents</option>
+</select>
+<label>Source blend <select id="midiRoutingBlend" title="Simultaneous combines eligible attacks; Phrase Focus favors a lead; Adaptive Handoff chooses a lead and sparse optional support by phrase. No timing changes."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div style="display:grid;gap:4px"><label title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass.">Instrument bursts <span id="midiRoutingDevelopmentValue">0%</span> <input type="range" id="midiRoutingDevelopment" min="0" max="100" step="5" value="0" disabled /></label><label title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine.">Phrase awareness <span id="midiRoutingPhrasingValue">0%</span> <input type="range" id="midiRoutingPhrasing" min="0" max="100" step="5" value="0" disabled /></label><label title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent.">Handoff accents <span id="midiRoutingSupportValue">0%</span> <input type="range" id="midiRoutingSupport" min="0" max="100" step="5" value="0" disabled /></label><label title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits.">Sustain rolls <span id="midiRoutingSustainValue">0%</span> <input type="range" id="midiRoutingSustain" min="0" max="100" step="5" value="0" disabled /></label></div>
+              <div id="midiRoutingStatus" class="hint" role="status">Legacy rhythm source controls active.</div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                <button type="button" id="btnMidiAll" title="Select every detected track; family and track weights still control eligibility.">All</button>
+                <button type="button" id="btnMidiNone" title="Clear selection. Choose at least one eligible track before generating a chart.">None</button>
+                <button type="button" id="btnMidiResetWeights" title="Restore drum-only weights and disable advanced instrument development without changing the timing grid.">Reset weights</button>
+              </div>
+              <details open><summary>Instrument inclusion weights</summary>
+                <div id="midiRoleWeights" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:4px 9px"></div>
+              </details>
+              <details><summary>Individual MIDI tracks / channel weights</summary><div id="midiInventoryRows" style="max-height:260px;overflow:auto"></div></details>
+            </div>
+
+<div class="workbench-global-grid mapping-grid"><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
                     <span>Vocal inclusion</span>
@@ -691,7 +819,7 @@
                 <div class="slider-row">
                   <input type="range" id="bigNoteInput" min="0.60" max="0.98" step="0.02" value="0.70" title="Higher permits weaker accents to become big Don or Ka when enabled. Relative eligibility, not a predicted percentage of big notes." />
                 </div>
-              <label class="inline-check"><input type="checkbox" id="chkBigNotes" checked title="Allow stronger accents to become big Don or Ka. Disable to keep all generated hits small." /> Enable big notes</label></div><div class="slider-field">
+              <label class="inline-check"><input type="checkbox" id="chkBigNotes" title="Allow stronger accents to become big Don or Ka. Disable to keep all generated hits small." /> Enable big notes</label></div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
                     <img src="/static/assets/ball.png" style="width:16px; height:16px; object-fit:contain;" alt="" />
@@ -701,7 +829,7 @@
                   <button type="button" class="btn-xs" data-reset="kusudama" data-default="20" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset kusudama">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="kusudamaInput" min="0" max="100" step="5" value="20" title="Shaking Ball (9) share/density in eligible climax and roll phrases." /></div>
-              <label class="inline-check"><input type="checkbox" id="chkFoldBlasts" title="Allow very dense blast-beat passages to become rolls instead of discrete hits." /> Fold blasts into rolls</label></div><div class="slider-field">
+              <input type="checkbox" id="chkFoldBlasts" hidden disabled style="display:none" /></div><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Snare-Upbeat Triple Chance</span><span id="lblSnareUpbeat" class="slider-badge">15%</span></div>
                   <button type="button" class="btn-xs" data-reset="snareUpbeat" data-default="15" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset snareUpbeat">↺</button>
@@ -719,7 +847,10 @@
                   <button type="button" class="btn-xs" data-reset="donKatBalance" data-default="35" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset donKatBalance">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="donKatBalanceInput" min="0" max="100" step="5" value="35" title="Bias generated pattern colors: lower favors Don, higher favors Ka. This is not a global Don/Ka ratio guarantee." /></div>
-              </div><div class="slider-field">
+              </div><div class="slider-field"><div class="slider-header-row"><span>Rhythmic pulse</span></div><select id="rhythmPulseSelect" title="Arrangement pulse only; does not alter chart BPM, bars or scroll."><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
+<div class="slider-field"><div class="slider-header-row"><span>Burst pace</span></div><select id="rhythmSpeedSelect" title="Generated pulse subdivisions. No automatic slower fallback in punk calls."><option value="auto" selected>Automatic / legacy</option><option value="regular">Regular only</option><option value="mixed">Regular + 2×</option><option value="double">2× only</option></select></div>
+<div class="slider-field"><div class="slider-header-row"><span>Burst speed ceiling</span><span id="lblBurstCeiling" class="slider-badge">220</span></div><div class="slider-row"><input type="range" id="burstCeilingInput" min="115" max="300" step="5" value="220" title="Maximum generated sixteenth-equivalent BPM. Leftmost Legacy retains old limits. Source and manual hits are not trimmed."></div></div>
+<div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Triple Max BPM</span><span id="lblTripleBpm" class="slider-badge">235</span></div>
                   <button type="button" class="btn-xs" data-reset="tripleBpm" data-default="235" title="Restore this slider&#x27;s default. Applies to the next build." aria-label="Reset tripleBpm">↺</button>
@@ -769,14 +900,15 @@
   </div>
 
   <script src="/static/pattern-visuals.js?v=2"></script>
-  <script src="/static/chart-profiles.js?v=2"></script>
+  <script src="/static/chart-profiles.js?v=sprint15i"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/diagnostics.js?v=sprint10"></script>
+  <script src="/static/diagnostics.js?v=sprint15i"></script>
+  <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/wizard.js?v=sprint11e"></script>
+  <script src="/static/wizard.js?v=sprint15i"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
   <script src="/static/recovery.js?v=1"></script>

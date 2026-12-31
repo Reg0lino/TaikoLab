@@ -18,6 +18,7 @@ class GlobalSettings(BaseModel):
     smooth_bpm_deadzone: float = Field(default=2.5, ge=0.0, le=20.0)
     normalize_scroll_on_bpm_change: bool = True
     target_highway_speed: float = Field(default=101.343, gt=0.0)
+    target_highway_speed_by_course: dict[str, float] = Field(default_factory=dict)
     quiet_guitar_rms_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
     default_preset: str = "punk_gallop"
 
@@ -239,6 +240,7 @@ def apply_chart_controls_to_config(cfg: AppConfig, overrides: SongOverrides | No
         cfg.hori = HoriProfile.model_validate({**inherited, **explicit_hori})
     if overrides.target_highway_speed is not None:
         cfg.settings.target_highway_speed = overrides.target_highway_speed
+    cfg.settings.target_highway_speed_by_course = dict(overrides.target_highway_speed_by_course)
     if overrides.quiet_guitar_rms_threshold is not None:
         cfg.settings.quiet_guitar_rms_threshold = overrides.quiet_guitar_rms_threshold
     if overrides.big_note_threshold is not None:

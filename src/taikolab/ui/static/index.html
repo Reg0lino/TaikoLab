@@ -1,6 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<style id="sprint14-editor-qol-style">
+.lane-inline-colors { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; padding-left:8px; margin-left:5px; border-left:1px solid var(--border,#555); }
+.transport-left .mixer-lbl { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.transport-left .mixer-lbl input[type=range] { width:86px; }
+</style>
+
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
@@ -340,9 +346,9 @@
           <summary title="Preview speed and reusable chart settings.">Highway &amp; profiles</summary>
           <div class="chart-controls-grid">
         <div title="Shared: target visual highway speed, not the musical timing grid." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlHighwaySpeed">Highway speed</label><span id="lblCtrlSpeed" class="cb-value">101</span></div>
+          <div class="cb-slider-label"><label for="ctrlHighwaySpeed">Course highway speed</label><span id="lblCtrlSpeed" class="cb-value">101</span></div>
 <div class="ctrl-row">
-              <input type="range" id="ctrlHighwaySpeed" min="70" max="280" step="1" value="101.343" title="Shared setting: Visual highway scroll speed; does not alter audio timing or note timestamps." />
+              <input type="range" id="ctrlHighwaySpeed" min="70" max="280" step="1" value="101.343" title="Active difficulty only: visual highway scroll speed; does not alter audio timing or note timestamps." />
               <button type="button" class="btn-xs" id="btnResetCtrlSpeed" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div>
@@ -350,7 +356,7 @@
           <label>Saved Slider Profile
             <div class="ctrl-row">
               <select id="sliderProfileSelect" title="Stage a saved slider profile without altering the accepted chart. Selecting a profile disables Live preview."><option value="">-- Select Profile --</option></select>
-              <button type="button" class="btn-xs" id="btnSaveSliderProfile" title="Save the current slider settings as a reusable profile, without applying or exporting the chart.">Save&hellip;</button>
+              <button type="button" class="btn-xs" id="btnSaveSliderProfile" title="Save arrangement controls and portable MIDI family settings without applying changes. Individual tracks stay with the song.">Save&hellip;</button>
               <button type="button" class="btn-xs btn-danger" id="btnDeleteSliderProfile" title="Delete the selected saved slider profile. Does not delete a song or chart.">Del</button>
             </div>
             <div id="rebuilderProfileDetails" class="profile-details" aria-live="polite"></div>
@@ -416,6 +422,8 @@
               <option value="groove_aware" title="Opt-in Hard/Oni/Ura drums: recognize stable 4/4 backbeats (midtempo rock, driving grooves and gallops) across one- or two-bar patterns from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Shape Hits)</option>
               <option value="groove_expanded" title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors, adding limited offbeat hits at physically safe spacing. Preserve gallop spacing, accents, fills and strict rules. Falls back to Groove-Aware thinning within confirmed runs if expansion is unsafe. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Add Bursts)</option>
               <option value="groove_blocks" title="Fast Hard/Oni/Ura drum grooves only. Alternate contiguous triple-chain calls and unchanged source-groove responses. Triples sets call duration; complexity sets color variation. Double/quad/stream sliders are not used in this experimental mode. Unsafe or unrecognized passages retain the source mapping.">Groove-Aware (Multi-Measure Calls)</option>
+              <option value="dense_meter" title="Add source-anchored subdivisions using existing density, complexity and pattern sliders, without changing BPM or meter. Hard/Oni/Ura; preferred sources.">Dense Meter Development</option>
+              <option value="compound_overlay" title="Develop six equally spaced subdivisions per measure and finer multiples without changing bar duration, BPM or meter. Hard/Oni/Ura; preferred sources.">Compound Feel (Keep Meter)</option>
             </select>
           </label>
         </div>
@@ -451,6 +459,9 @@
               <button type="button" class="btn-xs" id="btnResetCtrlDonKatBalance" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div>
+<div class="ctrl-item"><label for="ctrlRhythmPulse">Rhythmic pulse</label><select id="ctrlRhythmPulse" title="Arrangement pulse only; does not alter chart BPM, bars or scroll."><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
+<div class="ctrl-item"><label for="ctrlRhythmSpeed">Burst pace</label><select id="ctrlRhythmSpeed" title="Generated pulse subdivisions. No automatic slower fallback in punk calls."><option value="auto" selected>Automatic / legacy</option><option value="regular">Regular only</option><option value="mixed">Regular + 2×</option><option value="double">2× only</option></select></div>
+<div class="ctrl-item"><div class="cb-slider-label"><label for="ctrlBurstCeiling">Burst speed ceiling</label><span id="lblCtrlBurstCeiling" class="cb-value">Legacy</span></div><div class="ctrl-row"><input type="range" id="ctrlBurstCeiling" min="115" max="300" step="5" value="115" title="Maximum generated sixteenth-equivalent BPM, leftmost Legacy."><button type="button" id="btnResetCtrlBurstCeiling" title="Reset the burst speed ceiling to its default." class="btn-xs">Reset</button></div></div>
         <div title="Shared: upper tempo limit for groove triple generation." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlTripleMaxBpm">Triple max BPM</label><span id="lblCtrlTripleBpm" class="cb-value">235</span></div>
 <div class="ctrl-row">
@@ -499,7 +510,15 @@
               <button type="button" class="btn-xs" id="btnResetCtrlCymbalSens" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div></div></details>
-<details class="chart-builder-group cb-instrument mapping-group" open><summary>Instrument &amp; vocal detection</summary><div class="chart-controls-grid"><div class="ctrl-item">
+<details class="chart-builder-group cb-instrument mapping-group" open><summary>Instrument &amp; vocal detection</summary><div class="chart-controls-grid"><div class="ctrl-item" style="grid-column:1/-1">
+  <strong>Song-wide MIDI Track Routing</strong>
+  <label class="inline-check"><input type="checkbox" id="cbMidiEnabled" title="Enable verified selected MIDI tracks for song-wide rhythm routing."/> Use selected MIDI tracks</label>
+  <select id="cbMidiPreset" title="Choose a song-wide instrument routing preset. Explicit section rules take precedence."><option value="">Routing preset…</option><option value="legacy">Legacy</option><option value="drums">All Drums</option><option value="guitar">All Guitars</option><option value="bass">All Bass</option><option value="keys">All Keys / Synth</option><option value="vocals">All Vocals</option><option value="blend">Drum-led Blend</option><option value="phrase_blend">Adaptive Phrase Blend</option><option value="guitar_lead">Guitar Lead + Drums</option><option value="bass_lead">Bass Lead + Drums</option><option value="keys_lead">Keys Lead + Drums</option><option value="vocal_accents">Drums + Vocal Accents</option></select>
+  <label>Blend <select id="cbMidiBlend" title="Simultaneous combines eligible attacks; Phrase Focus favors a lead; Adaptive Handoff selects a lead and optional support per phrase."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div style="display:grid;gap:4px"><label for="cbMidiDevelopment" title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass.">Instrument bursts <span id="cbMidiDevelopmentValue">0%</span> <input type="range" id="cbMidiDevelopment" title="Develop source-anchored pockets on Hard, Oni and Ura; 0 disables." min="0" max="100" step="5" value="0" disabled /></label><label for="cbMidiPhrasing" title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine.">Phrase awareness <span id="cbMidiPhrasingValue">0%</span> <input type="range" id="cbMidiPhrasing" title="Shape instrument bursts using local evidence; requires Instrument bursts above zero." min="0" max="100" step="5" value="0" disabled /></label><label for="cbMidiSupport" title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent.">Handoff accents <span id="cbMidiSupportValue">0%</span> <input type="range" id="cbMidiSupport" title="Adaptive handoff: allow up to two supporting accents per bar." min="0" max="100" step="5" value="0" disabled /></label><label for="cbMidiSustain" title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits.">Sustain rolls <span id="cbMidiSustainValue">0%</span> <input type="range" id="cbMidiSustain" title="Easy, Normal and Hard: convert eligible MIDI sustains to clearance-safe rolls." min="0" max="100" step="5" value="0" disabled /></label></div>
+  <div class="hint" id="cbMidiStatus" role="status"></div>
+  <div id="cbMidiRows" style="display:grid;gap:5px;max-height:260px;overflow:auto"></div>
+</div>
+<div class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlVocalMin">Vocal inclusion</label><span id="lblCtrlVocalMin" class="cb-value">70%</span></div>
 <div class="ctrl-row">
               <input type="range" id="ctrlVocalMin" min="0.15" max="0.85" step="0.03" value="0.63" title="Higher admits weaker vocal rhythm candidates by lowering the minimum onset strength. Source selection and density still apply." />
@@ -541,7 +560,11 @@
               <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" title="Active course: Preference for fill rolls and balloons in eligible phrases." />
               <button type="button" class="btn-xs" id="btnResetCtrlRolls" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
-        <label class="inline-check"><input type="checkbox" id="ctrlFoldBlasts" title="Allow dense blast-beat passages to become rolls rather than separate notes." /> Fold Blasts</label></div>
+        <input type="checkbox" id="ctrlFoldBlasts" title="Legacy blast folding is disabled." hidden disabled style="display:none" /></div>
+        <div class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlBreathingRoom">Breathing room</label><span id="lblCtrlBreath" class="cb-value">0%</span></div>
+          <div class="ctrl-row"><input type="range" id="ctrlBreathingRoom" min="0" max="100" step="5" value="0" title="Active course: intentional phrase-end gaps. Roll density governs eligible recovery rolls. Roll spacing safety is always enforced." /><button type="button" class="btn-xs" id="btnResetCtrlBreath" title="Reset breathing room for the active difficulty.">Reset</button></div><select id="ctrlRecoveryCadence" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select>
+        </div>
         <div title="Shared: share of eligible balloons converted to shaking balls." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlKusudamaDensity">Shaking ball (9)</label><span id="lblCtrlKusudama" class="cb-value">0%</span></div>
 <div class="ctrl-row">
@@ -566,16 +589,10 @@
         <label class="inline-check" title="Play Taiko clicks for the active chart notes while the music plays.">
           <input type="checkbox" id="chkHitsounds" checked /> Chart clicks
         </label>
-        <label class="inline-check" title="Play a distinct reference click for each supplied MIDI drum hit. This is a listening aid, not a chart edit.">
-          <input type="checkbox" id="chkReferenceClicks" /> MIDI reference
-        </label>
-        <label title="Independent meter-aware click. Half-time skips alternate beats only in even meters with at least four pulses; odd meters click every beat. Compound meters use dotted beats. Free-timing bars are silent. Independent of the editing grid.">Metronome
-          <select id="metronomeMode" title="Click every musical beat or half-time in eligible even meters. Compound meter uses dotted beats; free timing is silent.">
-            <option value="off" selected>Off</option>
-            <option value="half">Half-time (even meters)</option>
-            <option value="beat">Every beat</option>
-          </select>
-        </label>
+<label class="mixer-lbl">Music <input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.30" title="Playback music volume." /> <span id="lblMusicVol">30%</span></label>
+<label class="mixer-lbl">Hits <input type="range" id="hitVol" min="0" max="5" step="0.05" value="2.00" title="Playable chart hitsound volume." /> <span id="lblHitVol">200%</span></label>
+        
+        
         <label title="Slow playback to inspect timing. Playback speed does not alter chart timing.">Speed
           <select id="speedSelect">
             <option value="0.5">0.50x</option>
@@ -595,14 +612,21 @@
       <div class="lane-header">
         <div>
           <strong>Real-Time Taiko Lane</strong>
-          <span class="hint">1 / 2: previous / next tool &bull; Ctrl+Drag selects in any tool &bull; Right-click for actions &bull; Ctrl+Right-click deletes one hit &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
+          <span class="hint">1 / 2: previous / next tool &bull; Ctrl+Drag adds to selection in any tool &bull; Right-click for actions &bull; Ctrl+Right-click deletes one hit &bull; Drag notes or roll edges &bull; Wheel scrolls lane</span>
         </div>
         <div class="lane-tools">
-          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="12" max="1240" value="340" title="Magnify or compress the editor lane without changing chart timing. Low zoom shows many bars with smaller note markers. Ctrl+Wheel or +/- changes zoom proportionally." /></label>
+          <label title="Zoom is relative to the actual highway scroll speed. At 100%, section speed changes are shown at their true relative rate.">Lane Zoom <input type="range" id="laneZoom" min="0.25" max="1240" step="0.25" value="340" title="Magnify or compress the editor lane without changing chart timing. Low zoom shows many bars with smaller note markers. Ctrl+Wheel or +/- changes zoom proportionally." /></label>
           <button type="button" id="btnSnapLaneZoom100" class="btn-xs" title="Show the actual highway speed at 100% zoom">100%</button>
-          <label title="Adjust global in-game highway scroll speed (#SCROLL). Updates immediately while dragging; release commits one undoable speed change. No chart rebuild. Unavailable while a Chart Rebuilder draft is pending.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
+<button type="button" id="btnFitSongQuick" class="btn-xs" title="Fit the whole chart in the highway. Changes editor zoom and playhead only.">Fit</button>
+          <span style="display:inline-flex;gap:3px;align-items:center;white-space:nowrap">
+            <button type="button" id="btnDifficultyGhostQuick" class="btn-xs" aria-pressed="false" title="Toggle the chosen difficulty ghost.">GHOST</button>
+            <select id="difficultyGhostQuick" style="width:76px;max-width:76px" aria-label="Ghost difficulty" title="Compare this difficulty (including the active course)."></select>
+          </span>
+          
+          <label title="Choose a read-only MIDI reference track. Does not alter chart or audible drum reference.">MIDI Ref <select id="instrumentReferenceSelect" style="max-width:170px;width:150px" aria-label="MIDI instrument reference"><option value="drums">Drums (combined)</option><option value="off">Off</option></select></label>
+          <label title="Adjust active difficulty in-game highway scroll speed (#SCROLL). Updates immediately while dragging; release commits one undoable speed change. No chart rebuild. Unavailable while a Chart Rebuilder draft is pending.">Highway Speed <input type="range" id="laneHighwaySpeed" min="70" max="280" step="1" value="101" style="width:92px" /> <span id="lblLaneSpeed" class="mono">101</span></label>
           <span id="chartBuilderLaneState" class="badge mono" hidden role="status"></span>
-          <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (global speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
+          <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (course speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
           <label class="inline-check" title="On: snap edits to the selected musical grid. Off: free off-grid millisecond placement (240 micro-slots/bar) across any time signature.">
             <input type="checkbox" id="snapToggle" checked /> Snap
           </label>
@@ -644,7 +668,7 @@
           <button type="button" class="tool-btn active" data-tool="select" title="Select, box-select, move notes/groups, or drag roll edges (A)">
             <span class="tool-swatch swatch-select"></span>Select <span class="tool-key">A</span>
           </button>
-          <button type="button" class="tool-btn" data-tool="grid" title="Click a barline to pin a stretch anchor; drag to warp timing only. Existing notes, rolls and bar subdivisions are preserved. Drag the final barline to adjust the end (G).">
+          <button type="button" class="tool-btn" data-tool="grid" title="Drag an ordinary note to move it, or click/drag the exposed part of a barline to pin or adjust timing. Barlines retain the notes and rolls on their grid. (G).">
             <span class="tool-swatch swatch-grid"></span>Grid <span class="tool-key">G</span>
           </button>
           <button type="button" class="tool-btn" data-tool="1" title="Place or replace Don note (D)">
@@ -674,6 +698,14 @@
           <button type="button" class="tool-btn" data-tool="erase" title="Click a note or roll to delete it (E)">
             <span class="tool-swatch swatch-erase"></span>Erase <span class="tool-key">E</span>
           </button>
+<span class="lane-inline-colors" role="group" aria-label="Selected note colors and size"><button type="button" id="btnFlipSelection" title="Swap Don and Ka colors for the selected notes (F)" disabled>Flip Don/Ka</button>
+<button type="button" id="btnSetDonSelection" class="dna-fill-don" title="Convert selected ordinary hits to small Don. Rolls and balloons are unchanged." disabled>Set Don</button>
+<button type="button" id="btnSetKaSelection" class="dna-fill-ka" title="Convert selected ordinary hits to small Ka. Rolls and balloons are unchanged." disabled>Set Ka</button>
+<button type="button" id="btnSetBigDonSelection" class="dna-fill-don" title="Convert selected ordinary hits to Big Don. Rolls and balloons are unchanged." disabled>Set BDon</button>
+<button type="button" id="btnSetBigKaSelection" class="dna-fill-ka" title="Convert selected ordinary hits to Big Ka. Rolls and balloons are unchanged." disabled>Set BKa</button>
+<button type="button" id="btnSmallSelection" title="Convert selected Big Don and Big Ka to small hits while preserving their colors." disabled>Make Small</button>
+<button type="button" id="btnBigSelection" title="Make selected Don and Ka big while preserving color and timing. Rolls and balloons are unchanged." disabled>Make Big</button>
+</span>
         </div>
 
         <div class="selection-bar">
@@ -691,14 +723,7 @@
           <button type="button" id="btnInchLeft" title="Move selected notes/rolls left by 1 active grid step ([ or Alt+Left)" disabled>&lsaquo; -1 Step</button>
           <button type="button" id="btnInchRight" title="Move selected notes/rolls right by 1 active grid step (] or Alt+Right)" disabled>+1 Step &rsaquo;</button>
           <button type="button" id="btnQuantizeNotes" title="Snap selected ordinary notes to the chosen Grid subdivision within each measure. Does not change barlines, audio or unselected notes. Rejects collisions; enable Snap first." disabled>Quantize</button>
-          <button type="button" class="lane-popup-trigger" aria-expanded="false" aria-controls="noteColorPopup" title="Change color or size of selected ordinary notes. Also available in the right-click menu.">Note colors &amp; size ▾</button><div id="noteColorPopup" class="lane-action-popup" hidden role="group" aria-label="Note colors and size"><strong>Selected notes</strong><div class="lane-color-grid">
-          <button type="button" id="btnFlipSelection" title="Swap Don and Ka colors for the selected notes (F)" disabled>Flip Don/Ka</button>
-          <button type="button" id="btnSetDonSelection" class="dna-fill-don" title="Convert selected ordinary hits to small Don. Rolls and balloons are unchanged." disabled>Set Don</button>
-          <button type="button" id="btnSetKaSelection" class="dna-fill-ka" title="Convert selected ordinary hits to small Ka. Rolls and balloons are unchanged." disabled>Set Ka</button>
-          <button type="button" id="btnSetBigDonSelection" class="dna-fill-don" title="Convert selected ordinary hits to Big Don. Rolls and balloons are unchanged." disabled>Set BDon</button>
-          <button type="button" id="btnSmallSelection" title="Convert selected Big Don and Big Ka to small hits while preserving their colors." disabled>Make Small</button>
-          <button type="button" id="btnSetBigKaSelection" class="dna-fill-ka" title="Convert selected ordinary hits to Big Ka. Rolls and balloons are unchanged." disabled>Set BKa</button>
-          </div></div>
+          
           <button type="button" id="btnSendSelection" title="Copy the selected notes and rolls to another existing difficulty at their original positions. Replaces notes and rests between the first and last selected positions. Rolls crossing the boundaries are protected. One undo step." disabled>Send To…</button>
           <button type="button" id="btnCopySelection" title="Copy selected notes and rolls (Ctrl+C)" disabled>Copy</button>
           <button type="button" id="btnPasteSelection" title="Paste copied notes and rolls at playhead (Ctrl+V)" disabled>Paste</button>
@@ -723,12 +748,19 @@
         <button type="button" role="menuitem" data-lane-action="btnSetBigDonSelection">Set Big Don</button>
         <button type="button" role="menuitem" data-lane-action="btnSetBigKaSelection">Set Big Ka</button>
         <button type="button" role="menuitem" data-lane-action="btnSmallSelection">Make small</button>
+<button type="button" role="menuitem" data-lane-action="btnBigSelection">Make Big</button>
+        <button type="button" role="menuitem" data-lane-action="btnFitSelection">Zoom to selection</button>
+        <button type="button" role="menuitem" data-lane-action="btnFitSection">Zoom to section</button>
+        <button type="button" role="menuitem" data-lane-action="advanced-selection">Advanced selection…</button>
         <button type="button" role="menuitem" data-lane-action="selection-adjustments">Selection adjustments…</button>
+        <button type="button" role="menuitem" id="lanePrintTrigger" aria-expanded="false" aria-controls="lanePrintSubmenu" disabled>Print rhythm ▸</button>
+        <div id="lanePrintSubmenu" role="group" hidden style="border-left:1px solid #c87840;margin-left:10px;padding-left:4px"><button type="button" role="menuitem" data-print-choice="doubles">Doubles…</button><button type="button" role="menuitem" data-print-choice="triples">Triples…</button><button type="button" role="menuitem" data-print-choice="quads">Quads…</button><button type="button" role="menuitem" data-print-choice="streams">Short streams…</button><button type="button" role="menuitem" data-print-choice="punk">Punk calls…</button><button type="button" role="menuitem" data-print-choice="gallop">Gallops…</button><button type="button" role="menuitem" data-print-choice="mixed">Mixed pockets…</button><button type="button" role="menuitem" data-print-choice="configure">Configure print…</button></div>
+        <button type="button" role="menuitem" data-lane-action="btnRepeatLastPrint">Repeat last print…</button>
         <hr>
         <button type="button" role="menuitem" class="btn-danger" data-lane-action="btnDeleteSelection">Delete selection</button>
         <button type="button" role="menuitem" data-lane-action="btnClearSelection">Clear selection</button>
       </div>
-      <canvas id="taikoCanvas" width="1600" height="260"></canvas>
+      <canvas id="taikoCanvas" width="1600" height="260" title="Middle-mouse drag to pan; wheel to scroll; Ctrl+Wheel to zoom; Ctrl+drag adds notes to selection."></canvas>
       <div class="lane-scroll-row">
         <span class="label-sm">Chart Scroll</span>
         <input type="range" id="laneScroll" min="0" max="1" step="0.01" value="0" title="Navigate along the chart timeline." />
@@ -795,11 +827,11 @@
               </select>
             </label>
             <label class="inline-check tail-trim-fade">
-              <input type="checkbox" id="chkTrimFade"  title="Shorten the exported audio at the cutoff and fade out; leave off to retain the full audio file."/>
-              Shorten audio and fade to silence
+              <input type="checkbox" id="chkTrimFade"  title="Fade after the chart cutoff in generated workspaces; imported TJA retains its existing fade behavior. Leave off to retain the full recording."/>
+              Fade audio at chart ending
             </label>
             <label id="trimFadeDurationWrap" class="hidden">Fade length
-              <select id="trimFadeDurationSec" title="Length of the fade leading to the selected cutoff.">
+              <select id="trimFadeDurationSec" title="Fade duration. Generated charts fade after the selected cutoff; imported TJA fades before it.">
                 <option value="1">1 second</option>
                 <option value="2">2 seconds</option>
                 <option value="3" selected>3 seconds</option>
@@ -811,7 +843,7 @@
             <button type="button" id="btnClearTailTrim" class="btn-danger hidden" title="Remove the ending cutoff and restore the full playable chart duration.">Clear Trim</button>
           </div>
           <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
-            Leave fade off for the full recording. Extra empty bars delay the game ending.
+            Fade is audio-only after the playable cutoff. No extra chart bars are added for a fade.
           </div>
         </details>
       </div>
@@ -835,6 +867,7 @@
               </div>
         <div id="sectionInspectorTabs" class="section-inspector-tabs" role="tablist" aria-label="Section settings"><button type="button" role="tab" id="sectionTab-sources" data-page="sources" aria-controls="sectionPanel-sources" aria-selected="true" tabindex="0" title="Show sources &amp; phrasing without applying or discarding settings.">Sources &amp; Phrasing</button><button type="button" role="tab" id="sectionTab-patterns" data-page="patterns" aria-controls="sectionPanel-patterns" aria-selected="false" tabindex="-1" title="Show patterns &amp; density without applying or discarding settings.">Patterns &amp; Density</button><button type="button" role="tab" id="sectionTab-mapping" data-page="mapping" aria-controls="sectionPanel-mapping" aria-selected="false" tabindex="-1" title="Show mapping &amp; timing without applying or discarding settings.">Mapping &amp; Timing</button></div>
         <div id="inspectorBody" class="inspector-groups">
+<style>#sectionPanel-sources:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px}#sectionPanel-sources[hidden]{display:none!important}</style>
 <div id="sectionPanel-sources" class="section-inspector-page section-inspector-sources" data-inspector-page="sources" role="tabpanel" aria-labelledby="sectionTab-sources">
 <div class="inspector-group" id="sectionPage-sources">
               <strong><img src="/static/assets/char1.png" style="width:16px;height:16px;object-fit:contain;" alt="" /> Section &amp; Sources</strong>
@@ -882,6 +915,30 @@
                 </div>
               </div>
             </div>
+<div class="inspector-group" id="sectionMidiRoutingPanel">
+  <strong>MIDI Track Sources &amp; Weights</strong>
+  <label>Routing for active course
+    <select id="secMidiMode" title="Inherit uses the shared section/song route. Adjust changes only explicitly edited values. Custom owns a complete independent selection. Legacy uses the original rhythm sources."><option value="inherit">Inherit section / song</option><option value="adjust">Adjust inherited routing</option><option value="tracks">Custom MIDI tracks</option><option value="legacy">Legacy sources</option></select>
+  </label>
+  <select id="secMidiPreset" title="Set an independent MIDI track routing preset for this section and the selected course(s)."><option value="">Choose routing preset…</option>
+<option value="legacy">Baseline — Legacy routing</option>
+<option value="drums">All Drums</option>
+<option value="guitar">All Guitars</option>
+<option value="bass">All Bass</option>
+<option value="keys">All Keys / Synth</option>
+<option value="vocals">All Vocals</option>
+<option value="blend">Drum-led Blend</option>
+<option value="phrase_blend">Adaptive Phrase Blend</option>
+<option value="guitar_lead">Guitar Lead + Drums</option>
+<option value="bass_lead">Bass Lead + Drums</option>
+<option value="keys_lead">Keys Lead + Drums</option>
+<option value="vocal_accents">Drums + Vocal Accents</option>
+</select>
+<label>Source blend <select id="secMidiBlend" title="Simultaneous combines eligible attacks; Phrase Focus favors a lead; Adaptive Handoff chooses a lead and sparse optional support by phrase. No timing changes."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div style="display:grid;gap:4px"><label title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass.">Instrument bursts <span id="secMidiDevelopmentValue">0%</span> <input type="range" id="secMidiDevelopment" min="0" max="100" step="5" value="0" disabled /></label><label title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine.">Phrase awareness <span id="secMidiPhrasingValue">0%</span> <input type="range" id="secMidiPhrasing" min="0" max="100" step="5" value="0" disabled /></label><label title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent.">Handoff accents <span id="secMidiSupportValue">0%</span> <input type="range" id="secMidiSupport" min="0" max="100" step="5" value="0" disabled /></label><label title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits.">Sustain rolls <span id="secMidiSustainValue">0%</span> <input type="range" id="secMidiSustain" min="0" max="100" step="5" value="0" disabled /></label></div>
+  <div class="row-inline"><span class="mapping-hint" id="secMidiStatus" role="status"></span><button type="button" id="secMidiResetAdjust" title="Remove all local routing adjustments and continue inheriting the shared section/song route.">Reset adjustments</button></div>
+  <div id="secMidiRows" style="display:grid;gap:5px;max-height:310px;overflow:auto"></div>
+</div>
+
 </div>
 <div id="sectionPanel-patterns" class="section-inspector-page section-inspector-patterns" data-inspector-page="patterns" role="tabpanel" aria-labelledby="sectionTab-patterns" hidden>
 <div class="inspector-group" id="sectionPage-patterns">
@@ -901,6 +958,8 @@
                       <option value="groove_aware" title="Opt-in Hard/Oni/Ura drums: recognize stable 4/4 backbeats (midtempo rock, driving grooves and gallops) across one- or two-bar patterns from MIDI + GP. Shape existing doubles/triples/quads/streams with breathing room, no invented hit times. Strict source rules and actual fills stay protected. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Shape Hits)</option>
                       <option value="groove_expanded" title="Opt-in Hard/Oni/Ura drums. Build doubles/triples/quads/streams around real kick/snare anchors, adding limited offbeat hits at physically safe spacing. Preserve gallop spacing, accents, fills and strict rules. Falls back to Groove-Aware thinning within confirmed runs if expansion is unsafe. When a groove is unrecognized or no playable pattern is possible, Classic Phrases + Pockets may reshape unprotected bars; strict sources, fills, and manual edits stay protected. Repeated GP sections reuse compatible chart motifs and plain bars. Cadence follows confirmed logical pairing; explicitly marked final choruses can use remaining budget with 4-Bar Escalation.">Groove-Aware (Add Bursts)</option>
                       <option value="groove_blocks" title="Fast Hard/Oni/Ura drum grooves only. Alternate contiguous triple-chain calls and unchanged source-groove responses. Triples sets call duration; complexity sets color variation. Double/quad/stream sliders are not used in this experimental mode. Unsafe or unrecognized passages retain the source mapping.">Groove-Aware (Multi-Measure Calls)</option>
+                      <option value="dense_meter" title="Add source-anchored subdivisions using existing density, complexity and pattern sliders, without changing BPM or meter. Hard/Oni/Ura; preferred sources.">Dense Meter Development</option>
+                      <option value="compound_overlay" title="Develop six equally spaced subdivisions per measure and finer multiples without changing bar duration, BPM or meter. Hard/Oni/Ura; preferred sources.">Compound Feel (Keep Meter)</option>
                     </select>
                   </label>
                   <label style="flex:1">Cadence
@@ -942,13 +1001,15 @@
                   </div>
                   <input type="range" id="secDensityScale" min="30" max="250" step="5" value="100" title="Relative note-density target (100% = the default for the course). Does not move the audio grid." />
                 </div>
+                <div class="slider-field"><div class="slider-header-row"><span>Breathing room</span><span id="lblSecBreath" class="slider-badge">Auto</span></div>
+                  <input type="range" id="secBreathingRoom" min="-5" max="100" step="5" value="-5" title="Auto inherits course. 0% disables recovery for this section. Higher values favor phrase-end rests. Roll density governs eligible recovery rolls." /><select id="secRecoveryCadence" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="">Inherit course</option><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select></div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Fill-Roll %</span>
                     <span id="lblSecRollDen" class="slider-badge">Auto</span>
                   </div>
                   <input type="range" id="secFillRollDensity" min="-5" max="100" step="5" value="-5" title="Preference for fill rolls and balloons in eligible phrases. Set to the leftmost Auto position to inherit the course/global value." />
-                <label class="inline-check"><input type="checkbox" id="secFoldRolls" checked title="Allow blast-beat passages in this section to become rolls instead of discrete hits." /> Fold Blasts</label></div>
+                <input type="checkbox" id="secFoldRolls" hidden disabled style="display:none" /></div>
                 <div class="slider-field">
                   <div class="slider-header-row">
                     <span>Shaking Ball (9) %</span>
@@ -996,7 +1057,9 @@
                     <div class="slider-header-row"><span>Max BPM</span><span id="lblSecTripleMaxBpm" class="slider-badge">Auto</span></div>
                     <input type="range" id="secTripleMaxBpm" min="115" max="300" step="5" value="115" title="Maximum BPM for eligible groove triples; some courses and phrase types impose stricter limits. Set to the leftmost Auto position to inherit the course/global value." />
                   </div>
-                </div>
+                </div><div class="row-inline"><div class="slider-field" style="flex:1"><label for="secRhythmPulse">Rhythmic pulse</label><select id="secRhythmPulse" title="Arrangement pulse only; does not alter chart BPM, bars or scroll."><option value="" selected>Auto (inherit)</option><option value="0.5">½×</option><option value="1">1×</option><option value="2">2×</option></select></div><div class="slider-field" style="flex:1"><label for="secRhythmSpeed">Burst pace</label><select id="secRhythmSpeed" title="Generated pulse subdivisions. No automatic slower fallback in punk calls."><option value="" selected>Auto (inherit)</option><option value="auto">Automatic / legacy</option><option value="regular">Regular only</option><option value="mixed">Regular + 2×</option><option value="double">2× only</option></select></div></div>
+<div class="slider-field"><div class="slider-header-row"><span>Burst speed ceiling</span><span id="lblSecBurstCeiling" class="slider-badge">Auto</span></div><input type="range" id="secBurstCeiling" min="115" max="300" step="5" value="115" title="Physical generated-hit cap; leftmost inherits the global cap."></div>
+
               </div>
             </div>
 <div class="inspector-group" id="sectionPage-effects">
@@ -1133,7 +1196,7 @@
     <label class="shortcut-search">Search shortcuts <input type="search" id="shortcutSearch" placeholder="e.g. delete, Don, Ctrl" title="Filter shortcuts by action or key combination." /></label>
     <div class="shortcut-categories">
 <section class="shortcut-category"><h3>Playback &amp; navigation</h3><dl><div class="shortcut-row"><dt>Play / pause</dt><dd><kbd>Space</kbd></dd></div><div class="shortcut-row"><dt>Seek 0.1 seconds</dt><dd><kbd>Left / Right</kbd></dd></div><div class="shortcut-row"><dt>Seek 1 second</dt><dd><kbd>Shift + Left / Right</kbd></dd></div><div class="shortcut-row"><dt>Start / end of song</dt><dd><kbd>Home / End</kbd></dd></div><div class="shortcut-row"><dt>Zoom highway</dt><dd><kbd>+ / − or Ctrl + Wheel</kbd></dd></div><div class="shortcut-row"><dt>Scroll highway horizontally</dt><dd><kbd>Wheel on highway</kbd></dd></div></dl></section>
-<section class="shortcut-category"><h3>Selection &amp; editing</h3><dl><div class="shortcut-row"><dt>Select notes in any tool</dt><dd><kbd>Ctrl + Drag</kbd></dd></div><div class="shortcut-row"><dt>Extend selection</dt><dd><kbd>Ctrl + Shift + Drag</kbd></dd></div><div class="shortcut-row"><dt>Delete individual ordinary hit</dt><dd><kbd>Ctrl + Right-click</kbd></dd></div><div class="shortcut-row"><dt>Context actions</dt><dd><kbd>Right-click</kbd></dd></div><div class="shortcut-row"><dt>Select all notes / rolls</dt><dd><kbd>Ctrl + A</kbd></dd></div><div class="shortcut-row"><dt>Clear selection / cancel drag</dt><dd><kbd>Esc</kbd></dd></div><div class="shortcut-row"><dt>Copy / paste selection</dt><dd><kbd>Ctrl + C / Ctrl + V</kbd></dd></div><div class="shortcut-row"><dt>Delete selection</dt><dd><kbd>Delete</kbd></dd></div><div class="shortcut-row"><dt>Move selection one grid step</dt><dd><kbd>[ / ] or Alt + Left / Right</kbd></dd></div><div class="shortcut-row"><dt>Flip Don / Ka</dt><dd><kbd>F</kbd></dd></div></dl></section>
+<section class="shortcut-category"><h3>Selection &amp; editing</h3><dl><div class="shortcut-row"><dt>Add notes to selection in any tool</dt><dd><kbd>Ctrl + Drag</kbd></dd></div><div class="shortcut-row"><dt>Start a fresh selection</dt><dd><kbd>Esc</kbd>, then <kbd>Ctrl + Drag</kbd></dd></div><div class="shortcut-row"><dt>Delete individual ordinary hit</dt><dd><kbd>Ctrl + Right-click</kbd></dd></div><div class="shortcut-row"><dt>Context actions</dt><dd><kbd>Right-click</kbd></dd></div><div class="shortcut-row"><dt>Select all notes / rolls</dt><dd><kbd>Ctrl + A</kbd></dd></div><div class="shortcut-row"><dt>Clear selection / cancel drag</dt><dd><kbd>Esc</kbd></dd></div><div class="shortcut-row"><dt>Copy / paste selection</dt><dd><kbd>Ctrl + C / Ctrl + V</kbd></dd></div><div class="shortcut-row"><dt>Delete selection</dt><dd><kbd>Delete</kbd></dd></div><div class="shortcut-row"><dt>Move selection one grid step</dt><dd><kbd>[ / ] or Alt + Left / Right</kbd></dd></div><div class="shortcut-row"><dt>Flip Don / Ka</dt><dd><kbd>F</kbd></dd></div></dl></section>
 <section class="shortcut-category"><h3>Placement &amp; grid</h3><dl><div class="shortcut-row"><dt>Previous / next placement tool</dt><dd><kbd>1 / 2</kbd></dd></div><div class="shortcut-row"><dt>Select tool</dt><dd><kbd>A</kbd></dd></div><div class="shortcut-row"><dt>Grid / barline tool</dt><dd><kbd>G</kbd></dd></div><div class="shortcut-row"><dt>Don / Ka</dt><dd><kbd>D / K</kbd></dd></div><div class="shortcut-row"><dt>Big Don / Big Ka</dt><dd><kbd>Shift + D / K</kbd></dd></div><div class="shortcut-row"><dt>Drumroll / big drumroll</dt><dd><kbd>R / Shift + R</kbd></dd></div><div class="shortcut-row"><dt>Balloon / shaking ball</dt><dd><kbd>B / Shift + B</kbd></dd></div><div class="shortcut-row"><dt>Erase tool</dt><dd><kbd>E</kbd></dd></div><div class="shortcut-row"><dt>Toggle grid snap</dt><dd><kbd>S</kbd></dd></div></dl></section>
 <section class="shortcut-category"><h3>Sections &amp; project</h3><dl><div class="shortcut-row"><dt>Mark section in / out (generated charts)</dt><dd><kbd>I / O</kbd></dd></div><div class="shortcut-row"><dt>Undo</dt><dd><kbd>Ctrl + Z</kbd></dd></div><div class="shortcut-row"><dt>Redo</dt><dd><kbd>Ctrl + Y or Ctrl + Shift + Z</kbd></dd></div><div class="shortcut-row"><dt>Save and export</dt><dd><kbd>Ctrl + S</kbd></dd></div><div class="shortcut-row"><dt>Development FPS display</dt><dd><kbd>F8</kbd></dd></div><div class="shortcut-row"><dt>Toggle highway visual smoothing</dt><dd><kbd>F9</kbd></dd></div></dl></section>
     </div><p id="shortcutNoResults" hidden>No matching shortcuts.</p>
@@ -1163,6 +1226,66 @@
             <button data-side-action="btnSendSelection">Send To…</button>
             <button data-side-action="btnClearSelection">Clear</button>
           </div>
+          <h4>Navigation &amp; selection filters</h4>
+          <div class="side-action-grid">
+            <button id="btnFitSelection" type="button" title="Fit selected notes and rolls to the highway; no edits.">Fit Selection</button>
+            <button id="btnFitSection" type="button" title="Fit the selected song section; no edits.">Fit Section</button>
+            <button id="btnFitSong" type="button" title="Fit the full chart and audio duration; no edits.">Fit Song</button>
+          </div>
+          <div class="side-action-grid">
+            <label>Scope<select id="advancedSelectionScope" title="Limit matching or inversion to this range. Replaces the selection.">
+              <option value="all">Active course</option><option value="section">Current section</option>
+              <option value="visible">Visible highway</option><option value="selection">Current selection</option>
+            </select></label>
+            <label>Filter<select id="advancedSelectionKind" title="Select only matching hits or rolls. Burst lengths are exact musical subdivisions.">
+              <option value="all">All notes &amp; rolls</option><option value="don">All Don</option><option value="ka">All Ka</option>
+              <option value="small">Small notes</option><option value="big">Big notes</option>
+              <option value="smallDon">Small Don</option><option value="smallKa">Small Ka</option>
+              <option value="bigDon">Big Don</option><option value="bigKa">Big Ka</option>
+              <option value="addedHits">Added Hits (MIDI comparison)</option>
+              <option value="addedBursts">Added Bursts (MIDI comparison)</option>
+              <option value="sourceHits">Source Hits (MIDI comparison)</option>
+              <option value="allBursts">All Bursts</option>
+              <option value="double">Doubles</option><option value="triple">Triples</option>
+              <option value="quad">Quads</option><option value="stream">Streams (5+)</option>
+              <option value="rolls">Rolls / balloons</option><option value="nth">Every Nth hit</option>
+            </select></label>
+            <label>Burst grid<select id="advancedSelectionSubdivision" title="Spacing used to identify consecutive burst groups. Does not change placement or quantization.">
+              <option value="auto" selected>Auto Detect</option>
+              <option value="8">1/8</option><option value="12">1/12</option><option value="16">1/16</option>
+              <option value="24">1/24</option><option value="32">1/32</option><option value="48">1/48</option><option value="64">1/64</option>
+            </select></label>
+            <label title="Include ordinary eighth-note spacing in Auto Detect. Manual subdivisions are exact."><input type="checkbox" id="advancedSelectionEighth"/> Include 1/8 in Auto</label>
+            <label>N<input id="advancedSelectionNth" type="number" min="2" max="64" step="1" value="2" title="Every Nth ordinary hit in chronological order within the scope." /></label>
+            <button id="btnAdvancedSelect" class="btn-accent" type="button" title="Replace selection with matching items. Does not modify chart data.">Select Matching</button>
+            <button id="btnAdvancedInvert" type="button" title="Select the unselected hits and rolls within the chosen course, section or visible range.">Invert Scope</button>
+          </div>
+          <h4>Compare difficulties</h4>
+          <div style="display:flex;gap:5px;align-items:center">
+            <button type="button" id="btnDifficultyGhost" aria-pressed="false" title="Toggle read-only difficulty ghost.">GHOST</button>
+            <select id="difficultyGhost" style="width:85px" aria-label="Ghost difficulty" title="Select a difficulty, even the active course. Hidden during staged preview."></select>
+          </div>
+          <h4>Selection DNA</h4>
+          <button type="button" id="btnSelectionDna" title="Analyze selected hits, rolls, color balance, density and complete burst groups using the Burst grid above.">Analyze Selection</button>
+          <div id="selectionDnaResult" class="side-selection-stats" role="status" style="white-space:pre-line">Analyze selected notes and rolls.</div>
+          <h4>Print rhythm</h4>
+          <div class="side-action-grid">
+            <button type="button" id="btnPrintRhythm" class="btn-accent" disabled title="Procedurally replace selected ordinary notes; preview first. Does not use MIDI.">Print Rhythm…</button>
+            <button type="button" id="btnRepeatLastPrint" disabled title="Reuse the last successful print's settings and generate a slight variation in the current selection.">Repeat Last Print…</button>
+            <div id="printLastStatus" class="side-selection-stats" style="grid-column:1/-1" role="status">Select a continuous passage.</div>
+          </div>
+          <h4>Repeat motif</h4>
+          <div class="side-action-grid">
+            <label>Destination<select id="motifDestinationMode" title="Choose where the first copy starts.">
+              <option value="next">Next bar after source</option><option value="playhead">At playhead</option><option value="specific">Specific highway bar</option>
+            </select></label>
+            <label>Highway bar #<input type="number" id="motifDestination" min="0" step="1" placeholder="#0" disabled title="Use the exact number printed above the highway; bar numbering starts at #0." /></label>
+            <label>Copies<input type="number" id="motifCopies" min="1" max="8" step="1" value="1" title="Number of consecutive copies of the source bar span."/></label>
+            <label>Color variation %<input type="number" id="motifVariation" min="0" max="100" step="5" value="0" title="Deterministic percentage of copied hits that flip Don/Ka; size, timing and density stay unchanged."/></label>
+            <label><input type="checkbox" id="motifOverwrite" title="Allow the complete destination bars to be replaced, including rests. A confirmation is always shown."/> Replace target bars</label>
+            <div id="motifPreview" role="status" class="side-selection-stats" style="grid-column:1/-1;white-space:normal">Select ordinary notes to define the source bars.</div>
+            <button id="btnRepeatMotif" type="button" class="btn-accent" disabled title="Copy selected ordinary hits into matching-meter bars; no rolls or free timing. One undo step.">Repeat Motif…</button>
+          </div>
           <h4>Note colors &amp; size</h4>
           <div class="side-action-grid">
             <button data-side-action="btnSetDonSelection" class="dna-fill-don">Set Don</button>
@@ -1171,6 +1294,7 @@
             <button data-side-action="btnSetBigKaSelection" class="dna-fill-ka">Set Big Ka</button>
             <button data-side-action="btnFlipSelection">Flip Don/Ka</button>
             <button data-side-action="btnSmallSelection">Make Small</button>
+<button data-side-action="btnBigSelection">Make Big</button>
           </div>
           <label for="sideRemoveBigScope" title="Choose selected hits, the entire active course, or all courses.">Remove Big Notes scope</label>
           <div class="side-action-grid">
@@ -1214,6 +1338,23 @@
             <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM without regenerating notes.">Straighten Range</button>
             <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines and BPMs without regenerating notes; rejected if the bar count changes.">Reset Grid</button>
           </div>
+          <details id="timingReviewPanel" open style="border:1px solid #806238;padding:8px;margin:6px 0">
+            <summary style="color:#ecb65c;font-weight:bold" title="Read-only review of the current numbered grid using kick/snare onset proxies.">Timing issue review</summary>
+            <div class="timing-workbench-row" style="flex-wrap:wrap">
+              <button id="btnScanTimingReview" type="button" class="btn-accent" title="Analyze current audio and grid only on request; no arrangement or file writes.">Scan Timing</button>
+              <select id="timingReviewFilter" title="Filter four-bar windows. Low evidence is not a timing failure."><option value="issues">Review issues</option><option value="all">All windows</option><option value="weak">Weak match</option><option value="geometry">Bar distortion</option><option value="phase_candidate">Phase candidate</option><option value="proxy_only">Flux only</option><option value="offset_candidate">Offset candidate</option><option value="review">Review</option><option value="low_evidence">Low evidence</option><option value="supported">Supported</option></select>
+              <label class="inline-check" title="Display a colored confidence strip on the highway: red weak, amber review/candidate, green supported, gray low evidence."><input id="timingReviewOverlay" type="checkbox" checked/> Highway strip</label>
+            </div>
+            <div id="timingReviewStatus" class="hint" role="status" style="white-space:pre-line"></div>
+            <select id="timingReviewList" size="6" aria-label="Reviewed timing windows" style="width:100%;margin:4px 0"></select>
+            <div class="timing-workbench-row" style="flex-wrap:wrap">
+              <button id="btnTimingReviewPrev" type="button" title="Jump to the previous filtered four-bar window." disabled>Previous</button>
+              <button id="btnTimingReviewNext" type="button" title="Jump to the next filtered four-bar window." disabled>Next</button>
+              <button id="btnTimingReviewJump" type="button" title="Seek to the start of the selected window without changing existing pins." disabled>Jump</button>
+              <button id="btnTimingReviewPin" type="button" title="Seek and set a temporary grid pin at the selected window; does not lock or realign." disabled>Jump &amp; Pin</button>
+            </div>
+            <div id="timingReviewDetail" class="hint" role="status"></div>
+          </details>
           <details id="alignmentAnchorPanel" open style="border:1px solid #3b6576;padding:8px;margin:6px 0">
             <summary style="color:#76d5f1;font-weight:bold" title="Permanent, source-numbered locks for future guided realignment. Temporary grid pins still work normally.">Alignment anchors</summary>
             <div class="timing-workbench-row" style="flex-wrap:wrap">
@@ -1231,6 +1372,10 @@
               <select id="guidedAlignmentMode" aria-label="Alignment search mode" title="Reconstruct from raw MIDI tempo starting exactly at the selected lock, or polish the existing grid locally.">
                 <option value="raw_midi_reseed">Rebuild timing from MIDI</option>
                 <option value="local_polish">Polish existing grid</option>
+              </select>
+              <select id="guidedAlignmentScope" aria-label="Realignment range" title="Repair from this lock to song end, or only between this lock and the next locked source bar. Outside the range stays unchanged.">
+                <option value="to_end">To song end</option>
+                <option value="next_anchor">To next lock</option>
               </select>
               <button type="button" id="btnGuidedAlignment" class="btn-primary" disabled title="Rebuild source timing from the selected locked bar or polish the existing grid. Preserves the intro, later locks and note slots. Review before applying.">Realign from Selected Anchor…</button>
             </div>
@@ -1262,7 +1407,17 @@
         </div>
       </details>
 </section>
-      <section data-side-page="mixer" hidden><div class="side-mixer-controls">        <label class="mixer-lbl" title="Set the volume of MIDI reference clicks independently from the music and chart clicks.">
+      <section data-side-page="mixer" hidden><div class="side-mixer-controls">
+<label class="inline-check" title="Play a distinct reference click for each supplied MIDI drum hit. This is a listening aid, not a chart edit.">
+          <input type="checkbox" id="chkReferenceClicks" /> MIDI reference
+        </label>
+<label title="Independent meter-aware click. Half-time skips alternate beats only in even meters with at least four pulses; odd meters click every beat. Compound meters use dotted beats. Free-timing bars are silent. Independent of the editing grid.">Metronome
+          <select id="metronomeMode" title="Click every musical beat or half-time in eligible even meters. Compound meter uses dotted beats; free timing is silent.">
+            <option value="off" selected>Off</option>
+            <option value="half">Half-time (even meters)</option>
+            <option value="beat">Every beat</option>
+          </select>
+        </label>        <label class="mixer-lbl" title="Set the volume of MIDI reference clicks independently from the music and chart clicks.">
           Ref level
           <input type="range" id="referenceVol" min="0" max="1" step="0.05" value="0.8" title="MIDI reference hitsound volume." />
           <span id="lblReferenceVol">80%</span>
@@ -1271,8 +1426,8 @@
           <input type="range" id="metronomeVol" min="0" max="5" step="0.05" value="0.45" />
           <span id="lblMetronomeVol">45%</span>
         </label>
-        <label class="mixer-lbl">Music <input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.30" title="Playback music volume." /> <span id="lblMusicVol">30%</span></label>
-        <label class="mixer-lbl">Hits <input type="range" id="hitVol" min="0" max="5" step="0.05" value="2.00" title="Playable chart hitsound volume." /> <span id="lblHitVol">200%</span></label>
+        
+        
         <label class="mixer-lbl" title="Push (+) or pull (-) chart hit clicks in 1 ms steps to calibrate audio/visual sync without changing chart data.">Click Offset
           <input type="number" id="hitClickOffsetMs" min="-250" max="250" step="1" value="0" style="width:58px" />
           <span>ms</span>
@@ -1480,7 +1635,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/pattern-visuals.js?v=3"></script>
-  <script src="/static/chart-profiles.js?v=2"></script>
+  <script src="/static/chart-profiles.js?v=sprint15i"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
@@ -1488,9 +1643,31 @@
   <script src="/static/chart-metronome.js?v=2"></script>
   <script src="/static/editor-correctness.js?v=1"></script>
   <script src="/static/selection-tools.js?v=2"></script>
-  <script src="/static/diagnostics.js?v=sprint10"></script>
+  <script src="/static/editor-navigation.js?v=editorselection14"></script>
+  <script src="/static/editor-comparison.js?v=editorselection14"></script>
+  <script src="/static/diagnostics.js?v=sprint15i"></script>
+  <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
-  <script src="/static/app.js?v=sprint11g"></script>
+<dialog id="rhythmPrinterDialog" aria-labelledby="rhythmPrintHeading" style="width:min(700px,94vw);max-height:88vh;overflow:auto;background:#131313;color:#ddd;border:1px solid #555;border-radius:0;padding:16px;box-sizing:border-box;margin:auto">
+  <h3 id="rhythmPrintHeading" style="margin:0 0 10px">Print rhythm in selection</h3>
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px">
+<label style="display:flex;flex-direction:column;gap:4px">Pattern<select id="printPattern"><option value="doubles">Doubles</option><option value="triples">Triples</option><option value="quads">Quads</option><option value="streams">Short streams</option><option value="punk" selected>Punk calls</option><option value="gallop">Gallops</option><option value="mixed">Mixed pockets</option></select></label><label style="display:flex;flex-direction:column;gap:4px">Rhythmic pulse<select id="printPulse"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label><label style="display:flex;flex-direction:column;gap:4px">Burst pace<select id="printPace"><option value="regular">Regular only</option><option value="mixed" selected>Regular + 2×</option><option value="double">2× only</option></select></label><label style="display:flex;flex-direction:column;gap:4px">Grid family<select id="printFamily"><option value="native" selected>Native meter</option><option value="six">Six evenly spaced / 4/4</option><option value="triplet">Triplet grid</option></select></label><label style="display:flex;flex-direction:column;gap:4px">Colors<select id="printColors"><option value="calls" selected>Don / Ka calls</option><option value="don">All Don</option><option value="ka">All Ka</option><option value="alternating">Alternating</option><option value="mixed">Mixed colors</option></select></label><label style="display:flex;flex-direction:column">Burst ceiling <output id="printCeilingValue">220 BPM</output><input id="printCeiling" type="range" min="120" max="300" step="5" value="220"></label>
+  <label style="display:flex;flex-direction:column">Pocket density <output id="printDensityValue">90%</output><input id="printDensity" type="range" min="10" max="100" step="5" value="90"></label>
+  <label style="display:flex;flex-direction:column">Variation <output id="printVariationValue">30%</output><input id="printVariation" type="range" min="0" max="100" step="5" value="30"></label>
+  <label style="grid-column:1/-1"><input type="checkbox" id="printRest" checked> Leave space at phrase ending</label>
+  </div>
+  <p id="printSummary" role="status" style="color:#e8b074;margin:12px 0 5px">Preview will appear here.</p>
+  <div id="printPreview" style="overflow:auto;max-height:210px;background:#090909;padding:8px;border:1px solid #333" aria-label="Read-only rhythm preview"></div>
+  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+    <button id="btnCancelPrintedRhythm" type="button">Cancel</button>
+    <button id="btnRerollPrintedRhythm" type="button">New Variation</button>
+    <button id="btnApplyPrintedRhythm" type="button" class="btn-accent" disabled>Apply Print</button>
+  </div>
+</dialog>
+  <script src="/static/rhythm-printer.js?v=sprint14k"></script>
+  <script src="/static/section-midi-routing.js?v=sprint15h"></script>
+  <script src="/static/app.js?v=sprint15i"></script>
+  <script src="/static/rhythm-printer-ui.js?v=sprint14k1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>

@@ -46,10 +46,11 @@ def test_wizard_wiring_and_all_manifest_updates():
     assert markup.count('id="musicxmlPathInput"') == 1
     assert 'wireBrowse("btnBrowseMusicxml", "musicxmlPathInput", "musicxml")' in js
     assert '["musicxmlPathInput", session.musicxml_path]' in js
-    assert 'summary.source_musicxml_path' in js
+    assert '["musicxmlPathInput","source_musicxml_path"]' in js
+    assert 'document.getElementById(field).value=summary[key]||""' in js
     assert 'musicxml_path:' in js and 'btnClearMusicxml' in js
     server = (root / "server.py").read_text(encoding="utf-8")
-    route = next(n for n in ast.walk(ast.parse(server)) if isinstance(n, ast.FunctionDef) and n.name == "build_chart_api")
+    route = next(n for n in ast.walk(ast.parse(server)) if isinstance(n, ast.FunctionDef) and n.name == "_start_build_chart")
     calls = [n for n in ast.walk(route) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
     manifests = [n for n in calls if n.func.id == "write_build_manifest"]
     assert manifests and all("musicxml_source" in [k.arg for k in n.keywords] for n in manifests)

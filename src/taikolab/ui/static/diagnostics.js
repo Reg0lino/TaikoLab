@@ -93,18 +93,44 @@
     for(const el of document.querySelectorAll("[data-diagnostics-clear]"))el.addEventListener("click",clear);
     render();
   }
+  // Preserve full structured reports on the course/server. Bound only the
+  // diagnostic log's phrase examples so long songs remain navigable.
+  function compactRoutingReport(route){
+    if(!route)return route;
+    if(route.mode==="section_variants")return {...route,zones:(route.zones||[]).map(z=>({...z,routing:compactRoutingReport(z.routing)}))};
+    const result={...route};
+    const bounded=(object,key)=>{
+      if(Array.isArray(object[key])&&object[key].length>12){
+        object[key+"_total"]=object[key].length;
+        object[key]=object[key].slice(0,12);
+      }
+    };
+    bounded(result,"phrase_leads");
+    if(route.handoff){
+      result.handoff={...route.handoff};
+      bounded(result.handoff,"spans");bounded(result.handoff,"fallbacks");
+    }
+    return result;
+  }
   function report(payload,context,label){
     // Section splicing drops the whole-candidate report deliberately. The
     // server returns compact diagnostics, explicitly marked candidate-only.
     const reports=Array.isArray(payload?.arrangement_diagnostics)?payload.arrangement_diagnostics:
       (payload?.chart?.courses||[]).filter(c=>c.build_report).map(c=>({
         difficulty:c.difficulty,scope:"returned course report",engines:c.build_report.engines,
-        groove:c.build_report.groove,section_motifs:c.build_report.section_motifs,effective_limits:c.build_report.effective_limits
+        groove:c.build_report.groove,section_motifs:c.build_report.section_motifs,effective_limits:c.build_report.effective_limits,active_recovery:c.build_report.active_recovery,roll_spacing:c.build_report.roll_spacing,extended_rolls:c.build_report.extended_rolls,roll_evidence:c.build_report.roll_evidence,effective_controls:c.build_report.effective_controls,midi_routing:c.build_report.midi_routing
       }));
     if(!reports.length){log("rebuild",label+": no arrangement trace returned.",context);return;}
     for(const r of reports){
       const prefix=label+" · "+String(r.difficulty||"?").toUpperCase()+" ("+(r.scope||"course")+")";
       const g=r.groove||{},m=r.section_motifs||{};
+      if(r.active_recovery)log("groove",prefix+" | Breathing Room "+JSON.stringify(r.active_recovery),context);
+      if(r.effective_controls)log("rebuild",prefix+" | Effective Controls "+JSON.stringify(r.effective_controls),context);
+      if(r.midi_routing)log("groove",prefix+" | MIDI Routing "+JSON.stringify(compactRoutingReport(r.midi_routing)),context);
+      if(r.roll_evidence)log("groove",prefix+" | Roll Evidence "+JSON.stringify(r.roll_evidence),context);
+      if(r.extended_rolls)log("groove",prefix+" | Extended Rolls "+JSON.stringify(r.extended_rolls),context);
+      if(r.roll_spacing)log("groove",prefix+" | Roll Spacing "+JSON.stringify(r.roll_spacing),context);
+      if(r.scoped_roll_spacing)log("groove",prefix+" | Scoped Roll Spacing "+JSON.stringify(r.scoped_roll_spacing),context);
       if(r.effective_limits)log("rebuild",prefix+" | Effective limits: "+JSON.stringify(r.effective_limits),context);
       if(r.course_unlinked_from)log("rebuild",prefix+" | Now using independent Ura rules (formerly linked to "+r.course_unlinked_from+").",context);
       log("groove",prefix+" | Engines: "+JSON.stringify(r.engines||{}),context);

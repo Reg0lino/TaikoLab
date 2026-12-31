@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const src = fs.readFileSync("src/taikolab/ui/static/app.js","utf8");
 const transaction = src.slice(src.indexOf("// CHART BUILDER TRANSACTION"),src.indexOf('document.getElementById("btnSaveSliderProfile").addEventListener'));
-const speed = src.slice(src.indexOf("function currentGlobalHighwaySpeed("),src.indexOf("function effectiveHighwaySpeedForMeasure("));
+const speed = src.slice(src.indexOf("function courseHighwayTarget("),src.indexOf("function effectiveHighwaySpeedForMeasure("));
 const readControls = src.slice(src.indexOf("function applyChartControlsToOverrides("),src.indexOf("function setEditorTool("));
 const elements=new Map();
 function el(id) {
@@ -12,6 +12,7 @@ function el(id) {
     elements.set(id,{id,value:id==="diffSelect"?"oni":id==="chartBuilderLiveScope"?"current":"50",
       checked:id==="chkChartBuilderLive",disabled:false,textContent:"",
       classList:{remove(){},toggle(){}},closest(){return null;},
+      min:"70",max:"280",replaceChildren(){},append(){},querySelector(sel){return el(id+sel);},
       addEventListener(type,fn){(handlers[type] ||= []).push(fn);},
       dispatchEvent(e){e.target=this; for (const fn of handlers[e.type]||[]) fn(e);}});
   }
@@ -31,8 +32,9 @@ const candidate={chart:{courses:[{difficulty:"oni",measures:[{notes:[1,2,1]}]}]}
   overrides:{song_id:"song",target_highway_speed:140,groove_triple_density_by_course:{oni:0.9}},
   diagnostics:[{difficulty:"oni",total_notes:3}]};
 const ctx={console,setTimeout,clearTimeout,JSON,Number,Boolean,Error,Array,DEFAULT_HIGHWAY_SPEED:101,
-  document:{getElementById:el,addEventListener(){}},window:{addEventListener(){}},
+  document:{getElementById:el,addEventListener(){},createElement:tag=>el("created-"+tag)},window:{addEventListener(){}},
   state:{data:structuredClone(accepted),songId:"song",editSeq:1,previewHighwaySpeed:null},
+  TaikoHoriUI:{disable(){}}, instrumentReferenceData:null, renderRegions(){}, setChartBuilderVisible(){}, editorDiagnostic(){},
   chartBuilderDraft:null,editorBusy:false,editorSelection:"song",
   editStamp(){return JSON.stringify([ctx.state.data.overrides,ctx.state.data.chart]);},
   cloneEditState(){return {overrides:structuredClone(ctx.state.data.overrides),chartSnapshot:structuredClone(ctx.state.data.chart)};},
@@ -42,7 +44,11 @@ const ctx={console,setTimeout,clearTimeout,JSON,Number,Boolean,Error,Array,DEFAU
   fetch:async()=>{requests++;return {ok:true,json:async()=>structuredClone(candidate)};},
 };
 const sanitize = src.slice(src.indexOf("function sanitizeOverridesForClone("),src.indexOf("function cloneEditState("));
-vm.createContext(ctx);vm.runInContext(speed+readControls+sanitize+transaction,ctx);
+ctx.window=ctx;ctx.addEventListener=()=>{};
+vm.createContext(ctx);
+for(const script of ["control-mapping.js","tom-controls.js","chart-profiles.js"])
+  vm.runInContext(fs.readFileSync("src/taikolab/ui/static/"+script,"utf8"),ctx);
+vm.runInContext(speed+readControls+sanitize+transaction,ctx);
 const nested = {sections:[{difficulty_rules:{oni:{difficulty_rules:{hard:{}}}}}]};
 const cloned = ctx.sanitizeOverridesForClone(nested);
 assert(nested.sections[0].difficulty_rules.oni.difficulty_rules, "Snapshot creation must not edit accepted overrides");
@@ -74,7 +80,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   await ctx.previewChartBuilder("manual");
   assert.equal(requests,1);
   assert.equal(ctx.getVisibleChartBuilderPreview().diagnostics[0].total_notes,3);
-  assert.equal(ctx.currentGlobalHighwaySpeed(),160);
+  assert.equal(ctx.currentGlobalHighwaySpeed(),140);
   assert.equal(ctx.editStamp(),before);
   fire("ctrlCourseTriples","input",85);
   assert.equal(ctx.getVisibleChartBuilderPreview(),null);
@@ -136,8 +142,8 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   assert.equal(ctx.editStamp(),before);
   ctx.fetch=async()=>{requests++;return {ok:true,json:async()=>structuredClone(candidate)};};
 
-  // Speed-only changes cannot move the lane before Apply; opt-in preview may.
-  fire("laneHighwaySpeed","input",175);
+  // Rebuilder speed-only changes cannot move the lane before Apply; opt-in preview may.
+  fire("ctrlHighwaySpeed","input",175);
   assert.equal(ctx.currentGlobalHighwaySpeed(),101);
   await ctx.previewChartBuilder("manual");
   assert.equal(ctx.currentGlobalHighwaySpeed(),175);

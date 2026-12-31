@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import wave
 
 from fastapi.testclient import TestClient
 
@@ -19,8 +20,10 @@ def test_export_places_chart_inside_00_autocharts_and_writes_box_def(tmp_path: P
     songs_dir.mkdir()
     src_tja = tmp_path / "test-auto.tja"
     src_wav = tmp_path / "audio_clean.wav"
-    src_tja.write_text("TITLE:Test\nBPM:150\n#START\n1000,\n#END\n", encoding="utf-8")
-    src_wav.write_bytes(b"RIFF")
+    src_tja.write_text("TITLE:Test\nBPM:150\nOFFSET:0\nWAVE:audio_clean.wav\n#START\n1000,\n#END\n", encoding="utf-8")
+    with wave.open(str(src_wav), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes(16000))
 
     exported = export_to_opentaiko(src_tja, src_wav, str(songs_dir), folder_name="test-auto")
     assert exported == songs_dir / AUTOCONTAINER_FOLDER / "test-auto" / "test-auto.tja"
@@ -28,6 +31,8 @@ def test_export_places_chart_inside_00_autocharts_and_writes_box_def(tmp_path: P
     exported_dir = songs_dir / AUTOCONTAINER_FOLDER / "test-auto"
     expected_audio = exported_dir / "Unknown Artist_Test.wav"
     assert expected_audio.is_file()
+    with wave.open(str(expected_audio), "rb") as wav:
+        assert wav.getnframes() == 24000
     assert "WAVE:Unknown Artist_Test.wav" in exported.read_text(encoding="utf-8")
     assert not (exported_dir / "audio_clean.wav").exists()
     assert f"WAVE:{expected_audio.name}" in exported.read_text(encoding="utf-8")

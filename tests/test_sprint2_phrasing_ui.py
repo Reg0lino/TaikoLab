@@ -25,7 +25,7 @@ def test_static_ui_exposes_phrasing_blend_controls():
     css = (static_dir / "styles.css").read_text(encoding="utf-8")
 
     # Matrix headers & controls
-    assert "<th>Phrasing / Blend</th>" in html
+    assert ">Blend / lead</th>" in html
     assert "ctrlDefaultBlendStyle" in html
     assert "ctrlDefaultPhrasingLead" in html
     assert "ctrlSelectivePhraseParts" in html

@@ -19,7 +19,12 @@ class GrooveBlockTests(unittest.TestCase):
         self.assertEqual(r["blocks"],[[1,2,3,4]])
         self.assertEqual(r["patterns"],{"3+3+3":3,"3+3":1})
         self.assertEqual(out[4:],ms[4:])
-        self.assertEqual(out[0].notes,[1,1,1,0,1,1,1,0,1,1,1,0,1,0,0,0])
+        # Color balance determines the palette independently of call geometry.
+        self.assertEqual(out[0].notes,[2,2,2,0,2,2,2,0,2,2,2,0,2,0,0,0])
+        for p in ps:p.groove_don_kat_balance=0.
+        don,_=run(a,ms,ps,c)
+        self.assertEqual(don[0].notes,[1,1,1,0,1,1,1,0,1,1,1,0,1,0,0,0])
+        self.assertEqual(out[4:],don[4:])
         self.assertTrue(all(x.start_sec==y.start_sec and x.end_sec==y.end_sec for x,y in zip(out,ms)))
 
     def test_protection_and_zero(self):

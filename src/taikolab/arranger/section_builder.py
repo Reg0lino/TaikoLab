@@ -43,6 +43,9 @@ class MeasurePlan:
     groove_triple_complexity: float = 0.25
     groove_triple_ramp: float = 0.50
     groove_triple_max_bpm: float = 235.0
+    rhythm_pulse_multiplier: float = 1.0
+    rhythm_speed_mode: str = "auto"
+    burst_speed_ceiling: float | None = None
     ride_cymbal_mode: str = "accents_and_solo"
     cymbal_sensitivity: float = 1.0
     gp_accent: bool = False
@@ -128,7 +131,7 @@ def resolve_section_context_at_time(
         explicit_mode or eff_mode,
         rule_obj.drum_sensitivity,
         rule_obj.vocal_sensitivity,
-        rule_obj.enable_big_notes,
+        rule_obj.enable_big_notes and not (overrides and overrides.enable_big_notes is False),
     )
 
 
@@ -215,11 +218,11 @@ def build_measure_plans(
 
     max_fill_rolls = 3 if difficulty in ("easy", "normal") else 0
     base_fill_roll_density: float | None = None
-    if overrides and difficulty in overrides.fill_rolls_by_course:
-        max_fill_rolls = overrides.fill_rolls_by_course[difficulty]
-    elif overrides and difficulty in overrides.fill_roll_density_by_course:
+    if overrides and difficulty in overrides.fill_roll_density_by_course:
         base_fill_roll_density = overrides.fill_roll_density_by_course[difficulty]
         max_fill_rolls = 0
+    elif overrides and difficulty in overrides.fill_rolls_by_course:
+        max_fill_rolls = overrides.fill_rolls_by_course[difficulty]
     elif overrides and overrides.fill_rolls_per_course is not None:
         max_fill_rolls = overrides.fill_rolls_per_course
 
@@ -370,8 +373,6 @@ def build_measure_plans(
         if mode == "auto":
             if len(bar_drums) <= 2 and len(bar_vocals) >= 3:
                 mode = "vocals"
-            elif difficulty in ("hard", "oni", "ura") and is_blast and cfg.preset.fold_blasts_to_rolls:
-                mode = "chaos_roll"
             else:
                 mode = "hybrid" if difficulty in ("oni", "ura") else "drums"
 
@@ -395,11 +396,8 @@ def build_measure_plans(
             else cfg.preset.enable_big_notes
         )
         enable_big = base_big and (difficulty != "easy")
-        fold_blasts = (
-            overrides.fold_blasts_to_rolls
-            if overrides and overrides.fold_blasts_to_rolls is not None
-            else cfg.preset.fold_blasts_to_rolls
-        )
+        # Deprecated compatibility field. No automatic blast folding.
+        fold_blasts = False
         max_nps = base_max_nps
         sec_scroll_mult = 1.0
         sec_density_scale = 1.0
@@ -412,6 +410,15 @@ def build_measure_plans(
         sec_don_kat_balance = base_don_kat_balance
         sec_triple_comp = groove_triple_complexity
         sec_triple_max_bpm = groove_triple_max_bpm
+        def rhythm_value(field, default):
+            rule=(getattr(ov,"difficulty_rules",{}) or {}).get(difficulty)
+            for obj in (rule,ov,overrides):
+                value=getattr(obj,field,None)
+                if value is not None:return value
+            return default
+        sec_rhythm_pulse=rhythm_value("rhythm_pulse_multiplier",1.)
+        sec_rhythm_speed=rhythm_value("rhythm_speed_mode","auto")
+        sec_burst_ceiling=rhythm_value("burst_speed_ceiling",None)
         sec_triple_max_hits = base_triple_max_hits
         sec_fill_roll_density = base_fill_roll_density
         sec_kusudama_density = kusudama_density
@@ -436,9 +443,7 @@ def build_measure_plans(
                 mode = rule_obj.follow_mode
             drum_sens = rule_obj.drum_sensitivity
             vocal_sens = rule_obj.vocal_sensitivity
-            enable_big = rule_obj.enable_big_notes
-            if rule_obj.fold_blasts_to_rolls is not None:
-                fold_blasts = rule_obj.fold_blasts_to_rolls
+            enable_big = bool(base_big and rule_obj.enable_big_notes)
             if rule_obj.max_nps is not None:
                 max_nps = min(base_max_nps, rule_obj.max_nps) if difficulty == "easy" else rule_obj.max_nps
             sec_scroll_mult = rule_obj.scroll_multiplier
@@ -513,6 +518,10 @@ def build_measure_plans(
                 else "pockets"
             )
 
+        if (difficulty in ("hard","oni","ura") and
+                (sec_rhythm_pulse!=1. or sec_rhythm_speed!="auto") and
+                sec_triple_style in ("pockets","hybrid","universal","full_phrases","musical_hybrid","groove_aware","groove_expanded")):
+            sec_triple_style="dense_meter"
         policy_rule = explicit_rule(overrides, difficulty, ov, base_mode)
         rhythm_sources = None
         if policy_rule is not None:
@@ -552,12 +561,15 @@ def build_measure_plans(
                 source_section=ov,
                 course_source_mode=base_mode,
                 quiet_guitar_behavior=sec_quiet_beh,
-                max_fill_rolls=max_fill_rolls,
+                max_fill_rolls=0 if sec_fill_roll_density is not None else max_fill_rolls,
                 groove_triple_density=(0.0 if sec_free_timing else sec_triple_density),
                 max_groove_triples=(None if (sec_triple_density is not None and sec_triple_density <= 0.0) else max_groove_triples),
                 groove_triple_complexity=sec_triple_comp,
                 groove_triple_ramp=groove_triple_ramp,
                 groove_triple_max_bpm=sec_triple_max_bpm,
+                rhythm_pulse_multiplier=sec_rhythm_pulse,
+                rhythm_speed_mode=sec_rhythm_speed,
+                burst_speed_ceiling=sec_burst_ceiling,
                 ride_cymbal_mode=sec_ride_mode,
                 cymbal_sensitivity=sec_cymbal_sens,
                 gp_accent=bool(analysis.gp_hints and s.measure_idx in analysis.gp_hints.accent_bars),

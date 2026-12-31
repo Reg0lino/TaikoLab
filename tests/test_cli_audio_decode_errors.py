@@ -36,7 +36,7 @@ def test_import_tab_prints_decode_error_without_traceback(tmp_path, monkeypatch,
     monkeypatch.setattr(
         cli,
         "load_config",
-        lambda _preset: types.SimpleNamespace(song_dir=lambda _song: tmp_path),
+        lambda _preset: types.SimpleNamespace(root_dir=tmp_path, song_dir=lambda _song: tmp_path),
     )
     monkeypatch.setattr(cli, "find_staged_gp_input", lambda _song_dir: None)
 
@@ -58,6 +58,7 @@ def test_import_tab_prints_decode_error_without_traceback(tmp_path, monkeypatch,
         offset=None,
         demucs_model="htdemucs",
         gp=None,
+        no_alignment_cache=True,
     )
 
     with pytest.raises(SystemExit) as exit_error:

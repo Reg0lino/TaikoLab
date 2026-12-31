@@ -29,7 +29,11 @@ class TestPreviewTransaction(unittest.TestCase):
         applied = self.client.post(url, json=req)
         self.assertEqual(applied.status_code, 200, applied.text)
         payload = applied.json()
-        self.assertEqual(preview.json()["chart"], payload["chart"])
+        preview_chart, applied_chart = preview.json()["chart"], payload["chart"]
+        for chart in (preview_chart, applied_chart):
+            for course in chart["courses"]:
+                (course.get("build_report") or {}).pop("built_at", None)
+        self.assertEqual(preview_chart, applied_chart)
         self.assertEqual(payload["overrides"], candidate.model_dump())
         recovery = SavedProject.model_validate_json(Path(payload["recovery_path"]).read_text(encoding="utf-8"))
         self.assertEqual(recovery.overrides, before)
@@ -56,7 +60,7 @@ class TestPreviewTransaction(unittest.TestCase):
         self.assertIn('state.data.chart = JSON.parse(JSON.stringify(snapshot.chartSnapshot))',js)
         restore=js.split("async function restoreEditorSliderSession()",1)[1].split("let wavesurfer",1)[0]
         self.assertNotIn("rebuildChart(",restore)
-        self.assertIn('["laneZoom","laneScroll","waveZoom"].includes(id)',restore)
+        self.assertIn('["laneZoom","waveZoom"].includes(id)',restore)
         self.assertIn("!waveformRegionsReady || !hasWaveAudio()",js)
         self.assertIn("secs: secs.map(sec => [sec.start_sec, sec.end_sec, sec.label])",js)
 

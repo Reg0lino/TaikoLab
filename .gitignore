@@ -73,3 +73,22 @@ src/taikolab/ui/static/assets/mario.png
 # Local one-off maintenance scripts
 /Audit_TaikoLab_*
 /Migrate_TaikoLab_*
+/_patch_backups/
+/logs/alignment-research/
+/TaikoLab_Alignment_Research_*.py
+/Apply_TaikoLab_*.py
+
+# checklist
+12-28 checklist.html
+TaikoLab-Branch-regression-checklist.txt
+/configs/source_browse_folders.json
+TaikoLab_Sprint14E-14G_Test_Checklist.md
+
+
+/12-28 checklist.html
+
+/TaikoLab_Odd_Meter_Inventory.txt
+
+/TaikoLab_PreBatch_Master_Test_Checklist.md
+/NEXT_SESSION_PROMPT.md
+/TaikoLab_Branch_Regression_Checklist.md
