@@ -26,7 +26,7 @@ const ctx={state,chartBuilderDraft:null,editorBusy:false,structuredClone,
   syncLastSectionEndWithChartEnd:(old,end)=>state.data.overrides.sections[0].end_sec=end,
 };
 for(const name of ["updateTapStatusBadge","updateGridUI","renderSectionList","renderRegions","refreshEditorAudio"]) ctx[name]=()=>{};
-vm.createContext(ctx);vm.runInContext(code,ctx);
+vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf("function alignmentAnchors("),src.indexOf("function updateAlignmentAnchorUI("))+code,ctx);
 const content=()=>JSON.stringify(state.data.chart.courses.map(c=>({
   stars:c.level_stars,counts:c.balloon_counts,measures:c.measures.map(m=>({notes:m.notes,gogo:m.gogo,scroll:m.scroll}))
 })));
@@ -40,6 +40,15 @@ const content=()=>JSON.stringify(state.data.chart.courses.map(c=>({
   assert.equal(undo.length,1);
   assert.equal(state.selectedKeys.size,1);
   assert.deepEqual(state.data.overrides.note_edits,{"oni:0:p0/1":1});
+  // Real alignment-lock helper: rejected edits are atomic, including offset/reset.
+  state.data.overrides.alignment_anchors=[{source_bar_index:1,audio_time_sec:1.9}];
+  const locked=ctx.editStamp(), lockedUndo=undo.length;
+  assert(!ctx.applyTimingBarlines([0,2,4]));
+  assert(!ctx.applyTimingOffset(100));
+  assert.equal(await ctx.deriveTimingGrid({}, "Reset Grid"),false);
+  assert.equal(ctx.editStamp(),locked);
+  assert.equal(undo.length,lockedUndo);
+  delete state.data.overrides.alignment_anchors;
   const valid=ctx.editStamp();
   assert(!ctx.applyTimingBarlines([0,0.03,4]));
   assert(!ctx.applyTimingBarlines([0,4]));

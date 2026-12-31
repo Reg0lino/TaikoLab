@@ -102,7 +102,7 @@ def test_ui_exposes_scene_preset_and_auto_sync_pins():
     assert {"", "__custom__"} <= scene_values
     assert "customScenePresetInput" in html
     assert 'id="btnSelectAll"' in html
-    assert 'min="90" max="1240"' in html
+    assert 'id="laneZoom" min="0.25" max="1240"' in html
     assert 'e.code === "KeyA" && !isTyping && state.data' in js
     assert "selectAllChartItems();" in js
     assert "btnAutoSyncPins" in html

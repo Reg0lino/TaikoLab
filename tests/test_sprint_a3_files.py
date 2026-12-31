@@ -18,9 +18,12 @@ class TestArchiveAndBackground(unittest.TestCase):
         source = game / (self.key + ".tja")
         ref = "../../../VideoLibrary/Generated_Reels/" + video.name
         source.write_text("TITLE:Old\nBGMOVIE:" + ref + "\nMOVIEOFFSET:1.25\nCOURSE:Oni\n", encoding="utf-8")
-        self.assertFalse((self.folder / (self.key + ".tja")).exists())
+        from taikolab.exporters.tja_writer import write_tja_file
+        write_tja_file(self.chart, self.folder / (self.key + ".tja"))
         url = "/api/songs/" + self.key
-        got = self.client.get(url).json()["analysis_summary"]["background"]
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        got = response.json()["analysis_summary"]["background"]
         self.assertEqual(got["assets"][0]["reference"], ref)
         self.assertTrue(got["assets"][0]["exists"])
         for export in (True, False):

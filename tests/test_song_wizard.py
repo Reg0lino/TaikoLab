@@ -215,6 +215,7 @@ def test_wizard_collects_chart_sliders_into_validated_settings():
         "oni": Value(130),
     }
     wizard.phrase_variations = {"hard": Value(25), "oni": Value(75)}
+    wizard.source_policies = {course: Value("strict") for course in ("easy", "normal", "hard", "oni")}
     wizard.source_modes = {
         "easy": Value("Automatic"),
         "normal": Value("Drums"),
@@ -237,6 +238,7 @@ def test_wizard_collects_chart_sliders_into_validated_settings():
     assert settings.difficulty_overrides["oni"].phrase_variation == 0.75
     assert settings.difficulty_overrides["easy"].follow_mode == "auto"
     assert settings.difficulty_overrides["hard"].follow_mode == "hybrid"
+    assert settings.difficulty_overrides["hard"].source_policy == "strict"
     assert settings.difficulty_overrides["oni"].follow_mode == "vocals"
 
 

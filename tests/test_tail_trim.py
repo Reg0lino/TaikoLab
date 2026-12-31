@@ -215,7 +215,7 @@ def test_imported_tja_trim_persists_the_snapped_audio_cutoff(tmp_path: Path) -> 
     assert overrides.trim_end_sec == pytest.approx(2.0)
 
 
-@pytest.mark.parametrize("fade, expected_duration", [(None, 8.0), (0.5, 2.0)])
+@pytest.mark.parametrize("fade, expected_duration", [(None, 8.0), (0.5, 2.5)])
 def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_path: Path, monkeypatch, fade, expected_duration):
     cfg = load_config("punk_gallop")
     cfg.root_dir = tmp_path / "project"
@@ -261,6 +261,10 @@ def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_p
     assert trimmed_audio.is_file()
     assert sf.info(trimmed_audio).duration == pytest.approx(expected_duration, abs=0.002)
     assert (trimmed_audio == source_audio) == (fade is None)
+    if fade is not None:
+        samples, rate = sf.read(trimmed_audio)
+        assert np.allclose(samples[:2 * rate], 0.25, atol=0.002)
+        assert abs(samples[-1]) < 0.002
     assert sf.info(source_audio).duration == 8.0
     if fade is not None:
         snapshot = TaikoChart.model_validate(payload.chart)
@@ -278,7 +282,7 @@ def test_generated_rebuild_snaps_trim_and_audio_to_the_same_shared_barline(tmp_p
             header = next(row for row in path.read_text(encoding="utf-8").splitlines() if row.startswith("WAVE:"))
             return path.parent / header.partition(":")[2].strip()
 
-        assert sf.info(exported_wave()).duration == pytest.approx(2.0, abs=0.002)
+        assert sf.info(exported_wave()).duration == pytest.approx(2.5, abs=0.002)
         overrides.audio_fade_duration_sec = None
         overrides.outro_bars = 4
         full = _build_chart_payload(song_id, overrides=overrides, export_sim=True, chart_snapshot=snapshot)

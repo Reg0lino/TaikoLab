@@ -142,7 +142,10 @@ def test_partial_final_bar_keeps_its_full_measure_tempo(tmp_path: Path, monkeypa
     from taikolab.ingest import tab_sync
 
     audio_path = tmp_path / "audio.wav"
-    audio_path.touch()
+    import wave
+    with wave.open(str(audio_path), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes(2 * 90000))
     midi_path = tmp_path / "input.mid"
     midi_path.touch()
     bars = [

@@ -15,7 +15,7 @@ class FastPunkTests(unittest.TestCase):
         out,stats=run(a,ms,ps,c,trace=trace)
         self.assertEqual(ms,original)
         self.assertGreater(stats["fast_compound"]["selected"],0)
-        self.assertGreater(stats["fast_compound"]["patterns"].get("3+3+3",0),0)
+        self.assertGreater(stats["fast_compound"]["patterns"].get("3+3",0),0)
         self.assertGreater(stats["motifs_reused"],0)
         self.assertEqual([m.notes for m in out[:8]],[m.notes for m in out[16:]])
         for i,m in enumerate(out):
@@ -34,7 +34,14 @@ class FastPunkTests(unittest.TestCase):
             a,ms,ps,c,_=fixture(200,"oni",pattern)
             for p in ps:p.groove_triple_density=0;p.groove_double_density=1
             out,stats=run(a,ms,ps,c)
-            self.assertGreater(stats["fast_compound"]["patterns"].get("2+2",0),0)
+            self.assertGreater(stats["fast_compound"]["patterns"].get("2+1",0),0)
+            for bar in stats["fast_compound"]["bars"]:
+                self.assertEqual((bar-1)%4, 3)
+                m=out[bar-1]
+                self.assertTrue(all(m.notes[j] for j in (0,4,12)))
+                self.assertLessEqual(sum(bool(n) for n in m.notes),round(ps[bar-1].max_nps*(m.end_sec-m.start_sec)))
+            # No new compound pattern in the reserved call/rest phases.
+            self.assertTrue(all((bar-1)%4==3 for bar in stats["fast_compound"]["bars"]))
     def test_guardrails_and_slow(self):
         for bpm in (158,290):
             a,ms,ps,c,_=fixture(bpm)
@@ -56,8 +63,8 @@ class FastPunkTests(unittest.TestCase):
         rows=_groups(_bars(data),data["drum_hits"])
         for course,complexity in (("hard",.2),("hard",.9),("oni",.9),("ura",.9)):
             p=ps[0];p.difficulty=course;p.groove_triple_complexity=complexity
-            trial,groups=compound_candidate(ms[0],p,0,c,rows[0],3,2,False)
+            trial,groups=compound_candidate(ms[0],p,0,c,rows[0],3,3,False)
             triples=[trial[j:j+3] for j in range(14) if all(trial[j:j+3]) and (j==0 or not trial[j-1]) and (j+3==16 or not trial[j+3])]
-            if course=="hard" and complexity<.5:
+            if course=="hard":
                 self.assertTrue(all(len(set(t))==1 for t in triples))
             else:self.assertTrue(any(len(set(t))>1 for t in triples))

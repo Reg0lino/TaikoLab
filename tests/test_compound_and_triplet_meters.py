@@ -92,4 +92,31 @@ def test_6_8_compound_grooves_support_strong_beats_and_triples():
     chart = arrange_song(analysis, cfg, overrides=ov)
     hard = next(c for c in chart.courses if c.difficulty == "hard")
     assert all(m.numerator == 6 and m.denominator == 8 for m in hard.measures)
-    assert any(sum(1 for n in m.notes if n != 0) >= 6 for m in hard.measures)
+    # Isolated pulse anchors alone must not invent a six-hit groove.
+    assert all(sum(n in (1, 2, 3, 4) for n in m.notes) == 2 for m in hard.measures)
+    assert all(m.notes[0] and m.notes[len(m.notes) // 2] for m in hard.measures)
+
+    # Two real attacks a native 16th apart from the missing middle cell
+    # support completing a single Hard triple; preserve all original attacks.
+    supported = analysis.model_copy(deep=True)
+    for i in range(6):
+        supported.drum_hits.extend([
+            DrumHit(time_sec=i * bar_68 + .25, drum_class="kick", velocity=.95),
+            DrumHit(time_sec=i * bar_68 + 1.0, drum_class="snare", velocity=.95),
+        ])
+    supported.drum_hits.sort(key=lambda hit: hit.time_sec)
+    off = ov.model_copy(update={"groove_triple_density_by_course": {"hard": 0.0}})
+    baseline = next(c for c in arrange_song(supported, cfg, overrides=off).courses if c.difficulty == "hard")
+    developed = next(c for c in arrange_song(supported, cfg, overrides=ov).courses if c.difficulty == "hard")
+    added = 0
+    for before, after in zip(baseline.measures, developed.measures):
+        assert (before.start_sec, before.end_sec, before.bpm, before.numerator, before.denominator) == (
+            after.start_sec, after.end_sec, after.bpm, after.numerator, after.denominator)
+        assert len(before.notes) == len(after.notes) == 12
+        assert all(not n or after.notes[j] == n for j, n in enumerate(before.notes))
+        new_hits = [j for j, n in enumerate(after.notes) if n and not before.notes[j]]
+        assert len(new_hits) <= 1
+        for j in new_hits:
+            assert j in (1, 7) and all(after.notes[j-1:j+2])
+        added += len(new_hits)
+    assert added > 0

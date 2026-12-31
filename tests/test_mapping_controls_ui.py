@@ -50,8 +50,7 @@ def test_layout_and_themes():
         text=(STATIC/file).read_text(encoding="utf-8")
         for id in ids:
             assert text.count(f'id="{id}"')==1
-        for theme in ("red-dark","blue-dark","green-dark"):
-            assert f'value="{theme}"' in text
+        assert 'data-theme="taiko-dark"' in text
         assert "Drum mapping" in text
         assert "control-mapping.js?v=1" in text
     js=(STATIC/"wizard.js").read_text(encoding="utf-8")

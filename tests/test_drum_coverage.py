@@ -77,7 +77,11 @@ class CoverageTests(unittest.TestCase):
         baseline=build_course(analysis,slots,"oni",cfg,overrides)
         audit=DrumCoverageAudit()
         traced=build_course(analysis,slots,"oni",cfg,overrides,audit=audit)
-        self.assertEqual(baseline.model_dump(),traced.model_dump())
+        plain, audited = baseline.model_dump(), traced.model_dump()
+        # Diagnostic wall-clock time is not part of the arrangement.
+        for course in (plain, audited):
+            course["build_report"].pop("built_at", None)
+        self.assertEqual(plain, audited)
         report=audit.report()
         self.assertEqual(report["input_hits"],68)
         self.assertGreater(report["mapper_decisions"].get("authored_pair_preserved",0),0)

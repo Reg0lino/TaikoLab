@@ -71,12 +71,13 @@ def test_web_ui_themes_scales_and_verbiage():
     wizard_js = (static_dir / "wizard.js").read_text(encoding="utf-8")
     scene_presets_js = (static_dir / "scene-presets.js").read_text(encoding="utf-8")
 
-    assert 'id="uiThemeSelect"' in html
+    assert 'data-theme="taiko-dark"' in html
     assert "Export to OpenTaiko / YataiDON" in html
     assert 'class="card tap-bar"' not in html
 
-    for theme in ("obsidian", "crimson", "emerald"):
-        assert f'body[data-theme="{theme}"]' in css
+    assert 'color-scheme:dark' in css
+    assert '--bg:#080808' in css
+    assert 'data-theme="taiko-dark"' in wizard_html
     for scale in ("100", "80", "60", "120", "140"):
         assert f'body.wizard-page[data-scale="{scale}"]' in css
 
@@ -97,7 +98,7 @@ def test_web_ui_themes_scales_and_verbiage():
     assert 'for="secCymbalSens"' in html
     assert ".section-list-header strong {" in css
     assert "font-size: 14px;" in css
-    assert 'id="topThemeSelect"' in html
+    assert 'document.body.dataset.theme = "taiko-dark"' in js
     assert 'class="wizard-page"' in wizard_html
     assert 'id="scaleSelect"' not in wizard_html
     assert 'id="scenePresetSelect" class="scene-preset-select"' in wizard_html

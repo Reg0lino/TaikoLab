@@ -44,21 +44,28 @@ class MotifTests(unittest.TestCase):
         a,ms,ps,c,data=repeat_fixture((("Chorus 1",8,200),("Chorus 2",6,200)))
         out,st=run(a,ms,ps,c)
         self.assertEqual([m.notes for m in out[:6]],[m.notes for m in out[8:14]])
-        self.assertEqual(st["motifs_reused"],2)
-        self.assertEqual(st["rests_reused"],4)
+        # Six bars contain three paired-triple call positions and three
+        # intentionally plain responses under the newer fast-phrase policy.
+        self.assertEqual(st["motifs_reused"],3)
+        self.assertEqual(st["rests_reused"],3)
 
     def test_explicit_final_chorus_can_use_remaining_budget_at_end(self):
-        a,ms,ps,c,data=repeat_fixture((("Chorus",8,200),("Final Chorus",6,200)))
+        # Midtempo allows escalation; fast 200 BPM calls are already capped
+        # at alternating phrase positions and must not overrun that limit.
+        a,ms,ps,c,data=repeat_fixture((("Chorus",8,170),("Final Chorus",6,170)))
         baseline,st=run(a,ms,ps,c)
         self.assertEqual(st["motifs_reused"],2)
         self.assertEqual([m.notes for m in baseline[:6]],[m.notes for m in baseline[8:14]])
         for p in ps:p.groove_phrase_cadence="escalate_4bar"
-        out,st=run(a,ms,ps,c)
+        trace={}
+        out,st=run(a,ms,ps,c,trace=trace)
         self.assertEqual(st["motifs_reused"],2)
-        # Two additional changes are the deliberately reserved recovery bars.
-        self.assertEqual(sum(m.notes!=n.notes for i,(m,n) in enumerate(zip(ms[8:],out[8:])) if i not in (0,4)),3)
         self.assertEqual(st["recovery_bars"],4)
-        self.assertEqual([m.notes for m in out[:2]],[m.notes for m in out[8:10]])
+        self.assertEqual([m.notes for m in out[:8]],[m.notes for m in baseline[:8]])
+        self.assertEqual([m.notes for m in out[8:13]],[m.notes for m in baseline[8:13]])
+        self.assertNotEqual(out[13].notes,baseline[13].notes)
+        self.assertEqual(trace[13]["pattern_target"],3)
+        self.assertEqual(st["selected_patterns"][3],7)
 
     def test_different_labels_and_settings_not_reused(self):
         a,ms,ps,c,data=repeat_fixture((("Verse",8,200),("Pre-Chorus",8,200),("Verse",8,200)))
@@ -78,8 +85,10 @@ class MotifTests(unittest.TestCase):
     def test_recalled_motif_revalidated_at_faster_tempo(self):
         a,ms,ps,c,data=repeat_fixture((("Chorus 1",8,200),("Chorus 2",8,290)))
         out,st=run(a,ms,ps,c)
-        self.assertTrue(any(sum(bool(n) for n in x.notes)>sum(bool(n) for n in y.notes)
-                            for x,y in zip(out[:8],ms[:8])))
+        # Insert a real burst while trading weaker notes; total note count
+        # need not grow under the density budget.
+        self.assertTrue(any(n and not o for before,after in zip(ms[:8],out[:8])
+                            for o,n in zip(before.notes,after.notes)))
         self.assertTrue(all(o or not n for before,after in zip(ms[8:],out[8:])
                             for o,n in zip(before.notes,after.notes)))
         self.assertEqual(st["motifs_reused"],0)

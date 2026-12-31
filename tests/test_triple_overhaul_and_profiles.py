@@ -160,7 +160,10 @@ def test_builtin_descriptive_profiles_validate_and_serve_without_breaking_user_p
     assert len(BUILTIN_SLIDER_PROFILES) >= 5
     for name, raw in BUILTIN_SLIDER_PROFILES.items():
         validated = ChartControlSettings.model_validate(raw)
-        assert validated.target_highway_speed is not None
+        assert validated.target_highway_speed is not None or all(
+            course in validated.target_highway_speed_by_course
+            for course in ("easy", "normal", "hard", "oni")
+        ), name
 
     app = create_app()
     client = TestClient(app)
@@ -170,8 +173,9 @@ def test_builtin_descriptive_profiles_validate_and_serve_without_breaking_user_p
     body = res.json()
     assert "profiles" in body
     assert "builtin_profiles" in body
-    assert any("Raw Transcription" in k or "Pure Drums" in k for k in body["builtin_profiles"])
-    assert any("Surf" in k for k in body["builtin_profiles"])
+    assert "Drum Fidelity" in body["builtin_profiles"]
+    assert "MIDI Test - P - Vocal Sustain" in body["builtin_profiles"]
+    assert body["builtin_profiles"] == BUILTIN_SLIDER_PROFILES
 
     w_res = client.get("/api/wizard/state")
     assert w_res.status_code == 200

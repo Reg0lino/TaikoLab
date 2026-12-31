@@ -149,8 +149,13 @@ def test_save_as_sectioned_song_endpoint_clones_and_exports_cleanly(tmp_path: Pa
     sim.mkdir(parents=True)
 
     analysis = _make_two_section_song().model_copy(update={"song_id": "demo-auto", "title": "Demo --autov0.2"})
+    from taikolab.schemas import EnergyPoint
+    analysis.energy_curve = [EnergyPoint(time_sec=0.0)]
     (song_dir / "analysis.json").write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
-    (song_dir / "audio.wav").write_bytes(b"RIFFdemo")
+    import wave
+    with wave.open(str(song_dir / "audio.wav"), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes(2 * round(8000 * analysis.duration_sec)))
 
     base_cfg = load_config("taiko_auto")
     base_cfg.settings.workspace_dir = str(ws)

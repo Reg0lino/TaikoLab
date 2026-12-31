@@ -33,12 +33,12 @@ def test_hit_click_offset_ui_and_persistence(tmp_path, monkeypatch):
     assert r2.status_code == 200
     assert r2.json()["hit_click_offset_ms"] == -17.0
 
-    # Verify static UI placement between hitVol and speedSelect
+    # Calibration moved to the dedicated Mixer side panel.
     html = Path("src/taikolab/ui/static/index.html").read_text(encoding="utf-8")
-    idx_hit = html.index('id="hitVol"')
-    idx_off = html.index('id="hitClickOffsetMs"')
-    idx_spd = html.index('id="speedSelect"')
-    assert idx_hit < idx_off < idx_spd
+    mixer = html.split('data-side-page="mixer"', 1)[1].split("</section>", 1)[0]
+    assert html.count('id="hitClickOffsetMs"') == 1
+    assert 'data-side-open="mixer"' in html
+    assert 'id="hitClickOffsetMs" min="-250" max="250" step="1"' in mixer
 
     js = Path("src/taikolab/ui/static/app.js").read_text(encoding="utf-8")
     assert "hitClickOffsetMs" in js

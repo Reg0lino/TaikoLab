@@ -274,7 +274,7 @@ def test_section_override_phrasing_parity_and_ui_elements():
     index_html = Path("src/taikolab/ui/static/index.html").read_text(encoding="utf-8")
     app_js = Path("src/taikolab/ui/static/app.js").read_text(encoding="utf-8")
 
-    assert "Taiko Phrases &amp; Rolls" in wizard_html
+    assert "Phrasing &amp; arrangement" in wizard_html
     for wid in ("phraseCadenceSelect", "quadsEasyInput", "quadsOniInput", "snareUpbeatInput", "syncopationInput", "donKatBalanceInput"):
         assert wid in wizard_html
     for cid in ("ctrlPhraseCadence", "ctrlCourseQuads", "ctrlSnareUpbeat", "ctrlSyncopation", "ctrlDonKatBalance", "secPhraseCadence", "secQuadDensity", "secSnareUpbeat", "secSyncopation", "secDonKatBalance"):

@@ -53,7 +53,7 @@ def test_matrix_close_and_highway_visuals():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert '✕ Close Matrix' in html
     assert '#btnCloseSectionMatrix' in css and '#e21c32' in css
-    assert 'blackHighway = document.body.dataset.theme === "taiko-dark"' in js
+    assert 'blackHighway = true' in js
     assert 'blackHighway ? "#111111"' in js
     assert 'blackHighway ? "#090909"' in js
 

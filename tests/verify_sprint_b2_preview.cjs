@@ -10,7 +10,7 @@ function el(id) {
   return elements.get(id);
 }
 const ctx={
-  console, setTimeout,clearTimeout,JSON,Number,Boolean,Error,Array,
+  DEFAULT_HIGHWAY_SPEED:101, TaikoHoriUI:{disable(){}}, renderRegions(){}, setChartBuilderVisible(){}, editorDiagnostic(){}, console, setTimeout,clearTimeout,JSON,Number,Boolean,Error,Array,
   document:{getElementById:el,addEventListener(){}},window:{addEventListener(){}},
   state:{data:{overrides:{song_id:"song",target_highway_speed:100},chart:{courses:[{difficulty:"oni",measures:[1]}]},diagnostics:[{difficulty:"oni",total_notes:1}]},
     songId:"song",editSeq:1,previewHighwaySpeed:null},
@@ -24,7 +24,7 @@ const ctx={
   fetch:async()=>({ok:true,json:async()=>({chart:{courses:[{difficulty:"oni",measures:[2]}]},overrides:{song_id:"song",target_highway_speed:100,groove_triple_density_by_course:{oni:0.8}},diagnostics:[{difficulty:"oni",total_notes:2}]})}),
 };
 vm.createContext(ctx);
-vm.runInContext(transaction,ctx);
+vm.runInContext(src.slice(src.indexOf("function courseHighwayTarget("),src.indexOf("function effectiveHighwaySpeedForMeasure("))+transaction,ctx);
 (async()=>{
   const before=ctx.editStamp();
   ctx.stageChartControl("ctrlCourseTriples");
@@ -54,7 +54,8 @@ vm.runInContext(transaction,ctx);
   ctx.stageChartControl("ctrlHighwaySpeed");
   ctx.fetch=()=>{throw Error("Speed-only must not request regeneration")};
   await ctx.applyChartBuilder();
-  assert.equal(ctx.state.data.overrides.target_highway_speed,140);
+  assert.equal(ctx.state.data.overrides.target_highway_speed_by_course.oni,140);
+  assert.equal(ctx.state.data.overrides.target_highway_speed,100);
   assert.equal(ctx.state.data.chart.courses[0].measures[0],2);
 
   // Exercise the real full-chart snapshot and restore functions, rather than
@@ -66,6 +67,7 @@ vm.runInContext(transaction,ctx);
     state:{data:{chart:{title:"Before",offset_sec:-0.125,courses:[{difficulty:"oni",measures:[1]}]},
       overrides:{global_offset_ms:-125},diagnostics:[{difficulty:"oni",total_notes:1}]},
       selectedKeys:new Set(),selectedRollKeys:new Set(),selectedSectionIdx:0},
+    getCurrentTimeSec:()=>1, getOverwriteRange:()=>null, getActiveCourse:()=>undoContext.state.data.chart.courses[0], rememberOverwriteRange(){},
     sanitizeOverridesForClone:v=>JSON.parse(JSON.stringify(v)),
   };
   for(const name of ["setScenePresetControl","refreshSongInfo","syncCourseDropdown",
