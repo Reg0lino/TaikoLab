@@ -1,14 +1,14 @@
 const assert = require("node:assert/strict");
 const p = require("../src/taikolab/ui/static/chart-profiles.js");
-const catalog = JSON.parse(process.argv[2]);
-const call = catalog["Eight-Bar Call & Response"];
+const catalog = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+const call = catalog["Fast Punk - Phrase Calls"];
 const hard = p.sectionPatch(call,"hard");
 const oni = p.sectionPatch(call,"oni");
 assert.equal(hard.groove_phrase_cadence,"call_resp_8bar");
-assert.equal(hard.blend_style,"alt_4bar");
-assert.equal(hard.groove_quad_density,0);
+assert.equal(hard.blend_style,"adaptive");
+assert.equal(hard.groove_quad_density,call.groove_quad_density_by_course.hard);
 assert.ok(oni.groove_quad_density > 0);
-assert.deepEqual(p.sectionPatch(call,"ura"),oni);
+assert.equal(p.sectionPatch(call,"ura").groove_quad_density,call.groove_quad_density_by_course.ura);
 for (const key of ["bpm","start_sec","end_sec","numerator","denominator","scroll_multiplier","gogo_time","hihat_mode","target_highway_speed","include_ura","star_rating"]) {
   assert.ok(!Object.hasOwn(oni,key));
 }

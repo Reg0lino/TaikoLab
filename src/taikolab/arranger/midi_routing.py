@@ -32,7 +32,13 @@ def _attack_score(role,event,beat):
 def _quota(groups,weight):
     """Chronological four-bar budgets; no rounding-up on every phrase."""
     debt=.5
+    previous_region=None
     for window in sorted(groups):
+        # Scoped windows carry (region_start, phrase_index). Reset the
+        # fractional budget only at region boundaries, not every phrase.
+        if isinstance(window,tuple) and window[0]!=previous_region:
+            debt=.5
+            previous_region=window[0]
         group=groups[window]
         budget=len(group)*weight+debt
         count=min(len(group),math.floor(budget+1e-9))
@@ -61,7 +67,7 @@ def _merge_family_attacks(rows,role):
             cluster.append(hit)
         if cluster:yield merged(cluster)
 
-def select_events(data,spec,bar_position,thresholds=lambda *_:0.0):
+def select_events(data,spec,bar_position,thresholds=lambda *_:0.0,window_for_bar=lambda bar:bar//4):
     """Apply per-track inclusion, union family attacks, then apply family quota."""
     if spec.sha256!=data["sha256"]:
         raise ValueError("MIDI routing selection belongs to another source. Scan the current MIDI.")
@@ -84,7 +90,7 @@ def select_events(data,spec,bar_position,thresholds=lambda *_:0.0):
             bar,beat=loc
             if role not in ("drums","percussion") and event["velocity"]/127<thresholds(role,event["time_sec"]):
                 continue
-            groups[bar//4].append((_attack_score(role,event,beat),row,event,bar,track_weight))
+            groups[window_for_bar(bar)].append((_attack_score(role,event,beat),row,event,bar,track_weight))
             rec["eligible"]+=1
         rows=list(_quota(groups,track_weight))
         rec["after_track_weight"]=len(rows)
@@ -95,20 +101,20 @@ def select_events(data,spec,bar_position,thresholds=lambda *_:0.0):
         groups=defaultdict(list)
         for score,row,event,bar,track_weight in _merge_family_attacks(rows,role):
             report[row["id"]]["family_unique"]+=1
-            groups[bar//4].append((score*track_weight,row,event,bar,track_weight))
+            groups[window_for_bar(bar)].append((score*track_weight,row,event,bar,track_weight))
         for _,row,event,bar,track_weight in _quota(groups,weight):
             chosen.append((row,role,weight*track_weight,event))
             report[row["id"]]["weighted"]+=1
     return sorted(chosen,key=lambda x:(x[3]["time_sec"],x[0]["id"],x[3]["pitch"])),report
 
-def phrase_focus_leads(by_slot):
+def phrase_focus_leads(by_slot,window_for_bar=lambda bar:bar//4):
     """Choose at most one lead per four-bar phrase, based on evidence coverage.
     A family's track count does not contribute to lead selection.
     """
     windows=defaultdict(lambda:defaultdict(dict))
     for (bar,slot),options in by_slot.items():
         for score,tid,role,cand in options:
-            bars=windows[bar//4][role]
+            bars=windows[window_for_bar(bar)][role]
             bars[bar]=max(bars.get(bar,0),score)
     leads={}
     previous=None
@@ -117,7 +123,8 @@ def phrase_focus_leads(by_slot):
         scores={role:sum(bars.values()) for role,bars in families.items()}
         lead=max(scores,key=lambda r:(scores[r],r=="drums",r))
         # Avoid rapid lead hopping when two families have similar evidence.
-        if previous_window==window-1 and previous in scores and scores[previous]>=.9*scores[lead]:
+        predecessor=(window[0],window[1]-1) if isinstance(window,tuple) else window-1
+        if previous_window==predecessor and previous in scores and scores[previous]>=.9*scores[lead]:
             lead=previous
         leads[window]=lead
         previous=lead;previous_window=window
@@ -159,7 +166,7 @@ def routing_overrides(ov):
     return result
 
 class RouteContext:
-    def __init__(self,analysis,slots,cfg,overrides,difficulty=None,output_slots=None):
+    def __init__(self,analysis,slots,cfg,overrides,difficulty=None,output_slots=None,*,routing_mask=None,course=None):
         from taikolab.schemas import DrumHit, OnsetEvent
         self.data=references(cfg.song_dir(analysis.song_id))
         spec=overrides.midi_routing
@@ -169,11 +176,34 @@ class RouteContext:
         self.instrument_development=spec.instrument_development
         self.instrument_phrasing=spec.instrument_phrasing
         self.sustain_rolls=spec.sustain_rolls
+        self.routing_mask = None if routing_mask is None else set(routing_mask)
+        output=output_slots or slots
         starts=[s.start_sec for s in slots]
+        windows={}
+        previous=object()
+        group_start=0
+        for i,slot in enumerate(output):
+            mid=(slot.start_sec+slot.end_sec)/2
+            owner=next((n for n,x in enumerate(overrides.sections) if x.start_sec<=mid<x.end_sec),None)
+            identity=(owner,self.routing_mask is None or slot.measure_idx in self.routing_mask)
+            if identity!=previous:
+                group_start=i
+                previous=identity
+            windows[i]=(group_start,(i-group_start)//4)
+        self.window_for_bar=(lambda bar:bar//4) if self.routing_mask is None else windows.__getitem__
+        # Clip pitches sustained across an excluded routing region at its
+        # first barline, without altering the captured reference events.
+        scope_ends={}
+        end=None
+        for i in range(len(slots)-1,-1,-1):
+            if self.routing_mask is not None and output[i].measure_idx not in self.routing_mask:
+                end=slots[i].start_sec
+            scope_ends[i]=end
         def locate(t):
             i=bisect_right(starts,t)-1
             if i<0 or i>=len(slots):return None
             s=slots[i]
+            if self.routing_mask is not None and output[i].measure_idx not in self.routing_mask:return None
             if not s.start_sec<=t<s.end_sec:return None
             return i,(t-s.start_sec)/max(.001,s.end_sec-s.start_sec)*s.numerator
         # Keep the existing Instrument/Vocal inclusion strength thresholds.
@@ -185,15 +215,24 @@ class RouteContext:
                 mid=(slot.start_sec+slot.end_sec)/2
                 section=next((x for x in overrides.sections if x.start_sec<=mid<x.end_sec),None)
                 if section is not None:
-                    rule=section.difficulty_rules.get(difficulty)
+                    rule=section.difficulty_rules.get(course or difficulty) or section.difficulty_rules.get(difficulty)
                     for obj in (rule,section):
                         value=getattr(obj,key,None)
                         if value is not None:return float(value)
             return float(getattr(overrides,key,None) or getattr(cfg.preset,key,0.0))
-        self.events,self.report=select_events(self.data,spec,locate,threshold)
+        self.events,self.report=select_events(self.data,spec,locate,threshold,self.window_for_bar)
+        if self.routing_mask is not None:
+            clipped=[]
+            for row,role,weight,event in self.events:
+                location=locate(event["time_sec"])
+                end=scope_ends[location[0]]
+                if end is not None:
+                    event={**event,"duration_sec":min(event["duration_sec"],max(0.,end-event["time_sec"]))}
+                clipped.append((row,role,weight,event))
+            self.events=clipped
         if not any(route_weight(spec,r)>0 for r in self.data["tracks"]):
             raise ValueError("Choose at least one MIDI track with non-zero inclusion.")
-        if not self.events:
+        if not self.events and self.routing_mask is None:
             raise ValueError("Selected MIDI tracks have no eligible attacks after inclusion weights and strength thresholds.")
         drums=[];vocal=[];instrument=[]
         for row,role,w,event in self.events:
@@ -221,11 +260,13 @@ class RouteContext:
         for row,role,weight,event in self.events:
             t=warp(event["time_sec"]);loc=locate(t,slots)
             if loc is None:continue
+            mask=getattr(self,"routing_mask",None)
+            if mask is not None and slots[loc[0]].measure_idx not in mask:continue
             self.source_bars.add(loc[0])
             if role!="drums" and event["duration_sec"]>0:
                 end=warp(event["time_sec"]+event["duration_sec"])
                 for k in range(loc[0]+1,len(slots)):
-                    if slots[k].start_sec>=end:break
+                    if slots[k].start_sec>=end or (mask is not None and slots[k].measure_idx not in mask):break
                     self.source_bars.add(k)
             strength=event["velocity"]/127
             priority=(.45+.55*strength)*weight
@@ -240,6 +281,8 @@ class RouteContext:
                                  source="vocal" if role=="vocals" else "guitar",pitch=event["pitch"])
             by_slot[loc].append((priority,row["id"],role,cand))
         for loc,cand in drum_cands.items():
+            mask=getattr(self,"routing_mask",None)
+            if mask is not None and slots[loc[0]].measure_idx not in mask:continue
             attributable=by_drum.get(loc,[])
             if not attributable:
                 # Some drum mappers shift a flam to its hand anchor. Attribute
@@ -253,7 +296,9 @@ class RouteContext:
             p=cand.priority*weight
             by_slot[loc].append((p,row["id"],"drums",replace(cand,priority=p)))
         fused={}
-        self.phrase_leads=phrase_focus_leads(by_slot) if getattr(self,"blend_mode","simultaneous")=="phrase_focus" else {}
+        window_for_bar=getattr(self,"window_for_bar",lambda bar:bar//4)
+        self.phrase_leads=phrase_focus_leads(by_slot,window_for_bar) if getattr(self,"blend_mode","simultaneous")=="phrase_focus" else {}
+        self.phrase_focus_by_bar={i:self.phrase_leads[window_for_bar(i)] for i in range(len(slots)) if window_for_bar(i) in self.phrase_leads}
         self.lead_by_bar={}
         self.handoff_kinds={}
         self.handoff_report={}
@@ -262,7 +307,7 @@ class RouteContext:
             by_slot,self.lead_by_bar,self.handoff_kinds,self.handoff_report=select(
                 by_slot,slots,getattr(self,"handoff_sections",()),getattr(self,"handoff_support",0))
         for loc,options in by_slot.items():
-            lead=self.phrase_leads.get(loc[0]//4)
+            lead=self.phrase_focus_by_bar.get(loc[0])
             if lead is not None:
                 options=[(score*(1.18 if role==lead else .90),tid,role,cand)
                          for score,tid,role,cand in options]
@@ -282,7 +327,8 @@ class RouteContext:
         for i,m in enumerate(measures):
             if i not in self.source_bars and any(m.notes):
                 m.notes=[0]*len(m.notes)
-                self.silent_bars_cleared+=1
+                if getattr(self,"routing_mask",None) is None or m.measure_idx in self.routing_mask:
+                    self.silent_bars_cleared+=1
 
     def diagnostics(self,measures,slots):
         from fractions import Fraction
@@ -297,6 +343,7 @@ class RouteContext:
             if (bar,j) in getattr(self,"handoff_kinds",{}):kinds[pos]=self.handoff_kinds[(bar,j)]
         generated=0;matched=0
         for i,m in enumerate(measures):
+            if getattr(self,"routing_mask",None) is not None and m.measure_idx not in self.routing_mask:continue
             for j,n in enumerate(m.notes):
                 if n not in (1,2,3,4):continue
                 generated+=1
@@ -315,7 +362,7 @@ class RouteContext:
             dest["retained_source_anchors"]+=retained[key]
         return {"mode":"weighted_midi_tracks","weighting":"family_union","blend_mode":getattr(self,"blend_mode","simultaneous"),
             "handoff":{**getattr(self,"handoff_report",{}),"retained_by_kind":dict(retained_kind)} if getattr(self,"blend_mode","simultaneous")=="adaptive_handoff" else None,
-            "families":families,"phrase_leads":[{"first_bar":4*i+1,"role":role} for i,role in sorted(getattr(self,"phrase_leads",{}).items())],
+            "families":families,"phrase_leads":[{"first_bar":(i[0]+4*i[1]+1 if isinstance(i,tuple) else 4*i+1),"role":role} for i,role in sorted(getattr(self,"phrase_leads",{}).items())],
             "tracks":{
             key:{**row,"primary_candidates":candidate[key],"retained_source_anchors":retained[key]}
             for key,row in self.report.items()},

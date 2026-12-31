@@ -115,7 +115,10 @@ class TestLockedChartRebuild(unittest.TestCase):
         html=(root/"index.html").read_text(encoding="utf-8")
         js=(root/"app.js").read_text(encoding="utf-8")
         card=html.split('id="chartControlsCard"',1)[1].split("</section>",1)[0]
-        self.assertEqual(card.count('class="chart-builder-group"'),6)
+        groups=re.findall(r'class="([^"]*)"', card)
+        group_names=[set(classes.split()) for classes in groups if "chart-builder-group" in classes.split()]
+        for name in ("cb-course","cb-blend","cb-profiles","cb-patterns","cb-drums","cb-instrument","cb-expression"):
+            self.assertEqual(sum(name in classes for classes in group_names),1,name)
         ids=re.findall(r'id="([^"]+)"',card)
         self.assertEqual(len(ids),len(set(ids)))
         for key in re.findall(r'bindSliderPair\(\s*"(ctrl\w+)"',js):

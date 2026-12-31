@@ -190,9 +190,35 @@ class MidiTrackRouting(BaseModel):
         return self
 
 
+class MidiRoutingAdjustment(BaseModel):
+    """Sparse section overrides; absent fields and weight keys inherit."""
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    selected_ids: list[str] | None = Field(default=None, min_length=1, max_length=512)
+    role_weights: dict[str, int] = Field(default_factory=dict)
+    track_weights: dict[str, int] = Field(default_factory=dict)
+    blend_mode: Literal["simultaneous","phrase_focus","adaptive_handoff"] | None = None
+    instrument_development: int | None = Field(default=None, ge=0, le=100)
+    instrument_phrasing: int | None = Field(default=None, ge=0, le=100)
+    sustain_rolls: int | None = Field(default=None, ge=0, le=100)
+    handoff_support: int | None = Field(default=None, ge=0, le=100)
+
+    def resolve(self, inherited: MidiTrackRouting | None) -> MidiTrackRouting:
+        if inherited is None:
+            raise ValueError("Section MIDI adjustments require inherited MIDI routing. Enable song routing or choose Custom MIDI tracks.")
+        if inherited.sha256 != self.sha256:
+            raise ValueError("Section MIDI adjustments belong to another MIDI source. Re-select section routing.")
+        data = inherited.model_dump()
+        patch = self.model_dump(exclude_none=True)
+        for field in ("role_weights", "track_weights"):
+            data[field].update(patch.pop(field, {}))
+        data.update(patch)
+        return MidiTrackRouting.model_validate(data)
+
+
 class SectionDifficultyRule(BaseModel):
-    midi_routing_mode: Literal["inherit","legacy","tracks"] = "inherit"
+    midi_routing_mode: Literal["inherit","legacy","tracks","adjust"] = "inherit"
     midi_routing: MidiTrackRouting | None = None
+    midi_routing_adjustment: MidiRoutingAdjustment | None = None
     recovery_cadence: Literal["adaptive","4","8","16","sections"] | None = None
     breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None
@@ -239,8 +265,9 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
-    midi_routing_mode: Literal["inherit","legacy","tracks"] = "inherit"
+    midi_routing_mode: Literal["inherit","legacy","tracks","adjust"] = "inherit"
     midi_routing: MidiTrackRouting | None = None
+    midi_routing_adjustment: MidiRoutingAdjustment | None = None
     recovery_cadence: Literal["adaptive","4","8","16","sections"] | None = None
     breathing_room: float | None = Field(default=None, ge=0.0, le=1.0)
     tom_mode: TomMode | None = None

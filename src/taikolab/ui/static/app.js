@@ -3350,7 +3350,7 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData);}
   catch(error){return showToast(error.message);}
   if(routing!==undefined){
-    sectionMidiDraft=structuredClone(routing);sectionMidiMode().value=routing?"tracks":"legacy";
+    sectionMidiDraft=structuredClone(routing);sectionMidiAdjustment=null;sectionMidiMode().value=routing?"tracks":"legacy";
     sectionMidiDirty=true;paintSectionMidiRouting();
   }
   const patch = TaikoProfiles.sectionPatch(profile, diff);
@@ -3497,9 +3497,9 @@ function readInspectorIntoSelected(targetDifficulties = null) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
       const tomRule = document.getElementById("secTomControls").dataset.dirty === "1" ? TaikoTomUI.pick(rule) : TaikoTomUI.pick(sec.difficulty_rules[d] || {});
-      const priorMidi=sec.difficulty_rules[d]||{};
-      const midiRule=sectionMidiDirty?readSectionMidiRouting():{midi_routing_mode:priorMidi.midi_routing_mode||"inherit",midi_routing:priorMidi.midi_routing||null};
-      if (midiRule.midi_routing_mode==="inherit" && Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null && rule.rhythm_pulse_multiplier==null && rule.rhythm_speed_mode==null && rule.burst_speed_ceiling==null) {
+      const priorMidi=TaikoSectionMidi.courseRule(sec,d,state.data.overrides)||{};
+      const midiRule=sectionMidiDirty?readSectionMidiRouting():{midi_routing_mode:priorMidi.midi_routing_mode||"inherit",midi_routing:priorMidi.midi_routing||null,midi_routing_adjustment:priorMidi.midi_routing_adjustment||null};
+      if (!sectionMidiDirty && midiRule.midi_routing_mode==="inherit" && Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null && rule.rhythm_pulse_multiplier==null && rule.rhythm_speed_mode==null && rule.burst_speed_ceiling==null) {
         delete sec.difficulty_rules[d];
       } else {
         const priorSource = sec.difficulty_rules[d] || sec;
@@ -7357,28 +7357,28 @@ function paintQuickMidiRouting(ov){
     track_weights:{},blend_mode:"simultaneous"});
   status.textContent=spec?"Song-wide MIDI routing · explicit section rules take precedence.":"Legacy sources active · adjust a weight to enable MIDI routing.";
   const commit=()=>stageQuickMidiRouting(draft);
-  const control=(value,change)=>{
+  const control=(value,change,title)=>{
     const wrap=document.createElement("span"),input=document.createElement("input"),n=document.createElement("span");
     wrap.style.cssText="display:flex;gap:5px;align-items:center";
-    input.type="range";input.min=0;input.max=100;input.step=5;input.value=value;input.style.width="90px";
+    input.type="range";input.min=0;input.max=100;input.step=5;input.value=value;input.style.width="90px";input.title=title;input.setAttribute("aria-label",title);
     n.textContent=value+"%";input.addEventListener("input",()=>{n.textContent=input.value+"%";});
     input.addEventListener("change",()=>{change(+input.value);commit();});wrap.append(input,n);return wrap;
   };
-  const line=(name,members,value,change)=>{
+  const line=(name,members,value,change,title)=>{
     const row=document.createElement("div"),label=document.createElement("label"),cb=document.createElement("input");
     row.style.cssText="display:flex;justify-content:space-between;gap:7px;align-items:center";
-    cb.type="checkbox";cb.checked=members.every(t=>draft.selected_ids.includes(t.id));
+    cb.type="checkbox";cb.title="Include selected tracks; zero weight excludes the family or track.";cb.checked=members.every(t=>draft.selected_ids.includes(t.id));
     cb.indeterminate=!cb.checked&&members.some(t=>draft.selected_ids.includes(t.id));
     cb.addEventListener("change",()=>{const ids=new Set(draft.selected_ids);for(const t of members)cb.checked?ids.add(t.id):ids.delete(t.id);
       draft.selected_ids=[...ids];commit();});
-    label.append(cb,document.createTextNode(" "+name));row.append(label,control(value,change));return row;
+    label.append(cb,document.createTextNode(" "+name));row.append(label,control(value,change,title));return row;
   };
   for(const role of Object.keys(midiFamilyLabels)){
     const members=data.tracks.filter(t=>t.role===role);
-    if(members.length)panel.append(line(midiFamilyLabels[role]+" ("+members.length+")",members,draft.role_weights[role]??100,v=>draft.role_weights[role]=v));
+    if(members.length)panel.append(line(midiFamilyLabels[role]+" ("+members.length+")",members,draft.role_weights[role]??100,v=>draft.role_weights[role]=v,"Family inclusion after combining duplicate attacks. 0 excludes this family."));
   }
   const detail=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Individual tracks";detail.open=tracksOpen;detail.append(summary);
-  for(const t of data.tracks)detail.append(line(instrumentReferenceLabel(t),[t],draft.track_weights[t.id]??100,v=>draft.track_weights[t.id]=v));
+  for(const t of data.tracks)detail.append(line(instrumentReferenceLabel(t),[t],draft.track_weights[t.id]??100,v=>draft.track_weights[t.id]=v,"Individual track inclusion before family weighting. 0 excludes this track."));
   panel.append(detail);
 }
 function stageQuickMidiRouting(spec){
@@ -7421,12 +7421,14 @@ document.getElementById("cbMidiBlend").addEventListener("change",e=>{
   if(!spec)return;spec.blend_mode=e.target.value;stageQuickMidiRouting(spec);
 });
 
-let sectionMidiDraft=null, sectionMidiDirty=false, sectionMidiKey="", sectionMidiOwner=null;
+let sectionMidiDraft=null, sectionMidiAdjustment=null, sectionMidiInherited=null;
+let sectionMidiDirty=false, sectionMidiKey="", sectionMidiOwner=null;
 const sectionMidiMode=()=>document.getElementById("secMidiMode");
 function sectionMidiContext(){
-  const sec=state.data?.overrides?.sections?.[state.selectedSectionIdx];
+  const overrides=state.data?.overrides;
+  const sec=overrides?.sections?.[state.selectedSectionIdx];
   const diff=document.getElementById("diffSelect").value;
-  return {sec,diff,local:sec?.difficulty_rules?.[diff],global:state.data?.overrides?.midi_routing};
+  return {sec,diff,local:TaikoSectionMidi.courseRule(sec,diff,overrides),global:overrides?.midi_routing};
 }
 function populateSectionMidiRouting(force=false){
   const mode=sectionMidiMode();if(!mode)return;
@@ -7435,11 +7437,16 @@ function populateSectionMidiRouting(force=false){
   if(sectionMidiDirty&&sectionMidiKey===key&&sectionMidiOwner===sec){paintSectionMidiRouting();return;}
   sectionMidiKey=key;sectionMidiOwner=sec;sectionMidiDirty=false;
   mode.disabled=!sec||!!state.importId;
-  const localMode=local?.midi_routing_mode||"inherit";
-  const sharedMode=sec?.midi_routing_mode||"inherit";
-  mode.value=localMode;
-  const inherited=sharedMode==="tracks"?sec.midi_routing:sharedMode==="legacy"?null:global;
-  sectionMidiDraft=structuredClone((localMode==="tracks"?local?.midi_routing:inherited)||null);
+  mode.value=local?.midi_routing_mode||"inherit";
+  sectionMidiAdjustment=local?.midi_routing_adjustment?structuredClone(local.midi_routing_adjustment):null;
+  sectionMidiInherited=null;sectionMidiDraft=null;
+  try{
+    sectionMidiInherited=TaikoSectionMidi.resolve(sec,global);
+    sectionMidiDraft=TaikoSectionMidi.resolve(local,sectionMidiInherited);
+  }catch(error){
+    // Do not quietly replace a stale or unresolved override on load.
+    if(mode.value==="tracks")sectionMidiDraft=structuredClone(local?.midi_routing||null);
+  }
   paintSectionMidiRouting();
 }
 function newSectionMidiDraft(){
@@ -7447,82 +7454,142 @@ function newSectionMidiDraft(){
   if(!data)return false;
   if(!sectionMidiDraft||sectionMidiDraft.sha256!==data.sha256){
     sectionMidiDraft={sha256:data.sha256,selected_ids:data.tracks.map(t=>t.id),
-      role_weights:Object.fromEntries(Object.keys(midiFamilyLabels).map(r=>[r,r==="drums"?100:0])),track_weights:{}};
+      role_weights:Object.fromEntries(Object.keys(midiFamilyLabels).map(r=>[r,r==="drums"?100:0])),track_weights:{},blend_mode:"simultaneous"};
   }
   return true;
 }
 function readSectionMidiRouting(){
-  return {midi_routing_mode:sectionMidiMode()?.value||"inherit",
-    midi_routing:sectionMidiMode()?.value==="tracks"?structuredClone(sectionMidiDraft):null};
+  const mode=sectionMidiMode()?.value||"inherit";
+  return {midi_routing_mode:mode,
+    midi_routing:mode==="tracks"?structuredClone(sectionMidiDraft):null,
+    midi_routing_adjustment:mode==="adjust"?structuredClone(sectionMidiAdjustment):null};
+}
+function setSectionMidiValue(field,value,key=null){
+  if(!sectionMidiDraft)return;
+  if(sectionMidiMode().value==="adjust"){
+    if(!sectionMidiAdjustment||!sectionMidiInherited)return;
+    TaikoSectionMidi.set(sectionMidiAdjustment,field,value,key);
+    sectionMidiDraft=TaikoSectionMidi.resolvePatch(sectionMidiInherited,sectionMidiAdjustment);
+  }else{
+    if(key!=null)sectionMidiDraft[field][key]=value;
+    else sectionMidiDraft[field]=structuredClone(value);
+  }
+  sectionMidiDirty=true;
+  document.getElementById("secMidiStatus").textContent="Routing changes staged · Rebuild Section to apply.";
 }
 function paintSectionMidiRouting(){
   const mode=sectionMidiMode(),data=instrumentReferenceData;
   if(!mode)return;
   const panel=document.getElementById("secMidiRows"),status=document.getElementById("secMidiStatus");
-  const preset=document.getElementById("secMidiPreset");
+  const preset=document.getElementById("secMidiPreset"),reset=document.getElementById("secMidiResetAdjust");
   const tracksOpen=panel.querySelector("details")?.open||false;
   panel.replaceChildren();
   preset.disabled=mode.disabled||!data;
-  const blend=document.getElementById("secMidiBlend");
-  blend.disabled=mode.disabled||!data;blend.value=sectionMidiDraft?.blend_mode||"simultaneous";
-  midiDevelopmentControls("secMidi",sectionMidiDraft,mode.disabled||!data||!!(sectionMidiDraft&&sectionMidiDraft.sha256!==data?.sha256));
-  if(mode.disabled){status.textContent="Select a section to edit its routing.";return;}
-  if(!data){status.textContent="Verified MIDI tracks not available. Full build may be needed.";return;}
-  if(mode.value==="tracks"&&sectionMidiDraft&&sectionMidiDraft.sha256!==data.sha256){
-    status.textContent="MIDI source changed. Choose a routing preset to replace the old section selection.";return;
+  reset.disabled=mode.disabled||mode.value!=="adjust"||!sectionMidiInherited||!data;
+  mode.querySelector('option[value="adjust"]').disabled=!data||sectionMidiInherited?.sha256!==data.sha256;
+  const blend=document.getElementById("secMidiBlend"),editable=["tracks","adjust"].includes(mode.value);
+  const verified=!!(data&&sectionMidiDraft&&sectionMidiDraft.sha256===data.sha256);
+  const enabled=!mode.disabled&&editable&&verified;
+  blend.disabled=!enabled;blend.value=sectionMidiDraft?.blend_mode||"simultaneous";
+  midiDevelopmentControls("secMidi",sectionMidiDraft,!enabled);
+  if(mode.value==="adjust"){
+    for(const [suffix,field] of [["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]]){
+      const label=document.getElementById("secMidi"+suffix+"Value");
+      if(label&&sectionMidiAdjustment?.[field]!=null)label.textContent+=" *";
+    }
   }
-  if(!newSectionMidiDraft())return;
-  blend.value=sectionMidiDraft.blend_mode||"simultaneous";
-  midiDevelopmentControls("secMidi",sectionMidiDraft,false);
-  status.textContent=mode.value==="inherit"?"Inherits shared section / song routing. Adjust a weight to override this course.":mode.value==="legacy"?"Legacy rhythm controls active for this course.":"Selected tracks only · this course and section.";
-  const changed=()=>{mode.value="tracks";sectionMidiDirty=true;status.textContent="Selected tracks only · rebuild section to apply.";};
-  const control=(value,fn)=>{
+  if(mode.disabled){status.textContent="Select a section to edit its routing.";return;}
+  if(mode.value==="legacy"){status.textContent="Legacy rhythm controls active for this course.";return;}
+  if(!data){status.textContent="Verified MIDI tracks not available. Full build may be needed.";return;}
+  if(!verified){
+    status.textContent=mode.value==="inherit"&&!sectionMidiDraft?
+      "No inherited MIDI track routing. Choose Custom MIDI tracks to enable it.":
+      "No matching MIDI route. Choose a custom preset or restore the inherited route.";
+    return;
+  }
+  status.textContent=mode.value==="inherit"?"Inherits shared section / song routing. Choose Adjust for local changes.":
+    mode.value==="adjust"?"Only edited values override the inherited route. Reset an individual weight or all adjustments to inherit again.":
+    "Independent track selection and weights for this course and section.";
+  if(mode.value==="adjust"&&sectionMidiAdjustment){
+    const changed=[];
+    if(sectionMidiAdjustment.selected_ids!=null)changed.push("selection");
+    if(Object.keys(sectionMidiAdjustment.role_weights||{}).length)changed.push("family weights");
+    if(Object.keys(sectionMidiAdjustment.track_weights||{}).length)changed.push("track weights");
+    for(const [field,label] of [["blend_mode","blend"],["instrument_development","bursts"],["instrument_phrasing","phrasing"],["handoff_support","handoff accents"],["sustain_rolls","sustain rolls"]]){
+      if(sectionMidiAdjustment[field]!=null)changed.push(label);
+    }
+    status.textContent+=" · Overrides: "+(changed.join(", ")||"none");
+  }
+  const control=(field,key,value,title)=>{
     const wrap=document.createElement("span"),slider=document.createElement("input"),label=document.createElement("span");
     wrap.style.cssText="display:flex;align-items:center;gap:5px";
-    slider.type="range";slider.min=0;slider.max=100;slider.step=5;slider.value=value;slider.style.width="100px";
-    label.textContent=value+"%";slider.addEventListener("input",()=>{fn(+slider.value);label.textContent=slider.value+"%";changed();});
-    wrap.append(slider,label);return wrap;
+    slider.type="range";slider.min=0;slider.max=100;slider.step=5;slider.value=value;slider.style.width="100px";slider.title=title;slider.disabled=!enabled;
+    slider.setAttribute("aria-label",title);
+    const overridden=()=>mode.value==="adjust"&&Object.hasOwn(sectionMidiAdjustment?.[field]||{},key);
+    const updateLabel=()=>{label.textContent=slider.value+"%"+(overridden()?" *":"");};
+    const undo=document.createElement("button");undo.type="button";undo.textContent="↺";
+    undo.title="Inherit this weight again";undo.setAttribute("aria-label",undo.title);undo.hidden=mode.value!=="adjust";undo.disabled=!enabled||!overridden();
+    slider.addEventListener("input",()=>{label.textContent=slider.value+"%";});
+    slider.addEventListener("change",()=>{setSectionMidiValue(field,+slider.value,key);updateLabel();undo.disabled=!overridden();});
+    undo.addEventListener("click",()=>{TaikoSectionMidi.clear(sectionMidiAdjustment,field,key);sectionMidiDraft=TaikoSectionMidi.resolvePatch(sectionMidiInherited,sectionMidiAdjustment);sectionMidiDirty=true;paintSectionMidiRouting();});
+    updateLabel();wrap.append(slider,label,undo);return wrap;
+  };
+  const checkbox=(members,labelText)=>{
+    const label=document.createElement("label"),cb=document.createElement("input");
+    cb.type="checkbox";cb.checked=members.every(t=>sectionMidiDraft.selected_ids.includes(t.id));
+    cb.indeterminate=!cb.checked&&members.some(t=>sectionMidiDraft.selected_ids.includes(t.id));
+    cb.disabled=!enabled;cb.title="Include these MIDI tracks in section routing; zero weight still excludes a selected source.";
+    cb.addEventListener("change",()=>{const ids=new Set(sectionMidiDraft.selected_ids);for(const t of members)cb.checked?ids.add(t.id):ids.delete(t.id);setSectionMidiValue("selected_ids",[...ids]);paintSectionMidiRouting();});
+    label.append(cb,document.createTextNode(" "+labelText));return label;
   };
   for(const role of Object.keys(midiFamilyLabels)){
     const rows=data.tracks.filter(t=>t.role===role);if(!rows.length)continue;
-    const row=document.createElement("div"),label=document.createElement("label"),cb=document.createElement("input");
-    row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px";
-    cb.type="checkbox";cb.checked=rows.every(t=>sectionMidiDraft.selected_ids.includes(t.id));
-    cb.indeterminate=!cb.checked&&rows.some(t=>sectionMidiDraft.selected_ids.includes(t.id));
-    cb.addEventListener("change",()=>{const ids=new Set(sectionMidiDraft.selected_ids);for(const t of rows)cb.checked?ids.add(t.id):ids.delete(t.id);sectionMidiDraft.selected_ids=[...ids];changed();paintSectionMidiRouting();});
-    label.append(cb,document.createTextNode(" "+midiFamilyLabels[role]));
-    row.append(label,control(sectionMidiDraft.role_weights[role]??100,v=>sectionMidiDraft.role_weights[role]=v));panel.append(row);
+    const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px";
+    row.append(checkbox(rows,midiFamilyLabels[role]),control("role_weights",role,sectionMidiDraft.role_weights[role]??100,"Family inclusion after duplicate attacks are combined. 0 excludes this family."));panel.append(row);
   }
   const details=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Individual MIDI tracks";details.open=tracksOpen;details.append(summary);
   for(const t of data.tracks){
-    const row=document.createElement("div"),label=document.createElement("label"),cb=document.createElement("input");
-    row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px";
-    cb.type="checkbox";cb.checked=sectionMidiDraft.selected_ids.includes(t.id);
-    cb.addEventListener("change",()=>{const ids=new Set(sectionMidiDraft.selected_ids);cb.checked?ids.add(t.id):ids.delete(t.id);sectionMidiDraft.selected_ids=[...ids];changed();paintSectionMidiRouting();});
-    label.append(cb,document.createTextNode(" "+instrumentReferenceLabel(t)));
-    row.append(label,control(sectionMidiDraft.track_weights[t.id]??100,v=>sectionMidiDraft.track_weights[t.id]=v));details.append(row);
+    const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px";
+    row.append(checkbox([t],instrumentReferenceLabel(t)),control("track_weights",t.id,sectionMidiDraft.track_weights[t.id]??100,"Individual track inclusion before family weighting. 0 excludes this track."));details.append(row);
   }
   panel.append(details);
 }
 bindMidiDevelopment("secMidi",(field,value)=>{
-  if(!newSectionMidiDraft())return;
-  sectionMidiDraft[field]=value;sectionMidiMode().value="tracks";sectionMidiDirty=true;paintSectionMidiRouting();
+  setSectionMidiValue(field,value);paintSectionMidiRouting();
 });
 document.getElementById("secMidiBlend").addEventListener("change",e=>{
-  if(!newSectionMidiDraft())return;
-  sectionMidiDraft.blend_mode=e.target.value;sectionMidiMode().value="tracks";
-  sectionMidiDirty=true;paintSectionMidiRouting();
+  setSectionMidiValue("blend_mode",e.target.value);paintSectionMidiRouting();
 });
 document.getElementById("secMidiMode").addEventListener("change",()=>{
+  const mode=sectionMidiMode();sectionMidiDirty=true;
+  if(mode.value==="adjust"){
+    if(!sectionMidiInherited||sectionMidiInherited.sha256!==instrumentReferenceData?.sha256){
+      mode.value="inherit";sectionMidiDraft=sectionMidiInherited?structuredClone(sectionMidiInherited):null;
+      showToast("Enable verified song MIDI routing before choosing Adjust.");
+    }else{
+      sectionMidiAdjustment=TaikoSectionMidi.adjustment(sectionMidiInherited);
+      sectionMidiDraft=TaikoSectionMidi.resolvePatch(sectionMidiInherited,sectionMidiAdjustment);
+    }
+  }else if(mode.value==="inherit"){
+    sectionMidiAdjustment=null;sectionMidiDraft=sectionMidiInherited?structuredClone(sectionMidiInherited):null;
+  }else if(mode.value==="tracks"){
+    sectionMidiAdjustment=null;newSectionMidiDraft();
+  }else{sectionMidiAdjustment=null;sectionMidiDraft=null;}
+  paintSectionMidiRouting();
+});
+document.getElementById("secMidiResetAdjust").addEventListener("click",()=>{
+  if(sectionMidiMode().value!=="adjust"||!sectionMidiInherited)return;
+  sectionMidiAdjustment=TaikoSectionMidi.adjustment(sectionMidiInherited);
+  sectionMidiDraft=TaikoSectionMidi.resolvePatch(sectionMidiInherited,sectionMidiAdjustment);
   sectionMidiDirty=true;paintSectionMidiRouting();
 });
 document.getElementById("secMidiPreset").addEventListener("change",e=>{
   const value=e.target.value;e.target.value="";
   if(!value||!instrumentReferenceData)return;
-  sectionMidiDraft=null;newSectionMidiDraft();
+  sectionMidiDraft=null;sectionMidiAdjustment=null;
   if(value==="legacy"){sectionMidiMode().value="legacy";}
   else {
-    sectionMidiMode().value="tracks";
+    newSectionMidiDraft();sectionMidiMode().value="tracks";
     Object.assign(sectionMidiDraft,midiFamilyPreset(value,Object.keys(midiFamilyLabels)));
   }
   sectionMidiDirty=true;paintSectionMidiRouting();
@@ -9372,9 +9439,9 @@ document.getElementById("btnConfirmApplySection").addEventListener("click", asyn
   }
   if (state.importId || state.rebuildInFlight || editorBusy || chartBuilderDraft)
     return showToast("Finish the current operation; section rebuild requires cached analysis.");
-  if(sectionMidiDirty&&sectionMidiMode().value==="tracks"){
+  if(sectionMidiDirty&&["tracks","adjust"].includes(sectionMidiMode().value)){
     const draft=sectionMidiDraft,data=instrumentReferenceData;
-    if(!draft||!data||draft.sha256!==data.sha256||!data.tracks.some(t=>draft.selected_ids.includes(t.id)&&(draft.role_weights[t.role]??100)>0&&(draft.track_weights[t.id]??100)>0))
+    if((sectionMidiMode().value==="adjust"&&!sectionMidiAdjustment)||!draft||!data||draft.sha256!==data.sha256||!data.tracks.some(t=>draft.selected_ids.includes(t.id)&&(draft.role_weights[t.role]??100)>0&&(draft.track_weights[t.id]??100)>0))
       return showToast("Select at least one verified MIDI track with non-zero weight.");
   }
   const snapshot = cloneEditState("Rebuild Section");

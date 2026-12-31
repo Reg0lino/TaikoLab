@@ -314,6 +314,7 @@ def _build_course_core(
     *,
     repair_manual_rolls: bool = False,
     audit=None,
+    routing_mask=None,
 ) -> ChartDifficulty:
     if overrides and (overrides.meter_pair_starts or overrides.meter_pair_singletons):
         from taikolab.arranger.meter_pairing import paired_analysis
@@ -335,7 +336,7 @@ def _build_course_core(
     midi_route = None
     if overrides is not None and getattr(overrides, "midi_routing", None) is not None:
         from .midi_routing import RouteContext, routing_overrides
-        midi_route = RouteContext(analysis, source_slots, cfg, overrides, effective_rule_diff, slots)
+        midi_route = RouteContext(analysis, source_slots, cfg, overrides, effective_rule_diff, slots, routing_mask=routing_mask, course=difficulty)
         analysis = midi_route.analysis
         overrides = routing_overrides(overrides)
     warped = _slots_differ(source_slots, slots)
@@ -1111,20 +1112,22 @@ def build_course(
         return _build_course_core(analysis,slots,difficulty,cfg,overrides,base_slots,rule_difficulty,
                                   repair_manual_rolls=repair_manual_rolls,audit=audit)
     zones=routing_zones(overrides,slots,difficulty,rule_difficulty)
-    def generate(spec, local_audit):
+    def generate(spec, local_audit, mask=None):
         ov=overrides.model_copy(update={"midi_routing":spec}) if overrides is not None else None
         return _build_course_core(analysis,slots,difficulty,cfg,ov,base_slots,rule_difficulty,
-                                  repair_manual_rolls=repair_manual_rolls,audit=local_audit)
+                                  repair_manual_rolls=repair_manual_rolls,audit=local_audit,routing_mask=mask)
     if not zones:
         return generate(overrides.midi_routing if overrides is not None else None,audit)
     if len(zones)==1:
-        return generate(zones[0][0],audit)
+        spec,mask=zones[0]
+        # Exact inherited routing remains on the previous unscoped path.
+        return generate(spec,audit,mask if spec is not None and spec!=overrides.midi_routing else None)
     # Build each distinct routing spec on the unchanged complete grid; use
     # existing safe roll/balloon splicing. Other bars retain their own variant.
     result=None
     summaries=[]
     for spec,mask in zones:
-        candidate=generate(spec,audit if result is None else None)
+        candidate=generate(spec,audit if result is None else None,mask if spec is not None else None)
         report=candidate.build_report or {}
         summaries.append({"mode":"tracks" if spec is not None else "legacy",
                           "bars":[i+1 for i in sorted(mask)],
@@ -1135,6 +1138,6 @@ def build_course(
     explicit=overrides.difficulty_overrides.get(difficulty) if overrides else None
     if explicit is not None and explicit.star_rating is not None:result.level_stars=explicit.star_rating
     result.build_report={"midi_routing":{"mode":"section_variants","zones":summaries,
-        "note":"Per-variant counters cover the whole-song candidate; only listed bars are used."}}
+        "note":"MIDI routing is evaluated inside the listed bars only; inventory counts cover the source MIDI. Legacy candidates use the full grid."}}
     return result
 

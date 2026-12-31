@@ -155,7 +155,7 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
             if role not in INSTRUMENTS:continue
             # If the optional phrase-focus mode has selected another family,
             # do not insert new instrumental hits into its phrase.
-            lead=getattr(route,"lead_by_bar",{}).get(i) or getattr(route,"phrase_leads",{}).get(i//4)
+            lead=getattr(route,"lead_by_bar",{}).get(i) or getattr(route,"phrase_focus_by_bar",{}).get(i) or getattr(route,"phrase_leads",{}).get(i//4)
             if lead and lead!=role:continue
             rows=family[role];times=times_by_role[role];k=bisect_right(times,e[0]+.008)
             if k>=len(rows):continue
@@ -274,7 +274,8 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
         end=None
         for j in range(i,len(measures)):
             bar=measures[j]
-            if j in blocked or bar.start_sec>=limit-EPS:break
+            mask=getattr(route,"routing_mask",None)
+            if j in blocked or bar.start_sec>=limit-EPS or (mask is not None and bar.measure_idx not in mask):break
             span=bar.end_sec-bar.start_sec
             safe_limit=limit
             if following:safe_limit=min(safe_limit,following[0]-gap_for(bar,course))

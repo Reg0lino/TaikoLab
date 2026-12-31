@@ -9,6 +9,10 @@ def explicit_spec(rule, inherited):
     mode=getattr(rule,"midi_routing_mode","inherit")
     if mode=="inherit":return inherited
     if mode=="legacy":return None
+    if mode=="adjust":
+        patch=getattr(rule,"midi_routing_adjustment",None)
+        if patch is None:raise ValueError("Section MIDI adjustment is missing. Open Section & Sources.")
+        return patch.resolve(inherited)
     spec=getattr(rule,"midi_routing",None)
     if spec is None:raise ValueError("A section uses MIDI track routing but has no track selection. Open Section & Sources and select tracks.")
     return spec
@@ -23,12 +27,17 @@ def routing_zones(overrides,slots,difficulty,rule_difficulty=None):
         sec=next((x for x in overrides.sections if x.start_sec<=t<x.end_sec),None)
         spec=overrides.midi_routing
         if sec is not None:
-            spec=explicit_spec(sec,spec)
             rule=sec.difficulty_rules.get(difficulty)
             if rule is None and rule_difficulty:rule=sec.difficulty_rules.get(rule_difficulty)
             if rule is None and (rule_difficulty or difficulty)=="ura" and overrides.include_ura:
                 rule=sec.difficulty_rules.get("oni")
-            if rule is not None:spec=explicit_spec(rule,spec)
+            # An independent course selection (or legacy mode) does not
+            # depend on a stale/missing shared adjustment.
+            if rule is not None and rule.midi_routing_mode in ("tracks","legacy"):
+                spec=explicit_spec(rule,spec)
+            else:
+                spec=explicit_spec(sec,spec)
+                if rule is not None:spec=explicit_spec(rule,spec)
         if spec is None:key=None
         else:
             payload=spec.model_dump()
