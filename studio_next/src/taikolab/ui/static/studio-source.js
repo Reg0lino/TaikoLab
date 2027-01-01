@@ -65,7 +65,18 @@
       primary:song.primary_roles?.length?(song.fallback==="when_primary_absent"?"fallback":"only"):"blend",
       unsupported:"",savedRoles:[...song.authorization.roles]}};
   }
-  const api={roles,defaults,activeRoles,compile,restore};
+  function inspectTracks(inventory,route,{query="",family="all",visibility="all"}={}){
+    const search=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return (inventory?.tracks||[]).map(track=>{
+      const selected=!!route?.selected_ids?.includes(track.id);
+      const weight=selected?(route.role_weights?.[track.role]??100)*(route.track_weights?.[track.id]??100)/100:0;
+      return {track,selected,weight};
+    }).filter(({track,selected,weight})=>
+      (family==="all"||track.role===family)&&
+      (visibility==="all"||(visibility==="selected"&&selected)||(visibility==="active"&&weight>0)||(visibility==="excluded"&&!weight))&&
+      search.every(token=>[track.name,track.role,track.id,"channel "+track.channel].join(" ").toLowerCase().includes(token)));
+  }
+  const api={roles,defaults,activeRoles,compile,restore,inspectTracks};
   root.TaikoStudioSource=api;
   if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

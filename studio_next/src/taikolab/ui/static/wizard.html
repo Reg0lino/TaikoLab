@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/static/control-mapping.css?v=2" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=2" />
 <style id="sourceRecoveryVisibility">#sourceRecoveryPanel[hidden]{display:none!important}</style>
-  <link rel="stylesheet" href="/static/studio-builder.css?v=3" />
+  <link rel="stylesheet" href="/static/studio-builder.css?v=4" />
 </head>
 <body class="wizard-page" data-theme="taiko-dark" data-scale="100">
   <main class="wizard-layout">
@@ -293,7 +293,10 @@
               <details open><summary title="Expand to inspect and adjust MIDI rhythmic inclusion. No audio or grid changes.">Instrument inclusion weights</summary>
                 <div id="midiRoleWeights"></div>
               </details>
-              <details><summary title="Expand to inspect and adjust MIDI rhythmic inclusion. No audio or grid changes.">Individual MIDI tracks / channel weights</summary><div id="midiInventoryRows"></div></details></div>
+              <details><summary title="Expand to inspect and adjust MIDI rhythmic inclusion. No audio or grid changes.">Individual MIDI tracks / channel weights</summary><div class="studio-track-filters"><input id="studioTrackSearch" type="search" placeholder="Find track, family or channel…" title="Filter the displayed tracks only; selection and weights do not change." aria-label="Search MIDI tracks">
+<select id="studioTrackFamily" title="Filter display by detected instrument family." aria-label="Filter MIDI family"><option value="all">All families</option><option value="drums">Drums</option><option value="bass">Bass</option><option value="guitar">Guitar</option><option value="keys">Keys / synth</option><option value="vocals">Vocals</option><option value="percussion">Percussion</option><option value="other">Other</option></select>
+<select id="studioTrackVisibility" title="Filter tracks by selection and effective inclusion; does not edit any track." aria-label="Filter track selection"><option value="all">All tracks</option><option value="active">Active</option><option value="selected">Selected</option><option value="excluded">Excluded / zero</option></select>
+<button type="button" id="studioTrackClear" title="Clear display filters, without changing routing.">Clear</button></div><div id="studioTrackCount" class="hint" role="status"></div><div id="midiInventoryRows"></div></details></div>
 
 </section><div class="studio-stack"><section class="studio-card "><h2 class="workbench-heading orange">Source behavior</h2>
 <div class="studio-fields studio-two studio-source-engine">
@@ -899,8 +902,8 @@
   <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
   <script src="/static/studio-builder.js?v=2"></script>
-  <script src="/static/studio-source.js?v=1"></script>
-  <script src="/static/wizard.js?v=studio-b2c"></script>
+  <script src="/static/studio-source.js?v=2"></script>
+  <script src="/static/wizard.js?v=studio-b2c-b2d"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
   <script src="/static/recovery.js?v=1"></script>

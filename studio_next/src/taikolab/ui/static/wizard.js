@@ -1476,7 +1476,7 @@ function restoreWizardSession() {
     setWizardCourseSpeeds({target_highway_speed:Number(document.getElementById("highwaySpeedInput").value)},Boolean(session.workspaceId));
   for (const [id, value] of Object.entries(session.selects || {})) {
     // Migrate the pre-13H experimental selection once, then retain user's choices.
-    if (id.startsWith("studioSource") || id === "workspaceSelect" || (id === "alignmentEngineSelect" && !session.alignmentDefaultVersion)) continue;
+    if (id.startsWith("studioSource") || id.startsWith("studioTrack") || id === "workspaceSelect" || (id === "alignmentEngineSelect" && !session.alignmentDefaultVersion)) continue;
     const control = document.getElementById(id);
     if (control instanceof HTMLSelectElement && typeof value === "string" && [...control.options].some((o) => o.value === value)) {
       control.value = value;
@@ -1666,6 +1666,7 @@ function paintMidiRouting(){
   blend.disabled=!midiInventoryResult;blend.value=midiRoutingDraft?.blend_mode||"simultaneous";
   midiDevelopmentControls("midiRouting",midiRoutingDraft,!midiInventoryResult);
   if(!midiInventoryResult){
+    document.getElementById("studioTrackCount").textContent="";
     toggle.disabled=!midiRoutingEnabled;paintMidiRoutingStatus();return;
   }
   const result=midiInventoryResult;
@@ -1685,6 +1686,7 @@ function paintMidiRouting(){
     const input=document.createElement("input");input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(value);input.title=title;input.style.width="68px";
     const label=document.createElement("span");label.className="mono";label.textContent=value+"%";
     input.addEventListener("input",()=>{label.textContent=input.value+"%";change(Number(input.value));routingChanged();});
+    input.addEventListener("change",paintMidiRouting);
     wrap.append(input,label);return wrap;
   };
   for(const role of Object.keys(midiRoleNames)){
@@ -1699,18 +1701,32 @@ function paintMidiRouting(){
     row.append(label,weightControl(midiRoutingDraft.role_weights[role]??100,"Family inclusion after duplicate attacks are combined. 0 excludes this family.",v=>midiRoutingDraft.role_weights[role]=v));
     roles.append(row);
   }
-  for(const t of result.tracks){
-    const row=document.createElement("div");row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:4px 0;border-top:1px solid #333;align-items:center";
+  const filters={query:document.getElementById("studioTrackSearch").value,
+    family:document.getElementById("studioTrackFamily").value,visibility:document.getElementById("studioTrackVisibility").value};
+  const filtered=TaikoStudioSource.inspectTracks(result,midiRoutingDraft,filters);
+  const total=TaikoStudioSource.inspectTracks(result,midiRoutingDraft);
+  document.getElementById("studioTrackCount").textContent=filtered.length+" of "+total.length+" tracks shown · "+total.filter(t=>t.weight>0).length+" weighted selections"+(midiRoutingEnabled?"":" · routing off");
+  for(const {track:t,weight} of filtered){
+    const row=document.createElement("div");row.className="studio-track-row";
     const label=document.createElement("label");label.style.cssText="display:flex;align-items:center;gap:4px;overflow-wrap:anywhere";
     const cb=document.createElement("input");cb.type="checkbox";cb.title="Include or exclude this exact MIDI track and channel.";cb.checked=midiRoutingDraft.selected_ids.includes(t.id);
     cb.addEventListener("change",()=>{
       const ids=new Set(midiRoutingDraft.selected_ids);if(cb.checked)ids.add(t.id);else ids.delete(t.id);
       midiRoutingDraft.selected_ids=[...ids];routingChanged();paintMidiRouting();
     });
-    const name=document.createElement("span");name.textContent=t.name+" · "+midiRoleForTrack(t);
+    const name=document.createElement("span");name.textContent=t.name;
+    const detail=document.createElement("small");detail.className="studio-track-detail";
+    detail.textContent=midiRoleNames[midiRoleForTrack(t)]+" · Ch "+t.channel+" · "+t.note_count+" attacks";
+    const text=document.createElement("span");text.className="studio-track-name";text.append(name,detail);
     name.title="Track "+(t.track_index+1)+", channel "+t.channel+" · "+t.note_count+" attacks";
-    label.append(cb,name);
-    row.append(label,weightControl(midiRoutingDraft.track_weights[t.id]??100,"Track inclusion is applied before combined family inclusion.",v=>midiRoutingDraft.track_weights[t.id]=v));
+    label.append(cb,text);
+    const effective=document.createElement("span");effective.className="studio-track-effective";effective.textContent=weight.toFixed(0)+"%";
+    effective.title="Nominal combined track and family inclusion before duplicate merging, thresholds and density.";
+    const weightWidget=weightControl(midiRoutingDraft.track_weights[t.id]??100,"Track inclusion is applied before combined family inclusion.",v=>{
+      midiRoutingDraft.track_weights[t.id]=v;
+      effective.textContent=((midiRoutingDraft.selected_ids.includes(t.id)?v*(midiRoutingDraft.role_weights[t.role]??100)/100:0)).toFixed(0)+"%";
+    });
+    row.append(label,weightWidget,effective);
     panel.append(row);
   }
   paintMidiRoutingStatus();
@@ -1720,6 +1736,14 @@ function bindMidiDevelopment(prefix,handler){TaikoProfiles.bindMidiDevelopment(p
 
 function setupMidiRouting(){
   setupStudioSource();
+  document.getElementById("studioTrackSearch").addEventListener("input",paintMidiRouting);
+  for(const id of ["studioTrackFamily","studioTrackVisibility"])document.getElementById(id).addEventListener("change",paintMidiRouting);
+  document.getElementById("studioTrackClear").addEventListener("click",()=>{
+    document.getElementById("studioTrackSearch").value="";
+    document.getElementById("studioTrackFamily").value="all";
+    document.getElementById("studioTrackVisibility").value="all";
+    paintMidiRouting();
+  });
   bindMidiDevelopment("midiRouting",(field,value)=>{if(!midiRoutingDraft)return;midiRoutingDraft[field]=value;routingChanged();});
   document.getElementById("midiRoutingBlend").addEventListener("change",e=>{if(!midiRoutingDraft)return;midiRoutingDraft.blend_mode=e.target.value;routingChanged();paintMidiRouting();});
   document.getElementById("midiRoutingPreset").addEventListener("change",e=>{
