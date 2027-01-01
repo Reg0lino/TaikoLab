@@ -284,8 +284,9 @@ class StudioWindow(QMainWindow):
         self.scope_label=label("");self.scope_label.setWordWrap(True);rl.addWidget(self.scope_label)
         self.splitter.addWidget(left);self.splitter.addWidget(right);self.splitter.setStretchFactor(0,3);self.splitter.setStretchFactor(1,2);self.splitter.setSizes([860,510])
         self.setStatusBar(QStatusBar());self.statusBar().showMessage("Draft only. No chart or workspace files are changed.")
-        self.preview_panel=PreviewPanel(self._source_settings,self)
+        self.preview_panel=PreviewPanel(self._source_settings,self,source_data=lambda:self.draft.data if self.draft else None)
         self.tabs.addTab(self.preview_panel,"Chart Preview")
+        self.tabs.currentChanged.connect(lambda index: self.preview_panel.audition.pause() if index!=1 else None)
         self.preview_panel.busyChanged.connect(self._preview_busy)
         self.preview_panel.accepted.connect(self._preview_accepted)
         self.preview_panel.status.connect(self.statusBar().showMessage)
@@ -332,6 +333,7 @@ class StudioWindow(QMainWindow):
         if path:self._scan(path,True)
 
     def _scan(self,path,workspace):
+        self.preview_panel.audition.pause()
         self.centralWidget().setEnabled(False);self.progress.show()
         self.progress.setEnabled(True);self.statusBar().showMessage("Scanning MIDI and verifying available alignment…")
         self.worker=ScanThread(path,workspace,self)
@@ -473,4 +475,5 @@ class StudioWindow(QMainWindow):
         if self.worker is not None or self.preview_panel.worker is not None:
             self.statusBar().showMessage("Please wait for the current operation to finish.");event.ignore();return
         if not self._confirm_discard():event.ignore();return
+        self.preview_panel.audition.pause()
         self.settings.setValue("geometry",self.saveGeometry());event.accept()
