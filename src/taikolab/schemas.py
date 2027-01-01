@@ -6,6 +6,7 @@ from enum import IntEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
+from taikolab.source_arrangement import SourceArrangementSettings
 
 DrumClass = Literal["kick", "snare", "hihat", "tom", "crash", "ride", "unknown"]
 DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
@@ -474,6 +475,7 @@ class ChartControlSettings(BaseModel):
 
 
 class SongOverrides(ChartControlSettings):
+    source_arrangement: SourceArrangementSettings | None = None
     editor_append_tag: str = ""
     schema_version: str = "1.0"
     song_id: str

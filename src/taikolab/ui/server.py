@@ -18,7 +18,9 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from taikolab.source_arrangement import SourceArrangementSettings, preflight_new_song, draft_midi_migration
+from taikolab.arranger.rhythm_print import RhythmPrintRequest
 
 from taikolab.arranger.engine import arrange_song
 from taikolab.arranger.chart_rebuild import rebuild_locked_chart
@@ -201,6 +203,20 @@ class SaveAsSongRequest(BaseModel):
 class SongEditorExportRequest(BaseModel):
     overrides: SongOverrides
     chart_snapshot: TaikoChart
+
+
+class RhythmPrintPreviewRequest(SongEditorExportRequest):
+    request: RhythmPrintRequest
+
+
+class RhythmPrintApplyRequest(RhythmPrintPreviewRequest):
+    preview_token: str
+
+
+class SourceMigrationRequest(BaseModel):
+    overrides: SongOverrides
+    blend_override: str | None = None
+    development_strength: int = Field(default=0,strict=True,ge=0,le=100)
 
 
 class LockedRebuildRequest(BaseModel):
@@ -1153,8 +1169,15 @@ def create_app() -> FastAPI:
         try:
             songs_dir = normalize_songs_directory(Path(songs_dir_value))
             chart_controls = ChartControlSettings.model_validate(payload.get("chart_controls") or {})
+            source_arrangement = (SourceArrangementSettings.model_validate(payload["source_arrangement"])
+                                  if payload.get("source_arrangement") is not None else None)
             routing = chart_controls.midi_routing
-            if routing is not None:
+            if source_arrangement is not None:
+                if midi_src is None:
+                    raise ValueError("Source arrangement requires a MIDI file.")
+                from taikolab.ingest.midi_tracks import scan_midi
+                preflight_new_song(source_arrangement,scan_midi(midi_src))
+            elif routing is not None:
                 if midi_src is None:
                     raise ValueError("MIDI routing requires a MIDI file.")
                 from taikolab.ingest.midi_tracks import scan_midi
@@ -1348,6 +1371,7 @@ def create_app() -> FastAPI:
                 artist=artist,
                 editor_append_tag=version_tag if append_version else "",
                 preset="taiko_auto",
+                source_arrangement=source_arrangement,
                 **controls_dump,
             )
             (song_dir / "overrides.json").write_text(
@@ -2290,6 +2314,62 @@ def create_app() -> FastAPI:
             "audio_path": str(document.audio_path) if document.audio_path else None,
             "candidate_audio_paths": [str(path) for path in document.candidate_audio_paths],
         }
+
+    def _source_workspace(song_id, overrides):
+        storage_id(song_id)
+        if overrides.song_id != song_id:
+            raise ValueError("Source edit request does not match the workspace song.")
+        cfg=load_config(overrides.preset)
+        folder=cfg.song_dir(song_id)
+        if folder.resolve().parent!=cfg.song_dir("placeholder").parent.resolve():
+            raise ValueError("Invalid workspace.")
+        path=folder/"analysis.json"
+        if not path.is_file():
+            raise HTTPException(404,"Cached analysis not found; source editing requires a generated song.")
+        analysis=SongAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+        if analysis.song_id!=song_id:
+            raise ValueError("Cached analysis belongs to a different song.")
+        return analysis,cfg,folder
+
+    @app.post("/api/songs/{song_id}/source-arrangement/migration-draft")
+    def source_migration_draft_api(song_id: str, req: SourceMigrationRequest):
+        from taikolab.arranger.midi_routing import references
+        try:
+            _,_,folder=_source_workspace(song_id,req.overrides)
+            data=references(folder)
+            draft=draft_midi_migration(req.overrides,data["sha256"],data["tracks"],
+                                       blend_override=req.blend_override,development_strength=req.development_strength)
+            return {"source_arrangement":draft.model_dump(mode="json"),
+                    "warnings":["This is an explicit source-selection draft, not an equivalent legacy chart.",
+                                "Legacy development, phrasing, sustain and handoff controls are not migrated.",
+                                "Section adjustments become complete source snapshots; legacy settings are retained."]}
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    @app.post("/api/songs/{song_id}/rhythm-print/preview")
+    def rhythm_print_preview_api(song_id: str, req: RhythmPrintPreviewRequest):
+        from taikolab.arranger.rhythm_print import preview_midi_rhythm_print
+        from dataclasses import asdict
+        try:
+            analysis,cfg,_=_source_workspace(song_id,req.overrides)
+            apply_chart_controls_to_config(cfg,req.overrides)
+            result=preview_midi_rhythm_print(analysis,cfg,req.overrides,req.chart_snapshot,req.request)
+            return {"preview_token":result.token,"changes":[asdict(c) for c in result.changes],"report":result.report}
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    @app.post("/api/songs/{song_id}/rhythm-print/apply")
+    def rhythm_print_apply_api(song_id: str, req: RhythmPrintApplyRequest):
+        from taikolab.arranger.rhythm_print import apply_midi_rhythm_print
+        try:
+            analysis,cfg,_=_source_workspace(song_id,req.overrides)
+            apply_chart_controls_to_config(cfg,req.overrides)
+            chart,overrides,report=apply_midi_rhythm_print(analysis,cfg,req.overrides,req.chart_snapshot,
+                                                         req.request,req.preview_token)
+            _validate_manual_rolls(chart)
+            return {"chart":chart.model_dump(),"overrides":overrides.model_dump(),"report":report}
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,str(exc)) from exc
 
     @app.post("/api/songs/{song_id}/rebuild-locked")
     def rebuild_locked_api(song_id: str, req: LockedRebuildRequest):

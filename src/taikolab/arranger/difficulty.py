@@ -1199,6 +1199,13 @@ def build_course(
     source_scopes: CourseSourceScopes | None = None,
 ) -> ChartDifficulty:
     """Build normally, or opt in to resolved song/course/section source intent."""
+    saved_source_arrangement=False
+    if overrides is not None and overrides.source_arrangement is not None:
+        if source_intent is not None or source_scopes is not None or development_strength:
+            raise ValueError("Do not combine saved source arrangement with explicit builder intent arguments.")
+        from taikolab.source_arrangement import saved_build_inputs
+        overrides,source_intent,source_scopes,development_strength=saved_build_inputs(overrides,difficulty,rule_difficulty)
+        saved_source_arrangement=True
     if source_scopes is not None and source_intent is None:
         raise ValueError("Scoped source intent requires an explicit song intent.")
     if source_intent is not None:
@@ -1222,7 +1229,8 @@ def build_course(
                 raise ValueError("Scoped source intent requires matching nonempty source and output bar grids.")
             zones=resolve_course_zones(source_intent,source_scopes,overrides.sections,slots)
             if development_strength and not any(z.intent.fidelity=="develop" for z in zones):
-                raise ValueError("Development strength requires at least one develop scope.")
+                if saved_source_arrangement:development_strength=0
+                else:raise ValueError("Development strength requires at least one develop scope.")
         return _build_course_core(analysis,slots,difficulty,cfg,overrides,base_slots,rule_difficulty,
                                   repair_manual_rolls=repair_manual_rolls,audit=audit,
                                   source_intent=source_intent,development_strength=development_strength,intent_zones=zones)

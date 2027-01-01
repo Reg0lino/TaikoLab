@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from math import isclose, isfinite
+from fractions import Fraction
 
 from taikolab.arranger.difficulty import build_course
 from taikolab.arranger.quantizer import MeasureSlot, build_base_and_warped_slots
@@ -47,6 +48,25 @@ def _replace_section_measures(old, rebuilt, mask):
         for pos in balloon_positions(rebuilt.measures)
     ]
     return rebuilt
+
+
+def _check_scoped_source_spacing(old, rebuilt, mask, minimum_gap_ms):
+    """A scoped edit cannot create a new unsafe edge with unchanged notes."""
+    def attacks(course):
+        for m in course.measures:
+            for j,n in enumerate(m.notes):
+                if n in (1,2,3,4):
+                    f=Fraction(j,len(m.notes))
+                    yield (m.measure_idx,f,m.start_sec+float(f)*(m.end_sec-m.start_sec))
+    prior={(bar,f) for bar,f,_ in attacks(old)}
+    previous=None
+    for bar,f,t in attacks(rebuilt):
+        if previous is not None:
+            a,af,at=previous
+            if ((a in mask)!=(bar in mask) and t-at<minimum_gap_ms/1000-1e-8
+                    and ((a,af) not in prior or (bar,f) not in prior)):
+                raise ValueError("Source section rebuild creates a too-close hit at a selection boundary; expand the selection.")
+        previous=bar,f,t
 
 
 def rebuild_locked_chart(
@@ -166,6 +186,9 @@ def rebuild_locked_chart(
             })
         if section_ranges is not None:
             rebuilt = _replace_section_measures(old, rebuilt, masks[old.difficulty])
+            if ov.source_arrangement is not None:
+                _check_scoped_source_spacing(old,rebuilt,masks[old.difficulty],
+                    cfg.hori.min_gap_ms_for(ov.course_sources.get(old.difficulty,old.difficulty)))
             from .roll_spacing import enforce as enforce_roll_spacing
             before_counts = dict(zip(balloon_positions(rebuilt.measures), rebuilt.balloon_counts))
             scope_indices = {i for i, m in enumerate(rebuilt.measures) if m.measure_idx in masks[old.difficulty]}
