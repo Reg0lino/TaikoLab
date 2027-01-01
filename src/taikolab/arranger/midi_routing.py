@@ -95,9 +95,14 @@ def select_events(data,spec,bar_position,thresholds=lambda *_:0.0,window_for_bar
         rows=list(_quota(groups,track_weight))
         rec["after_track_weight"]=len(rows)
         families[role].extend(rows)
+    return _finish_family_selection(families,spec.role_weights,report,window_for_bar)
+
+
+def _finish_family_selection(families,role_weights,report,window_for_bar):
+    """Shared existing family deduplication and quota, after track selection."""
     chosen=[]
     for role,rows in families.items():
-        weight=spec.role_weights.get(role,100)/100
+        weight=role_weights.get(role,100)/100
         groups=defaultdict(list)
         for score,row,event,bar,track_weight in _merge_family_attacks(rows,role):
             report[row["id"]]["family_unique"]+=1
@@ -106,6 +111,102 @@ def select_events(data,spec,bar_position,thresholds=lambda *_:0.0,window_for_bar
             chosen.append((row,role,weight*track_weight,event))
             report[row["id"]]["weighted"]+=1
     return sorted(chosen,key=lambda x:(x[3]["time_sec"],x[0]["id"],x[3]["pitch"])),report
+
+def select_intent_events(
+    data, intent, bar_position, thresholds=lambda *_:0.0,
+    window_for_bar=lambda bar:bar//4,
+):
+    """Opt-in source intent candidate selection on the existing MIDI clock.
+
+    Activity is resolved per bar before track/family quota. The usual
+    quota windows are independent. Returns (events, track_report, activity).
+    This is a selection-only entry point: no fidelity, blend, phrase lead,
+    timing, chart construction or persistence operation is performed here.
+    """
+    from taikolab.source_intent import SourceIntentV1
+    from taikolab.source_intent_resolver import (
+        EvidencePresence, InventoryTrack, SourceInventory, resolve_source_activity,
+    )
+
+    intent=SourceIntentV1.model_validate(intent)
+    sha=data["sha256"]
+    tracks=data["tracks"]
+    # Validate all identities once before scanning attacks. Exact selections
+    # must match this inventory even if no eligible attack is found.
+    inventory=SourceInventory(sha256=sha,tracks=tuple(
+        InventoryTrack(track_id=row["id"],role=row["role"]) for row in tracks
+    ))
+    resolve_source_activity(intent,(),inventory=inventory)
+    role_weights={w.role:w.percent for w in intent.role_weights}
+    track_weights={w.track_id:w.percent for w in intent.track_weights}
+
+    report={}
+    prepared=[]
+    presence=defaultdict(list)
+    for row in tracks:
+        tid=row["id"];role=source_role(row)
+        authorized=intent.authorization.permits(role,track_id=tid,source_sha256=sha)
+        weight=intent.nominal_inclusion(role,track_id=tid,source_sha256=sha)
+        track_weight=track_weights.get(tid,100)/100
+        rec={"name":row["name"],"role":role,"weight_pct":round(weight*100,2),
+             "source_attacks":len(row["events"]),"eligible":0,"after_activity":0,
+             "after_track_weight":0,"family_unique":0,"weighted":0,
+             "authorization":"not_authorized" if not authorized else
+                             "zero_weight" if weight<=0 else "authorized"}
+        report[tid]=rec
+        if weight<=0:
+            continue
+        groups=defaultdict(list)
+        bars=set()
+        for event in row["events"]:
+            loc=bar_position(event["time_sec"])
+            if loc is None:
+                continue
+            bar,beat=loc
+            if role not in ("drums","percussion") and event["velocity"]/127<thresholds(role,event["time_sec"]):
+                continue
+            groups[window_for_bar(bar)].append(
+                (_attack_score(role,event,beat),row,event,bar,track_weight)
+            )
+            bars.add(bar)
+            rec["eligible"]+=1
+        identity=EvidencePresence(role=role,track_id=tid,source_sha256=sha)
+        for bar in bars:
+            presence[bar].append(identity)
+        if groups:
+            prepared.append((tid,role,track_weight,groups))
+
+    # Resolve distinct identities, not individual attacks. Reuse identical
+    # activity combinations instead of revalidating on every bar.
+    cache={}
+    active_by_bar={}
+    activity=[]
+    for bar,identities in sorted(presence.items()):
+        key=tuple(identities)
+        if key not in cache:
+            cache[key]=resolve_source_activity(intent,key,inventory=inventory)
+        resolved=cache[key]
+        active_by_bar[bar]={p.track_id for p in resolved.active}
+        activity.append({"bar":bar,"status":resolved.status,
+                         "active_roles":list(resolved.active_roles),
+                         "active_track_ids":[p.track_id for p in resolved.active],
+                         "eligible_leads":list(resolved.eligible_leads),
+                         "rejected_identities":dict(resolved.rejected)})
+
+    families=defaultdict(list)
+    for tid,role,track_weight,groups in prepared:
+        filtered={}
+        for window,entries in groups.items():
+            rows=[item for item in entries if tid in active_by_bar[item[3]]]
+            if rows:
+                filtered[window]=rows
+                report[tid]["after_activity"]+=len(rows)
+        rows=list(_quota(filtered,track_weight))
+        report[tid]["after_track_weight"]=len(rows)
+        families[role].extend(rows)
+    chosen,report=_finish_family_selection(families,role_weights,report,window_for_bar)
+    return chosen,report,activity
+
 
 def phrase_focus_leads(by_slot,window_for_bar=lambda bar:bar//4):
     """Choose at most one lead per four-bar phrase, based on evidence coverage.
