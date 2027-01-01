@@ -1,4 +1,5 @@
-﻿.venv/
+﻿# Python environments and caches
+.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -8,16 +9,17 @@ __pycache__/
 dist/
 build/
 
-# Personal source audio/MIDI and generated song workspaces/charts
+# Personal sources and generated song workspaces
 /incoming_midi/
 /workspace/
 
-# Machine-specific editor and wizard settings
+# Machine-specific configuration
 /.vscode/
-configs/wizard_settings.json
-configs/wizard_settings.json.tmp
+/configs/wizard_settings.json
+/configs/source_browse_folders.json
+/configs/source_library_roots.json
 
-# Local secrets, logs, backups, and transient scripts
+# Local secrets and temporary files
 .env
 .env.*
 !.env.example
@@ -28,67 +30,55 @@ configs/wizard_settings.json.tmp
 Thumbs.db
 .DS_Store
 
-# Managed bootstrap & deployment artifacts
+# Managed bootstrap and deployment
 /.tools/
 /.python/
 /.uv-cache/
 /deployment-logs/
-/.taikolab-managed-venv
-/.taikolab-edition
 /deployment-backups/
 /staging-for-delete/
+/.taikolab-managed-venv
+/.taikolab-edition
 
-# Optional legacy UI launchers
+# Optional legacy launchers
 /scripts/run_ui.ps1
 /scripts/run_wizard.ps1
 
-songs_to_download.txt
+# Local assets and lists
+/src/taikolab/ui/static/assets/mario.png
+/songs_to_download.txt
 
-# Local development and patch backups
+# Development patches and recovery copies
 /.taikolab_patch_backup/
-
-# Local handover notes and scratch documentation
-githubcopilotmem.md
-
-# Local-only asset
-src/taikolab/ui/static/assets/mario.png
-
-# Local release announcement draft
-/releasedraft1.txt
-
-# Local one-off patch scripts (archive these outside the repository)
+/_patch_backups/
 /Apply_*.ps1
 /Fix_*.ps1
 /Prepare_*.ps1
-
-# Local alignment benchmark results
-/alignment_benchmarks/
 /Apply_TaikoLab_*
 /Fix_TaikoLab_*
-
-# Dated development documentation
-/TaikoLab_CHANGELOG_*.md
-/TaikoLab_NEXT_SESSION_HANDOVER_*.md
-
-# Local one-off maintenance scripts
 /Audit_TaikoLab_*
 /Migrate_TaikoLab_*
-/_patch_backups/
+
+# Local research
+/alignment_benchmarks/
 /logs/alignment-research/
+/logs/vocal-duration-audit/
 /TaikoLab_Alignment_Research_*.py
-/Apply_TaikoLab_*.py
-
-# checklist
-12-28 checklist.html
-TaikoLab-Branch-regression-checklist.txt
-/configs/source_browse_folders.json
-TaikoLab_Sprint14E-14G_Test_Checklist.md
-
-
-/12-28 checklist.html
-
+/TaikoLab_Vocal_Duration_Audit.py
 /TaikoLab_Odd_Meter_Inventory.txt
 
-/TaikoLab_PreBatch_Master_Test_Checklist.md
+# Local development documentation
+/dev_notes/
+/githubcopilotmem.md
+/releasedraft1.txt
+/TaikoLab_CHANGELOG_*.md
+/TaikoLab_NEXT_SESSION_HANDOVER_*.md
+/TaikoLab_TODO_*.md
 /NEXT_SESSION_PROMPT.md
+
+# Historical regression checklists
+/12-28 checklist.html
+/TaikoLab-Branch-regression-checklist.txt
 /TaikoLab_Branch_Regression_Checklist.md
+/TaikoLab_Sprint14E-14G_Test_Checklist.md
+/TaikoLab_PreBatch_Master_Test_Checklist.md

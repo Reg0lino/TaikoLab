@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$OutputPath,
     [ValidateSet("Standard", "ML")]
     [string]$Edition = "Standard"
@@ -67,6 +67,9 @@ try {
         ".python",
         ".uv-cache",
         "deployment-logs",
+        "dev_notes",
+        "_patch_backups",
+        "logs",
         "/XF",
         "Apply_*.ps1",
         "Fix_*.ps1",
@@ -79,6 +82,8 @@ try {
         ".env",
         ".env.*",
         "wizard_settings.json",
+        "source_library_roots.json",
+        "source_browse_folders.json",
         "songs_to_download.txt",
         "HANDOVER.md",
         "githubcopilotmem.md",
