@@ -99,3 +99,10 @@
 .wizard-page .studio-course-rules .course-matrix .inline-check{font-size:12px!important}
 .wizard-page .studio-card .studio-route-field:has(input:disabled){color:var(--muted)}
 .wizard-page .studio-card .studio-route-field:has(input:disabled) span{color:var(--muted)}
+
+.wizard-page .studio-source-engine label{display:grid;gap:4px;color:var(--text);font-weight:600;min-width:0}
+.wizard-page .studio-source-engine select{width:100%;min-width:0}
+.wizard-page .studio-source-effective{border-left:2px solid var(--workbench-blue);padding:6px 8px;margin:7px 0;color:#a8caed;font-size:12px}
+.wizard-page .studio-source-effective[data-warning="true"]{border-color:#f0a04e;color:#f0b879}
+.wizard-page .studio-development-quick{max-width:340px;margin:6px 0 8px;padding:6px 8px;border:1px solid var(--border);background:var(--surface-alt)}
+.wizard-page .studio-development-quick input[type="range"]{max-width:240px}
