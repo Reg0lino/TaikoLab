@@ -34,6 +34,9 @@ class SourceIntentAdjustment(_IntentValue):
     role_weights: tuple[RoleWeight, ...] | None = None
     track_weights: tuple[TrackWeight, ...] | None = None
     fidelity: RhythmicFidelity | None = None
+    development_strength: Percent | None = None
+    phrase_awareness: Percent | None = None
+    sustain_rolls: Percent | None = None
 
     def resolve(self, inherited: SourceIntentV1 | None) -> SourceIntentV1:
         if inherited is None:
@@ -59,6 +62,9 @@ class SourceIntentAdjustment(_IntentValue):
             result[field] = tuple(merged.values())
         if data.get("blend", parent.blend) != "adaptive_handoff" and "handoff_support" not in data:
             result["handoff_support"] = 0
+        if parent.fidelity == "develop" and data.get("fidelity", parent.fidelity) != "develop":
+            for key in ("development_strength","phrase_awareness","sustain_rolls"):
+                if key not in data:result[key]=0
         result.update(data)
         return SourceIntentV1.model_validate(result)
 

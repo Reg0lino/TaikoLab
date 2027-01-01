@@ -105,7 +105,7 @@ class SourceIntentV1(_IntentValue):
     Fidelity describes creative permission after source selection:
     preserve = no intentional rhythmic invention or optional revoicing;
     revoice = may change flexible colors without adding/moving/removing hits;
-    develop = may add source-anchored material within pattern/safety limits.
+    develop = may add source-anchored material and explicitly enabled sustain rolls within safety limits.
     None promises a one-to-one final chart or overrides quantization,
     playability, existing edits or alignment locks.
     """
@@ -120,11 +120,17 @@ class SourceIntentV1(_IntentValue):
     role_weights: tuple[RoleWeight, ...] = ()
     track_weights: tuple[TrackWeight, ...] = ()
     fidelity: RhythmicFidelity = "preserve"
+    # None inherits the existing course/song development budget.
+    development_strength: Percent | None = None
+    phrase_awareness: Percent = 0
+    sustain_rolls: Percent = 0
 
     @model_validator(mode="after")
     def validate_intent(self) -> SourceIntentV1:
         if self.handoff_support and self.blend != "adaptive_handoff":
             raise ValueError("Handoff support requires adaptive handoff blend")
+        if self.fidelity != "develop" and (self.development_strength or self.phrase_awareness or self.sustain_rolls):
+            raise ValueError("Rhythmic development, phrase awareness and sustain rolls require develop fidelity")
         roles = set(self.authorization.roles)
         for name in ("primary_roles", "lead_roles"):
             values = getattr(self, name)

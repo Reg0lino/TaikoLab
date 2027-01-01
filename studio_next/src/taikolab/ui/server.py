@@ -217,6 +217,7 @@ class SourceMigrationRequest(BaseModel):
     overrides: SongOverrides
     blend_override: str | None = None
     development_strength: int = Field(default=0,strict=True,ge=0,le=100)
+    carry_expression: bool = False
 
 
 class LockedRebuildRequest(BaseModel):
@@ -2316,10 +2317,12 @@ def create_app() -> FastAPI:
             _,_,folder=_source_workspace(song_id,req.overrides)
             data=references(folder)
             draft=draft_midi_migration(req.overrides,data["sha256"],data["tracks"],
-                                       blend_override=req.blend_override,development_strength=req.development_strength)
+                                       blend_override=req.blend_override,development_strength=req.development_strength,
+                                       carry_expression=req.carry_expression)
             return {"source_arrangement":draft.model_dump(mode="json"),
                     "warnings":["This is an explicit source-selection draft, not an equivalent legacy chart.",
-                                "Legacy development, phrasing, sustain and handoff controls are not migrated.",
+                                ("Active development, phrase awareness, sustain and handoff settings are carried into the new engine; output may differ. Inactive settings remain in the original route."
+                                 if req.carry_expression else "Legacy development, phrasing, sustain and handoff controls are not migrated."),
                                 "Section adjustments become complete source snapshots; legacy settings are retained."]}
         except (ValueError,OSError) as exc:
             raise HTTPException(422,str(exc)) from exc

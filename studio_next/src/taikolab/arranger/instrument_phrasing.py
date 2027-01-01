@@ -5,10 +5,10 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from statistics import median
 
-def index_tracks(events):
+def index_tracks(events,*,all_roles=False):
     groups=defaultdict(list)
     for e in events:
-        if e[2] in ("bass","keys","guitar"):
+        if all_roles or e[2] in ("bass","keys","guitar"):
             groups[e[5]].append(e)
     result={}
     for tid,rows in groups.items():
@@ -35,7 +35,7 @@ def describe(index,e,beat,lo,hi):
     stable=bool(gaps) and sum(abs(g-median(gaps))<=.12 for g in gaps)/len(gaps)>=.66
     if held>=1.25:kind="sustain"
     elif len(local)<3:kind="sparse"
-    elif len(gaps)>=3 and fast>=.66 and motion>=.66:kind="melodic_run"
+    elif len(gaps)>=3 and fast>=.66 and motion>=.66 and e[2] not in ("drums","percussion"):kind="melodic_run"
     elif same>=.55 and stable:kind="repeated_groove"
     elif motion>=.40:kind="moving_riff"
     else:kind="rhythmic_groove"

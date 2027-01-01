@@ -746,7 +746,7 @@ def _build_course_core(
                     raise ValueError("Source-intent revoice changed rhythm or protected note type.")
                 if tuple(m.notes)!=before:
                     report_trace[i]={"engine":"source_patterns"}
-        if develop_bars and development_strength:
+        if develop_bars and midi_route.instrument_development:
             before_development=[tuple(m.notes) for m in measures]
             instrument_stats = develop_instruments(
                 measures,slots,plans,midi_route,
@@ -859,7 +859,8 @@ def _build_course_core(
             sustain_stats=develop_sustains(measures,slots,midi_route,
                 (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
                 overrides,effective_rule_diff,difficulty,min_roll=cfg.hori.min_roll_duration_sec,
-                gap_for=required_gap)
+                gap_for=required_gap,
+                protected=(protected_fills | {i for i,s in enumerate(source_slots) if s.midi_triplet_evidence}) if source_intent is not None else ())
         except Exception as exc:
             for m,notes in zip(measures,snapshot):m.notes=notes
             sustain_stats={"status":"error_rolled_back","error":str(exc)}
@@ -897,6 +898,7 @@ def _build_course_core(
                             for i in range(len(measures))],
                 "boundary_quantization_rejections":midi_route.intent_boundary_rejections,
                 "development_strength":development_strength,
+                "expression_by_bar":[{"bar":i+1,**v} for i,v in midi_route.expression_by_bar.items()],
                 "development_roles":["drums","bass","guitar","keys","vocals","percussion","other"],
                 "development_courses":["easy","normal","hard","oni","ura"],
                 "legacy_creative_passes":"disabled",

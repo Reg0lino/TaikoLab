@@ -83,23 +83,34 @@ def preflight_new_song(settings,scan):
         resolve_source_activity(result.intent,(),inventory=inventory)
 
 
-def draft_midi_migration(overrides,inventory_sha256,tracks,*,blend_override=None,development_strength=0):
+def draft_midi_migration(overrides,inventory_sha256,tracks,*,blend_override=None,development_strength=0,carry_expression=False):
     """Explicit draft, not a parity guarantee or automatic migration."""
     from taikolab.source_intent_compat import project_midi_route
     from taikolab.arranger.section_routing import explicit_spec
     if overrides.midi_routing is None:
         raise ValueError("Legacy aggregate follow rules cannot be migrated exactly; select verified MIDI tracks first.")
-    if blend_override not in (None,"simultaneous","phrase_focus"):
-        raise ValueError("Choose simultaneous or phrase focus for migration.")
+    supported=(None,"simultaneous","phrase_focus","adaptive_handoff") if carry_expression else (None,"simultaneous","phrase_focus")
+    if blend_override not in supported:
+        raise ValueError("Choose a supported blend for migration.")
     if type(development_strength) is not int or not 0<=development_strength<=100:
         raise ValueError("Development strength must be an integer from 0 to 100.")
+    if carry_expression and development_strength:
+        raise ValueError("Choose either saved expression settings or an explicit development strength, not both.")
     def convert(route):
         if route is None:raise ValueError("Legacy-only section routing requires an explicit MIDI source choice.")
         p=project_midi_route(route,inventory_sha256=inventory_sha256,tracks=tracks)
         intent=p.intent
         blend=blend_override or intent.blend
-        if blend not in ("simultaneous","phrase_focus"):
+        if blend not in supported:
             raise ValueError("Adaptive handoff cannot be migrated yet; explicitly choose a supported blend.")
+        if carry_expression:
+            active=bool(route.instrument_development or route.sustain_rolls)
+            return SourceIntentV1.model_validate({**intent.model_dump(),"blend":blend,
+                "fidelity":"develop" if active else "preserve",
+                "development_strength":route.instrument_development if active else 0,
+                "phrase_awareness":route.instrument_phrasing if active else 0,
+                "sustain_rolls":route.sustain_rolls if active else 0,
+                "handoff_support":route.handoff_support if blend=="adaptive_handoff" else 0})
         return SourceIntentV1.model_validate({**intent.model_dump(),"blend":blend,
                  "fidelity":"develop" if development_strength else "preserve"})
     song=convert(overrides.midi_routing)

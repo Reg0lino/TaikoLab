@@ -287,8 +287,8 @@ class RouteContext:
             self.source_intent=source_intent
             self.handoff_support=source_intent.handoff_support
             self.instrument_development=development_strength
-            self.instrument_phrasing=0
-            self.sustain_rolls=0
+            self.instrument_phrasing=source_intent.phrase_awareness
+            self.sustain_rolls=source_intent.sustain_rolls
         self.handoff_sections=[(x.start_sec,x.end_sec) for x in overrides.sections]
         self.routing_mask = None if routing_mask is None else set(routing_mask)
         output=output_slots or slots
@@ -360,6 +360,19 @@ class RouteContext:
                     event={**event,"duration_sec":min(event["duration_sec"],max(0.,end-event["time_sec"]))}
                     clipped.append((row,role,weight,event))
                 self.events=clipped
+        if source_intent is not None:
+            # Resolved settings apply on the same bar ownership as selection.
+            self.expression_by_bar={}
+            for i in range(len(slots)):
+                local=self.intent_by_bar[i].intent if hasattr(self,"intent_by_bar") else source_intent
+                develop=local.fidelity=="develop"
+                self.expression_by_bar[i]={
+                    "development_strength":(development_strength if local.development_strength is None else local.development_strength) if develop else 0,
+                    "phrase_awareness":local.phrase_awareness if develop else 0,
+                    "sustain_rolls":local.sustain_rolls if develop else 0}
+            self.instrument_development=max((v["development_strength"] for v in self.expression_by_bar.values()),default=0)
+            self.instrument_phrasing=max((v["phrase_awareness"] for v in self.expression_by_bar.values()),default=0)
+            self.sustain_rolls=max((v["sustain_rolls"] for v in self.expression_by_bar.values()),default=0)
         if self.routing_mask is not None:
             clipped=[]
             for row,role,weight,event in self.events:

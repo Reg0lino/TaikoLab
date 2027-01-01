@@ -147,8 +147,10 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
     events=_events(route,warp)
     anchors=_source_anchors(measures,slots,route,events)
     awareness=int(getattr(route,"instrument_phrasing",0) or 0)/100
+    max_awareness=awareness
+    scoped_expression=getattr(route,"expression_by_bar",None) if unified else None
     from .instrument_phrasing import index_tracks,describe,pocket_bonus,phrase_colors,next_pitch_change
-    tracked=index_tracks(events) if awareness else {}
+    tracked=index_tracks(events,all_roles=unified) if awareness else {}
     phrase_kinds=Counter()
     applied_kinds=Counter()
     report["phrase_awareness_pct"]=round(awareness*100)
@@ -166,6 +168,11 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                             for name in ("double","triple","quad","stream")}
     for i,m in enumerate(measures):
         p=plans[i]
+        if scoped_expression is not None:
+            if not scoped_expression[i]["development_strength"]:
+                rejects["development_disabled"]+=1;continue
+            awareness=scoped_expression[i]["phrase_awareness"]/100
+        else:awareness=max_awareness
         if i in protected or getattr(m,"free_timing",False) or getattr(p,"free_timing",False) or getattr(p,"is_blast_zone",False):
             rejects["protected"]+=1;continue
         if getattr(slots[i],"midi_triplet_evidence",False) or tuple(m.notes)!=tuple(baseline[i]):
@@ -204,6 +211,10 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                 k0=bisect_right(bounds,t+EPS)
                 lo=bounds[k0-1] if k0 else measures[0].start_sec
                 hi=bounds[k0] if k0<len(bounds) else measures[-1].end_sec
+                if unified and hasattr(route,"intent_by_bar"):
+                    zone=route.intent_by_bar[i]
+                    lo=max(lo,measures[zone.start].start_sec)
+                    hi=min(hi,measures[zone.stop-1].end_sec)
                 info=describe(tracked,e,beat,lo,hi)
                 phrase_kinds[info["kind"]]+=1
                 if awareness>=.5 and info["kind"]=="sustain":
@@ -238,6 +249,13 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                         score+=awareness*(pocket_bonus(info,role,n,step,beat,(t-m.start_sec)/beat)+.12*(int(next_pitch_change(tracked,e,hi))-int(e[4]!=nxt[4])))
                         if awareness>=.5:
                             colors=phrase_colors(info,role,anchor,n,course,next_pitch_change(tracked,e,hi))
+                            if unified:
+                                from .source_patterns import choose_pattern
+                                seed="".join("D" if x in (1,3) else "K" for x in [anchor,*colors])
+                                chosen=choose_pattern(seed,[True]+[False]*(n-1),
+                                    float(getattr(p,"groove_triple_complexity",.25)),
+                                    float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1))
+                                colors=[1 if c=="D" else 2 for c in chosen[1:]]
                     options[i].append((score,role,f,grid,expanded,fractions,new,colors,kind))
                     if not awareness:break
         if not options[i]:rejects["no_safe_source_pocket"]+=1
@@ -252,6 +270,9 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
             debt=.5
             family_debt.clear()
             previous_zone=phrase[0]
+        if scoped_expression is not None:
+            # Phrase windows cannot cross a source-intent zone.
+            strength=scoped_expression[bars[0]]["development_strength"]
         budget=min(len(bars),(COURSE_PHRASE_BUDGET if unified else {"hard":2,"oni":3,"ura":4})[course])*strength/100+debt
         count=min(len(bars),floor(budget+EPS));debt=budget-count
         remaining={}
@@ -319,14 +340,18 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
     report["phrase_applied"]=dict(applied_kinds)
     return report
 
-def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_roll=.35,gap_for=None):
+def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_roll=.35,gap_for=None,*,protected=()):
     strength=int(getattr(route,"sustain_rolls",0) or 0)
     report={"strength":strength,"eligible":0,"created":0,"examples":[],"rejections":{}}
     if not strength or course not in ("easy","normal","hard"):return {**report,"status":"disabled"}
     rejects=Counter();events=_events(route,warp)
     times=[e[0] for e in events]
     anchors=_source_anchors(measures,slots,route,events)
-    blocked=_manual_bars(overrides,actual_course)|_roll_bars(measures)
+    scoped_expression=getattr(route,"expression_by_bar",None)
+    zones=getattr(route,"intent_by_bar",None)
+    blocked=_manual_bars(overrides,actual_course)|_roll_bars(measures)|set(protected)
+    if scoped_expression is not None:
+        blocked.update(i for i,v in scoped_expression.items() if not v["sustain_rolls"])
     blocked|={i for i,m in enumerate(measures) if getattr(m,"free_timing",False)}
     bounds=_boundaries(overrides)
     gap_for=gap_for or (lambda m,c:{"easy":.30,"normal":.25,"hard":.18}[c])
@@ -341,6 +366,7 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
             # or the first explicit section boundary. Never consume other hits.
             k=bisect_right(times,e[0]+.008)
             limit=min(e[1],measures[-1].end_sec)
+            if zones is not None:limit=min(limit,measures[zones[i].stop-1].end_sec)
             if k<len(times):limit=min(limit,times[k])
             next_boundary=bisect_right(bounds,t+EPS)
             if next_boundary<len(bounds):limit=min(limit,bounds[next_boundary]-EPS)
@@ -348,7 +374,12 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
             candidates.append((i,f,t,code,e,limit))
     report["eligible"]=len(candidates)
     debt=.5
+    previous_zone=None
     for i,f,t,code,e,limit in candidates:
+        if zones is not None and zones[i].start!=previous_zone:
+            debt=.5
+            previous_zone=zones[i].start
+        if scoped_expression is not None:strength=scoped_expression[i]["sustain_rolls"]
         debt+=strength/100
         if debt<1-EPS:continue
         debt-=1
