@@ -12,7 +12,7 @@ from typing import Iterable, Literal
 from pydantic import Field, model_validator
 
 from taikolab.source_intent import (
-    _IntentValue, RhythmicFidelity, RoleWeight, SourceBlend, SourceFallback,
+    _IntentValue, Percent, RhythmicFidelity, RoleWeight, SourceBlend, SourceFallback,
     SourceIntentV1, SourceRole, SourceSHA, TrackID, TrackWeight,
 )
 
@@ -30,6 +30,7 @@ class SourceIntentAdjustment(_IntentValue):
     fallback: SourceFallback | None = None
     blend: SourceBlend | None = None
     lead_roles: tuple[SourceRole, ...] | None = None
+    handoff_support: Percent | None = None
     role_weights: tuple[RoleWeight, ...] | None = None
     track_weights: tuple[TrackWeight, ...] | None = None
     fidelity: RhythmicFidelity | None = None
@@ -56,6 +57,8 @@ class SourceIntentAdjustment(_IntentValue):
             merged = {row[key]: row for row in result[field]}
             merged.update((row[key], row) for row in rows)
             result[field] = tuple(merged.values())
+        if data.get("blend", parent.blend) != "adaptive_handoff" and "handoff_support" not in data:
+            result["handoff_support"] = 0
         result.update(data)
         return SourceIntentV1.model_validate(result)
 

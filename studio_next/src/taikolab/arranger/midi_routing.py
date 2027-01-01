@@ -67,6 +67,21 @@ def _merge_family_attacks(rows,role):
             cluster.append(hit)
         if cluster:yield merged(cluster)
 
+def _eligible_attacks(row,role,track_weight,bar_position,thresholds,window_for_bar,rec):
+    """Common evidence scan for both route formats, before any quota."""
+    groups=defaultdict(list)
+    bars=set()
+    for event in row["events"]:
+        loc=bar_position(event["time_sec"])
+        if loc is None:continue
+        bar,beat=loc
+        if role not in ("drums","percussion") and event["velocity"]/127<thresholds(role,event["time_sec"]):
+            continue
+        groups[window_for_bar(bar)].append((_attack_score(role,event,beat),row,event,bar,track_weight))
+        bars.add(bar)
+        rec["eligible"]+=1
+    return groups,bars
+
 def select_events(data,spec,bar_position,thresholds=lambda *_:0.0,window_for_bar=lambda bar:bar//4):
     """Apply per-track inclusion, union family attacks, then apply family quota."""
     if spec.sha256!=data["sha256"]:
@@ -83,15 +98,7 @@ def select_events(data,spec,bar_position,thresholds=lambda *_:0.0,window_for_bar
              "family_unique":0,"weighted":0}
         report[tid]=rec
         if weight<=0:continue
-        groups=defaultdict(list)
-        for event in row["events"]:
-            loc=bar_position(event["time_sec"])
-            if loc is None:continue
-            bar,beat=loc
-            if role not in ("drums","percussion") and event["velocity"]/127<thresholds(role,event["time_sec"]):
-                continue
-            groups[window_for_bar(bar)].append((_attack_score(role,event,beat),row,event,bar,track_weight))
-            rec["eligible"]+=1
+        groups,_=_eligible_attacks(row,role,track_weight,bar_position,thresholds,window_for_bar,rec)
         rows=list(_quota(groups,track_weight))
         rec["after_track_weight"]=len(rows)
         families[role].extend(rows)
@@ -156,20 +163,7 @@ def select_intent_events(
         report[tid]=rec
         if weight<=0:
             continue
-        groups=defaultdict(list)
-        bars=set()
-        for event in row["events"]:
-            loc=bar_position(event["time_sec"])
-            if loc is None:
-                continue
-            bar,beat=loc
-            if role not in ("drums","percussion") and event["velocity"]/127<thresholds(role,event["time_sec"]):
-                continue
-            groups[window_for_bar(bar)].append(
-                (_attack_score(role,event,beat),row,event,bar,track_weight)
-            )
-            bars.add(bar)
-            rec["eligible"]+=1
+        groups,bars=_eligible_attacks(row,role,track_weight,bar_position,thresholds,window_for_bar,rec)
         identity=EvidencePresence(role=role,track_id=tid,source_sha256=sha)
         for bar in bars:
             presence[bar].append(identity)
@@ -208,7 +202,7 @@ def select_intent_events(
     return chosen,report,activity
 
 
-def phrase_focus_leads(by_slot,window_for_bar=lambda bar:bar//4):
+def phrase_focus_leads(by_slot,window_for_bar=lambda bar:bar//4,preferred_for_window=lambda _:()):
     """Choose at most one lead per four-bar phrase, based on evidence coverage.
     A family's track count does not contribute to lead selection.
     """
@@ -222,6 +216,8 @@ def phrase_focus_leads(by_slot,window_for_bar=lambda bar:bar//4):
     previous_window=None
     for window,families in sorted(windows.items()):
         scores={role:sum(bars.values()) for role,bars in families.items()}
+        preferred={r:v for r,v in scores.items() if r in preferred_for_window(window)}
+        scores=preferred or scores
         lead=max(scores,key=lambda r:(scores[r],r=="drums",r))
         # Avoid rapid lead hopping when two families have similar evidence.
         predecessor=(window[0],window[1]-1) if isinstance(window,tuple) else window-1
@@ -288,7 +284,8 @@ class RouteContext:
             self.requested={"source_intent":source_intent.model_dump(mode="json"),
                             "instrument_development":development_strength}
             self.blend_mode=source_intent.blend
-            self.handoff_support=0
+            self.source_intent=source_intent
+            self.handoff_support=source_intent.handoff_support
             self.instrument_development=development_strength
             self.instrument_phrasing=0
             self.sustain_rolls=0
@@ -446,12 +443,15 @@ class RouteContext:
             by_slot[loc].append((p,row["id"],"drums",replace(cand,priority=p)))
         fused={}
         window_for_bar=getattr(self,"window_for_bar",lambda bar:bar//4)
-        if hasattr(self,"intent_by_bar"):
-            focus={k:v for k,v in by_slot.items()
-                   if self.intent_by_bar[k[0]].intent.blend=="phrase_focus"}
-            self.phrase_leads=phrase_focus_leads(focus,window_for_bar)
+        intent=getattr(self,"source_intent",None)
+        zones=getattr(self,"intent_by_bar",None)
+        if zones is not None:
+            focus={k:v for k,v in by_slot.items() if zones[k[0]].intent.blend=="phrase_focus"}
+            self.phrase_leads=phrase_focus_leads(focus,window_for_bar,
+                lambda w:zones[w[0]].intent.lead_roles)
         else:
-            self.phrase_leads=phrase_focus_leads(by_slot,window_for_bar) if getattr(self,"blend_mode","simultaneous")=="phrase_focus" else {}
+            self.phrase_leads=phrase_focus_leads(by_slot,window_for_bar,
+                lambda _:intent.lead_roles if intent else ()) if getattr(self,"blend_mode","simultaneous")=="phrase_focus" else {}
         self.phrase_focus_by_bar={i:self.phrase_leads[window_for_bar(i)] for i in range(len(slots)) if window_for_bar(i) in self.phrase_leads}
         self.lead_by_bar={}
         self.handoff_kinds={}
@@ -459,9 +459,35 @@ class RouteContext:
         if getattr(self,"blend_mode","simultaneous")=="adaptive_handoff":
             from .adaptive_handoff import select
             by_slot,self.lead_by_bar,self.handoff_kinds,self.handoff_report=select(
-                by_slot,slots,getattr(self,"handoff_sections",()),getattr(self,"handoff_support",0))
+                by_slot,slots,getattr(self,"handoff_sections",()),getattr(self,"handoff_support",0),
+                preferred_roles=intent.lead_roles if intent else ())
+        elif zones is not None:
+            from .adaptive_handoff import select
+            partitions=defaultdict(dict)
+            for loc,options in by_slot.items():
+                partitions[zones[loc[0]].start][loc]=options
+            mixed={}
+            reports=[]
+            for start,local in sorted(partitions.items()):
+                zone=zones[start]
+                if zone.intent.blend!="adaptive_handoff":
+                    mixed.update(local)
+                    continue
+                chosen,leads,kinds,report=select(local,slots,support=zone.intent.handoff_support,
+                    groups=[list(range(zone.start,zone.stop))],preferred_roles=zone.intent.lead_roles)
+                mixed.update(chosen)
+                self.lead_by_bar.update(leads)
+                self.handoff_kinds.update(kinds)
+                reports.append({"first_bar":zone.start+1,"last_bar":zone.stop,**report})
+            by_slot=mixed
+            if reports:self.handoff_report={"zones":reports}
         for loc,options in by_slot.items():
             lead=self.phrase_focus_by_bar.get(loc[0])
+            local_intent=zones[loc[0]].intent if zones is not None else intent
+            if local_intent is not None and local_intent.blend=="simultaneous" and local_intent.lead_roles:
+                # Only collisions are influenced: do not remove other attacks.
+                options=[(score*(1.18 if role in local_intent.lead_roles else .90),tid,role,cand)
+                         for score,tid,role,cand in options]
             if lead is not None:
                 options=[(score*(1.18 if role==lead else .90),tid,role,cand)
                          for score,tid,role,cand in options]
@@ -523,7 +549,7 @@ class RouteContext:
                      "inventory_counts":"whole MIDI",
                      "candidate_and_retained_counts":"routing scope, before manual edits"},
 
-            "handoff":{**getattr(self,"handoff_report",{}),"retained_by_kind":dict(retained_kind)} if getattr(self,"blend_mode","simultaneous")=="adaptive_handoff" else None,
+            "handoff":{**getattr(self,"handoff_report",{}),"retained_by_kind":dict(retained_kind)} if getattr(self,"blend_mode","simultaneous")=="adaptive_handoff" or getattr(self,"handoff_report",{}) else None,
             "families":families,"phrase_leads":[{"first_bar":(i[0]+4*i[1]+1 if isinstance(i,tuple) else 4*i+1),"role":role} for i,role in sorted(getattr(self,"phrase_leads",{}).items())],
             "tracks":{
             key:{**row,"primary_candidates":candidate[key],"retained_source_anchors":retained[key]}

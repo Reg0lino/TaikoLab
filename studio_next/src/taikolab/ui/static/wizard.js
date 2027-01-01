@@ -70,7 +70,7 @@ function updateArrangementMode(){
     lockedBaseline=collectChartControls();
   }
   const noExistingUra=locked&&!lockedTarget.overrides.include_ura;
-  for(const el of document.querySelectorAll(".course-matrix tbody tr td:last-child input,.course-matrix tbody tr td:last-child select,.course-matrix tbody tr td:last-child button"))el.disabled=noExistingUra;
+  for(const el of document.querySelectorAll(".course-matrix tbody tr:not([data-studio-hori]) td:last-child input,.course-matrix tbody tr:not([data-studio-hori]) td:last-child select,.course-matrix tbody tr:not([data-studio-hori]) td:last-child button"))el.disabled=noExistingUra;
 }
 function changedStudioValues(before,after){
   const result={};
@@ -280,7 +280,7 @@ async function selectWorkspace(value,{initial=false,explicitDraft=""}={}){
     document.getElementById("arrangementBuildMode").value="full";
     if(song){
       clearWorkspaceFields();
-      for(const el of document.querySelectorAll(".course-matrix tbody tr td:last-child input,.course-matrix tbody tr td:last-child select,.course-matrix tbody tr td:last-child button"))el.disabled=false;
+      for(const el of document.querySelectorAll(".course-matrix tbody tr:not([data-studio-hori]) td:last-child input,.course-matrix tbody tr:not([data-studio-hori]) td:last-child select,.course-matrix tbody tr:not([data-studio-hori]) td:last-child button"))el.disabled=false;
       resetStudioControlsToDefaults();
       const fullTitle=overrides.title||chart?.title||summary.title||"";
       document.getElementById("titleInput").value=baseSongTitle(fullTitle,overrides.editor_append_tag);
@@ -333,7 +333,6 @@ let wizardState = {
   builtinProfiles: {},
   building: false,
   directories: {},
-  edition: "Standard",
 };
 
 const WIZARD_SESSION_KEY = "taikolab-wizard-session-v1";
@@ -573,7 +572,6 @@ async function loadWizardSettings() {
     const res = await fetch("/api/wizard/state");
     if (!res.ok) return;
     const data = await res.json();
-    wizardState.edition = data.edition === "ML" ? "ML" : "Standard";
     const apiKeyInput = document.getElementById("apiKeyInput");
     if (apiKeyInput) {
       apiKeyInput.value = "";
@@ -588,8 +586,6 @@ async function loadWizardSettings() {
       songsInput.value = typeof data.songs_dir === "string" ? data.songs_dir : "";
     }
     if (data.scene_preset) document.getElementById("scenePresetSelect").value = data.scene_preset;
-    if (data.ingest_mode) document.getElementById("ingestModeSelect").value = data.ingest_mode;
-    if (data.demucs_model) document.getElementById("demucsModelSelect").value = data.demucs_model;
     document.getElementById("musicLibraryRoot").value=data.source_libraries?.music||"";
     document.getElementById("scoreLibraryRoot").value=data.source_libraries?.scores||"";
     wizardState.directories = {
@@ -607,27 +603,25 @@ async function loadWizardSettings() {
     console.error("Failed to load wizard settings:", err);
   } finally {
     restoreWizardSession();
-    configurePipelineEdition();
-  }
-}
-
-function configurePipelineEdition() {
-  const isMl = wizardState.edition === "ML";
-  document.getElementById("mlPipelineOptions")?.classList.toggle("hidden", !isMl);
-  document.getElementById("standardPipelineNotice")?.classList.toggle("hidden", isMl);
-  if (!isMl) {
-    const mode = document.getElementById("ingestModeSelect");
-    const model = document.getElementById("demucsModelSelect");
-    if (mode) mode.value = "cpu_hpss";
-    if (model) model.value = "htdemucs";
   }
 }
 
 function updateWizardProfileDetails() {
   const key = document.getElementById("sliderProfileSelect").value;
-  TaikoProfiles.detail(document.getElementById("wizardProfileDetails"), key,
-    wizardState.builtinProfileInfo || {},
-    TaikoProfiles.resolve(key, wizardState.builtinProfiles || {}, wizardState.profiles || {}));
+  const host = document.getElementById("wizardProfileDetails");
+  const info = wizardState.builtinProfileInfo || {};
+  const profile = TaikoProfiles.resolve(key, wizardState.builtinProfiles || {}, wizardState.profiles || {});
+  TaikoProfiles.detail(host, key, info, profile);
+  if (profile) {
+    const recipe = TaikoProfiles.profileRecipe(key, info, profile);
+    const rows = host.querySelectorAll(".profile-stats");
+    if (recipe && rows.length) {
+      const stats = rows[rows.length - 1];
+      stats.textContent = stats.textContent.replace(/^ONI · .*? · Density /, "ONI · MIDI track routing · Density ");
+    } else if (recipe === null && rows.length > 1) {
+      rows[0].textContent = "Course source rules";
+    }
+  }
 }
 function populateProfiles() {
   const sel = document.getElementById("sliderProfileSelect");
@@ -1528,14 +1522,16 @@ function paintMidiRoutingStatus(){
   const el=document.getElementById("midiRoutingStatus"), toggle=document.getElementById("chkMidiTrackRouting");
   if(!el||!toggle)return;
   toggle.checked=midiRoutingEnabled;
+  const courseRules=document.getElementById("studioCourseSourceRules");
+  if(courseRules)courseRules.hidden=midiRoutingEnabled;
   if(!midiInventoryResult){
-    el.textContent=midiRoutingEnabled?"Scan required for saved track routing.":"Legacy rhythm source controls active.";return;
+    el.textContent=midiRoutingEnabled?"Scan required for saved track routing.":"Course source rules active.";return;
   }
   if(midiRoutingNeedsReview){el.textContent="MIDI changed — review tracks and adjust a selection/weight, or turn routing off.";return;}
-  if(!midiRoutingEnabled){el.textContent="Legacy source controls active. Enable track routing or adjust a track to use this list.";return;}
+  if(!midiRoutingEnabled){el.textContent="Course source rules active. Enable individual track routing to use MIDI track weights.";return;}
   const rows=midiInventoryResult.tracks.filter(t=>midiRoutingDraft?.selected_ids.includes(t.id)&&
     (midiRoutingDraft.role_weights[midiRoleForTrack(t)]??100)>0&&(midiRoutingDraft.track_weights[t.id]??100)>0);
-  el.textContent=rows.length+" active track(s) · replaces legacy follow modes for this build. Weights apply to unique family attacks before density limits.";
+  el.textContent=rows.length+" active track(s) · individual track routing active for every course. Weights apply to unique family attacks before density limits.";
 }
 function paintMidiRouting(){
   const panel=document.getElementById("midiInventoryRows");
@@ -1574,7 +1570,7 @@ function paintMidiRouting(){
     const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:4px";
     const label=document.createElement("label");
     const members=result.tracks.filter(t=>midiRoleForTrack(t)===role);
-    const cb=document.createElement("input");cb.type="checkbox";cb.checked=members.every(t=>midiRoutingDraft.selected_ids.includes(t.id));
+    const cb=document.createElement("input");cb.type="checkbox";cb.title="Include or exclude every track in this instrument family.";cb.checked=members.every(t=>midiRoutingDraft.selected_ids.includes(t.id));
     cb.indeterminate=!cb.checked&&members.some(t=>midiRoutingDraft.selected_ids.includes(t.id));
     cb.addEventListener("change",()=>{const ids=new Set(midiRoutingDraft.selected_ids);for(const t of members)cb.checked?ids.add(t.id):ids.delete(t.id);midiRoutingDraft.selected_ids=[...ids];routingChanged();paintMidiRouting();});
     label.append(cb,document.createTextNode(" "+midiRoleNames[role]+" ("+members.length+")"));
@@ -1584,7 +1580,7 @@ function paintMidiRouting(){
   for(const t of result.tracks){
     const row=document.createElement("div");row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:4px 0;border-top:1px solid #333;align-items:center";
     const label=document.createElement("label");label.style.cssText="display:flex;align-items:center;gap:4px;overflow-wrap:anywhere";
-    const cb=document.createElement("input");cb.type="checkbox";cb.checked=midiRoutingDraft.selected_ids.includes(t.id);
+    const cb=document.createElement("input");cb.type="checkbox";cb.title="Include or exclude this exact MIDI track and channel.";cb.checked=midiRoutingDraft.selected_ids.includes(t.id);
     cb.addEventListener("change",()=>{
       const ids=new Set(midiRoutingDraft.selected_ids);if(cb.checked)ids.add(t.id);else ids.delete(t.id);
       midiRoutingDraft.selected_ids=[...ids];routingChanged();paintMidiRouting();
@@ -1770,12 +1766,6 @@ async function startBuild() {
     songs_dir: songsDir,
     alignment_engine: document.getElementById("alignmentEngineSelect")?.value || "automatic",
     reuse_alignment_cache: document.getElementById("chkReuseAlignmentCache")?.checked ?? true,
-    ingest_mode: wizardState.edition === "ML"
-      ? document.getElementById("ingestModeSelect").value
-      : "cpu_hpss",
-    demucs_model: wizardState.edition === "ML"
-      ? document.getElementById("demucsModelSelect").value
-      : "htdemucs",
     append_version: document.getElementById("chkAppendVersion").checked,
     version_tag: document.getElementById("titleAppendInput").value.trim(),
     chart_controls: collectChartControls(),

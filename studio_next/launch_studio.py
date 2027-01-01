@@ -7,6 +7,8 @@ import runpy
 root = Path(__file__).resolve().parent
 src = root / "src"
 os.chdir(root)
+# CPU-only analysis; WebView graphics acceleration is unaffected.
+os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
 os.environ["PYTHONPATH"] = str(src)
 sys.path.insert(0, str(src))
 import taikolab

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+
 try:
     import torch  # noqa: F401  # Load before numpy/soundfile on Windows to avoid c10.dll init clashes
 except Exception:
@@ -10,14 +13,12 @@ except Exception:
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from typing import Literal
 from uuid import uuid4
 
 import mido
 import numpy as np
 import soundfile as sf
 
-from taikolab.edition import get_install_edition
 from taikolab.ingest.alignment.artifact import (
     atomic_write_bytes, capture_artifact, fingerprint_file,
 )
@@ -26,12 +27,10 @@ from taikolab.ingest.stem_loader import (
     configure_runtime_threads,
     discover_song_files,
     get_audio_duration,
-    temporary_anchor_drums_wav,
     temporary_hpss_percussive_wav,
 )
 from taikolab.schemas import BeatEvent, DrumClass, DrumHit, OnsetEvent, SongAnalysis, TempoRegion
 
-IngestMode = Literal["cpu_hpss", "gpu_anchors", "gpu_full"]
 
 
 class AudioDecodeError(RuntimeError):
@@ -1708,15 +1707,12 @@ from taikolab.ingest.alignment.alignment_stage_cache import cache_beats, cache_h
 def _extract_audio_beats_for_sync(
     audio_path: Path,
     duration_sec: float,
-    device: str = "cuda",
+    device: str = "cpu",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Run Beat This! on demand for <75% rescue; returns (all_beats, downbeats)."""
     try:
         from taikolab.ingest.beat_tracker import track_beats_and_regions
-        from taikolab.ingest.stem_loader import is_pascal_or_older_gpu
-
-        eff_dev = "cpu" if (device == "cuda" and is_pascal_or_older_gpu()[0]) else device
-        beats, _ = track_beats_and_regions(audio_path, duration_sec, device=eff_dev)
+        beats, _ = track_beats_and_regions(audio_path, duration_sec, device="cpu")
         b_all = np.array(sorted(b.time_sec for b in beats), dtype=np.float64)
         b_db = np.array(sorted(b.time_sec for b in beats if b.is_downbeat), dtype=np.float64)
         return b_all, b_db
@@ -2864,28 +2860,11 @@ def _split_double_time_bars(
     return out
 
 
-def _detect_anchor_focus_times(
-    drums: list[DrumHit],
-    duration_sec: float,
-) -> list[float]:
-    core_times = sorted(h.time_sec for h in drums if h.drum_class in ("kick", "snare", "tom"))
-    if not core_times:
-        return [min(duration_sec * 0.15, 10.0), duration_sec * 0.5, max(0.0, duration_sec - 10.0)]
-    first_t = min(duration_sec - 6.0, core_times[0] + 6.0)
-    mid_t = core_times[len(core_times) // 2]
-    last_t = max(6.0, core_times[-1] - 6.0)
-    return [max(0.0, first_t), max(0.0, mid_t), max(0.0, last_t)]
-
-
 @cache_drums
 def _transcribe_real_drums_for_alignment(
     main_audio: Path,
     stems,
-    midi_drums: list[DrumHit],
     duration_sec: float,
-    effective_mode: IngestMode,
-    device: str,
-    demucs_model: str,
 ) -> list[DrumHit]:
     from taikolab.ingest.drum_dsp import extract_dsp_drum_hits
     from taikolab.ingest.drum_transcriber import run_adtof_transcription, transcribe_drums_hybrid
@@ -2908,33 +2887,6 @@ def _transcribe_real_drums_for_alignment(
         hpss_hits.sort(key=lambda h: h.time_sec)
         hpss_hits = snap_drum_hits_to_leading_edge(hpss_hits, hpss_wav)
 
-    if effective_mode == "gpu_anchors" and duration_sec >= 15.0:
-        try:
-            focus_times = _detect_anchor_focus_times(midi_drums, duration_sec)
-            with temporary_anchor_drums_wav(
-                main_audio,
-                focus_times=focus_times,
-                device=device,
-                model_name=demucs_model,
-            ) as (anchor_wav, anchor_intervals):
-                anchor_hits = transcribe_drums_hybrid(anchor_wav, has_isolated_drums=True, device="cpu")
-            in_anchor = [
-                h for h in anchor_hits
-                if any(s <= h.time_sec <= e for s, e in anchor_intervals)
-            ]
-            outside_anchor = [
-                h for h in hpss_hits
-                if not any(s <= h.time_sec <= e for s, e in anchor_intervals)
-            ]
-            combined = sorted(in_anchor + outside_anchor, key=lambda h: h.time_sec)
-            print(
-                f"[TaikoLab TabSync] Anchor drums: {len(in_anchor)} isolated Demucs hits + "
-                f"{len(outside_anchor)} HPSS hits."
-            )
-            return combined
-        except Exception as exc:
-            print(f"[TaikoLab TabSync] Anchor GPU Demucs skipped ({exc}); using CPU HPSS.")
-
     print(f"[TaikoLab TabSync] CPU HPSS percussive drum transcription: {len(hpss_hits)} hits (0 MB VRAM).")
     return hpss_hits
 
@@ -2946,10 +2898,6 @@ def import_midi_aligned(
     title: str | None = None,
     artist: str = "Unknown",
     manual_offset_sec: float | None = None,
-    device: str = "cuda",
-    use_stems: bool = False,
-    ingest_mode: IngestMode | None = None,
-    demucs_model: str = "htdemucs",
     gp_path: Path | None = None,
     musicxml_path: Path | None = None,
     edge_refine: bool = False,
@@ -2961,11 +2909,7 @@ def import_midi_aligned(
     if not midi_path.exists():
         raise FileNotFoundError(f"MIDI file not found: {midi_path}")
 
-    effective_mode: IngestMode = ingest_mode if ingest_mode is not None else ("gpu_full" if use_stems else "cpu_hpss")
-    if get_install_edition() != "ML":
-        effective_mode = "cpu_hpss"
-        device = "cpu"
-        use_stems = False
+    effective_mode = "cpu_hpss"
     configure_runtime_threads()
 
     raw_main_audio, stems = discover_song_files(song_dir)
@@ -2974,17 +2918,6 @@ def import_midi_aligned(
     # Verify the decoded duration before any alignment or arrangement starts.
     from taikolab.exporters.audio_duration_guard import check_decoded_duration
     check_decoded_duration(raw_main_audio, main_audio, duration)
-
-    effective_device = device
-    if manual_offset_sec is None and effective_mode == "gpu_full" and not stems.drums and duration >= 15.0:
-        try:
-            from taikolab.ingest.stem_loader import separate_stems_demucs
-
-            stems = separate_stems_demucs(song_dir, main_audio, device=effective_device, model_name=demucs_model)
-        except Exception as exc:
-            print(f"[TaikoLab TabSync] Demucs stem separation skipped ({exc}); falling back to CPU HPSS.")
-            if "cuda" in str(exc).lower():
-                effective_device = "cpu"
 
     parsed = _parse_midi_unified(midi_path)
     bars, drums, vocals, guitars, synth_guide = parsed
@@ -3063,11 +2996,7 @@ def import_midi_aligned(
         real_drums = _transcribe_real_drums_for_alignment(
             main_audio,
             stems,
-            drums,
             duration,
-            effective_mode,
-            effective_device,
-            demucs_model,
         )
         drum_stem = Path(stems.drums) if stems.drums else None
         align_flux = _extract_two_band_percussive_flux(
@@ -3098,7 +3027,7 @@ def import_midi_aligned(
         # <75% Multi-Pass Rescue: bring in Beat This! neural beats + Harmonic HPSS DTW + Wide-Rate Island Re-Solve
         if dp_res is not None and dp_pct < 0.75 and len(bars) >= 6:
             print(f"[TaikoLab TabSync] Initial DP lock {dp_pct * 100:.1f}% (<75%) -> running BeatThis! + Harmonic HPSS + Broken-Island rescue...")
-            bt_beats_arr, _ = _extract_audio_beats_for_sync(main_audio, duration, device=effective_device)
+            bt_beats_arr, _ = _extract_audio_beats_for_sync(main_audio, duration, device="cpu")
             harm_prior = _compute_harmonic_dtw_bar_prior(
                 main_audio, synth_guide, bars, duration, pre_rate=pre_rate, pre_lag=pre_lag
             )

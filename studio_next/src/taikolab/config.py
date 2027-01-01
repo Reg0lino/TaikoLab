@@ -137,10 +137,7 @@ def save_wizard_preferences(
     last_gp_directory: str | None = None,
     last_musicxml_directory: str | None = None,
     chart_controls: dict[str, object] | None = None,
-    use_demucs_stems: bool | None = None,
     append_version_tag: bool | None = None,
-    ingest_mode: str | None = None,
-    demucs_model: str | None = None,
     slider_profiles: dict[str, dict[str, object]] | None = None,
     hit_click_offset_ms: float | None = None,
     undo_history_limit: int | None = None,
@@ -155,6 +152,8 @@ def save_wizard_preferences(
     prefs_path = root_dir / "configs" / "wizard_settings.json"
     prefs_path.parent.mkdir(parents=True, exist_ok=True)
     preferences = load_wizard_preferences(root_dir)
+    for retired in ("use_demucs_stems", "ingest_mode", "demucs_model"):
+        preferences.pop(retired, None)
     if opentaiko_songs_dir is not None:
         preferences["opentaiko_songs_dir"] = opentaiko_songs_dir
     if last_audio_directory is not None:
@@ -168,14 +167,8 @@ def save_wizard_preferences(
     if chart_controls is not None:
         controls = ChartControlSettings.model_validate(chart_controls)
         preferences["chart_controls"] = controls.model_dump(exclude_none=True)
-    if use_demucs_stems is not None:
-        preferences["use_demucs_stems"] = bool(use_demucs_stems)
     if append_version_tag is not None:
         preferences["append_version_tag"] = bool(append_version_tag)
-    if ingest_mode is not None:
-        preferences["ingest_mode"] = ingest_mode
-    if demucs_model is not None:
-        preferences["demucs_model"] = demucs_model
     if slider_profiles is not None:
         preferences["slider_profiles"] = slider_profiles
     if hit_click_offset_ms is not None:

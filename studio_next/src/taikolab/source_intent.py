@@ -116,12 +116,15 @@ class SourceIntentV1(_IntentValue):
     fallback: SourceFallback = "never"
     blend: SourceBlend = "simultaneous"
     lead_roles: tuple[SourceRole, ...] = ()
+    handoff_support: Percent = 0
     role_weights: tuple[RoleWeight, ...] = ()
     track_weights: tuple[TrackWeight, ...] = ()
     fidelity: RhythmicFidelity = "preserve"
 
     @model_validator(mode="after")
     def validate_intent(self) -> SourceIntentV1:
+        if self.handoff_support and self.blend != "adaptive_handoff":
+            raise ValueError("Handoff support requires adaptive handoff blend")
         roles = set(self.authorization.roles)
         for name in ("primary_roles", "lead_roles"):
             values = getattr(self, name)

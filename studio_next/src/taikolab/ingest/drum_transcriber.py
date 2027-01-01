@@ -41,28 +41,19 @@ _GM_DRUM_MAP: dict[int, DrumClass] = {
 
 def run_adtof_transcription(drums_path: Path, device: str = "cpu") -> list[DrumHit]:
     """Run ADTOF-pytorch on a drum stem or mix and return DrumHit events."""
-    import torch
+    if device != "cpu":
+        raise ValueError("Studio drum transcription is CPU-only")
+    import os
+    os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
     from adtof_pytorch import transcribe_to_midi
-
-    chosen_device = device if (device == "cuda" and torch.cuda.is_available()) else "cpu"
 
     with ensure_wav_path(drums_path) as wav_path:
         with tempfile.NamedTemporaryFile(suffix=".mid", delete=False) as tmp_mid:
             mid_path = Path(tmp_mid.name)
         try:
             sig = inspect.signature(transcribe_to_midi)
-            kwargs: dict = {}
-            if "device" in sig.parameters:
-                kwargs["device"] = chosen_device
-            try:
-                transcribe_to_midi(str(wav_path), str(mid_path), **kwargs)
-            except RuntimeError as exc:
-                if chosen_device == "cuda" and "cuda" in str(exc).lower() and "device" in sig.parameters:
-                    print(f"[TaikoLab ADTOF] CUDA error ({exc}); retrying on CPU...")
-                    kwargs["device"] = "cpu"
-                    transcribe_to_midi(str(wav_path), str(mid_path), **kwargs)
-                else:
-                    raise
+            kwargs = {"device": "cpu"} if "device" in sig.parameters else {}
+            transcribe_to_midi(str(wav_path), str(mid_path), **kwargs)
             pm = pretty_midi.PrettyMIDI(str(mid_path))
         finally:
             mid_path.unlink(missing_ok=True)
@@ -88,7 +79,7 @@ def run_adtof_transcription(drums_path: Path, device: str = "cpu") -> list[DrumH
 def transcribe_drums_hybrid(
     drums_path: Path,
     has_isolated_drums: bool = True,
-    device: str = "cuda",
+    device: str = "cpu",
 ) -> list[DrumHit]:
     """Combine ADTOF classifications with 3-band DSP transients to fix missed double-kicks/slams."""
     adtof_hits = run_adtof_transcription(drums_path, device=device)

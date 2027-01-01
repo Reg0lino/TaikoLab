@@ -50,8 +50,8 @@ class IntentZone:
 def validate_build_intent(intent):
     if intent is None:
         raise ValueError("Legacy source shadow is not supported in a scoped SourceIntent build.")
-    if intent.blend not in ("simultaneous","phrase_focus") or intent.lead_roles:
-        raise ValueError("SourceIntent supports simultaneous and automatic phrase focus only; explicit leads and other blends are not yet wired.")
+    if intent.blend not in ("simultaneous","phrase_focus","adaptive_handoff"):
+        raise ValueError("SourceIntent supports simultaneous, phrase focus and adaptive handoff; other blends are not yet wired.")
 
 
 def resolve_course_zones(song,scopes,sections,slots):

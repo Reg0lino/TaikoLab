@@ -24,9 +24,6 @@ analysis = [
     "beat-this",
     "adtof-pytorch @ git+https://github.com/xavriley/ADTOF-pytorch.git",
 ]
-ml = [
-    "demucs==4.1.0",
-]
 ui = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",

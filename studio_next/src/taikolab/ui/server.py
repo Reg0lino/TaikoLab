@@ -833,9 +833,6 @@ def create_app() -> FastAPI:
     @app.get("/api/wizard/state")
     def get_wizard_state():
         cfg = load_config()
-        from taikolab.edition import get_install_edition
-
-        edition = get_install_edition(cfg.root_dir)
         prefs = load_wizard_preferences(cfg.root_dir)
         controls = prefs.get("chart_controls") or {}
         from taikolab.ui.source_folders import remembered_folder
@@ -851,9 +848,8 @@ def create_app() -> FastAPI:
             "musicxml_directory": remembered_folder(cfg.root_dir, workspace_root, "musicxml", prefs),
             "scene_preset": controls.get("scene_preset", "MARIO"),
             "chart_controls": controls,
-            "edition": edition,
-            "ingest_mode": "cpu_hpss" if edition != "ML" else prefs.get("ingest_mode", "cpu_hpss"),
-            "demucs_model": "htdemucs" if edition != "ML" else prefs.get("demucs_model", "htdemucs"),
+            "edition": "Standard",
+            "ingest_mode": "cpu_hpss",
             "append_version_tag": prefs.get("append_version_tag", False),
             "title_append_text": prefs.get("title_append_text", ""),
             "slider_profiles": prefs.get("slider_profiles", {}),
@@ -1402,18 +1398,6 @@ def create_app() -> FastAPI:
                 detail += "\nRecovery warning(s): " + "; ".join(recovery_errors)
             raise HTTPException(status_code=500, detail=detail) from exc
 
-        from taikolab.edition import get_install_edition
-
-        edition = get_install_edition(cfg.root_dir)
-        requested_mode = str(payload.get("ingest_mode", "cpu_hpss"))
-        requested_model = str(payload.get("demucs_model", "htdemucs"))
-        if edition == "ML":
-            ingest_mode = requested_mode if requested_mode in ("cpu_hpss", "gpu_anchors", "gpu_full") else "cpu_hpss"
-            demucs_model = requested_model if requested_model in ("htdemucs", "mdx_q") else "htdemucs"
-        else:
-            # Ignore stale browser sessions and old saved GPU preferences in Standard.
-            ingest_mode = "cpu_hpss"
-            demucs_model = "htdemucs"
         try:
             save_wizard_preferences(
                 cfg.root_dir,
@@ -1421,8 +1405,6 @@ def create_app() -> FastAPI:
                 # Source browse folders are persisted only by explicit Browse actions.
                 chart_controls={k:v for k,v in controls_dump.items() if k!="midi_routing"},
                 append_version_tag=append_version,
-                ingest_mode=ingest_mode,
-                demucs_model=demucs_model,
                 title_append_text=version_tag,
             )
         except (OSError, ValueError) as exc:
@@ -1451,10 +1433,6 @@ def create_app() -> FastAPI:
             cmd.extend((
                 "--tab",
                 str(staged_midi),
-                "--ingest-mode",
-                ingest_mode,
-                "--demucs-model",
-                demucs_model,
             ))
             if gp_src:
                 cmd.extend(("--gp", str(song_dir / f"input{gp_src.suffix.lower()}")))
@@ -1466,14 +1444,11 @@ def create_app() -> FastAPI:
             cmd.extend(("--alignment-engine", alignment_engine))
             if payload.get("reuse_alignment_cache", True) is False:
                 cmd.append("--no-alignment-cache")
-            if ingest_mode == "gpu_full":
-                cmd.append("--use-stems")
         else:
-            cmd.extend(("--demucs-model", demucs_model, "--force"))
-            if edition != "ML":
-                cmd.extend(("--device", "cpu"))
+            cmd.append("--force")
 
         env = dict(os.environ)
+        env["CUDA_VISIBLE_DEVICES"] = "-1"
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         if payload.get("background"):

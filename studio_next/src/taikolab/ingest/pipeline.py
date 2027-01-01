@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
+os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+
 try:
     import torch  # noqa: F401  # Load before numpy/soundfile on Windows to avoid c10.dll init clashes
 except Exception:
     pass
 
-import gc
 from pathlib import Path
 
 from taikolab.ingest.beat_tracker import track_beats_and_regions
@@ -16,11 +18,8 @@ from taikolab.ingest.stem_loader import (
     configure_runtime_threads,
     discover_song_files,
     get_audio_duration,
-    is_pascal_or_older_gpu,
-    separate_stems_demucs,
     temporary_hpss_split_wavs,
 )
-from taikolab.edition import get_install_edition
 from taikolab.ingest.vocal_riff_tracker import (
     compute_energy_curve,
     ensure_energy_curve,
@@ -35,33 +34,12 @@ def analyze_song_dir(
     song_dir: Path,
     title: str | None = None,
     artist: str = "Unknown",
-    device: str = "cuda",
-    demucs_model: str = "htdemucs",
-    use_demucs: bool = True,
     gp_path: Path | None = None,
 ) -> SongAnalysis:
     """Analyze audio/stems in song_dir and save analysis.json safely."""
-    if get_install_edition() != "ML":
-        device = "cpu"
-        use_demucs = False
     configure_runtime_threads()
     main_audio, stems = discover_song_files(song_dir)
     duration = get_audio_duration(main_audio)
-
-    effective_device = device
-    if effective_device == "cuda":
-        is_old, gpu_label = is_pascal_or_older_gpu()
-        if is_old:
-            print(f"[TaikoLab Ingest] Pascal GPU {gpu_label} detected; running safe CPU HPSS mode instead of CUDA Demucs.")
-            effective_device = "cpu"
-            use_demucs = False
-
-    if not stems.drums and use_demucs:
-        try:
-            stems = separate_stems_demucs(song_dir, main_audio, device=effective_device, model_name=demucs_model)
-            gc.collect()
-        except Exception as exc:
-            print(f"[TaikoLab Ingest] Demucs skipped ({exc}); using fast CPU HPSS fallback.")
 
     print(f"[TaikoLab Ingest] Audio: {main_audio.name} ({duration:.1f}s)")
     print(
@@ -71,7 +49,7 @@ def analyze_song_dir(
 
     beat_source = main_audio if main_audio.exists() else Path(stems.drums)  # type: ignore[arg-type]
     print("[TaikoLab Ingest] Tracking beats & downbeats (Beat This!)...")
-    beats, regions = track_beats_and_regions(beat_source, duration, device=effective_device)
+    beats, regions = track_beats_and_regions(beat_source, duration, device="cpu")
     print(f"  -> Found {len(beats)} beats, {len(regions)} tempo regions.")
 
     vocal_events = []

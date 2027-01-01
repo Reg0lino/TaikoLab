@@ -12,7 +12,7 @@ import time
 
 ROOT=None
 ENABLED=False
-VERSION='13D9-v1'
+VERSION='studio-cpu-v1'
 
 def configure(root,enabled=True):
     global ROOT,ENABLED
@@ -70,11 +70,10 @@ def cached(fn,args,kwargs,path,decode,encode):
 
 def cache_drums(fn):
     @functools.wraps(fn)
-    def wrapper(main_audio,stems,midi_drums,duration_sec,effective_mode,device,demucs_model):
-        args=(main_audio,stems,midi_drums,duration_sec,effective_mode,device,demucs_model)
-        # GPU-anchor selections depend on the source score. Only cache pure CPU
-        # HPSS without an explicit drum stem, whose result is audio-only.
-        if not ENABLED or stems.drums or effective_mode!='cpu_hpss':return fn(*args)
+    def wrapper(main_audio,stems,duration_sec):
+        args=(main_audio,stems,duration_sec)
+        # Cache the CPU mix-derived evidence only.
+        if not ENABLED or stems.drums:return fn(*args)
         path=None
         try:
             spec=importlib.util.find_spec('adtof_pytorch')
@@ -93,7 +92,7 @@ def cache_drums(fn):
 
 def cache_beats(fn):
     @functools.wraps(fn)
-    def wrapper(audio_path,duration_sec,device='cuda'):
+    def wrapper(audio_path,duration_sec,device='cpu'):
         if not ENABLED:return fn(audio_path,duration_sec,device=device)
         import numpy as np
         path=signature(fn,audio_path,[float(duration_sec),device,'final0'],['taikolab.ingest.beat_tracker','taikolab.ingest.stem_loader'],['beat-this','torch','librosa','numpy','scipy','soundfile'])

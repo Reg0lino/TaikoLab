@@ -81,24 +81,18 @@ def build_clean_downbeat_spans(
 def track_beats_and_regions(
     audio_path: Path,
     duration_sec: float,
-    device: str = "cuda",
+    device: str = "cpu",
 ) -> tuple[list[BeatEvent], list[TempoRegion]]:
     """Run Beat This! File2Beats and segment into TempoRegions."""
-    import torch
+    if device != "cpu":
+        raise ValueError("Studio beat tracking is CPU-only")
+    import os
+    os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
     from beat_this.inference import File2Beats
 
-    chosen_device = device if (device == "cuda" and torch.cuda.is_available()) else "cpu"
     with ensure_wav_path(audio_path) as wav_path:
-        try:
-            tracker = File2Beats(checkpoint_path="final0", device=chosen_device, dbn=False)
-            beats_arr, downbeats_arr = tracker(str(wav_path))
-        except RuntimeError as exc:
-            if chosen_device == "cuda" and "cuda" in str(exc).lower():
-                print(f"[TaikoLab BeatThis] CUDA error ({exc}); retrying on CPU...")
-                tracker = File2Beats(checkpoint_path="final0", device="cpu", dbn=False)
-                beats_arr, downbeats_arr = tracker(str(wav_path))
-            else:
-                raise
+        tracker = File2Beats(checkpoint_path="final0", device="cpu", dbn=False)
+        beats_arr, downbeats_arr = tracker(str(wav_path))
 
     beats_list = sorted(float(t) for t in beats_arr if 0.0 <= float(t) <= duration_sec)
     raw_dbs = sorted(float(t) for t in downbeats_arr if 0.0 <= float(t) <= duration_sec)

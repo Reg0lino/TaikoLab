@@ -69,7 +69,7 @@ def _path(windows):
     out.extend(solve(pending))
     return out
 
-def select(by_slot,slots,sections=(),support=0):
+def select(by_slot,slots,sections=(),support=0,*,groups=None,preferred_roles=()):
     """Lead candidates + bounded secondary accents + bar-local fallback.
     Supporting accent percent is a quota of eligible off-lead attacks,
     capped at two per bar. No lead candidates are removed by this function.
@@ -84,10 +84,13 @@ def select(by_slot,slots,sections=(),support=0):
     fallbacks=[]
     totals=Counter()
     debt=.5
-    for group in _groups(slots,sections):
+    def prefer(scores):
+        preferred={r:v for r,v in scores.items() if r in preferred_roles}
+        return preferred or scores
+    for group in (_groups(slots,sections) if groups is None else groups):
         debt=.5
         windows=[group[j:j+4] for j in range(0,len(group),4)]
-        for window,lead,scores in _path([(w,_window_scores(w,bars)) for w in windows]):
+        for window,lead,scores in _path([(w,prefer(_window_scores(w,bars))) for w in windows]):
             spans.append({"first_bar":window[0]+1,"last_bar":window[-1]+1,"role":lead,
                           "evidence":{r:round(v,3) for r,v in sorted(scores.items())}})
             for i in window:
@@ -95,7 +98,7 @@ def select(by_slot,slots,sections=(),support=0):
                 if not roles:continue
                 actual=lead
                 if actual not in roles:
-                    actual=max(roles,key=lambda r:(_bar_score(roles[r]),r))
+                    actual=max(prefer({r:_bar_score(hits) for r,hits in roles.items()}),key=lambda r:(_bar_score(roles[r]),r))
                     totals["fallback_bars"]+=1
                     fallbacks.append({"bar":i+1,"from":lead,"to":actual})
                 per_bar[i]=actual

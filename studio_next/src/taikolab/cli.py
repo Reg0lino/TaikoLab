@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+
 import argparse
 import sys
 from pathlib import Path
@@ -24,8 +27,6 @@ def _cmd_analyze(args: argparse.Namespace) -> None:
         song_dir=song_dir,
         title=args.title,
         artist=args.artist,
-        device=args.device,
-        demucs_model=getattr(args, "demucs_model", "htdemucs"),
         gp_path=Path(args.gp) if getattr(args, "gp", None) else find_staged_gp_input(song_dir),
     )
 
@@ -37,10 +38,6 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
     cfg = load_config(args.preset)
     configure(cfg.root_dir, not getattr(args, "no_alignment_cache", False))
     song_dir = cfg.song_dir(args.song)
-    use_stems = bool(getattr(args, "use_stems", False))
-    ingest_mode = getattr(args, "ingest_mode", None)
-    if ingest_mode is None and use_stems:
-        ingest_mode = "gpu_full"
     try:
         import_midi_aligned(
             song_id=args.song,
@@ -49,9 +46,6 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
             title=args.title,
             artist=args.artist,
             manual_offset_sec=args.offset,
-            use_stems=use_stems,
-            ingest_mode=ingest_mode,
-            demucs_model=getattr(args, "demucs_model", "htdemucs"),
             gp_path=Path(args.gp) if getattr(args, "gp", None) else find_staged_gp_input(song_dir),
             **({"musicxml_path": Path(args.musicxml)} if getattr(args, "musicxml", None) else {}),
             **({"edge_refine": True} if getattr(args, "edge_refine", False) else {}),
@@ -71,7 +65,10 @@ def _cmd_import_tab(args: argparse.Namespace) -> None:
             run_pipeline_alignment(song_dir, cfg.root_dir, args.alignment_engine)
         except Exception as exc:
             print(f"[TaikoLab Experimental Alignment] Fallback: {exc}", flush=True)
-    _cmd_arrange(args)
+    if not getattr(args, "alignment_only", False):
+        _cmd_arrange(args)
+    else:
+        print("[TaikoLab Alignment] Alignment saved. Arrangement skipped.", flush=True)
 
 
 def _configure_utf8_stdio() -> None:
@@ -191,8 +188,6 @@ def main() -> None:
     p_an.add_argument("--title", default=None)
     p_an.add_argument("--artist", default="Unknown")
     p_an.add_argument("--preset", default=None)
-    p_an.add_argument("--device", default="cuda")
-    p_an.add_argument("--demucs-model", default="htdemucs", choices=("htdemucs", "mdx_q"))
     p_an.add_argument("--gp", default=None, help="Optional Guitar Pro (.gp) file for section & accent hints")
     p_an.set_defaults(func=_cmd_analyze)
 
@@ -203,9 +198,6 @@ def main() -> None:
     p_tab.add_argument("--artist", default="Unknown")
     p_tab.add_argument("--preset", default=None)
     p_tab.add_argument("--offset", type=float, default=None, help="Optional manual lag override in seconds")
-    p_tab.add_argument("--use-stems", action="store_true", help="Run Demucs stem separation before MIDI alignment")
-    p_tab.add_argument("--ingest-mode", default=None, choices=("cpu_hpss", "gpu_anchors", "gpu_full"))
-    p_tab.add_argument("--demucs-model", default="htdemucs", choices=("htdemucs", "mdx_q"))
     p_tab.add_argument("--gp", default=None, help="Optional Guitar Pro (.gp) file for section & accent hints")
     p_tab.add_argument("--musicxml", default=None, help="Optional matching MusicXML score for structural protection")
     p_tab.add_argument("--edge-refine", action="store_true",
@@ -214,6 +206,7 @@ def main() -> None:
                        choices=("automatic", "automatic_compare", "legacy", "adaptive", "combined", "harmonic", "percussion", "compare", "local_geometry", "local_audio", "local_guarded", "local_drift", "local_compare", "targeted_compare", "targeted_geometry", "targeted_drift", "phase_compare", "phase_guarded", "phase_seeded", "phase_seeded_compare"),
                        help="Automatic guarded MIDI alignment by default; legacy and comparison modes remain available")
     p_tab.add_argument("--no-alignment-cache", action="store_true", help="Recompute expensive audio-only alignment stages instead of reusing results")
+    p_tab.add_argument("--alignment-only", action="store_true", help="Save aligned analysis and timing artifacts without arranging or exporting a chart")
     p_tab.set_defaults(func=_cmd_import_tab)
 
     p_ar = sub.add_parser("arrange", help="Generate .tja quickly from cached analysis.json")
@@ -226,8 +219,6 @@ def main() -> None:
     p_bu.add_argument("--title", default=None)
     p_bu.add_argument("--artist", default="Unknown")
     p_bu.add_argument("--preset", default=None)
-    p_bu.add_argument("--device", default="cuda")
-    p_bu.add_argument("--demucs-model", default="htdemucs", choices=("htdemucs", "mdx_q"))
     p_bu.add_argument("--gp", default=None, help="Optional Guitar Pro (.gp) file for section & accent hints")
     p_bu.add_argument("--force", action="store_true")
     p_bu.set_defaults(func=_cmd_build)
