@@ -267,23 +267,32 @@ def routing_overrides(ov):
     return result
 
 class RouteContext:
-    def __init__(self,analysis,slots,cfg,overrides,difficulty=None,output_slots=None,*,routing_mask=None,course=None):
+    def __init__(self,analysis,slots,cfg,overrides,difficulty=None,output_slots=None,*,routing_mask=None,course=None,source_intent=None,development_strength=0,intent_zones=None):
         from taikolab.schemas import DrumHit, OnsetEvent
         self.data=references(cfg.song_dir(analysis.song_id))
-        spec=overrides.midi_routing
-        self.requested={
-            "selected_ids":list(spec.selected_ids),"role_weights":dict(spec.role_weights),
-            "track_weights":dict(spec.track_weights),"blend_mode":spec.blend_mode,
-            "instrument_development":spec.instrument_development,
-            "instrument_phrasing":spec.instrument_phrasing,
-            "handoff_support":spec.handoff_support,"sustain_rolls":spec.sustain_rolls,
-        }
-        self.blend_mode=spec.blend_mode
-        self.handoff_support=spec.handoff_support
+        if source_intent is None:
+            spec=overrides.midi_routing
+            self.requested={
+                "selected_ids":list(spec.selected_ids),"role_weights":dict(spec.role_weights),
+                "track_weights":dict(spec.track_weights),"blend_mode":spec.blend_mode,
+                "instrument_development":spec.instrument_development,
+                "instrument_phrasing":spec.instrument_phrasing,
+                "handoff_support":spec.handoff_support,"sustain_rolls":spec.sustain_rolls,
+            }
+            self.blend_mode=spec.blend_mode
+            self.handoff_support=spec.handoff_support
+            self.instrument_development=spec.instrument_development
+            self.instrument_phrasing=spec.instrument_phrasing
+            self.sustain_rolls=spec.sustain_rolls
+        else:
+            self.requested={"source_intent":source_intent.model_dump(mode="json"),
+                            "instrument_development":development_strength}
+            self.blend_mode=source_intent.blend
+            self.handoff_support=0
+            self.instrument_development=development_strength
+            self.instrument_phrasing=0
+            self.sustain_rolls=0
         self.handoff_sections=[(x.start_sec,x.end_sec) for x in overrides.sections]
-        self.instrument_development=spec.instrument_development
-        self.instrument_phrasing=spec.instrument_phrasing
-        self.sustain_rolls=spec.sustain_rolls
         self.routing_mask = None if routing_mask is None else set(routing_mask)
         output=output_slots or slots
         starts=[s.start_sec for s in slots]
@@ -327,8 +336,33 @@ class RouteContext:
                     for obj in (rule,section):
                         value=getattr(obj,key,None)
                         if value is not None:return float(value)
-            return float(getattr(overrides,key,None) or getattr(cfg.preset,key,0.0))
-        self.events,self.report=select_events(self.data,spec,locate,threshold,self.window_for_bar)
+            value=getattr(overrides,key,None)
+            if source_intent is not None and value is not None:
+                return float(value)
+            return float(value or getattr(cfg.preset,key,0.0))
+        if source_intent is None:
+            self.events,self.report=select_events(self.data,spec,locate,threshold,self.window_for_bar)
+        else:
+            self.intent_source_bar=locate
+            self.intent_boundary_rejections=0
+            if intent_zones is None:
+                self.events,self.report,self.intent_activity=select_intent_events(
+                    self.data,source_intent,locate,threshold,self.window_for_bar)
+            else:
+                from .source_scope import select_scoped_events
+                (self.events,self.report,self.intent_activity,self.intent_zone_reports,
+                 self.intent_by_bar,scoped_windows)=select_scoped_events(
+                     self.data,intent_zones,locate,threshold,select_intent_events)
+                self.window_for_bar=scoped_windows.__getitem__
+                self.blend_mode="scoped"
+                # Clip selected sustains to the source clock's zone boundary.
+                clipped=[]
+                for row,role,weight,event in self.events:
+                    zone=self.intent_by_bar[locate(event["time_sec"])[0]]
+                    end=slots[zone.stop-1].end_sec
+                    event={**event,"duration_sec":min(event["duration_sec"],max(0.,end-event["time_sec"]))}
+                    clipped.append((row,role,weight,event))
+                self.events=clipped
         if self.routing_mask is not None:
             clipped=[]
             for row,role,weight,event in self.events:
@@ -338,9 +372,9 @@ class RouteContext:
                     event={**event,"duration_sec":min(event["duration_sec"],max(0.,end-event["time_sec"]))}
                 clipped.append((row,role,weight,event))
             self.events=clipped
-        if not any(route_weight(spec,r)>0 for r in self.data["tracks"]):
+        if source_intent is None and not any(route_weight(spec,r)>0 for r in self.data["tracks"]):
             raise ValueError("Choose at least one MIDI track with non-zero inclusion.")
-        if not self.events and self.routing_mask is None:
+        if source_intent is None and not self.events and self.routing_mask is None:
             raise ValueError("Selected MIDI tracks have no eligible attacks after inclusion weights and strength thresholds.")
         drums=[];vocal=[];instrument=[]
         for row,role,w,event in self.events:
@@ -368,6 +402,13 @@ class RouteContext:
         for row,role,weight,event in self.events:
             t=warp(event["time_sec"]);loc=locate(t,slots)
             if loc is None:continue
+            # The generic quantizer may round a late hit into the next bar.
+            # An intent's per-bar fallback must not leak into that bar.
+            if hasattr(self,"intent_source_bar"):
+                native=self.intent_source_bar(event["time_sec"])
+                if native is None or native[0]!=loc[0]:
+                    self.intent_boundary_rejections+=1
+                    continue
             mask=getattr(self,"routing_mask",None)
             if mask is not None and slots[loc[0]].measure_idx not in mask:continue
             self.source_bars.add(loc[0])
@@ -405,7 +446,12 @@ class RouteContext:
             by_slot[loc].append((p,row["id"],"drums",replace(cand,priority=p)))
         fused={}
         window_for_bar=getattr(self,"window_for_bar",lambda bar:bar//4)
-        self.phrase_leads=phrase_focus_leads(by_slot,window_for_bar) if getattr(self,"blend_mode","simultaneous")=="phrase_focus" else {}
+        if hasattr(self,"intent_by_bar"):
+            focus={k:v for k,v in by_slot.items()
+                   if self.intent_by_bar[k[0]].intent.blend=="phrase_focus"}
+            self.phrase_leads=phrase_focus_leads(focus,window_for_bar)
+        else:
+            self.phrase_leads=phrase_focus_leads(by_slot,window_for_bar) if getattr(self,"blend_mode","simultaneous")=="phrase_focus" else {}
         self.phrase_focus_by_bar={i:self.phrase_leads[window_for_bar(i)] for i in range(len(slots)) if window_for_bar(i) in self.phrase_leads}
         self.lead_by_bar={}
         self.handoff_kinds={}

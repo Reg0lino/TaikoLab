@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from math import gcd, lcm
+from fractions import Fraction
 
 from taikolab.arranger.groove_triples import apply_groove_triples
 from taikolab.arranger.paced_patterns import find_runs as find_paced_runs, apply_runs as apply_paced_runs
@@ -23,6 +24,8 @@ from taikolab.arranger.section_builder import _find_section_override, build_meas
 from taikolab.arranger.hihat_policy import allowed_hat_indices
 from taikolab.arranger.rhythm_sources import candidate_source
 from taikolab.config import AppConfig
+from taikolab.source_intent import SourceIntentV1
+from .source_scope import CourseSourceScopes, resolve_course_zones, validate_build_intent
 from taikolab.schemas import (
     ChartDifficulty,
     ChartMeasure,
@@ -33,6 +36,11 @@ from taikolab.schemas import (
     SongOverrides,
     TaikoNote,
 )
+
+
+def _hit_positions(notes):
+    """Compare rhythmic positions independently of note-grid resolution."""
+    return {Fraction(i,len(notes)):n for i,n in enumerate(notes) if n in (1,2,3,4)}
 
 
 def estimate_star_rating(difficulty: DifficultyLevel, measures: list[ChartMeasure]) -> int:
@@ -315,6 +323,9 @@ def _build_course_core(
     repair_manual_rolls: bool = False,
     audit=None,
     routing_mask=None,
+    source_intent: SourceIntentV1 | None = None,
+    development_strength: int = 0,
+    intent_zones=None,
 ) -> ChartDifficulty:
     if overrides and (overrides.meter_pair_starts or overrides.meter_pair_singletons):
         from taikolab.arranger.meter_pairing import paired_analysis
@@ -334,9 +345,10 @@ def _build_course_core(
                     sec.difficulty_rules["ura"] = sec.difficulty_rules["oni"].model_copy(deep=True)
     source_slots = base_slots if base_slots is not None else slots
     midi_route = None
-    if overrides is not None and getattr(overrides, "midi_routing", None) is not None:
+    if source_intent is not None or (overrides is not None and getattr(overrides, "midi_routing", None) is not None):
         from .midi_routing import RouteContext, routing_overrides
-        midi_route = RouteContext(analysis, source_slots, cfg, overrides, effective_rule_diff, slots, routing_mask=routing_mask, course=difficulty)
+        midi_route = RouteContext(analysis, source_slots, cfg, overrides, effective_rule_diff, slots, routing_mask=routing_mask, course=difficulty,
+                                  source_intent=source_intent, development_strength=development_strength, intent_zones=intent_zones)
         analysis = midi_route.analysis
         overrides = routing_overrides(overrides)
     warped = _slots_differ(source_slots, slots)
@@ -390,6 +402,13 @@ def _build_course_core(
     plans = build_measure_plans(slots, effective_analysis, effective_rule_diff, cfg, overrides)
     if midi_route is not None:
         plans = [replace(p, low_energy_guitar=False, quiet_guitar_behavior="empty") for p in plans]
+    if source_intent is not None:
+        fidelity_by_bar=([midi_route.intent_by_bar[i].intent.fidelity for i in range(len(plans))]
+                         if intent_zones is not None else [source_intent.fidelity]*len(plans))
+        plans = [replace(p, follow_mode="all_balanced" if p.follow_mode=="chaos_roll" else p.follow_mode,
+                         groove_triple_style=SOURCE_PATTERN_STYLE if fidelity=="revoice" else "pockets",
+                         max_fill_rolls=0, fill_roll_density=0.0, kusudama_density=0.0)
+                 for p,fidelity in zip(plans,fidelity_by_bar)]
     # Apply after the planner as well so late section overrides cannot re-enable
     # synthetic double pockets. The actual source hit mapper is untouched.
     non44 = sum((s.numerator, s.denominator) != (4, 4) for s in slots)
@@ -529,174 +548,216 @@ def _build_course_core(
         boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)}
         protected_fills.update(i for i, slot in enumerate(slots)
                                if any(slot.start_sec < t < slot.end_sec for t in boundaries))
-    pace_runs = find_paced_runs(
-        analysis, measures, plans, overrides,
-        protected_fills | phrase_guard.get("protected_phrase_bars", set()),
-        warped=warped,
-    )
-    paced_originals = list(measures) if pace_runs else None
-    if pace_runs:
-        paced_originals = [m.model_copy(deep=True) for m in measures]
-        protected_fills.update(j for run in pace_runs for i in run for j in (i, i+1))
-    source_pattern_bars = {i for i, plan in enumerate(plans)
-                           if plan.groove_triple_style == SOURCE_PATTERN_STYLE}
-    groove_aware_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in GROOVE_AWARE_STYLES}
-    report_baseline = [tuple(m.notes) for m in measures]
-    report_trace = {}
-    groove_stats = {}
-    pace_stats = {}
-    from .odd_meter_pockets import compound_claims
-    compound_reserved = compound_claims(measures, plans, effective_rule_diff)
-    legacy_protected = protected_fills | source_pattern_bars | evidence_bars | groove_aware_bars | compound_reserved
-    from .section_motifs import SectionMotifs
-    classic_motif_stats = {}
-    if any(p.groove_triple_style=="hybrid" for p in plans):
-        motif_protected = set(legacy_protected) | phrase_guard.get("protected_phrase_bars", set())
-        if overrides:
-            for key in getattr(overrides,"note_edits",{}):
-                parts=key.split(":",2)
-                if len(parts)==3 and parts[0]==difficulty:
-                    try:motif_protected.add(int(parts[1]))
-                    except ValueError:pass
-            bounds={t for sec in overrides.sections for t in (sec.start_sec,sec.end_sec)}
-            motif_protected.update(i for i,m in enumerate(measures)
-                                   if any(m.start_sec<t<m.end_sec for t in bounds))
-        motif_protected.update(i for (i,_),c in drum_cands.items() if c.source=="drum:tom")
-        memory = SectionMotifs(analysis, measures, plans, motif_protected, warped=warped,
-                              strict_at=lambda i: strict_source_at(
-                                  (measures[i].start_sec+measures[i].end_sec)/2,plans[i],overrides))
-        before_classic = measures
-        measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
-                                       protected_bars=legacy_protected, section_motifs=memory)
-        from .rolling_triples import apply_rolling_triples
-        rolling_protected=motif_protected | {i for i,m in enumerate(before_classic)
-            if strict_source_at((m.start_sec+m.end_sec)/2,plans[i],overrides)}
-        measures,rolling_stats=apply_rolling_triples(before_classic,measures,plans,drum_cands,
-                                                      rolling_protected,memory)
-        classic_motif_stats = memory.finish(before_classic,measures,report_trace)
-        classic_motif_stats["rolling_triples"]=rolling_stats
-        for bar in rolling_stats["bars"]:
-            report_trace.setdefault(bar-1,{})["rolling_triple"]=True
-        print(f"[TaikoLab Section Motifs] {effective_rule_diff}: {classic_motif_stats}")
-    elif legacy_protected:
-        measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
-                                        protected_bars=legacy_protected)
-    else:
-        measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
-    if source_pattern_bars:
-        measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills)
-    if any(p.groove_triple_style == MUSICAL_STYLE for p in plans):
-        measures = apply_musical_hybrid(
-            measures, plans, fused,
-            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+    if source_intent is None:
+        pace_runs = find_paced_runs(
+            analysis, measures, plans, overrides,
+            protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+            warped=warped,
         )
+        paced_originals = list(measures) if pace_runs else None
+        if pace_runs:
+            paced_originals = [m.model_copy(deep=True) for m in measures]
+            protected_fills.update(j for run in pace_runs for i in run for j in (i, i+1))
+        source_pattern_bars = {i for i, plan in enumerate(plans)
+                               if plan.groove_triple_style == SOURCE_PATTERN_STYLE}
+        groove_aware_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in GROOVE_AWARE_STYLES}
+        report_baseline = [tuple(m.notes) for m in measures]
+        report_trace = {}
+        groove_stats = {}
+        pace_stats = {}
+        from .odd_meter_pockets import compound_claims
+        compound_reserved = compound_claims(measures, plans, effective_rule_diff)
+        legacy_protected = protected_fills | source_pattern_bars | evidence_bars | groove_aware_bars | compound_reserved
+        from .section_motifs import SectionMotifs
+        classic_motif_stats = {}
+        if any(p.groove_triple_style=="hybrid" for p in plans):
+            motif_protected = set(legacy_protected) | phrase_guard.get("protected_phrase_bars", set())
+            if overrides:
+                for key in getattr(overrides,"note_edits",{}):
+                    parts=key.split(":",2)
+                    if len(parts)==3 and parts[0]==difficulty:
+                        try:motif_protected.add(int(parts[1]))
+                        except ValueError:pass
+                bounds={t for sec in overrides.sections for t in (sec.start_sec,sec.end_sec)}
+                motif_protected.update(i for i,m in enumerate(measures)
+                                       if any(m.start_sec<t<m.end_sec for t in bounds))
+            motif_protected.update(i for (i,_),c in drum_cands.items() if c.source=="drum:tom")
+            memory = SectionMotifs(analysis, measures, plans, motif_protected, warped=warped,
+                                  strict_at=lambda i: strict_source_at(
+                                      (measures[i].start_sec+measures[i].end_sec)/2,plans[i],overrides))
+            before_classic = measures
+            measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
+                                           protected_bars=legacy_protected, section_motifs=memory)
+            from .rolling_triples import apply_rolling_triples
+            rolling_protected=motif_protected | {i for i,m in enumerate(before_classic)
+                if strict_source_at((m.start_sec+m.end_sec)/2,plans[i],overrides)}
+            measures,rolling_stats=apply_rolling_triples(before_classic,measures,plans,drum_cands,
+                                                          rolling_protected,memory)
+            classic_motif_stats = memory.finish(before_classic,measures,report_trace)
+            classic_motif_stats["rolling_triples"]=rolling_stats
+            for bar in rolling_stats["bars"]:
+                report_trace.setdefault(bar-1,{})["rolling_triple"]=True
+            print(f"[TaikoLab Section Motifs] {effective_rule_diff}: {classic_motif_stats}")
+        elif legacy_protected:
+            measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff,
+                                            protected_bars=legacy_protected)
+        else:
+            measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
+        if source_pattern_bars:
+            measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills)
+        if any(p.groove_triple_style == MUSICAL_STYLE for p in plans):
+            measures = apply_musical_hybrid(
+                measures, plans, fused,
+                protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+            )
 
-    if pace_runs:
-        measures, pace_stats = apply_paced_runs(
-            measures, paced_originals, plans, drum_cands, fused,
-            pace_runs, effective_rule_diff,
-        )
-        print(f"[TaikoLab Phrasing] {effective_rule_diff}: logical half-pace "
-              f"{pace_stats['pairs']} pairs; {pace_stats['changed']} changed; "
-              f"{pace_stats['rejected']} safety rejections. Original grid retained.")
-    paced_bars = {j for run in pace_runs for k in run for j in (k,k+1)} if pace_runs else set()
-    for i,m in enumerate(measures):
-        if tuple(m.notes)!=report_baseline[i]:
-            report_trace.setdefault(i,{})["engine"]="logical_pace" if i in paced_bars else plans[i].groove_triple_style
-    from .fast_groove_calls import apply as apply_local_calls
-    local_snapshot = [list(m.notes) for m in measures]
-    local_trace = {i:dict(v) for i,v in report_trace.items()}
-    try:
-        call_claims, call_stats = apply_local_calls(
-            measures, slots, source_slots, plans, drum_hits, fused, overrides,
-            effective_rule_diff, difficulty,
-            protected_fills | phrase_guard.get("protected_phrase_bars", set()) | paced_bars | compound_reserved,
-            report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
-        )
-    except Exception as exc:
-        for m,notes in zip(measures,local_snapshot):m.notes=notes
-        report_trace=local_trace
-        call_claims=set()
-        call_stats={"status":"error_rolled_back","error":str(exc)}
-    if groove_aware_bars:
-        measures, groove_stats = apply_groove_with_fallback(
-            analysis, measures, plans, fused, overrides,
-            protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()) | compound_reserved | call_claims |
-                {i for i,p in enumerate(plans) if p.groove_triple_style=="groove_blocks"},
-            warped=warped, drum_candidates=drum_cands, difficulty=difficulty, trace=report_trace,
-        )
-        print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
-    groove_stats["local_groove_calls"] = call_stats
-    print(f"[TaikoLab Local Groove Calls] {difficulty}: {call_stats}",flush=True)
-    # Keep call and response bars intact through other generated pattern/recovery passes.
-    protected_fills.update(call_claims)
-    from .odd_meter_pockets import apply_meter_pockets
-    from .dense_enrichment import requested as dense_requested, apply as apply_dense_enrichment
-    dense_claims = {i for i,(m,p) in enumerate(zip(measures,plans))
-        if dense_requested(p,effective_rule_diff,overrides,(m.numerator,m.denominator))}
-    meter_stats = apply_meter_pockets(
-        measures, slots, plans, fused, overrides, effective_rule_diff,
-        (protected_fills | phrase_guard.get("protected_phrase_bars", set())) | dense_claims,
-        report_baseline, report_trace, analysis=analysis, warped=warped,
-    )
-    if meter_stats["eligible"] or meter_stats.get("compound_claimed"):
-        groove_stats["meter_pockets"] = meter_stats
-        print(f"[TaikoLab Meter Pockets] {effective_rule_diff}: {meter_stats}")
-    if effective_rule_diff == "ura":
-        from .ura_development import apply_ura_development
-        from .odd_meter_pockets import _compound_sections
-        ura_stats = apply_ura_development(
-            measures, slots, plans, fused, overrides,
-            (protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
-            source_pattern_bars | evidence_bars | paced_bars) | dense_claims,
-            report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
-            variation=variation_intensity,
-            section_keys=_compound_sections(analysis, measures, warped),
-        )
-        groove_stats["ura_development"] = ura_stats
-        print(f"[TaikoLab Ura Development] {ura_stats}", flush=True)
-    # 14H: additive enrichment before recovery and manual editing. Geometry stays fixed.
-    dense_protected = (protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
-                       source_pattern_bars | evidence_bars | paced_bars)
-    # Explicit styles can add to an authored triplet fill without moving its
-    # existing hits. Keep collision-refined, locked tom and paced bars blocked.
-    dense_authored = {i for i in dense_claims if plans[i].groove_triple_style in ("dense_meter","compound_overlay")
-        and source_slots[i].midi_triplet_evidence and i in active_bars
-        and i not in locked_tom_bars | refined_bars | paced_bars | source_pattern_bars | evidence_bars}
-    dense_protected = dense_protected - dense_authored
-    dense_snapshot = [list(m.notes) for m in measures] if dense_claims else None
-    dense_trace_snapshot = {i:dict(v) for i,v in report_trace.items()} if dense_claims else None
-    try:
-        dense_stats = apply_dense_enrichment(
-            measures, slots, plans, fused, overrides, effective_rule_diff, difficulty,
-            dense_protected,
-            report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
-            source_of=candidate_source,
-        )
-    except Exception as exc:
-        if dense_snapshot is not None:
-            for m,notes in zip(measures,dense_snapshot):m.notes=notes
-            report_trace=dense_trace_snapshot
-        dense_stats={"status":"error_rolled_back","error":str(exc)}
-    groove_stats["density_enrichment"] = dense_stats
-    print(f"[TaikoLab Density Enrichment] {difficulty}: {dense_stats}", flush=True)
-    instrument_stats={"status":"disabled"}
-    sustain_stats={"status":"disabled"}
-    if midi_route is not None and midi_route.instrument_development:
-        from .instrument_development import develop as develop_instruments
-        snapshot=[list(m.notes) for m in measures]
-        trace_snapshot={i:dict(v) for i,v in report_trace.items()}
+        if pace_runs:
+            measures, pace_stats = apply_paced_runs(
+                measures, paced_originals, plans, drum_cands, fused,
+                pace_runs, effective_rule_diff,
+            )
+            print(f"[TaikoLab Phrasing] {effective_rule_diff}: logical half-pace "
+                  f"{pace_stats['pairs']} pairs; {pace_stats['changed']} changed; "
+                  f"{pace_stats['rejected']} safety rejections. Original grid retained.")
+        paced_bars = {j for run in pace_runs for k in run for j in (k,k+1)} if pace_runs else set()
+        for i,m in enumerate(measures):
+            if tuple(m.notes)!=report_baseline[i]:
+                report_trace.setdefault(i,{})["engine"]="logical_pace" if i in paced_bars else plans[i].groove_triple_style
+        from .fast_groove_calls import apply as apply_local_calls
+        local_snapshot = [list(m.notes) for m in measures]
+        local_trace = {i:dict(v) for i,v in report_trace.items()}
         try:
-            instrument_stats=develop_instruments(measures,slots,plans,midi_route,
-                (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
-                overrides,effective_rule_diff,difficulty,
-                protected_fills | phrase_guard.get("protected_phrase_bars",set()) | paced_bars,
-                report_baseline,report_trace)
+            call_claims, call_stats = apply_local_calls(
+                measures, slots, source_slots, plans, drum_hits, fused, overrides,
+                effective_rule_diff, difficulty,
+                protected_fills | phrase_guard.get("protected_phrase_bars", set()) | paced_bars | compound_reserved,
+                report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+            )
         except Exception as exc:
-            for m,notes in zip(measures,snapshot):m.notes=notes
-            report_trace=trace_snapshot
-            instrument_stats={"status":"error_rolled_back","error":str(exc)}
-        print(f"[TaikoLab Instrument Development] {difficulty}: " + str({k:v for k,v in instrument_stats.items() if k!="_positions"}),flush=True)
+            for m,notes in zip(measures,local_snapshot):m.notes=notes
+            report_trace=local_trace
+            call_claims=set()
+            call_stats={"status":"error_rolled_back","error":str(exc)}
+        if groove_aware_bars:
+            measures, groove_stats = apply_groove_with_fallback(
+                analysis, measures, plans, fused, overrides,
+                protected_bars=protected_fills | phrase_guard.get("protected_phrase_bars", set()) | compound_reserved | call_claims |
+                    {i for i,p in enumerate(plans) if p.groove_triple_style=="groove_blocks"},
+                warped=warped, drum_candidates=drum_cands, difficulty=difficulty, trace=report_trace,
+            )
+            print(f"[TaikoLab Groove] {effective_rule_diff}: {groove_stats}")
+        groove_stats["local_groove_calls"] = call_stats
+        print(f"[TaikoLab Local Groove Calls] {difficulty}: {call_stats}",flush=True)
+        # Keep call and response bars intact through other generated pattern/recovery passes.
+        protected_fills.update(call_claims)
+        from .odd_meter_pockets import apply_meter_pockets
+        from .dense_enrichment import requested as dense_requested, apply as apply_dense_enrichment
+        dense_claims = {i for i,(m,p) in enumerate(zip(measures,plans))
+            if dense_requested(p,effective_rule_diff,overrides,(m.numerator,m.denominator))}
+        meter_stats = apply_meter_pockets(
+            measures, slots, plans, fused, overrides, effective_rule_diff,
+            (protected_fills | phrase_guard.get("protected_phrase_bars", set())) | dense_claims,
+            report_baseline, report_trace, analysis=analysis, warped=warped,
+        )
+        if meter_stats["eligible"] or meter_stats.get("compound_claimed"):
+            groove_stats["meter_pockets"] = meter_stats
+            print(f"[TaikoLab Meter Pockets] {effective_rule_diff}: {meter_stats}")
+        if effective_rule_diff == "ura":
+            from .ura_development import apply_ura_development
+            from .odd_meter_pockets import _compound_sections
+            ura_stats = apply_ura_development(
+                measures, slots, plans, fused, overrides,
+                (protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
+                source_pattern_bars | evidence_bars | paced_bars) | dense_claims,
+                report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+                variation=variation_intensity,
+                section_keys=_compound_sections(analysis, measures, warped),
+            )
+            groove_stats["ura_development"] = ura_stats
+            print(f"[TaikoLab Ura Development] {ura_stats}", flush=True)
+        # 14H: additive enrichment before recovery and manual editing. Geometry stays fixed.
+        dense_protected = (protected_fills | phrase_guard.get("protected_phrase_bars", set()) |
+                           source_pattern_bars | evidence_bars | paced_bars)
+        # Explicit styles can add to an authored triplet fill without moving its
+        # existing hits. Keep collision-refined, locked tom and paced bars blocked.
+        dense_authored = {i for i in dense_claims if plans[i].groove_triple_style in ("dense_meter","compound_overlay")
+            and source_slots[i].midi_triplet_evidence and i in active_bars
+            and i not in locked_tom_bars | refined_bars | paced_bars | source_pattern_bars | evidence_bars}
+        dense_protected = dense_protected - dense_authored
+        dense_snapshot = [list(m.notes) for m in measures] if dense_claims else None
+        dense_trace_snapshot = {i:dict(v) for i,v in report_trace.items()} if dense_claims else None
+        try:
+            dense_stats = apply_dense_enrichment(
+                measures, slots, plans, fused, overrides, effective_rule_diff, difficulty,
+                dense_protected,
+                report_trace, strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+                source_of=candidate_source,
+            )
+        except Exception as exc:
+            if dense_snapshot is not None:
+                for m,notes in zip(measures,dense_snapshot):m.notes=notes
+                report_trace=dense_trace_snapshot
+            dense_stats={"status":"error_rolled_back","error":str(exc)}
+        groove_stats["density_enrichment"] = dense_stats
+        print(f"[TaikoLab Density Enrichment] {difficulty}: {dense_stats}", flush=True)
+        instrument_stats={"status":"disabled"}
+        sustain_stats={"status":"disabled"}
+        if midi_route is not None and midi_route.instrument_development:
+            from .instrument_development import develop as develop_instruments
+            snapshot=[list(m.notes) for m in measures]
+            trace_snapshot={i:dict(v) for i,v in report_trace.items()}
+            try:
+                instrument_stats=develop_instruments(measures,slots,plans,midi_route,
+                    (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
+                    overrides,effective_rule_diff,difficulty,
+                    protected_fills | phrase_guard.get("protected_phrase_bars",set()) | paced_bars,
+                    report_baseline,report_trace)
+            except Exception as exc:
+                for m,notes in zip(measures,snapshot):m.notes=notes
+                report_trace=trace_snapshot
+                instrument_stats={"status":"error_rolled_back","error":str(exc)}
+            print(f"[TaikoLab Instrument Development] {difficulty}: " + str({k:v for k,v in instrument_stats.items() if k!="_positions"}),flush=True)
+    else:
+        # Only the explicitly permitted generation pass can edit the
+        # ergonomic baseline. Legacy synthetic passes remain opt-out.
+        from .instrument_development import develop as develop_instruments, _manual_bars
+        protected_fills.update(_manual_bars(overrides,difficulty))
+        paced_bars = set()
+        source_pattern_bars = set()
+        report_baseline = [tuple(m.notes) for m in measures]
+        report_trace = {}
+        groove_stats = {"intent_fidelity": "scoped" if intent_zones is not None else source_intent.fidelity}
+        pace_stats = {}
+        classic_motif_stats = {}
+        call_stats = {"status":"disabled_by_source_intent"}
+        dense_claims = set()
+        dense_stats = {"status":"disabled_by_source_intent"}
+        instrument_stats = {"status":"disabled_by_source_intent"}
+        sustain_stats = {"status":"disabled_by_source_intent"}
+        source_pattern_bars={i for i,f in enumerate(fidelity_by_bar) if f=="revoice"}
+        develop_bars={i for i,f in enumerate(fidelity_by_bar) if f=="develop"}
+        if source_pattern_bars:
+            measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills)
+            for i,m in enumerate(measures):
+                before=report_baseline[i]
+                if (i not in source_pattern_bars and tuple(m.notes)!=before) or len(m.notes)!=len(before) or any(
+                    a!=b and not (a in (1,2) and b in (1,2)) for a,b in zip(before,m.notes)
+                ):
+                    raise ValueError("Source-intent revoice changed rhythm or protected note type.")
+                if tuple(m.notes)!=before:
+                    report_trace[i]={"engine":"source_patterns"}
+        if develop_bars and development_strength:
+            before_development=[tuple(m.notes) for m in measures]
+            instrument_stats = develop_instruments(
+                measures,slots,plans,midi_route,
+                (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
+                overrides,effective_rule_diff,difficulty,protected_fills | (set(range(len(measures)))-develop_bars),
+                before_development,report_trace,unified=True)
+            for i,(old,m) in enumerate(zip(before_development,measures)):
+                before=_hit_positions(old)
+                after=_hit_positions(m.notes)
+                if (i not in develop_bars and tuple(m.notes)!=old) or any(after.get(k)!=v for k,v in before.items()) or any(n not in (0,1,2,3,4) for n in m.notes):
+                    raise ValueError("Source-intent development changed existing hits or created unsupported markers.")
     if audit is not None:
         audit.measures("patterns", measures)
 
@@ -756,35 +817,39 @@ def _build_course_core(
 
     # First clean generated markers, before any intentional manual placements.
     prune_invalid_rolls(measures)
-    # Sprint 14E: extended percussion before phrase-tail recovery.
-    from .extended_rolls import apply_extended_rolls
-    extended_snapshot = [list(m.notes) for m in measures]
-    try:
-        extended_rolls = apply_extended_rolls(measures, plans, effective_analysis, overrides, difficulty,
-            strict_at=strict_source_at, allowed_at=source_allowed_at_time,
-            section_at=_find_section_override,min_roll=cfg.hori.min_roll_duration_sec)
-    except Exception as exc:
-        for m, notes in zip(measures, extended_snapshot):m.notes=notes
-        extended_rolls={"status":"error_rolled_back","error":str(exc)}
-    print(f"[TaikoLab Extended Rolls] {difficulty}: {extended_rolls}",flush=True)
-    # Sprint 14C: opt-in recovery before any manual edits.
-    from .active_recovery import apply_recovery
-    recovery_snapshot = [list(m.notes) for m in measures]
-    try:
-        active_recovery = apply_recovery(
-            measures, plans, effective_analysis, overrides, difficulty,
-            protected_fills | phrase_guard.get("protected_phrase_bars", set()) | paced_bars,
-            strict_at=strict_source_at, allowed_at=source_allowed_at_time,
-            section_at=_find_section_override, min_roll=cfg.hori.min_roll_duration_sec,
-            tail_protected=((protected_fills | phrase_guard.get("protected_phrase_bars", set())) - refined_bars)
-                | {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence}
-                | locked_tom_bars | paced_bars,
-        )
-    except Exception as exc:
-        for m, notes in zip(measures, recovery_snapshot):
-            m.notes = notes
-        active_recovery = {"status": "error_rolled_back", "error": str(exc)}
-    print(f"[TaikoLab Breathing Room] {difficulty}: {active_recovery}", flush=True)
+    if source_intent is None:
+        # Sprint 14E: extended percussion before phrase-tail recovery.
+        from .extended_rolls import apply_extended_rolls
+        extended_snapshot = [list(m.notes) for m in measures]
+        try:
+            extended_rolls = apply_extended_rolls(measures, plans, effective_analysis, overrides, difficulty,
+                strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+                section_at=_find_section_override,min_roll=cfg.hori.min_roll_duration_sec)
+        except Exception as exc:
+            for m, notes in zip(measures, extended_snapshot):m.notes=notes
+            extended_rolls={"status":"error_rolled_back","error":str(exc)}
+        print(f"[TaikoLab Extended Rolls] {difficulty}: {extended_rolls}",flush=True)
+        # Sprint 14C: opt-in recovery before any manual edits.
+        from .active_recovery import apply_recovery
+        recovery_snapshot = [list(m.notes) for m in measures]
+        try:
+            active_recovery = apply_recovery(
+                measures, plans, effective_analysis, overrides, difficulty,
+                protected_fills | phrase_guard.get("protected_phrase_bars", set()) | paced_bars,
+                strict_at=strict_source_at, allowed_at=source_allowed_at_time,
+                section_at=_find_section_override, min_roll=cfg.hori.min_roll_duration_sec,
+                tail_protected=((protected_fills | phrase_guard.get("protected_phrase_bars", set())) - refined_bars)
+                    | {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence}
+                    | locked_tom_bars | paced_bars,
+            )
+        except Exception as exc:
+            for m, notes in zip(measures, recovery_snapshot):
+                m.notes = notes
+            active_recovery = {"status": "error_rolled_back", "error": str(exc)}
+        print(f"[TaikoLab Breathing Room] {difficulty}: {active_recovery}", flush=True)
+    else:
+        extended_rolls = {"status":"disabled_by_source_intent"}
+        active_recovery = {"status":"disabled_by_source_intent"}
     # Sprint 14D: final generated roll spacing. Before manual edits.
     from .roll_spacing import enforce as enforce_roll_spacing, assess as audit_roll_spacing, required_gap
     if midi_route is not None and midi_route.sustain_rolls:
@@ -823,6 +888,24 @@ def _build_course_core(
         midi_routing_report = midi_route.diagnostics(measures, slots)
         midi_routing_report["instrument_development"]=finalize_report(instrument_stats,measures)
         midi_routing_report["sustain_rolls"]=finalize_report(sustain_stats,measures,rolls=True)
+        if source_intent is not None:
+            midi_routing_report["mode"]="scoped_source_intent_v1" if intent_zones is not None else "source_intent_v1"
+            activity_by_bar={a["bar"]:a for a in midi_route.intent_activity}
+            midi_routing_report["source_intent"]={
+                "effective":source_intent.model_dump(mode="json"),
+                "activity":[{"bar":i+1, **{k:v for k,v in activity_by_bar.get(i,{"status":"no_eligible_evidence"}).items() if k!="bar"}}
+                            for i in range(len(measures))],
+                "boundary_quantization_rejections":midi_route.intent_boundary_rejections,
+                "development_strength":development_strength,
+                "development_roles":["drums","bass","guitar","keys","vocals","percussion","other"],
+                "development_courses":["easy","normal","hard","oni","ura"],
+                "legacy_creative_passes":"disabled",
+            }
+            if intent_zones is not None:
+                midi_routing_report["scope"]["kind"]="scoped_course"
+                midi_routing_report["source_intent"]["zones"]=midi_route.intent_zone_reports
+                midi_routing_report["source_intent"]["fidelity_by_bar"]=fidelity_by_bar
+                midi_routing_report["source_intent"]["effective"]=None
         import json
         print(f"[TaikoLab MIDI Routing] {difficulty}: " + json.dumps(midi_routing_report, separators=(",", ":")), flush=True)
     manual_big_requested=sum(code in big_codes for key,code in
@@ -1013,6 +1096,14 @@ def _build_course_core(
     build_report = make_build_report(measures, plans, report_baseline,
                                      report_pattern_notes, report_trace,
                                      groove_stats, pace_stats, protected_fills, classic_motif_stats)
+    if source_intent is not None:
+        # Legacy reports compare array indices; development may refine the
+        # grid. Report actual rational positions for the opt-in path.
+        for row,old,new in zip(build_report["bars"],report_baseline,report_pattern_notes):
+            before,after=_hit_positions(old),_hit_positions(new)
+            row["added"]=len(after.keys()-before.keys())
+            row["removed"]=len(before.keys()-after.keys())
+            row["recolored"]=sum(before[k]!=after[k] for k in before.keys() & after.keys())
     # Sprint 14B: diagnostic only. Run after the final notes/rolls are settled.
     try:
         from .phrase_recovery import analyze_recovery
@@ -1103,8 +1194,41 @@ def build_course(
     base_slots: list[MeasureSlot] | None = None,
     rule_difficulty: DifficultyLevel | None = None, *,
     repair_manual_rolls: bool = False, audit=None,
+    source_intent: SourceIntentV1 | None = None,
+    development_strength: int = 0,
+    source_scopes: CourseSourceScopes | None = None,
 ) -> ChartDifficulty:
-    """Keep legacy/song routing outside explicitly overridden section bars."""
+    """Build normally, or opt in to resolved song/course/section source intent."""
+    if source_scopes is not None and source_intent is None:
+        raise ValueError("Scoped source intent requires an explicit song intent.")
+    if source_intent is not None:
+        source_intent=SourceIntentV1.model_validate(source_intent)
+        if source_scopes is None:
+            validate_build_intent(source_intent)
+        if type(development_strength) is not int or not 0<=development_strength<=100:
+            raise ValueError("Development strength must be a whole number from 0 to 100.")
+        if source_scopes is None and development_strength and source_intent.fidelity!="develop":
+            raise ValueError("Development strength requires develop fidelity.")
+        if overrides is not None and any(
+            sec.midi_routing_mode!="inherit" or any(r.midi_routing_mode!="inherit" for r in sec.difficulty_rules.values())
+            for sec in overrides.sections
+        ):
+            raise ValueError("Source intent cannot replace explicit section MIDI routing without migration.")
+        if overrides is None:
+            overrides=SongOverrides(song_id=analysis.song_id,preset=cfg.preset.name)
+        zones=None
+        if source_scopes is not None:
+            if not slots or (base_slots is not None and len(base_slots)!=len(slots)):
+                raise ValueError("Scoped source intent requires matching nonempty source and output bar grids.")
+            zones=resolve_course_zones(source_intent,source_scopes,overrides.sections,slots)
+            if development_strength and not any(z.intent.fidelity=="develop" for z in zones):
+                raise ValueError("Development strength requires at least one develop scope.")
+        return _build_course_core(analysis,slots,difficulty,cfg,overrides,base_slots,rule_difficulty,
+                                  repair_manual_rolls=repair_manual_rolls,audit=audit,
+                                  source_intent=source_intent,development_strength=development_strength,intent_zones=zones)
+    if development_strength:
+        raise ValueError("Development strength requires an explicit source intent.")
+
     from .section_routing import routing_zones, splice_variant
     if overrides is None or not any(
         sec.midi_routing_mode != "inherit" or any(r.midi_routing_mode != "inherit" for r in sec.difficulty_rules.values())
