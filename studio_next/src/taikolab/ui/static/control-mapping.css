@@ -1,0 +1,84 @@
+/* Mapping layout shared by wizard, rebuilder, inspector and matrix. */
+.wizard-page .mapping-grid {grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:6px;}
+.mapping-grid > *, .mapping-inspector-grid > * {min-width:0;}
+.mapping-group {margin-top:5px;}
+.mapping-hint,.tom-hint {font-size:11px;line-height:1.3;color:var(--muted);margin-top:4px;font-weight:normal;}
+.mapping-checkbox {display:flex;flex-direction:column;justify-content:center;}
+.mapping-grid label.inline-check,.slider-field label.inline-check,.ctrl-item label.inline-check {display:flex;align-items:center;gap:5px;white-space:normal;margin-top:4px;}
+.mapping-grid label.inline-check input[type=checkbox],.slider-field label.inline-check input[type=checkbox],.ctrl-item label.inline-check input[type=checkbox] {width:auto;flex:none;margin:0;}
+.mapping-tom {min-width:0;}
+.mapping-tom .tom-controls,.mapping-tom.tom-controls {border:0;padding:0;background:transparent;}
+.tom-controls {grid-template-columns:minmax(0,1fr);gap:5px;background:var(--card);border-color:var(--border);color:var(--text);}
+.tom-controls .tom-line {flex-wrap:wrap;align-items:center;}
+.tom-controls .tom-line > select {min-width:0;flex:1 1 100px;}
+.tom-controls .tom-alt {white-space:normal;gap:4px;justify-content:flex-end;}
+.tom-controls .tom-alt input {width:auto;margin:0;flex:0 0 auto;}
+.tom-controls .tom-hint {margin:0;}
+.tom-controls .tom-sample {flex-shrink:0;}
+.tom-controls [data-tom=reset] {justify-self:end;}
+#chartControlsCard .mapping-tom {grid-column:1/-1;}
+.mapping-inspector-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
+.mapping-inspector-grid .mapping-tom,.mapping-inspector-grid > .mapping-hint {grid-column:1/-1;}
+.mapping-inspector-grid input[type=range],.mapping-inspector-grid select {width:100%;min-width:0;}
+@container (max-width:450px){.wizard-page .mapping-grid{grid-template-columns:minmax(0,1fr);}}
+@media (max-width:700px){.wizard-page .mapping-grid,.mapping-inspector-grid{grid-template-columns:minmax(0,1fr);}}
+/* New primary color schemes. Preserve note, warning, and difficulty colors. */
+body:is(.editor-page,.wizard-page):is([data-theme="green-dark"],[data-theme="red-dark"],[data-theme="blue-dark"]) {
+ color-scheme:dark;
+ --bg:#000;--card:#070707;--surface-alt:#101010;--menubar-bg:#000;--topbar-bg:#060606;
+ --input-bg:#101010;--btn-bg:#101010;--btn-hover:#1a1a1a;--border:#303030;--canvas-bg:#080808;
+ --workbench-blue:var(--accent);
+ --don:#e65b30;--kat:#62b0ff;
+ color:var(--text);
+}
+body:is(.editor-page,.wizard-page)[data-theme="green-dark"] {--text:#82f0a1;--muted:#779c80;--accent:#56e889;}
+body:is(.editor-page,.wizard-page)[data-theme="red-dark"] {--text:#ff9898;--muted:#bd8888;--accent:#ff7272;}
+body:is(.editor-page,.wizard-page)[data-theme="blue-dark"] {--text:#94caff;--muted:#8099b5;--accent:#65b4ff;}
+body:is(.editor-page,.wizard-page):is([data-theme="green-dark"],[data-theme="red-dark"],[data-theme="blue-dark"]) :is(button,select,input,textarea) {color:var(--text);accent-color:var(--accent);}
+body:is(.editor-page,.wizard-page):is([data-theme="green-dark"],[data-theme="red-dark"],[data-theme="blue-dark"]) :is(.tool-btn,.section-item,.menu-dropdown,.modal-card,.lab-overlay .modal-card) {background:var(--card);border-color:var(--border);}
+body:is(.editor-page,.wizard-page):is([data-theme="green-dark"],[data-theme="red-dark"],[data-theme="blue-dark"]) :is(.tool-btn:hover,.tool-btn.active,.section-item.active) {background:var(--surface-alt);border-color:var(--accent);}
+body:is(.editor-page,.wizard-page):is([data-theme="green-dark"],[data-theme="red-dark"],[data-theme="blue-dark"]) .btn-warn {color:var(--workbench-gold);}
+body:is(.editor-page,.wizard-page):is([data-theme="green-dark"],[data-theme="red-dark"],[data-theme="blue-dark"]) .workbench-heading {color:var(--accent);}
+
+/* Compact shared tom mapping (all palettes and all editor surfaces). */
+.tom-controls {gap:3px; align-content:start;}
+.tom-controls .tom-line {gap:4px; min-height:0;}
+.tom-controls .tom-line > label.tom-alt {
+  display:inline-flex; flex-direction:row; align-items:center; justify-content:flex-end;
+  width:auto; min-width:0; margin:0; gap:4px; line-height:1.2;
+}
+.tom-controls .tom-line > label.tom-alt > input[type="checkbox"] {
+  flex:0 0 auto; width:auto; min-width:0; height:auto; margin:0;
+}
+.tom-controls .tom-alt > span {display:inline; white-space:nowrap;}
+.tom-controls .tom-line > select {flex:1 1 80px; min-height:0; padding-block:3px;}
+.tom-controls .tom-slider {gap:4px; min-height:0;}
+.tom-controls .tom-slider > input[type="range"] {flex:1 1 0; width:0; min-width:0; margin:0;}
+.tom-controls .tom-slider > button.tom-reset {
+  display:inline-grid; place-items:center; flex:0 0 23px; width:23px;
+  height:23px; min-height:0; min-width:0; padding:0; margin:0;
+  color:var(--text); background:var(--btn-bg); border:1px solid var(--border);
+  border-radius:0; font:500 15px/1 "Segoe UI",system-ui,sans-serif;
+}
+.tom-controls .tom-slider > button.tom-reset:hover:not(:disabled) {
+  color:var(--accent); border-color:var(--accent); background:var(--btn-hover);
+}
+#chartControlsCard .tom-controls .tom-line > select {width:auto; min-height:24px; padding-block:2px;}
+#sectionMatrixModal .matrix-tom-details {margin-top:3px; min-width:0;}
+#sectionMatrixModal .matrix-tom-details[open] {min-width:160px;}
+#sectionMatrixModal .mx-tom-controls {
+  border:0; background:transparent; padding:3px 0 0; gap:3px;
+}
+#sectionMatrixModal .mx-tom-controls .tom-line {font-size:10px; gap:3px;}
+#sectionMatrixModal .mx-tom-controls .tom-line:first-child > label {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+}
+#sectionMatrixModal .mx-tom-controls .tom-line > select {
+  width:100%; min-width:0; padding:2px 4px; font-size:11px; min-height:0;
+}
+#sectionMatrixModal .mx-tom-controls .tom-line > label.tom-alt {font-size:10px;}
+#sectionMatrixModal .mx-tom-controls .tom-sample {gap:2px;}
+#sectionMatrixModal .mx-tom-controls .tom-sample i {width:8px;height:8px;}
+#sectionMatrixModal .mx-tom-controls .tom-slider > button.tom-reset {
+  flex-basis:20px; width:20px; height:20px; font-size:13px;
+}

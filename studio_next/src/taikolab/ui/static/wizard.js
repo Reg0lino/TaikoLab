@@ -1,0 +1,1930 @@
+// Source checkboxes and the canonical follow-mode dropdown stay in sync.
+const rhythmSourceModes = {
+  drums:["drums"], vocals:["vocals"], guitar:["guitar"],
+  hybrid:["drums","guitar"], drums_vocals:["drums","vocals"],
+  vocals_guitar:["vocals","guitar"], all_balanced:["drums","vocals","guitar"],
+};
+function syncRhythmSourceChecks(id) {
+  const select = document.getElementById(id);
+  const sources = rhythmSourceModes[select?.value] || [];
+  document.querySelectorAll(`[data-rhythm-mode="${id}"] [data-rhythm-source]`).forEach(
+    box => { box.checked = sources.includes(box.dataset.rhythmSource); });
+}
+function bindRhythmSourceChecks() {
+  document.querySelectorAll("[data-rhythm-mode]").forEach(row => {
+    const id = row.dataset.rhythmMode;
+    const select = document.getElementById(id);
+    if (!select) return;
+    select.addEventListener("change", () => syncRhythmSourceChecks(id));
+    row.addEventListener("change", () => {
+      const sources = [...row.querySelectorAll("[data-rhythm-source]:checked")].map(b => b.dataset.rhythmSource);
+      select.value = Object.keys(rhythmSourceModes).find(
+        mode => rhythmSourceModes[mode].length === sources.length &&
+                sources.every(s => rhythmSourceModes[mode].includes(s))) || "auto";
+      select.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    syncRhythmSourceChecks(id);
+  });
+}
+
+// Workspace identity is shared with the console; an explicit URL always wins.
+const ACTIVE_WORKSPACE_KEY = "taikolab-active-workspace-v1";
+let activeWorkspace = "";
+let activeDraft = "";
+let projectMetadataKey = "";
+let wizardReady = false;
+let workspaceBaseline="", workspaceLoading=false;
+let lockedTarget = null;
+let lockedBaseline = null;
+let fullStudioValues=null,lockedStudioValues=null,lastStudioMode="full";
+const lockedIgnore = new Set(["auto_section_on_build","include_ura","scene_preset"]);
+function arrangementGridKey(chart) {
+  return JSON.stringify((chart?.courses||[]).map(c=>[c.difficulty,c.measures.map(m=>[
+    m.measure_idx,m.start_sec,m.end_sec,m.bpm,m.numerator,m.denominator
+  ])]));
+}
+function updateArrangementMode(){
+  const select=document.getElementById("arrangementBuildMode");
+  const enabled=Boolean(lockedTarget&&activeWorkspace===lockedTarget.song&&(activeDraft||"")===lockedTarget.draft);
+  select.querySelector('[value="locked"]').disabled=!enabled;
+  if(!enabled)select.value="full";
+  const locked=select.value==="locked";
+  if(locked&&lastStudioMode==="full"){
+    fullStudioValues=collectChartControls();
+    if(lockedStudioValues)applyChartControls(lockedStudioValues);
+  }else if(!locked&&lastStudioMode==="locked"){
+    lockedStudioValues=collectChartControls();
+    if(fullStudioValues)applyChartControls(fullStudioValues);
+  }
+  lastStudioMode=locked?"locked":"full";
+  document.body.classList.toggle("grid-locked-mode",locked);
+  document.body.classList.toggle("realign-existing",!locked&&!!activeWorkspace);
+  document.getElementById("arrangementModeHint").textContent=locked
+    ?"Existing saved grid, audio, sections and course list stay fixed. Source files, title/tag, scene and auto-section settings are ignored. Adjust the course matrix, then review and apply in the editor."
+    :(activeWorkspace?"FULL REALIGN: a new grid will be calculated. Keep existing creates a separate revision; Archive & Replace replaces the live chart and grid.":"Full build: analyze input files, align timing and export.");
+  document.getElementById("btnBuildAndLaunch").querySelector("span").textContent=locked?"STAGE GRID-LOCKED REBUILD":">>> BUILD & EXPORT CHART <<<";
+  for(const id of ["chkAutoSection","chkIncludeUra","scenePresetSelect"])document.getElementById(id).disabled=locked;
+  if(locked&&!lockedBaseline){
+    resetStudioControlsToDefaults();
+    applyChartControls(lockedTarget.overrides,true);
+    lockedBaseline=collectChartControls();
+  }
+  const noExistingUra=locked&&!lockedTarget.overrides.include_ura;
+  for(const el of document.querySelectorAll(".course-matrix tbody tr td:last-child input,.course-matrix tbody tr td:last-child select,.course-matrix tbody tr td:last-child button"))el.disabled=noExistingUra;
+}
+function changedStudioValues(before,after){
+  const result={};
+  for(const [key,value] of Object.entries(after)){
+    if(JSON.stringify(value)===JSON.stringify(before?.[key]))continue;
+    if(key==="hori_overrides"){result[key]=value;continue;}
+    if(value&&typeof value==="object"&&!Array.isArray(value)){
+      const nested=changedStudioValues(before?.[key]||{},value);
+      if(Object.keys(nested).length)result[key]=nested;
+    }else result[key]=value;
+  }
+  return result;
+}
+function stageLockedArrangement(){
+  if(!lockedTarget||!lockedBaseline)return labNotice("Open an existing generated chart or saved draft first.");
+  if(!midiRoutingGuard())return;
+  const currentControls=collectChartControls();
+  const profileKey=studioProfileByMode.locked||"";
+  const profileName=profileKey?TaikoProfiles.title(profileKey):"";
+  // Explicitly loaded profiles stage the whole visible control set (including
+  // intentional zero values), not just differences from a normalized baseline.
+  // Manual-only drafts keep the original diff semantics. Section overrides and
+  // unexposed project settings remain owned by the editor.
+  const changes=profileKey?structuredClone(currentControls):changedStudioValues(lockedBaseline,currentControls);
+  changes.midi_routing=currentControls.midi_routing; // atomic, never merge partial track IDs
+  changes.groove_triple_style=currentControls.groove_triple_style;
+  for(const key of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"])changes[key]=currentControls[key];
+  window.TaikoDiagnostics?.log("rebuild","Staging phrase style: "+currentControls.groove_triple_style+" (explicit section styles retained).",activeWorkspace);
+  for(const key of lockedIgnore)delete changes[key];
+  const target=lockedTarget.draft?"project:"+lockedTarget.draft:lockedTarget.song;
+  try{
+    sessionStorage.setItem("taikolab-arrangement-handoff",JSON.stringify({
+      song:lockedTarget.song,draft:lockedTarget.draft,grid:lockedTarget.grid,changes,profileName,profileKey
+    }));
+  }catch(_e){return labNotice("Could not stage settings in this browser session.");}
+  saveWizardSession();
+  window.TaikoDiagnostics?.log("rebuild","Staged grid-locked rebuild from Studio · "+(profileName||"Custom settings")+" · all existing difficulties; awaiting editor confirmation.",activeWorkspace);
+  location.assign("/console?song="+encodeURIComponent(target)+"&arrangement=1");
+}
+
+function rememberWorkspace(songId) {
+  activeWorkspace = songId || "";
+  try {
+    if (activeWorkspace) localStorage.setItem(ACTIVE_WORKSPACE_KEY, activeWorkspace);
+    else localStorage.removeItem(ACTIVE_WORKSPACE_KEY);
+  } catch (_) {}
+  const url = new URL(window.location.href);
+  if (activeWorkspace) {
+    url.searchParams.set("song", activeWorkspace);
+    url.searchParams.delete("new");
+  }
+  else url.searchParams.delete("song");
+  if (activeDraft) url.searchParams.set("draft", activeDraft);
+  else url.searchParams.delete("draft");
+  history.replaceState(null, "", url);
+  document.getElementById("activeWorkspaceLabel").textContent = activeWorkspace || "New song";
+  document.getElementById("workspaceSelect").value=activeDraft?"project:"+activeDraft:activeWorkspace;
+}
+
+function readWizardSession() {
+  try { return JSON.parse(localStorage.getItem(WIZARD_SESSION_KEY) || "null"); }
+  catch (_) { return null; }
+}
+
+const sourceFields = {audio:"Audio",midi:"Midi",gp:"Gp",musicxml:"Musicxml"};
+let workspaceSources = {}, sourceSearchKind = "", sourceSearchToken = 0;
+const sourceInput = kind => document.getElementById(sourceFields[kind].toLowerCase()+"PathInput");
+function renderSourceNotes(){
+  for (const [kind,name] of Object.entries(sourceFields)){
+    const note=document.getElementById("sourceNote"+name), item=workspaceSources[kind];
+    const input=sourceInput(kind);
+    const current=input.value.trim();
+    note.textContent=activeWorkspace&&item?(current===(item.path||"")?item.message:current?"Replacement selected for next full build.":"Source cleared for next full build."):"";
+    note.style.color=item&&["fallback","decoded","missing"].includes(item.status)?"#f0b35c":"";
+    note.title=item?.original?"Original: "+item.original:"";
+    document.getElementById("btnFind"+name).disabled=!activeWorkspace;
+    const browse=document.getElementById("btnBrowse"+name);
+    browse.title="Choose "+name+" source. Last external folder: "+(wizardState.directories[kind]||"not set");
+  }
+}
+function closeSourceRecovery(){
+  sourceSearchToken++;
+  sourceSearchKind="";
+  document.getElementById("btnUseSource").disabled=true;
+  document.getElementById("sourceRecoveryPanel").hidden=true;
+}
+
+function sourceFindLog(level,message){
+  console.log("[Sources] "+message);
+  window.TaikoDiagnostics?.log(level,message,activeWorkspace);
+}
+async function sourceFindJson(res){
+  let data;
+  try{data=await res.json();}catch(e){throw Error("HTTP "+res.status+" (invalid response)");}
+  if(!res.ok)throw Error(typeof data.detail==="string"?data.detail:"HTTP "+res.status);
+  return data;
+}
+async function searchSourceCandidates(kind,directory=""){
+  if(!activeWorkspace||workspaceLoading||wizardState.building)return;
+  sourceSearchKind=kind;
+  const token=++sourceSearchToken, song=activeWorkspace;
+  const panel=document.getElementById("sourceRecoveryPanel"), select=document.getElementById("sourceCandidateSelect"), status=document.getElementById("sourceRecoveryStatus");
+  panel.hidden=false;
+  document.getElementById("sourceRecoveryTitle").textContent="Find "+sourceFields[kind]+" source";
+  select.replaceChildren();
+  document.getElementById("btnUseSource").disabled=true;
+  document.getElementById("sourceFolderPath").value=directory||"";
+  sourceFindLog("editor","Find "+kind+" source: "+(directory||"remembered folders"));
+  status.textContent="Searching local files…";
+  try{
+    const res=await fetch("/api/wizard/source-candidates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({song_id:song,kind,directory,title:baseSongTitle(document.getElementById("titleInput").value),artist:document.getElementById("artistInput").value})});
+    if(token!==sourceSearchToken||activeWorkspace!==song)return;
+    const data=await sourceFindJson(res);
+    for(const row of data.results||[]){
+      const name=row.path.split(/[\\/]/).pop();
+      const label=[name,row.artist&&row.title?row.artist+" — "+row.title:"",row.duration?row.duration+"s":"",row.difference!=null?"duration Δ "+row.difference+"s":"",row.version_warning?"VERSION CHECK":""].filter(Boolean).join(" · ");
+      const option=new Option(label,row.path);option.title=row.path;select.append(option);
+    }
+    status.textContent=(select.options.length?select.options.length+" candidate(s). Select and verify the recording.":"No likely candidates. Try Search folder or Browse.")+" "+data.scanned+" entries checked."+(data.limited?" Search capped; choose a narrower folder.":"");
+    document.getElementById("btnUseSource").disabled=!select.value;
+    sourceFindLog("editor",status.textContent);
+  }catch(error){if(token===sourceSearchToken){status.textContent="Search failed: "+error.message;sourceFindLog("error",status.textContent);}}
+}
+async function chooseReplacement(kind,path){
+  const song=activeWorkspace;
+  if(!song)return false;
+  if(path===sourceInput(kind).value)return true;
+  if(!(await labConfirm("Use replacement source?",path+"\n\nFilename and metadata do not prove this is the same recording or score. This changes only the next full build's input, not the saved chart or grid.","Use this source")))return false;
+  if(activeWorkspace!==song||wizardState.building)return false;
+  sourceInput(kind).value=path;
+  renderSourceNotes();saveWizardSession();updatePreview();
+  return true;
+}
+function clearWorkspaceFields() {
+  midiInventoryResult=null;applyMidiRouting(null);
+  workspaceSources={};closeSourceRecovery();
+  for (const id of ["audioPathInput", "midiPathInput", "gpPathInput", "musicxmlPathInput", "titleInput", "artistInput", "titleAppendInput"]) {
+    document.getElementById(id).value = "";
+  }
+  document.getElementById("chkAppendVersion").checked = false;
+  refreshMidiInventory();
+}
+
+function baseSongTitle(title,tag=""){
+  const text=String(title||"").trim();
+  const suffix=tag&&text.endsWith(" "+tag)?" "+tag:"";
+  return (suffix?text.slice(0,-suffix.length):text).replace(/\s*--?auto[\s-]*v?\d+(?:[.\-]\d+)*$/i,"").trim();
+}
+function workspaceLabel(item){
+  const title=baseSongTitle(item.title||item.label?.split(" — ")[0]||item.song_id,item.tag||"");
+  const artist=item.artist||item.label?.split(" — ").slice(1).join(" — ")||"";
+  const revision=item.song_id.match(/-v(\d+)$/i)?.[1]||"1";
+  return [title,artist].filter(Boolean).join(" — ")+"  ·  v"+revision+(item.recovered?"  ·  Recovered":"")+(item.tag&&!/^--?auto/i.test(item.tag)?"  ·  "+item.tag:"");
+}
+async function refreshWorkspaceChoices(){
+  const select=document.getElementById("workspaceSelect"),previous=activeDraft?"project:"+activeDraft:activeWorkspace;
+  try{
+    const [songs,projects]=await Promise.all([fetch("/api/songs?labels=true"),fetch("/api/projects")]);
+    if(!songs.ok||!projects.ok)throw Error("workspace catalog unavailable");
+    const songRows=(await songs.json()).songs||[],draftRows=(await projects.json()).projects||[];
+    const options=[new Option("New Song","")],group=document.createElement("optgroup");group.label="Workspace songs";
+    for(const item of songRows.sort((a,b)=>workspaceLabel(a).localeCompare(workspaceLabel(b),undefined,{numeric:true}))){
+      const o=new Option(workspaceLabel(item),item.song_id);o.title=item.song_id;group.append(o);
+    }
+    options.push(group);
+    const drafts=document.createElement("optgroup");drafts.label="Saved drafts";
+    for(const item of draftRows.filter(p=>p.mode==="song"&&p.song_id)){
+      const o=new Option("★ "+item.project_name,"project:"+item.project_id);o.dataset.song=item.song_id;o.title=item.song_id;drafts.append(o);
+    }
+    options.push(drafts);select.replaceChildren(...options);select.value=previous;
+  }catch(e){setProfileStatus("Could not fetch workspace catalog: "+e.message);}
+}
+function workspaceStamp(){
+  return JSON.stringify([collectChartControls(),...["audioPathInput","midiPathInput","gpPathInput","musicxmlPathInput","titleInput","artistInput","titleAppendInput","arrangementBuildMode"].map(id=>document.getElementById(id).value),document.getElementById("chkAppendVersion").checked]);
+}
+function markWorkspaceClean(){workspaceBaseline=workspaceStamp();}
+async function selectWorkspace(value,{initial=false,explicitDraft=""}={}){
+  const select=document.getElementById("workspaceSelect"),prior=activeDraft?"project:"+activeDraft:activeWorkspace;
+  if(workspaceLoading||wizardState.building){select.value=prior;return;}
+  if(!initial&&workspaceBaseline&&workspaceBaseline!==workspaceStamp()&&!(await labConfirm("Discard unsaved Builder settings?","Source choices and staged arrangement settings will be discarded. Saved charts and drafts will not change.","Discard and switch"))){select.value=prior;return;}
+  const priorSong=activeWorkspace,priorDraft=activeDraft;
+  const wasDirty=Boolean(workspaceBaseline&&workspaceBaseline!==workspaceStamp());
+  let loaded=false;
+  workspaceLoading=true;select.disabled=true;document.getElementById("btnBuildAndLaunch").disabled=true;
+  try{
+    let song=value,draft=explicitDraft,chart,overrides,summary;
+    if(value.startsWith("project:")){draft=value.slice(8);song=select.selectedOptions[0]?.dataset.song||"";}
+    if(song){
+      const res=await fetch("/api/songs/"+encodeURIComponent(song));
+      if(!res.ok)throw Error("Workspace unavailable (HTTP "+res.status+").");
+      const data=await res.json();summary=data.analysis_summary||{};overrides=data.overrides||{};chart=data.chart;
+      if(draft){
+        const r=await fetch("/api/projects/"+encodeURIComponent(draft)+"/open",{method:"POST"});
+        if(!r.ok)throw Error("Saved draft unavailable.");
+        const {project}=await r.json();
+        if(project.mode!=="song"||project.song_id!==song)throw Error("Saved draft workspace mismatch.");
+        chart=project.chart_snapshot;overrides=project.overrides||overrides;
+      }
+    }
+    // Only replace UI state after all requests succeed.
+    lockedTarget=null;lockedBaseline=null;lockedStudioValues=null;fullStudioValues=null;lastStudioMode="full";
+    activeDraft=draft;rememberWorkspace(song);
+    studioRestored=false;loadedStudioProfile="";studioProfileByMode={full:"",locked:""};
+    document.getElementById("sliderProfileSelect").value="";
+    document.getElementById("sliderProfileNameInput").value="";
+    updateWizardProfileDetails();
+    document.getElementById("arrangementBuildMode").value="full";
+    if(song){
+      clearWorkspaceFields();
+      for(const el of document.querySelectorAll(".course-matrix tbody tr td:last-child input,.course-matrix tbody tr td:last-child select,.course-matrix tbody tr td:last-child button"))el.disabled=false;
+      resetStudioControlsToDefaults();
+      const fullTitle=overrides.title||chart?.title||summary.title||"";
+      document.getElementById("titleInput").value=baseSongTitle(fullTitle,overrides.editor_append_tag);
+      document.getElementById("artistInput").value=overrides.artist||summary.artist||"";
+      for(const [field,key] of [["audioPathInput","source_audio_path"],["midiPathInput","source_midi_path"],["gpPathInput","source_gp_path"],["musicxmlPathInput","source_musicxml_path"]])document.getElementById(field).value=summary[key]||"";
+      workspaceSources=summary.source_details||{};
+      renderSourceNotes();
+      applyChartControls({...overrides,include_ura:chart?.courses?.some(c=>c.difficulty==="ura")||false},true);
+      projectMetadataKey=JSON.stringify([fullTitle,overrides.artist||summary.artist||"",overrides.editor_append_tag||""]);
+      const warnings=summary.source_warnings||[];
+      if(!summary.source_audio_path&&!warnings.length)warnings.push("Audio not found.");
+      document.getElementById("workspaceSourceStatus").textContent=warnings.length?warnings.join(" · "):"Source files loaded.";
+      if(warnings.length)setProfileStatus(warnings.join(" | "));
+      if(chart?.courses?.length&&chart.courses.every(c=>c.measures?.length)){
+        lockedTarget={song,draft,grid:arrangementGridKey(chart),overrides:{...overrides,include_ura:chart.courses.some(c=>c.difficulty==="ura")}};
+        document.getElementById("arrangementBuildMode").querySelector('[value="locked"]').disabled=false;
+        document.getElementById("arrangementBuildMode").value="locked";
+      }
+    }else{
+      if(!initial||readWizardSession()?.workspaceId)clearWorkspaceFields();
+      document.getElementById("chkAppendVersion").checked=false;
+      document.getElementById("titleAppendInput").value="";
+      projectMetadataKey="";
+      document.getElementById("workspaceSourceStatus").textContent="";
+    }
+    renderSourceNotes();updateArrangementMode();updatePreview();
+    acceptedStudioControls=collectChartControls();
+    markWorkspaceClean();
+    if(!initial&&wasDirty)discardStudioDraft(priorSong,priorDraft);
+    // Source paths are freshly resolved above; restore arrangement only,
+    // never stale library paths, timing, title or manual chart changes.
+    restoreStudioDraft(readStudioDrafts()[studioKey()]);
+    loaded=true;
+    window.TaikoDiagnostics?.log("editor",song?"Opened workspace in Auto Builder":"New Song selected",song);
+  }catch(e){
+    select.value=prior;
+    document.getElementById("workspaceSourceStatus").textContent="Load failed: "+e.message;
+    setProfileStatus("Workspace load failed: "+e.message);
+  }finally{workspaceLoading=false;select.disabled=false;document.getElementById("btnBuildAndLaunch").disabled=false;if(loaded)saveWizardSession();}
+}
+async function checkUrlSongParam(){
+  await refreshWorkspaceChoices();
+  const params=new URLSearchParams(location.search),song=params.get("song")||"",draft=params.get("draft")||"";
+  await selectWorkspace(song,{initial:true,explicitDraft:draft});
+}
+// TaikoLab Web Wizard Frontend Controller
+
+let wizardState = {
+  profiles: {},
+  builtinProfiles: {},
+  building: false,
+  directories: {},
+  edition: "Standard",
+};
+
+const WIZARD_SESSION_KEY = "taikolab-wizard-session-v1";
+const BUILD_LOG_SESSION_KEY = "taikolab-build-monitor-log-v1";
+const STUDIO_DRAFT_KEY = "taikolab-studio-drafts-v1";
+let acceptedStudioControls=null;
+let studioRestored=false;
+let loadedStudioProfile="";
+let studioProfileByMode={full:"",locked:""};
+function studioKey(song=activeWorkspace,draft=activeDraft){return JSON.stringify([song||"",draft||""]);}
+function readStudioDrafts(){
+  try {return JSON.parse(localStorage.getItem(STUDIO_DRAFT_KEY)||"{}")||{};}catch(_){return {};}
+}
+function canonicalStudio(v){
+  if(Array.isArray(v))return v.map(canonicalStudio);
+  if(v&&typeof v==="object")return Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonicalStudio(v[k])]));
+  return v;
+}
+function studioEqual(a,b){return JSON.stringify(canonicalStudio(a))===JSON.stringify(canonicalStudio(b));}
+// Overlay only values changed in the Builder and untouched in the accepted
+// editor. A conflicting accepted edit wins instead of silently reverting it.
+function mergeStudioDraft(base,staged,fresh,state){
+  if(studioEqual(base,staged)||studioEqual(staged,fresh))return fresh;
+  if(studioEqual(base,fresh))return staged;
+  if(base&&staged&&fresh&&[base,staged,fresh].every(v=>typeof v==="object"&&!Array.isArray(v))){
+    const result={...fresh};
+    for(const key of Object.keys(staged)){
+      const merged=mergeStudioDraft(base[key],staged[key],fresh[key],state);
+      if(merged!==undefined)result[key]=merged;
+    }
+    return result;
+  }
+  state.conflicts++;
+  return fresh;
+}
+function saveStudioDraft(){
+  if(!wizardReady||workspaceLoading)return;
+  const mode=document.getElementById("arrangementBuildMode").value;
+  const current=collectChartControls();
+  const all=readStudioDrafts();
+  all[studioKey()]={accepted:acceptedStudioControls,full:mode==="full"?current:fullStudioValues,
+    locked:mode==="locked"?current:lockedStudioValues,mode,
+    profile:document.getElementById("sliderProfileSelect").value,
+    loadedProfile:loadedStudioProfile,profileByMode:{...studioProfileByMode},name:document.getElementById("sliderProfileNameInput").value,
+    at:Date.now()};
+  const limited=Object.fromEntries(Object.entries(all).sort((a,b)=>(b[1]?.at||0)-(a[1]?.at||0)).slice(0,24));
+  try{localStorage.setItem(STUDIO_DRAFT_KEY,JSON.stringify(limited));}catch(_){}
+}
+function discardStudioDraft(song,draft){
+  const all=readStudioDrafts();delete all[studioKey(song,draft)];
+  try{localStorage.setItem(STUDIO_DRAFT_KEY,JSON.stringify(all));}catch(_){}
+}
+function restoreStudioDraft(saved){
+  if(!saved)return;
+  const select=document.getElementById("sliderProfileSelect");
+  if([...select.options].some(o=>o.value===saved.profile))select.value=saved.profile;
+  loadedStudioProfile=saved.loadedProfile||"";
+  studioProfileByMode={full:"",locked:"",...(saved.profileByMode||{})};
+  if(!saved.profileByMode&&["full","locked"].includes(saved.mode))
+    studioProfileByMode[saved.mode]=loadedStudioProfile;
+  document.getElementById("sliderProfileNameInput").value=saved.name||"";
+  updateWizardProfileDetails();
+  if(!saved.accepted||!acceptedStudioControls)return; // fresh build: accepted settings already applied.
+  const stats={conflicts:0};
+  const fresh=acceptedStudioControls;
+  const editedKeys=new Set(["scene_preset","auto_section_on_build","include_ura"]);
+  function mergeMode(mode){
+    if(!saved[mode])return null;
+    const v=mergeStudioDraft(saved.accepted,saved[mode],fresh,stats);
+    // Existing course list and scene are owned by the accepted chart in a
+    // locked rebuild. Never reintroduce deleted courses through a draft.
+    if(mode==="locked")for(const k of editedKeys)v[k]=fresh[k];
+    return v;
+  }
+  const savedFull=mergeMode("full"),savedLocked=mergeMode("locked");
+  if(saved.mode==="full"&&savedFull){
+    document.getElementById("arrangementBuildMode").value="full";
+    updateArrangementMode();
+    applyChartControls(savedFull,true);
+    fullStudioValues=savedFull;
+    lockedStudioValues=savedLocked;
+  }else if(savedLocked&&lockedTarget){
+    document.getElementById("arrangementBuildMode").value="locked";
+    updateArrangementMode();
+    applyChartControls(savedLocked,true);
+    lockedStudioValues=savedLocked;
+    fullStudioValues=savedFull;
+  }else if(!lockedTarget&&savedFull){
+    applyChartControls(savedFull,true);
+    fullStudioValues=savedFull;
+  }
+  studioRestored=true;
+  if(stats.conflicts)setProfileStatus("Restored staged Builder settings; kept "+stats.conflicts+" newer accepted editor setting(s).");
+  else if(loadedStudioProfile)setProfileStatus("Restored Builder settings — "+TaikoProfiles.title(loadedStudioProfile));
+}
+
+let wizardSessionSaveTimer = null;
+
+async function initWizard() {
+  await loadDisplayPrefs();
+  TaikoTomUI.mount("wizardTomControls","wizardTom");
+  setupEventListeners();
+  TaikoControlUI.bindBig("chkBigNotes","bigNoteInput");
+  await loadWizardSettings();
+  restoreBuildLog();
+  await checkUrlSongParam();
+  if(lockedTarget&&new URLSearchParams(location.search).get("mode")==="locked"){
+    document.getElementById("arrangementBuildMode").querySelector('[value="locked"]').disabled=false;
+    document.getElementById("arrangementBuildMode").value="locked";
+  }
+  updateArrangementMode();
+  wizardReady = true;
+  if(!studioRestored)markWorkspaceClean();
+  saveWizardSession();
+  updatePreview();
+}
+
+async function loadDisplayPrefs() {
+  let webviewZoom = normalizeWebviewZoom(localStorage.getItem("taikolab-builder-webview-zoom") ?? localStorage.getItem("taikolab-webview-zoom"));
+  try {
+    const response = await fetch("/api/ui-preferences");
+    if (response.ok) {
+      const prefs = await response.json();
+      if (typeof (prefs.ui_builder_webview_zoom ?? prefs.ui_webview_zoom) === "number") {
+        webviewZoom = normalizeWebviewZoom(prefs.ui_builder_webview_zoom ?? prefs.ui_webview_zoom);
+      }
+    }
+  } catch (error) {
+    console.error("Could not load shared display preferences:", error);
+  }
+  document.body.dataset.theme = "taiko-dark";
+  try { localStorage.setItem("taikolab-theme","taiko-dark"); } catch (_e) {}
+  try {
+    await applyWizardWebviewZoom(webviewZoom, false);
+  } catch (error) {
+    console.error("Could not restore WebView zoom:", error);
+  }
+}
+
+
+let wizardWebviewZoom = 1.0;
+const MIN_WEBVIEW_ZOOM = 0.25;
+const MAX_WEBVIEW_ZOOM = 5.0;
+const WEBVIEW_ZOOM_STEP = 0.1;
+
+function normalizeWebviewZoom(value) {
+  if (value === null || value === "") return 1.0;
+  const numericValue = Number(value);
+  if (!Number.isFinite(numericValue) || numericValue <= 0) return 1.0;
+  return Math.max(MIN_WEBVIEW_ZOOM, Math.min(MAX_WEBVIEW_ZOOM, numericValue));
+}
+
+function renderWizardWebviewZoom() {
+  document.querySelectorAll(".webview-zoom-level").forEach((output) => {
+    output.textContent = `${Math.round(wizardWebviewZoom * 100)}%`;
+  });
+  document.querySelectorAll('[data-webview-zoom="out"]').forEach((button) => {
+    button.disabled = wizardWebviewZoom <= MIN_WEBVIEW_ZOOM;
+  });
+  document.querySelectorAll('[data-webview-zoom="in"]').forEach((button) => {
+    button.disabled = wizardWebviewZoom >= MAX_WEBVIEW_ZOOM;
+  });
+}
+
+async function applyWizardWebviewZoom(value, persist = true) {
+  const zoom = normalizeWebviewZoom(value);
+  if (typeof window.taikolabSetZoomFactor === "function") {
+    const bridgeResponse = await window.taikolabSetZoomFactor(zoom);
+    const result = Array.isArray(bridgeResponse) ? bridgeResponse[0] : bridgeResponse;
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || "The embedded WebView did not confirm the zoom change.");
+    }
+    document.documentElement.style.zoom = "";
+  } else {
+    document.documentElement.style.zoom = `${zoom * 100}%`;
+  }
+  wizardWebviewZoom = zoom;
+  try {
+    localStorage.setItem("taikolab-builder-webview-zoom", String(zoom));
+  } catch (error) {
+    console.error("Could not save WebView zoom to local storage:", error);
+  }
+  renderWizardWebviewZoom();
+  if (persist) persistDisplayPreference({ ui_builder_webview_zoom: zoom });
+}
+
+function persistDisplayPreference(patch) {
+  fetch("/api/ui-preferences", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  }).then((response) => {
+    if (!response.ok) throw new Error(`Display preferences save failed (${response.status}).`);
+  }).catch((error) => console.error("Could not save shared display preferences:", error));
+}
+
+document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const action = button.dataset.webviewZoom;
+    const nextZoom = action === "reset"
+      ? 1.0
+      : wizardWebviewZoom + (action === "in" ? WEBVIEW_ZOOM_STEP : -WEBVIEW_ZOOM_STEP);
+    try {
+      await applyWizardWebviewZoom(nextZoom);
+    } catch (error) {
+      console.error("Could not change WebView zoom:", error);
+      labNotice(`Could not change WebView zoom: ${error.message || error}`);
+    }
+  });
+});
+
+async function persistSongsDirectory() {
+  const input = document.getElementById("songsDirInput");
+  if (!input) return false;
+
+  try {
+    const res = await fetch("/api/wizard/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ songs_dir: input.value.trim() }),
+    });
+
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({}));
+      throw new Error(error.detail || `HTTP ${res.status}`);
+    }
+
+    return true;
+  } catch (error) {
+    console.error("Could not save Songs folder:", error);
+    return false;
+  }
+}
+
+async function loadWizardSettings() {
+  try {
+    const res = await fetch("/api/wizard/state");
+    if (!res.ok) return;
+    const data = await res.json();
+    wizardState.edition = data.edition === "ML" ? "ML" : "Standard";
+    const apiKeyInput = document.getElementById("apiKeyInput");
+    if (apiKeyInput) {
+      apiKeyInput.value = "";
+      const hasSavedKey = data.audiometa_key_saved === true;
+      apiKeyInput.dataset.savedKey = hasSavedKey ? "true" : "false";
+      apiKeyInput.placeholder = hasSavedKey
+        ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved; enter a new key to replace)"
+        : "API Key";
+    }
+    const songsInput = document.getElementById("songsDirInput");
+    if (songsInput) {
+      songsInput.value = typeof data.songs_dir === "string" ? data.songs_dir : "";
+    }
+    if (data.scene_preset) document.getElementById("scenePresetSelect").value = data.scene_preset;
+    if (data.ingest_mode) document.getElementById("ingestModeSelect").value = data.ingest_mode;
+    if (data.demucs_model) document.getElementById("demucsModelSelect").value = data.demucs_model;
+    document.getElementById("musicLibraryRoot").value=data.source_libraries?.music||"";
+    document.getElementById("scoreLibraryRoot").value=data.source_libraries?.scores||"";
+    wizardState.directories = {
+      audio: data.audio_directory || "",
+      midi: data.midi_directory || "",
+      gp: data.gp_directory || "",
+      musicxml: data.musicxml_directory || "",
+    };
+    applyChartControls(data.chart_controls || {});
+    wizardState.profiles = data.slider_profiles || {};
+    wizardState.builtinProfiles = data.builtin_profiles || {};
+    wizardState.builtinProfileInfo = data.builtin_profile_info || {};
+    populateProfiles();
+  } catch (err) {
+    console.error("Failed to load wizard settings:", err);
+  } finally {
+    restoreWizardSession();
+    configurePipelineEdition();
+  }
+}
+
+function configurePipelineEdition() {
+  const isMl = wizardState.edition === "ML";
+  document.getElementById("mlPipelineOptions")?.classList.toggle("hidden", !isMl);
+  document.getElementById("standardPipelineNotice")?.classList.toggle("hidden", isMl);
+  if (!isMl) {
+    const mode = document.getElementById("ingestModeSelect");
+    const model = document.getElementById("demucsModelSelect");
+    if (mode) mode.value = "cpu_hpss";
+    if (model) model.value = "htdemucs";
+  }
+}
+
+function updateWizardProfileDetails() {
+  const key = document.getElementById("sliderProfileSelect").value;
+  TaikoProfiles.detail(document.getElementById("wizardProfileDetails"), key,
+    wizardState.builtinProfileInfo || {},
+    TaikoProfiles.resolve(key, wizardState.builtinProfiles || {}, wizardState.profiles || {}));
+}
+function populateProfiles() {
+  const sel = document.getElementById("sliderProfileSelect");
+  if (!sel) return;
+  TaikoProfiles.populate(sel, wizardState.builtinProfiles || {}, wizardState.profiles || {},
+    wizardState.builtinProfileInfo || {});
+  updateWizardProfileDetails();
+}
+
+function setControlValue(id, value, multiplier = 1) {
+  const control = document.getElementById(id);
+  if (!control || value == null) return;
+  if (control instanceof HTMLSelectElement) {
+    const selected = String(value);
+    if (![...control.options].some((option) => option.value === selected)) return;
+    control.value = selected;
+  } else {
+    const numericValue = Number(value) * multiplier;
+    if (!Number.isFinite(numericValue)) return;
+    control.value = String(TaikoControlUI.display(id, numericValue));
+  }
+  control.dispatchEvent(new Event(control.type === "range" ? "input" : "change", { bubbles: true }));
+}
+
+function setCheckbox(id, value) {
+  const control = document.getElementById(id);
+  if (control && value != null) control.checked = Boolean(value);
+  if (id === "chkBigNotes") TaikoControlUI.syncBig("chkBigNotes","bigNoteInput");
+}
+
+function resetStudioControlsToDefaults() {
+  TaikoHoriUI.write({});
+  document.querySelectorAll("button[data-reset]").forEach((btn) => btn.click());
+  setControlValue("blendStyleSelect", "simultaneous");
+  setControlValue("leadSourceSelect", "auto");
+  setCheckbox("chkSelectivePhrase", false);
+  setControlValue("tripleStyleSelect", "pockets");
+  setControlValue("rhythmPulseSelect","1");
+  setControlValue("rhythmSpeedSelect","auto");
+  setControlValue("burstCeilingInput",220);
+  setControlValue("phraseCadenceSelect", "classic_4bar");
+  for(const cap of ["Easy","Normal","Hard","Oni","Ura"])setControlValue("recovery"+cap+"Select","adaptive");
+  setControlValue("quietBehaviorSelect", "downbeat");
+  setControlValue("rideModeSelect", "accents_and_solo");
+  setControlValue("hihatModeSelect", "legacy");
+  TaikoTomUI.write("wizardTomControls");
+  setCheckbox("chkAutoSection", true);
+  setCheckbox("chkIncludeUra", false);
+  setCheckbox("chkBigNotes", false);
+  setCheckbox("chkFoldBlasts", false);
+  setControlValue("followEasySelect", "vocals");
+  setControlValue("followNormalSelect", "vocals");
+  setControlValue("followHardSelect", "drums");
+  setControlValue("followOniSelect", "hybrid");
+  setControlValue("followUraSelect", "hybrid");
+  for(const cap of ["Easy","Normal","Hard","Oni","Ura"])setControlValue("policy"+cap+"Select","strict");
+}
+
+function setProfileStatus(msg) {
+  const spinner = document.getElementById("buildSpinner");
+  if (spinner && !wizardState.building) {
+    spinner.textContent = msg;
+    spinner.style.borderColor = "var(--accent)";
+  }
+  appendBuildLog(`[Profile] ${msg}`);
+}
+
+const COURSE_SPEED_FACTORS={Easy:.70,Normal:.82,Hard:.93,Oni:1,Ura:1};
+function defaultCourseSpeed(cap, master){
+  return Math.round(Math.max(70,Math.min(280,Number(master||101.343)*COURSE_SPEED_FACTORS[cap])));
+}
+function setWizardCourseSpeeds(controls, legacyEqual=false){
+  const master=controls.target_highway_speed??Number(document.getElementById("highwaySpeedInput").value);
+  for(const cap of Object.keys(COURSE_SPEED_FACTORS)){
+    const value=controls.target_highway_speed_by_course?.[cap.toLowerCase()] ??
+      (legacyEqual?master:defaultCourseSpeed(cap,master));
+    setControlValue("speed"+cap+"Input",value);
+  }
+}
+function applyChartControls(controls, legacyEqual=false) {
+  if (!controls || typeof controls !== "object") return;
+  if(Object.hasOwn(controls,"midi_routing"))applyMidiRouting(controls.midi_routing);
+  TaikoTomUI.write("wizardTomControls", controls);
+  TaikoHoriUI.write(controls.hori_overrides || {});
+  const scalarControls = [
+    ["highwaySpeedInput", controls.target_highway_speed],
+    ["bigNoteInput", controls.big_note_threshold],
+    ["quietThreshInput", controls.quiet_guitar_rms_threshold],
+    ["quietBehaviorSelect", controls.quiet_guitar_behavior],
+    ["secVarietyInput", controls.section_phrase_variety, 100],
+    ["tripleStyleSelect", controls.groove_triple_style],
+    ["rhythmPulseSelect", controls.rhythm_pulse_multiplier ?? 1],
+    ["rhythmSpeedSelect", controls.rhythm_speed_mode ?? "auto"],
+    ["burstCeilingInput", controls.burst_speed_ceiling ?? 115],
+    ["phraseCadenceSelect", controls.groove_phrase_cadence],
+    ["snareUpbeatInput", controls.snare_upbeat_triple_chance, 100],
+    ["syncopationInput", controls.groove_syncopation_variety, 100],
+    ["donKatBalanceInput", controls.groove_don_kat_balance, 100],
+    ["tripleBpmInput", controls.groove_triple_max_bpm],
+    ["tripleHitsInput", controls.groove_triple_max_hits],
+    ["tripleRampInput", controls.groove_triple_ramp, 100],
+    ["kusudamaInput", controls.kusudama_density, 100],
+    ["blendStyleSelect", controls.default_blend_style],
+    ["leadSourceSelect", controls.default_phrasing_lead],
+    ["vocalMinInput", controls.vocal_min_strength],
+    ["guitarMinInput", controls.guitar_min_strength],
+    ["cymbalSensInput", controls.cymbal_sensitivity, 100],
+    ["rideModeSelect", controls.ride_cymbal_mode],
+    ["hihatModeSelect", controls.hihat_mode || "legacy"],
+    ["scenePresetSelect", controls.scene_preset],
+  ];
+  scalarControls.forEach(([id, value, multiplier = 1]) => setControlValue(id, value, multiplier));
+  setWizardCourseSpeeds(controls,legacyEqual);
+  for(const cap of ["Easy","Normal","Hard","Oni","Ura"])setControlValue("recovery"+cap+"Select",controls.recovery_cadence_by_course?.[cap.toLowerCase()]||"adaptive");
+
+  setCheckbox("chkAutoSection", controls.auto_section_on_build);
+  setCheckbox("chkIncludeUra", controls.include_ura ?? false);
+  setCheckbox("chkBigNotes", controls.enable_big_notes);
+  setCheckbox("chkFoldBlasts", false);
+  setCheckbox("chkSelectivePhrase", controls.selective_phrase_parts);
+
+  const courseInputs = [
+    ["easy", "rollsEasyInput", controls.fill_roll_density_by_course],
+    ["easy", "breathEasyInput", controls.breathing_room_by_course],
+    ["normal", "rollsNormalInput", controls.fill_roll_density_by_course],
+    ["normal", "breathNormalInput", controls.breathing_room_by_course],
+    ["hard", "rollsHardInput", controls.fill_roll_density_by_course],
+    ["hard", "breathHardInput", controls.breathing_room_by_course],
+    ["oni", "rollsOniInput", controls.fill_roll_density_by_course],
+    ["oni", "breathOniInput", controls.breathing_room_by_course],
+    ["ura", "rollsUraInput", controls.fill_roll_density_by_course],
+    ["ura", "breathUraInput", controls.breathing_room_by_course],
+    ["easy", "triplesEasyInput", controls.groove_triple_density_by_course],
+    ["normal", "triplesNormalInput", controls.groove_triple_density_by_course],
+    ["hard", "triplesHardInput", controls.groove_triple_density_by_course],
+    ["oni", "triplesOniInput", controls.groove_triple_density_by_course],
+    ["ura", "triplesUraInput", controls.groove_triple_density_by_course],
+    ["easy", "doublesEasyInput", controls.groove_double_density_by_course],
+    ["normal", "doublesNormalInput", controls.groove_double_density_by_course],
+    ["hard", "doublesHardInput", controls.groove_double_density_by_course],
+    ["oni", "doublesOniInput", controls.groove_double_density_by_course],
+    ["ura", "doublesUraInput", controls.groove_double_density_by_course],
+    ["easy", "quadsEasyInput", controls.groove_quad_density_by_course],
+    ["normal", "quadsNormalInput", controls.groove_quad_density_by_course],
+    ["hard", "quadsHardInput", controls.groove_quad_density_by_course],
+    ["oni", "quadsOniInput", controls.groove_quad_density_by_course],
+    ["ura", "quadsUraInput", controls.groove_quad_density_by_course],
+    ["hard", "streamsHardInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0}],
+    ["oni", "streamsOniInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0}],
+    ["ura", "streamsUraInput", controls.groove_stream_density_by_course || {"hard":0,"oni":0,"ura":0}],
+    ["normal", "compNormalInput", controls.groove_triple_complexity_by_course],
+    ["hard", "compHardInput", controls.groove_triple_complexity_by_course],
+    ["oni", "compOniInput", controls.groove_triple_complexity_by_course],
+    ["ura", "compUraInput", controls.groove_triple_complexity_by_course],
+  ];
+  courseInputs.forEach(([difficulty, id, values]) => {
+    let value = values && (values[difficulty] ?? (difficulty==="ura"?values.oni:undefined));
+    if (id.startsWith("rolls") && value == null && controls.fill_rolls_by_course) {
+      value = Math.min(100, Number(controls.fill_rolls_by_course[difficulty] || 0) * 15) / 100;
+    }
+    if (id.startsWith("streams") && value == null) value = 0;
+    if (id.startsWith("breath") && value == null) value = 0;
+    setControlValue(id, value, 100);
+  });
+
+  const difficultyOverrides = {...controls.difficulty_overrides};
+  difficultyOverrides.ura ||= difficultyOverrides.oni;
+  const variationInputs = { hard: "varHardInput", oni: "varOniInput", ura:"varUraInput" };
+  Object.keys(difficultyOverrides).forEach((difficulty) => {
+    const rule = difficultyOverrides[difficulty] || {};
+    const cap = difficulty[0].toUpperCase() + difficulty.slice(1);
+    setControlValue(`density${cap}Input`, rule.density_scale, 100);
+    if (variationInputs[difficulty]) setControlValue(variationInputs[difficulty], rule.phrase_variation, 100);
+    setControlValue(`follow${cap}Select`, rule.follow_mode);
+    setControlValue(`policy${cap}Select`, rule.source_policy || "strict");
+    syncRhythmSourceChecks(`follow${cap}Select`);
+  });
+}
+
+function collectChartControls() {
+  const number = (id, divisor = 1) => TaikoControlUI.raw(id, document.getElementById(id).value) / divisor;
+  const selectValue = (id, fallback) => {
+    const control = document.getElementById(id);
+    const value = control.value;
+    return value && [...control.options].some((option) => option.value === value) ? value : fallback;
+  };
+  const difficultyOverrides = {};
+  ["easy", "normal", "hard", "oni", "ura"].forEach((difficulty) => {
+    const cap = difficulty[0].toUpperCase() + difficulty.slice(1);
+    difficultyOverrides[difficulty] = {
+      follow_mode: selectValue(`follow${cap}Select`, { easy: "vocals", normal: "vocals", hard: "drums", oni: "hybrid", ura:"hybrid" }[difficulty]),
+      source_policy: selectValue(`policy${cap}Select`, "strict"),
+      density_scale: number(`density${cap}Input`, 100),
+      phrase_variation: ["hard", "oni", "ura"].includes(difficulty)
+        ? number(`var${cap}Input`, 100)
+        : 0,
+    };
+  });
+  const byCourse = (prefix, courses) => Object.fromEntries(
+    courses.map((difficulty) => [
+      difficulty,
+      number(`${prefix}${difficulty[0].toUpperCase()}${difficulty.slice(1)}Input`, 100),
+    ]),
+  );
+  return {
+    target_highway_speed: number("highwaySpeedInput"),
+    target_highway_speed_by_course: Object.fromEntries(Object.keys(COURSE_SPEED_FACTORS).map(cap=>[cap.toLowerCase(),number("speed"+cap+"Input")])) ,
+    big_note_threshold: number("bigNoteInput"),
+    quiet_guitar_rms_threshold: number("quietThreshInput"),
+    quiet_guitar_behavior: selectValue("quietBehaviorSelect", "downbeat"),
+    fill_roll_density_by_course: byCourse("rolls", ["easy", "normal", "hard", "oni", "ura"]),
+    breathing_room_by_course: byCourse("breath", ["easy", "normal", "hard", "oni", "ura"]),
+    recovery_cadence_by_course:Object.fromEntries(["Easy","Normal","Hard","Oni","Ura"].map(cap=>[cap.toLowerCase(),selectValue("recovery"+cap+"Select","adaptive")])),
+    groove_triple_density_by_course: byCourse("triples", ["easy", "normal", "hard", "oni", "ura"]),
+    groove_double_density_by_course: byCourse("doubles", ["easy", "normal", "hard", "oni", "ura"]),
+    groove_quad_density_by_course: byCourse("quads", ["easy", "normal", "hard", "oni", "ura"]),
+    groove_stream_density_by_course: byCourse("streams", ["hard", "oni", "ura"]),
+    include_ura: document.getElementById("chkIncludeUra").checked,
+    groove_triple_complexity_by_course: byCourse("comp", ["normal", "hard", "oni", "ura"]),
+    groove_phrase_cadence: selectValue("phraseCadenceSelect", "classic_4bar"),
+    snare_upbeat_triple_chance: number("snareUpbeatInput", 100),
+    groove_syncopation_variety: number("syncopationInput", 100),
+    groove_don_kat_balance: number("donKatBalanceInput", 100),
+    kusudama_density: number("kusudamaInput", 100),
+    scene_preset: document.getElementById("scenePresetSelect").value,
+    groove_triple_ramp: number("tripleRampInput", 100),
+    groove_triple_style: selectValue("tripleStyleSelect", "pockets"),
+    rhythm_pulse_multiplier: Number(selectValue("rhythmPulseSelect","1")),
+    rhythm_speed_mode: selectValue("rhythmSpeedSelect","auto"),
+    burst_speed_ceiling: Number(document.getElementById("burstCeilingInput").value)>=120?Number(document.getElementById("burstCeilingInput").value):null,
+    groove_triple_max_hits: number("tripleHitsInput"),
+    groove_triple_max_bpm: number("tripleBpmInput"),
+    section_phrase_variety: number("secVarietyInput", 100),
+    auto_section_on_build: document.getElementById("chkAutoSection").checked,
+    enable_big_notes: document.getElementById("chkBigNotes").checked,
+    fold_blasts_to_rolls: false,
+    ride_cymbal_mode: selectValue("rideModeSelect", "accents_and_solo"),
+    hihat_mode: selectValue("hihatModeSelect", "legacy"),
+    ...TaikoTomUI.read("wizardTomControls"),
+    vocal_min_strength: number("vocalMinInput"),
+    guitar_min_strength: number("guitarMinInput"),
+    cymbal_sensitivity: number("cymbalSensInput", 100),
+    default_blend_style: selectValue("blendStyleSelect", "simultaneous"),
+    default_phrasing_lead: selectValue("leadSourceSelect", "auto"),
+    selective_phrase_parts: document.getElementById("chkSelectivePhrase").checked,
+    difficulty_overrides: difficultyOverrides,
+    midi_routing:readMidiRouting(),
+    hori_overrides: TaikoHoriUI.read(),
+  };
+}
+
+function setupEventListeners() {
+  setupMidiRouting();
+  // Tab Switching
+  document.querySelectorAll(".studio-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".studio-tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".studio-tab-content").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      const target = document.getElementById(btn.dataset.tab);
+      if (target) target.classList.add("active");
+    });
+  });
+
+  // Slider readouts sync
+  const bindSlider = (id, lblId, fmt) => {
+    const el = document.getElementById(id);
+    const lbl = document.getElementById(lblId);
+    if (!el || !lbl) return;
+    el.addEventListener("input", () => { lbl.textContent = fmt(el.value); });
+  };
+  bindSlider("secVarietyInput", "lblSecVariety", (v) => `${v}%`);
+  bindSlider("highwaySpeedInput", "lblSpeed", (v) => Number(v).toFixed(0));
+  for(const cap of Object.keys(COURSE_SPEED_FACTORS))bindSlider("speed"+cap+"Input","lblSpeed"+cap,v=>Number(v).toFixed(0));
+  document.getElementById("highwaySpeedInput").addEventListener("input",e=>{
+    // Genuine user master changes set all; applying a saved profile/workspace
+    // updates individual values separately and must not overwrite them.
+    if(e.isTrusted)for(const cap of Object.keys(COURSE_SPEED_FACTORS))setControlValue("speed"+cap+"Input",Number(e.target.value));
+  });
+  bindSlider("bigNoteInput", "lblBig", (v) => TaikoControlUI.format("bigNoteInput", v));
+  bindSlider("densityEasyInput", "lblDensityEasy", (v) => `${v}%`);
+  bindSlider("densityNormalInput", "lblDensityNormal", (v) => `${v}%`);
+  bindSlider("densityHardInput", "lblDensityHard", (v) => `${v}%`);
+  bindSlider("densityOniInput", "lblDensityOni", (v) => `${v}%`);
+  bindSlider("densityUraInput", "lblDensityUra", (v) => `${v}%`);
+  bindSlider("varHardInput", "lblVarHard", (v) => `${v}%`);
+  bindSlider("varOniInput", "lblVarOni", (v) => `${v}%`);
+  bindSlider("varUraInput", "lblVarUra", (v) => `${v}%`);
+  bindSlider("kusudamaInput", "lblKusudama", (v) => `${v}%`);
+  bindSlider("rollsEasyInput", "lblRollsEasy", (v) => `${v}%`);
+  bindSlider("breathEasyInput", "lblBreathEasy", (v) => `${v}%`);
+  bindSlider("rollsNormalInput", "lblRollsNormal", (v) => `${v}%`);
+  bindSlider("breathNormalInput", "lblBreathNormal", (v) => `${v}%`);
+  bindSlider("rollsHardInput", "lblRollsHard", (v) => `${v}%`);
+  bindSlider("breathHardInput", "lblBreathHard", (v) => `${v}%`);
+  bindSlider("rollsOniInput", "lblRollsOni", (v) => `${v}%`);
+  bindSlider("breathOniInput", "lblBreathOni", (v) => `${v}%`);
+  bindSlider("rollsUraInput", "lblRollsUra", (v) => `${v}%`);
+  bindSlider("breathUraInput", "lblBreathUra", (v) => `${v}%`);
+  bindSlider("triplesEasyInput", "lblTriplesEasy", (v) => `${v}%`);
+  bindSlider("triplesNormalInput", "lblTriplesNormal", (v) => `${v}%`);
+  bindSlider("triplesHardInput", "lblTriplesHard", (v) => `${v}%`);
+  bindSlider("triplesOniInput", "lblTriplesOni", (v) => `${v}%`);
+  bindSlider("triplesUraInput", "lblTriplesUra", (v) => `${v}%`);
+  bindSlider("doublesEasyInput", "lblDoublesEasy", (v) => `${v}%`);
+  bindSlider("doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`);
+  bindSlider("doublesHardInput", "lblDoublesHard", (v) => `${v}%`);
+  bindSlider("doublesOniInput", "lblDoublesOni", (v) => `${v}%`);
+  bindSlider("doublesUraInput", "lblDoublesUra", (v) => `${v}%`);
+  bindSlider("quadsEasyInput", "lblQuadsEasy", (v) => `${v}%`);
+  bindSlider("quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`);
+  bindSlider("quadsHardInput", "lblQuadsHard", (v) => `${v}%`);
+  bindSlider("quadsOniInput", "lblQuadsOni", (v) => `${v}%`);
+  bindSlider("quadsUraInput", "lblQuadsUra", (v) => `${v}%`);
+  bindSlider("streamsHardInput", "lblStreamsHard", (v) => `${v}%`);
+  bindSlider("streamsOniInput", "lblStreamsOni", (v) => `${v}%`);
+  bindSlider("streamsUraInput", "lblStreamsUra", (v) => `${v}%`);
+  bindSlider("snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`);
+  bindSlider("syncopationInput", "lblSyncopation", (v) => `${v}%`);
+  bindSlider("donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`);
+  bindSlider("compNormalInput", "lblCompNormal", (v) => `${v}%`);
+  bindSlider("compHardInput", "lblCompHard", (v) => `${v}%`);
+  bindSlider("compOniInput", "lblCompOni", (v) => `${v}%`);
+  bindSlider("compUraInput", "lblCompUra", (v) => `${v}%`);
+  bindSlider("tripleBpmInput", "lblTripleBpm", (v) => v);
+  bindSlider("burstCeilingInput","lblBurstCeiling",v=>Number(v)>=120?String(v):"Legacy");
+  bindSlider("tripleRampInput", "lblTripleRamp", (v) => `${v}%`);
+  bindSlider("tripleHitsInput", "lblTripleHits", (v) => v);
+  bindSlider("quietThreshInput", "lblQuietThresh", (v) => Number(v).toFixed(2));
+  bindSlider("vocalMinInput", "lblVocalMin", (v) => TaikoControlUI.format("vocalMinInput", v));
+  bindSlider("guitarMinInput", "lblGuitarMin", (v) => TaikoControlUI.format("guitarMinInput", v));
+  bindSlider("cymbalSensInput", "lblCymbalSens", (v) => `${v}%`);
+
+  // Individual Slider Reset Buttons
+  document.querySelectorAll("button[data-reset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const resetKey = btn.dataset.reset;
+      const defVal = btn.dataset.default;
+      if(resetKey==="highwaySpeed"){
+        setControlValue("highwaySpeedInput",Number(defVal));
+        setWizardCourseSpeeds({target_highway_speed:Number(defVal)});
+        return;
+      }
+      if(resetKey.startsWith("speed")&&Object.hasOwn(COURSE_SPEED_FACTORS,resetKey.slice(5))){
+        const cap=resetKey.slice(5);
+        setControlValue("speed"+cap+"Input",defaultCourseSpeed(cap,document.getElementById("highwaySpeedInput").value));
+        return;
+      }
+      const inputMap = {
+        secVariety: ["secVarietyInput", "lblSecVariety", (v) => `${v}%`],
+        highwaySpeed: ["highwaySpeedInput", "lblSpeed", (v) => Number(v).toFixed(0)],
+        bigNote: ["bigNoteInput", "lblBig", (v) => TaikoControlUI.format("bigNoteInput", v)],
+        densityEasy: ["densityEasyInput", "lblDensityEasy", (v) => `${v}%`],
+        densityNormal: ["densityNormalInput", "lblDensityNormal", (v) => `${v}%`],
+        densityHard: ["densityHardInput", "lblDensityHard", (v) => `${v}%`],
+        densityOni: ["densityOniInput", "lblDensityOni", (v) => `${v}%`],
+        densityUra: ["densityUraInput", "lblDensityUra", (v) => `${v}%`],
+        varHard: ["varHardInput", "lblVarHard", (v) => `${v}%`],
+        varOni: ["varOniInput", "lblVarOni", (v) => `${v}%`],
+        varUra: ["varUraInput", "lblVarUra", (v) => `${v}%`],
+        kusudama: ["kusudamaInput", "lblKusudama", (v) => `${v}%`],
+        rollsEasy: ["rollsEasyInput", "lblRollsEasy", (v) => `${v}%`],
+        breathEasy: ["breathEasyInput", "lblBreathEasy", (v) => `${v}%`],
+        rollsNormal: ["rollsNormalInput", "lblRollsNormal", (v) => `${v}%`],
+        breathNormal: ["breathNormalInput", "lblBreathNormal", (v) => `${v}%`],
+        rollsHard: ["rollsHardInput", "lblRollsHard", (v) => `${v}%`],
+        breathHard: ["breathHardInput", "lblBreathHard", (v) => `${v}%`],
+        rollsOni: ["rollsOniInput", "lblRollsOni", (v) => `${v}%`],
+        breathOni: ["breathOniInput", "lblBreathOni", (v) => `${v}%`],
+        rollsUra: ["rollsUraInput", "lblRollsUra", (v) => `${v}%`],
+        breathUra: ["breathUraInput", "lblBreathUra", (v) => `${v}%`],
+        triplesEasy: ["triplesEasyInput", "lblTriplesEasy", (v) => `${v}%`],
+        triplesNormal: ["triplesNormalInput", "lblTriplesNormal", (v) => `${v}%`],
+        triplesHard: ["triplesHardInput", "lblTriplesHard", (v) => `${v}%`],
+        triplesOni: ["triplesOniInput", "lblTriplesOni", (v) => `${v}%`],
+        triplesUra: ["triplesUraInput", "lblTriplesUra", (v) => `${v}%`],
+        doublesEasy: ["doublesEasyInput", "lblDoublesEasy", (v) => `${v}%`],
+        doublesNormal: ["doublesNormalInput", "lblDoublesNormal", (v) => `${v}%`],
+        doublesHard: ["doublesHardInput", "lblDoublesHard", (v) => `${v}%`],
+        doublesOni: ["doublesOniInput", "lblDoublesOni", (v) => `${v}%`],
+        doublesUra: ["doublesUraInput", "lblDoublesUra", (v) => `${v}%`],
+        quadsEasy: ["quadsEasyInput", "lblQuadsEasy", (v) => `${v}%`],
+        quadsNormal: ["quadsNormalInput", "lblQuadsNormal", (v) => `${v}%`],
+        quadsHard: ["quadsHardInput", "lblQuadsHard", (v) => `${v}%`],
+        quadsOni: ["quadsOniInput", "lblQuadsOni", (v) => `${v}%`],
+        quadsUra: ["quadsUraInput", "lblQuadsUra", (v) => `${v}%`],
+        streamsHard: ["streamsHardInput", "lblStreamsHard", (v) => `${v}%`],
+        streamsOni: ["streamsOniInput", "lblStreamsOni", (v) => `${v}%`],
+        streamsUra: ["streamsUraInput", "lblStreamsUra", (v) => `${v}%`],
+        snareUpbeat: ["snareUpbeatInput", "lblSnareUpbeat", (v) => `${v}%`],
+        syncopation: ["syncopationInput", "lblSyncopation", (v) => `${v}%`],
+        donKatBalance: ["donKatBalanceInput", "lblDonKatBalance", (v) => `${v}%`],
+        compNormal: ["compNormalInput", "lblCompNormal", (v) => `${v}%`],
+        compHard: ["compHardInput", "lblCompHard", (v) => `${v}%`],
+        compOni: ["compOniInput", "lblCompOni", (v) => `${v}%`],
+        compUra: ["compUraInput", "lblCompUra", (v) => `${v}%`],
+        tripleBpm: ["tripleBpmInput", "lblTripleBpm", (v) => v],
+        tripleRamp: ["tripleRampInput", "lblTripleRamp", (v) => `${v}%`],
+        tripleHits: ["tripleHitsInput", "lblTripleHits", (v) => v],
+        quietThresh: ["quietThreshInput", "lblQuietThresh", (v) => Number(v).toFixed(2)],
+        vocalMin: ["vocalMinInput", "lblVocalMin", (v) => TaikoControlUI.format("vocalMinInput", v)],
+        guitarMin: ["guitarMinInput", "lblGuitarMin", (v) => TaikoControlUI.format("guitarMinInput", v)],
+        cymbalSens: ["cymbalSensInput", "lblCymbalSens", (v) => `${v}%`],
+      };
+      const entry = inputMap[resetKey];
+      if (entry) {
+        const [inpId, lblId, fmt] = entry;
+        const inp = document.getElementById(inpId);
+        const lbl = document.getElementById(lblId);
+        if (inp && lbl) {
+          inp.value = String(TaikoControlUI.display(inpId, defVal));
+          lbl.textContent = fmt(inp.value);
+        }
+      }
+    });
+  });
+
+  // Reset All Studio Sliders
+  document.getElementById("btnResetAllStudio")?.addEventListener("click", () => {
+    resetStudioControlsToDefaults();
+    loadedStudioProfile="";
+    studioProfileByMode[document.getElementById("arrangementBuildMode").value]="";
+    document.getElementById("sliderProfileSelect").value="";
+    updateWizardProfileDetails();
+    saveWizardSession();
+    setProfileStatus("Reset all Chart Controls Studio sliders to defaults.");
+  });
+
+  document.getElementById("sliderProfileSelect")?.addEventListener("change", (event) => {
+    updateWizardProfileDetails();
+    const nameInput = document.getElementById("sliderProfileNameInput");
+    const val = event.target.value || "";
+    if (!nameInput || !val) return;
+    nameInput.value = val.startsWith("__builtin__:") ? val.slice("__builtin__:".length) : val;
+  });
+
+  document.getElementById("btnSaveProfile")?.addEventListener("click", async () => {
+    const nameInput = document.getElementById("sliderProfileNameInput");
+    const sel = document.getElementById("sliderProfileSelect");
+    let name = (nameInput?.value || "").trim();
+    if (!name && sel?.value && !sel.value.startsWith("__builtin__:")) {
+      name = sel.value.trim();
+    }
+    if (!name) {
+      setProfileStatus("Enter a profile name in the 'Profile name' box first.");
+      nameInput?.focus();
+      return;
+    }
+    try {
+      if(!midiRoutingGuard())return;
+      const controls=collectChartControls();
+      const {recipe,broadened}=TaikoProfiles.recipeForRoute(controls.midi_routing,midiInventoryResult);
+      if(broadened&&!await labConfirm("Save portable routing?","Family weights and routing controls will be saved. Individual track selections and track weights remain specific to this song; loading the profile will select all matching tracks.","Save family profile"))return;
+      if(wizardState.profiles[name.slice(0,60)]&&!await labConfirm("Replace profile?",name.slice(0,60),"Replace"))return;
+      delete controls.midi_routing;
+      controls.midi_routing_recipe=recipe;
+      const res = await fetch(`/api/slider-profiles/${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(controls),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not save slider profile.");
+      wizardState.profiles = data.profiles || {};
+      populateProfiles();
+      if (sel) sel.value = data.name;
+      updateWizardProfileDetails();
+      if (nameInput) nameInput.value = data.name;
+      setProfileStatus(`Saved profile "${data.name}" (portable family routing).`);
+    } catch (err) {
+      setProfileStatus(`Save failed: ${err.message}`);
+    }
+  });
+
+  document.getElementById("btnLoadProfile")?.addEventListener("click", () => {
+    const val = document.getElementById("sliderProfileSelect")?.value || "";
+    let profile = null;
+    let displayName = val;
+    if (val.startsWith("__builtin__:")) {
+      displayName = val.slice("__builtin__:".length);
+      profile = wizardState.builtinProfiles[displayName];
+    } else if (val) {
+      profile = wizardState.profiles[val];
+    }
+    if (!val || !profile) {
+      setProfileStatus("Select a preset or saved profile to load.");
+      return;
+    }
+    let routing;
+    try{routing=TaikoProfiles.midiRouting(val,wizardState.builtinProfileInfo||{},midiInventoryResult,profile);}
+    catch(error){setProfileStatus(error.message);return;}
+    const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
+    profile = {...profile, enable_big_notes: profile.enable_big_notes??false, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
+    delete profile.midi_routing; // song-specific, never a profile
+    if (starter) {
+      // New starter profiles are complete arrangement settings only.
+      // Preserve project options, including optional Ura and visual highway speed.
+      applyChartControls({...profile, include_ura: document.getElementById("chkIncludeUra").checked});
+    } else {
+      resetStudioControlsToDefaults();
+      applyChartControls(profile,!TaikoProfiles.isBuiltin(val));
+    }
+    if(routing!==undefined)applyMidiRouting(routing);
+    updateWizardProfileDetails();
+    loadedStudioProfile=val;
+    studioProfileByMode[document.getElementById("arrangementBuildMode").value]=val;
+    const nameInput = document.getElementById("sliderProfileNameInput");
+    if (nameInput) nameInput.value = displayName;
+    saveWizardSession();
+    setProfileStatus(`Loaded profile "${displayName}".`);
+  });
+
+  document.getElementById("btnDeleteProfile")?.addEventListener("click", async () => {
+    const val = document.getElementById("sliderProfileSelect")?.value || "";
+    if (!val) {
+      setProfileStatus("Select a saved slider profile to delete.");
+      return;
+    }
+    if (val.startsWith("__builtin__:")) {
+      setProfileStatus("Built-in presets cannot be deleted (save a copy with a custom name instead).");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/slider-profiles/${encodeURIComponent(val)}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not delete slider profile.");
+      wizardState.profiles = data.profiles || {};
+      populateProfiles();
+      document.getElementById("sliderProfileNameInput").value = "";
+      setProfileStatus(`Deleted profile "${val}".`);
+    } catch (err) {
+      setProfileStatus(`Delete failed: ${err.message}`);
+    }
+  });
+
+  document.getElementById("arrangementBuildMode").addEventListener("change",()=>{
+    if(wizardState.building)return;
+    updateArrangementMode();
+  });
+  // Navigation Button
+  document.getElementById("btnOpenConsole").addEventListener("click", () => {
+    if(wizardState.building||workspaceLoading)return labNotice("Wait for the current workspace/build operation.");
+    saveWizardSession();
+    const target = activeDraft ? `project:${activeDraft}` : activeWorkspace;
+    window.location.href = target ? `/console?song=${encodeURIComponent(target)}` : "/console?empty=1";
+  });
+  document.getElementById("workspaceSelect").addEventListener("change",e=>selectWorkspace(e.target.value));
+  document.getElementById("btnNewWorkspace").addEventListener("click",()=>selectWorkspace(""));
+  document.getElementById("btnRefreshWorkspaces").addEventListener("click",()=>{if(!workspaceLoading&&!wizardState.building)refreshWorkspaceChoices();});
+  document.getElementById("btnRecoveryManager").addEventListener("click",()=>{
+    if(workspaceLoading||wizardState.building)return labNotice("Finish the current Builder operation first.");
+    window.TaikoRecovery.open(refreshWorkspaceChoices);
+  });
+  window.addEventListener("pagehide", saveWizardSession);
+
+  // Version Tag Buttons
+  document.getElementById("btnClearTag").addEventListener("click", () => {
+    document.getElementById("chkAppendVersion").checked = false;
+    document.getElementById("titleAppendInput").value = "";
+    updatePreview();
+  });
+
+  ["titleInput", "artistInput", "chkAppendVersion", "titleAppendInput"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", updatePreview);
+  });
+
+  // Audiometa key save: the saved credential is represented by a placeholder only.
+  document.getElementById("btnSaveKey")?.addEventListener("click", async () => {
+    const input = document.getElementById("apiKeyInput");
+    const key = input?.value.trim() || "";
+    if (!key) {
+      labNotice(input?.dataset.savedKey === "true"
+        ? "An Audiometa key is already saved. Enter a new key to replace it."
+        : "Enter an Audiometa API key first.");
+      return;
+    }
+    try {
+      const res = await fetch("/api/wizard/save-api-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      input.value = "";
+      input.dataset.savedKey = "true";
+      input.placeholder = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved; enter a new key to replace)";
+      labNotice("Audiometa API key saved securely. Any previously saved key was replaced.");
+    } catch (error) {
+      labNotice(`Could not save Audiometa API key: ${error.message || error}`);
+    }
+  });
+
+  // Audiometa Track Lookup
+  document.getElementById("btnLookupMeta")?.addEventListener("click", async () => {
+    const artist = document.getElementById("artistInput").value.trim();
+    const title = document.getElementById("titleInput").value.trim();
+    const key = document.getElementById("apiKeyInput").value.trim();
+    const status = document.getElementById("lblMetaStatus");
+    if (!artist && !title) { labNotice("Enter title or artist first."); return; }
+    if (status) status.textContent = "Searching Audiometa over HTTPS...";
+    try {
+      const res = await fetch("/api/wizard/search-metadata", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ artist, title, key }),
+      });
+      const data = await res.json();
+      if (data.results && data.results.length > 0) {
+        const wrap = document.getElementById("metaSuggestionsWrap");
+        const sel = document.getElementById("metaSuggestionsSelect");
+        wrap.classList.remove("hidden");
+        sel.innerHTML = "";
+        data.results.forEach((item) => {
+          const opt = document.createElement("option");
+          opt.value = JSON.stringify(item);
+          opt.textContent = `${item.artist} - ${item.title} (${item.display_text || ""})`;
+          sel.appendChild(opt);
+        });
+        sel.onchange = () => {
+          const chosen = JSON.parse(sel.value);
+          document.getElementById("titleInput").value = chosen.title;
+          document.getElementById("artistInput").value = chosen.artist;
+          updatePreview();
+        };
+        if (status) status.textContent = `Found ${data.results.length} Audiometa tracks!`;
+      } else {
+        if (status) status.textContent = "No Audiometa tracks found.";
+      }
+    } catch (_e) {
+      if (status) status.textContent = "Could not reach Audiometa.";
+    }
+  });
+
+  // Windows File Browse dialogs
+  const wireBrowse = (btnId, inputId, endpoint) => {
+    document.getElementById(btnId)?.addEventListener("click", async () => {
+      const browseWorkspace=activeWorkspace;
+      const initialdir = wizardState.directories[endpoint] || "";
+      const res = await fetch(`/api/wizard/browse?kind=${endpoint}&initialdir=${encodeURIComponent(initialdir)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.path) {
+          if (json.remembered_directory) {
+            wizardState.directories[endpoint]=json.remembered_directory;
+            renderSourceNotes();
+          }
+          if (activeWorkspace!==browseWorkspace||wizardState.building)return;
+          if (activeWorkspace&&endpoint in sourceFields) {
+            await chooseReplacement(endpoint,json.path);
+            return;
+          }
+          document.getElementById(inputId).value = json.path;
+          if (inputId === "songsDirInput") {
+            await persistSongsDirectory();
+          }
+          // Never remember automatic workspace fallback directories.
+          if (endpoint === "audio" && json.title) {
+            document.getElementById("titleInput").value = json.title;
+            if (json.artist) document.getElementById("artistInput").value = json.artist;
+          }
+          saveWizardSession();
+          updatePreview();
+        }
+      }
+    });
+  };
+  for(const [kind,name] of Object.entries(sourceFields)){
+    document.getElementById("btnFind"+name).addEventListener("click",()=>searchSourceCandidates(kind));
+    sourceInput(kind).addEventListener("input",renderSourceNotes);
+  }
+  document.getElementById("btnCloseSourceRecovery").addEventListener("click",()=>{
+    sourceFindLog("editor","Source finder closed; staged files unchanged.");closeSourceRecovery();
+  });
+  document.getElementById("sourceCandidateSelect").addEventListener("change",e=>{
+    document.getElementById("btnUseSource").disabled=!e.target.value;
+  });
+  document.getElementById("btnUseSource").addEventListener("click",async()=>{
+    const path=document.getElementById("sourceCandidateSelect").value;
+    if(!path||!sourceSearchKind)return;
+    try{
+      if(await chooseReplacement(sourceSearchKind,path)){
+        sourceFindLog("editor","Source replacement selected for next full build: "+path);
+        closeSourceRecovery();
+      }else sourceFindLog("editor","Source replacement cancelled.");
+    }catch(e){sourceFindLog("error","Source replacement failed: "+e.message);}
+  });
+  document.getElementById("btnScanSourcePath").addEventListener("click",()=>{
+    const path=document.getElementById("sourceFolderPath").value.trim().replace(/^"|"$/g,"");
+    if(!sourceSearchKind||!path){document.getElementById("sourceRecoveryStatus").textContent="Enter a folder first.";return;}
+    searchSourceCandidates(sourceSearchKind,path);
+  });
+  document.getElementById("btnSearchSourceFolder").addEventListener("click",async()=>{
+    const kind=sourceSearchKind,song=activeWorkspace,token=sourceSearchToken;
+    const btn=document.getElementById("btnSearchSourceFolder");
+    const status=document.getElementById("sourceRecoveryStatus");
+    if(!kind){status.textContent="Click Find next to a source first.";sourceFindLog("error",status.textContent);return;}
+    btn.disabled=true;status.textContent="Waiting for folder picker…";
+    sourceFindLog("editor","Opening source folder picker for "+kind);
+    try{
+      const res=await fetch("/api/wizard/browse?kind=source_folder&initialdir="+encodeURIComponent(wizardState.directories[kind]||""));
+      const data=await sourceFindJson(res);
+      if(song!==activeWorkspace||token!==sourceSearchToken)return;
+      if(data.path)await searchSourceCandidates(kind,data.path);
+      else{status.textContent="Folder selection cancelled.";sourceFindLog("editor",status.textContent);}
+    }catch(e){if(token===sourceSearchToken){status.textContent="Folder picker failed: "+e.message+". Paste a folder path above.";sourceFindLog("error",status.textContent);}}
+    finally{btn.disabled=false;}
+  });
+  renderSourceNotes();
+  document.getElementById("btnSaveSourceLibraries").addEventListener("click",async()=>{
+    const status=document.getElementById("sourceLibraryStatus"),button=document.getElementById("btnSaveSourceLibraries");
+    button.disabled=true;status.textContent="Saving library folders…";
+    try{
+      const response=await fetch("/api/wizard/source-libraries",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({music:document.getElementById("musicLibraryRoot").value,scores:document.getElementById("scoreLibraryRoot").value})});
+      const data=await sourceFindJson(response);
+      document.getElementById("musicLibraryRoot").value=data.music||"";
+      document.getElementById("scoreLibraryRoot").value=data.scores||"";
+      status.textContent="Saved. Reopen the workspace to refresh source paths.";
+      sourceFindLog("editor",status.textContent);
+    }catch(e){status.textContent="Unable to save: "+e.message;sourceFindLog("error",status.textContent);}
+    finally{button.disabled=false;}
+  });
+  wireBrowse("btnBrowseAudio", "audioPathInput", "audio");
+  wireBrowse("btnBrowseMidi", "midiPathInput", "midi");
+  document.getElementById("midiPathInput").addEventListener("input",()=>refreshMidiInventory());
+  document.getElementById("btnScanMidiTracks").addEventListener("click",()=>refreshMidiInventory(true));
+  wireBrowse("btnBrowseGp", "gpPathInput", "gp");
+  wireBrowse("btnBrowseMusicxml", "musicxmlPathInput", "musicxml");
+  document.getElementById("btnClearMusicxml")?.addEventListener("click", () => {
+    document.getElementById("musicxmlPathInput").value = "";
+    renderSourceNotes();saveWizardSession();
+  });
+  wireBrowse("btnBrowseSongsDir", "songsDirInput", "folder");
+  wireBrowse("btnBrowseGameExe", "songsDirInput", "exe");
+  document.getElementById("songsDirInput")?.addEventListener("change", () => {
+    void persistSongsDirectory();
+  });
+  document.addEventListener("input", handleWizardSessionInput);
+  document.addEventListener("change", handleWizardSessionInput);
+  document.addEventListener("taiko-hori-change", saveWizardSession);
+
+  document.getElementById("btnBuildAndLaunch")?.addEventListener("click", startBuild);
+}
+
+function handleWizardSessionInput(event) {
+  const control = event.target;
+  if (
+    control instanceof HTMLInputElement ||
+    control instanceof HTMLSelectElement
+  ) {
+    if (control.id === "metaSuggestionsSelect") return;
+    clearTimeout(wizardSessionSaveTimer);
+    wizardSessionSaveTimer = setTimeout(saveWizardSession, 150);
+  }
+}
+
+function saveWizardSession() {
+  if (!wizardReady || workspaceLoading) return;
+  saveStudioDraft();
+  const sliders = Object.fromEntries(
+    [...document.querySelectorAll('input[type="range"][id]')].map((control) => [
+      control.id,
+      String(TaikoControlUI.raw(control.id, control.value)),
+    ]),
+  );
+  const selects = Object.fromEntries(
+    [...document.querySelectorAll("select[id]")]
+      .filter((el) => !["sliderProfileSelect", "metaSuggestionsSelect","arrangementBuildMode"].includes(el.id))
+      .map((control) => [control.id, control.value]),
+  );
+  const checkboxes = Object.fromEntries(
+    [...document.querySelectorAll('input[type="checkbox"][id]')].map((control) => [
+      control.id,
+      control.checked,
+    ]),
+  );
+  const session = {
+    workspaceId: activeWorkspace,
+    draftId: activeDraft,
+    alignmentDefaultVersion: 1,
+    midi_routing:readMidiRouting(),
+    hori_overrides: TaikoHoriUI.read(),
+    metadataKey: projectMetadataKey,
+    sliders,
+    selects,
+    checkboxes,
+    audio_path: document.getElementById("audioPathInput")?.value || "",
+    midi_path: document.getElementById("midiPathInput")?.value || "",
+    gp_path: document.getElementById("gpPathInput")?.value || "",
+    musicxml_path: document.getElementById("musicxmlPathInput")?.value || "",
+    title: document.getElementById("titleInput")?.value || "",
+    artist: document.getElementById("artistInput")?.value || "",
+    title_append: document.getElementById("titleAppendInput")?.value ?? "",
+  };
+  try {
+    localStorage.setItem(WIZARD_SESSION_KEY, JSON.stringify(session));
+  } catch (error) {
+    console.error("Could not save builder session state:", error);
+  }
+}
+
+function restoreWizardSession() {
+  let session;
+  try {
+    session = JSON.parse(localStorage.getItem(WIZARD_SESSION_KEY) || "null");
+  } catch (error) {
+    console.error("Could not read builder session state:", error);
+    return;
+  }
+  if (!session || typeof session !== "object") return;
+  const params=new URLSearchParams(location.search);
+  if((session.workspaceId||"")!==(params.get("song")||"")||(session.draftId||"")!==(params.get("draft")||""))return;
+  if (session.hori_overrides) TaikoHoriUI.write(session.hori_overrides);
+  if(!session.workspaceId&&Object.hasOwn(session,"midi_routing"))applyMidiRouting(session.midi_routing);
+  for (const [id, value] of Object.entries(session.sliders || {})) {
+    const control = document.getElementById(id);
+    const numericValue = Number(value);
+    if (!control || control.type !== "range" || !Number.isFinite(numericValue)) continue;
+    control.value = String(Math.max(Number(control.min), Math.min(Number(control.max), TaikoControlUI.display(id, numericValue))));
+    control.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  if(!Object.keys(session.sliders||{}).some(id=>/^speed(Easy|Normal|Hard|Oni|Ura)Input$/.test(id)))
+    setWizardCourseSpeeds({target_highway_speed:Number(document.getElementById("highwaySpeedInput").value)},Boolean(session.workspaceId));
+  for (const [id, value] of Object.entries(session.selects || {})) {
+    // Migrate the pre-13H experimental selection once, then retain user's choices.
+    if (id === "workspaceSelect" || (id === "alignmentEngineSelect" && !session.alignmentDefaultVersion)) continue;
+    const control = document.getElementById(id);
+    if (control instanceof HTMLSelectElement && typeof value === "string" && [...control.options].some((o) => o.value === value)) {
+      control.value = value;
+    }
+  }
+  for (const [id, checked] of Object.entries(session.checkboxes || {})) {
+    if(id==="chkFoldBlasts"||id==="chkMidiTrackRouting")continue;
+    const control = document.getElementById(id);
+    if (control instanceof HTMLInputElement && control.type === "checkbox" && typeof checked === "boolean") {
+      control.checked = checked;
+    }
+  }
+  for (const [id, value] of [
+    ["audioPathInput", session.audio_path],
+    ["midiPathInput", session.midi_path],
+    ["gpPathInput", session.gp_path],
+    ["musicxmlPathInput", session.musicxml_path],
+    ["titleInput", session.title],
+    ["artistInput", session.artist],
+  ]) {
+    if (typeof value === "string" && value) {
+      const el = document.getElementById(id);
+      if (el) el.value = value;
+    }
+  }
+  TaikoTomUI.refresh("wizardTomControls");
+  TaikoControlUI.syncBig("chkBigNotes","bigNoteInput");
+  for (const course of ["Easy", "Normal", "Hard", "Oni", "Ura"]) syncRhythmSourceChecks(`follow${course}Select`);
+  if (typeof session.title_append === "string") {
+    const tagEl = document.getElementById("titleAppendInput");
+    if (tagEl) tagEl.value = session.title_append;
+  }
+}
+
+// Sprint 15A: source inventory, intentionally read-only until routing is connected.
+let midiInventoryPath = null, midiInventoryToken = 0, midiInventoryTimer = null;
+// Sprint 15C: the track routing object is song-specific, never a generic profile.
+let midiRoutingDraft=null, midiRoutingEnabled=false, midiInventoryResult=null, midiRoutingNeedsReview=false;
+const midiRoleNames={drums:"Drums",bass:"Bass",guitar:"Guitar",keys:"Keys / synth",vocals:"Vocals",percussion:"Percussion",other:"Other"};
+const defaultMidiRoleWeights=()=>Object.fromEntries(Object.keys(midiRoleNames).map(r=>[r,r==="drums"?100:0]));
+const midiRoleForTrack=t=>t.role;
+function readMidiRouting(){
+  return midiRoutingEnabled&&midiRoutingDraft?structuredClone(midiRoutingDraft):null;
+}
+function applyMidiRouting(value){
+  midiRoutingNeedsReview=false;
+  midiRoutingEnabled=!!value;
+  midiRoutingDraft=value?structuredClone(value):null;
+  paintMidiRouting();
+}
+function midiRoutingGuard(){
+  if(midiRoutingNeedsReview){labNotice("MIDI changed. Review the track list, adjust a track or turn off track routing before building.");return false;}
+  if(!midiRoutingEnabled)return true;
+  if(!midiInventoryResult||!midiRoutingDraft||midiInventoryResult.sha256!==midiRoutingDraft.sha256){
+    labNotice("Scan the current MIDI before using track routing.");return false;
+  }
+  if(midiInventoryResult.midi_type===2){labNotice("Format 2 MIDI has independent timelines and cannot use track routing.");return false;}
+  if(!midiInventoryResult.tracks.some(t=>midiRoutingDraft.selected_ids.includes(t.id)&&
+     (midiRoutingDraft.role_weights[midiRoleForTrack(t)]??100)>0&&(midiRoutingDraft.track_weights[t.id]??100)>0)){
+    labNotice("Select at least one MIDI track with non-zero inclusion.");return false;
+  }
+  return true;
+}
+function routingChanged(){
+  midiRoutingNeedsReview=false;
+  midiRoutingEnabled=true;
+  document.getElementById("chkMidiTrackRouting").checked=true;
+  paintMidiRoutingStatus();saveWizardSession();
+}
+function paintMidiRoutingStatus(){
+  const el=document.getElementById("midiRoutingStatus"), toggle=document.getElementById("chkMidiTrackRouting");
+  if(!el||!toggle)return;
+  toggle.checked=midiRoutingEnabled;
+  if(!midiInventoryResult){
+    el.textContent=midiRoutingEnabled?"Scan required for saved track routing.":"Legacy rhythm source controls active.";return;
+  }
+  if(midiRoutingNeedsReview){el.textContent="MIDI changed — review tracks and adjust a selection/weight, or turn routing off.";return;}
+  if(!midiRoutingEnabled){el.textContent="Legacy source controls active. Enable track routing or adjust a track to use this list.";return;}
+  const rows=midiInventoryResult.tracks.filter(t=>midiRoutingDraft?.selected_ids.includes(t.id)&&
+    (midiRoutingDraft.role_weights[midiRoleForTrack(t)]??100)>0&&(midiRoutingDraft.track_weights[t.id]??100)>0);
+  el.textContent=rows.length+" active track(s) · replaces legacy follow modes for this build. Weights apply to unique family attacks before density limits.";
+}
+function paintMidiRouting(){
+  const panel=document.getElementById("midiInventoryRows");
+  if(!panel)return;
+  panel.replaceChildren();
+  const roles=document.getElementById("midiRoleWeights");
+  roles.replaceChildren();
+  const toggle=document.getElementById("chkMidiTrackRouting");
+  const blend=document.getElementById("midiRoutingBlend");
+  blend.disabled=!midiInventoryResult;blend.value=midiRoutingDraft?.blend_mode||"simultaneous";
+  midiDevelopmentControls("midiRouting",midiRoutingDraft,!midiInventoryResult);
+  if(!midiInventoryResult){
+    toggle.disabled=!midiRoutingEnabled;paintMidiRoutingStatus();return;
+  }
+  const result=midiInventoryResult;
+  toggle.disabled=false;
+  if(!midiRoutingDraft||midiRoutingDraft.sha256!==result.sha256){
+    if(midiRoutingEnabled&&midiRoutingDraft){
+      window.TaikoDiagnostics?.log("editor","MIDI changed; old track selection was cleared. Verify the new track list.",activeWorkspace);
+      midiRoutingNeedsReview=true;
+    }
+    midiRoutingDraft={sha256:result.sha256,selected_ids:result.tracks.map(t=>t.id),role_weights:defaultMidiRoleWeights(),track_weights:{}};
+  }
+  blend.value=midiRoutingDraft.blend_mode||"simultaneous";
+  midiDevelopmentControls("midiRouting",midiRoutingDraft,false);
+  const weightControl=(value,title,change)=>{
+    const wrap=document.createElement("span");
+    wrap.style.cssText="display:inline-flex;align-items:center;gap:4px;min-width:100px";
+    const input=document.createElement("input");input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(value);input.title=title;input.style.width="68px";
+    const label=document.createElement("span");label.className="mono";label.textContent=value+"%";
+    input.addEventListener("input",()=>{label.textContent=input.value+"%";change(Number(input.value));routingChanged();});
+    wrap.append(input,label);return wrap;
+  };
+  for(const role of Object.keys(midiRoleNames)){
+    if(!result.tracks.some(t=>midiRoleForTrack(t)===role))continue;
+    const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:4px";
+    const label=document.createElement("label");
+    const members=result.tracks.filter(t=>midiRoleForTrack(t)===role);
+    const cb=document.createElement("input");cb.type="checkbox";cb.checked=members.every(t=>midiRoutingDraft.selected_ids.includes(t.id));
+    cb.indeterminate=!cb.checked&&members.some(t=>midiRoutingDraft.selected_ids.includes(t.id));
+    cb.addEventListener("change",()=>{const ids=new Set(midiRoutingDraft.selected_ids);for(const t of members)cb.checked?ids.add(t.id):ids.delete(t.id);midiRoutingDraft.selected_ids=[...ids];routingChanged();paintMidiRouting();});
+    label.append(cb,document.createTextNode(" "+midiRoleNames[role]+" ("+members.length+")"));
+    row.append(label,weightControl(midiRoutingDraft.role_weights[role]??100,"Family inclusion after duplicate attacks are combined. 0 excludes this family.",v=>midiRoutingDraft.role_weights[role]=v));
+    roles.append(row);
+  }
+  for(const t of result.tracks){
+    const row=document.createElement("div");row.style.cssText="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:4px 0;border-top:1px solid #333;align-items:center";
+    const label=document.createElement("label");label.style.cssText="display:flex;align-items:center;gap:4px;overflow-wrap:anywhere";
+    const cb=document.createElement("input");cb.type="checkbox";cb.checked=midiRoutingDraft.selected_ids.includes(t.id);
+    cb.addEventListener("change",()=>{
+      const ids=new Set(midiRoutingDraft.selected_ids);if(cb.checked)ids.add(t.id);else ids.delete(t.id);
+      midiRoutingDraft.selected_ids=[...ids];routingChanged();paintMidiRouting();
+    });
+    const name=document.createElement("span");name.textContent=t.name+" · "+midiRoleForTrack(t);
+    name.title="Track "+(t.track_index+1)+", channel "+t.channel+" · "+t.note_count+" attacks";
+    label.append(cb,name);
+    row.append(label,weightControl(midiRoutingDraft.track_weights[t.id]??100,"Track inclusion is applied before combined family inclusion.",v=>midiRoutingDraft.track_weights[t.id]=v));
+    panel.append(row);
+  }
+  paintMidiRoutingStatus();
+}
+function midiDevelopmentControls(prefix,spec,disabled){TaikoProfiles.midiDevelopmentControls(prefix,spec,disabled);}
+function bindMidiDevelopment(prefix,handler){TaikoProfiles.bindMidiDevelopment(prefix,handler);}
+
+function setupMidiRouting(){
+  bindMidiDevelopment("midiRouting",(field,value)=>{if(!midiRoutingDraft)return;midiRoutingDraft[field]=value;routingChanged();});
+  document.getElementById("midiRoutingBlend").addEventListener("change",e=>{if(!midiRoutingDraft)return;midiRoutingDraft.blend_mode=e.target.value;routingChanged();paintMidiRouting();});
+  document.getElementById("midiRoutingPreset").addEventListener("change",e=>{
+    const value=e.target.value;e.target.value="";
+    if(!value)return;
+    let spec;
+    try{spec=TaikoProfiles.midiPreset(value,midiInventoryResult);}
+    catch(error){labNotice(error.message);return;}
+    applyMidiRouting(spec);saveWizardSession();
+  });
+  document.getElementById("chkMidiTrackRouting").addEventListener("change",e=>{
+    midiRoutingNeedsReview=false;
+    midiRoutingEnabled=e.target.checked;
+    paintMidiRoutingStatus();saveWizardSession();
+  });
+  document.getElementById("btnMidiAll").addEventListener("click",()=>{
+    if(!midiInventoryResult)return;
+    midiRoutingDraft.selected_ids=midiInventoryResult.tracks.map(t=>t.id);routingChanged();paintMidiRouting();
+  });
+  document.getElementById("btnMidiNone").addEventListener("click",()=>{
+    if(!midiInventoryResult)return;
+    midiRoutingDraft.selected_ids=[];routingChanged();paintMidiRouting();
+  });
+  document.getElementById("btnMidiResetWeights").addEventListener("click",()=>{
+    if(!midiInventoryResult)return;
+    midiRoutingDraft.role_weights=defaultMidiRoleWeights();midiRoutingDraft.track_weights={};midiRoutingDraft.blend_mode="simultaneous";midiRoutingDraft.instrument_development=0;midiRoutingDraft.instrument_phrasing=0;midiRoutingDraft.handoff_support=0;midiRoutingDraft.sustain_rolls=0;routingChanged();paintMidiRouting();
+  });
+}
+
+function refreshMidiInventory(force=false) {
+  const path = document.getElementById("midiPathInput").value.trim();
+  if (!force && midiInventoryPath === path) return;
+  midiInventoryPath = path;
+  const token = ++midiInventoryToken;
+  clearTimeout(midiInventoryTimer);
+  const status = document.getElementById("midiInventoryStatus");
+  const rows = document.getElementById("midiInventoryRows");
+  const button = document.getElementById("btnScanMidiTracks");
+  midiInventoryResult=null;paintMidiRouting();
+  rows.replaceChildren();
+  button.disabled = !path;
+  if (!path) {
+    status.textContent = "Select a MIDI to inspect instrument tracks.";
+    return;
+  }
+  status.textContent = "Scanning MIDI…";
+  midiInventoryTimer = setTimeout(async () => {
+    try {
+      const response = await fetch("/api/wizard/midi-tracks", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({path})
+      });
+      const result = await sourceFindJson(response);
+      if (token !== midiInventoryToken || document.getElementById("midiPathInput").value.trim() !== path) return;
+      midiInventoryResult=result;
+      status.textContent=result.tracks.length+" playable track/channel entries · "+result.note_count+" attacks."+
+        (result.warnings.length?" "+result.warnings.join(" "):"");
+      paintMidiRouting();
+      window.TaikoDiagnostics?.log("pipeline","[MIDI Scan] " + result.tracks.map(t =>
+        t.id + " " + t.name + " [" + t.role + "]=" + t.note_count).join("; "),activeWorkspace);
+    } catch (error) {
+      if (token !== midiInventoryToken || document.getElementById("midiPathInput").value.trim() !== path) return;
+      status.textContent = "MIDI scan failed: " + error.message;
+      window.TaikoDiagnostics?.log("error",status.textContent,activeWorkspace);
+    }
+  }, force ? 0 : 300);
+}
+
+function updatePreview() {
+  refreshMidiInventory();
+  const title = document.getElementById("titleInput")?.value.trim() || "";
+  const artist = document.getElementById("artistInput")?.value.trim() || "";
+  const appendOn = document.getElementById("chkAppendVersion")?.checked;
+  const tag = document.getElementById("titleAppendInput")?.value.trim() || "";
+  const preview = document.getElementById("outputPreview");
+  if (!preview) return;
+
+  if (!title || !artist) {
+    preview.textContent = "Folder & TJA will use artist-title-auto; In-game title will match song title.";
+    return;
+  }
+  const suffix = (appendOn && tag) ? ` ${tag}` : "";
+  preview.textContent = `TJA ID: ${artist.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-auto  |  Title: ${title}${suffix}`;
+}
+
+function chooseExistingChartAction(conflict) {
+  const modal = document.getElementById("existingChartModal");
+  if (!modal) return Promise.resolve(null);
+  document.getElementById("existingChartMessage").textContent =
+    `An output for "${conflict.song_id}" already exists. New version keeps the existing chart and grid. Archive & Replace archives the old chart and overwrites the live grid with newly aligned timing.`;
+  document.getElementById("existingChartVersion").textContent = conflict.next_version_id;
+  modal.classList.remove("hidden");
+
+  return new Promise((resolve) => {
+    const buttons = [
+      [document.getElementById("btnKeepExistingVersion"), "new_version"],
+      [document.getElementById("btnArchiveAndReplace"), "replace"],
+      [document.getElementById("btnCancelExistingBuild"), null],
+    ];
+    const finish = (action) => {
+      modal.classList.add("hidden");
+      buttons.forEach(([button]) => button.removeEventListener("click", buttonHandlers.get(button)));
+      modal.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onEscape);
+      resolve(action);
+    };
+    const buttonHandlers = new Map(
+      buttons.map(([button, action]) => [button, () => finish(action)]),
+    );
+    const onBackdropClick = (event) => {
+      if (event.target === modal) finish(null);
+    };
+    const onEscape = (event) => {
+      if (event.key === "Escape") finish(null);
+    };
+    buttonHandlers.forEach((handler, button) => button.addEventListener("click", handler));
+    modal.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onEscape);
+  });
+}
+
+async function startBuild() {
+  if (wizardState.building||workspaceLoading) return;
+  if(!midiRoutingGuard())return;
+  if(document.getElementById("arrangementBuildMode").value==="locked")return stageLockedArrangement();
+  const audio = document.getElementById("audioPathInput").value.trim();
+  const title = document.getElementById("titleInput").value.trim();
+  const artist = document.getElementById("artistInput").value.trim();
+  const songsDir = document.getElementById("songsDirInput").value.trim();
+
+  if (!audio) { labNotice("Please select an audio file first."); return; }
+  if (document.getElementById("musicxmlPathInput").value.trim() && !document.getElementById("midiPathInput").value.trim()) {
+    labNotice("MusicXML requires a matching MIDI file. Select MIDI or clear MusicXML."); return;
+  }
+  if (!title || !artist) { labNotice("Please enter both title and artist."); return; }
+  if (!songsDir) {
+    const exportSettings = document.getElementById("exportSettingsDrawer");
+    if (exportSettings) exportSettings.open = true;
+    labNotice("Please choose your OpenTaiko / YataiDON Songs folder.");
+    return;
+  }
+
+  if(activeWorkspace&&!(await labConfirm("Full realignment — new grid","This build calculates new barlines instead of retaining your edited grid. "+(lockedTarget?.overrides?.alignment_anchors?.length?"Saved alignment anchors will NOT be used by this full build. Use Keep Grid to preserve them. ":"")+"Choose a separate version to keep the original. Continue?","Continue to full build")))return;
+  const omitted=Object.keys(sourceFields).filter(kind=>kind!=="audio"&&workspaceSources[kind]?.expected&&!sourceInput(kind).value.trim());
+  if(omitted.length&&!(await labConfirm("Previously used sources omitted",omitted.join(", ")+" will be omitted from this full build. This may change alignment or source recognition.","Build without them")))return;
+  const drawer = document.getElementById("monitorDrawer");
+  if (drawer && !globalThis.TaikoDiagnosticsDrawer?.hasPreference()) drawer.open = true;
+  wizardState.building = true;
+  const buildBtn = document.getElementById("btnBuildAndLaunch");
+  buildBtn.disabled = true;
+  document.getElementById("arrangementBuildMode").disabled=true;
+  buildBtn.innerHTML = "<span>BUILDING CHART...</span>";
+
+  const spinner = document.getElementById("buildSpinner");
+  spinner.textContent = "Building...";
+  spinner.style.borderColor = "var(--don)";
+  setBuildLog(`[TaikoLab] Starting pipeline build for: ${artist} - ${title}...\n`);
+
+  const payload = {
+    source_workspace_id: activeWorkspace || null,
+    audio_path: audio,
+    midi_path: document.getElementById("midiPathInput").value.trim() || null,
+    gp_path: document.getElementById("gpPathInput").value.trim() || null,
+    musicxml_path: document.getElementById("musicxmlPathInput").value.trim() || null,
+    title,
+    artist,
+    songs_dir: songsDir,
+    alignment_engine: document.getElementById("alignmentEngineSelect")?.value || "automatic",
+    reuse_alignment_cache: document.getElementById("chkReuseAlignmentCache")?.checked ?? true,
+    ingest_mode: wizardState.edition === "ML"
+      ? document.getElementById("ingestModeSelect").value
+      : "cpu_hpss",
+    demucs_model: wizardState.edition === "ML"
+      ? document.getElementById("demucsModelSelect").value
+      : "htdemucs",
+    append_version: document.getElementById("chkAppendVersion").checked,
+    version_tag: document.getElementById("titleAppendInput").value.trim(),
+    chart_controls: collectChartControls(),
+    background: true,
+  };
+
+  try {
+    const submitBuild = () => fetch("/api/wizard/build", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    let res = await submitBuild();
+    if (res.status === 409) {
+      const conflictResponse = await res.json();
+      const conflict = conflictResponse.detail;
+      if (conflict?.type === "existing_chart") {
+        spinner.textContent = "Choose Existing Chart Action";
+        const action = await chooseExistingChartAction(conflict);
+        if (!action) {
+          appendBuildLog("[BUILD CANCELLED] Existing workspace and TJA were left unchanged.");
+          buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
+          buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+          spinner.textContent = "Cancelled";
+          spinner.style.borderColor = "var(--muted)";
+          wizardState.building = false;
+          return;
+        }
+        payload.existing_action = action;
+        if (action === "new_version") {
+          appendBuildLog(`[TaikoLab] Keeping the existing chart and building ${conflict.next_version_id}...`);
+        } else {
+          appendBuildLog("[TaikoLab] Archiving existing workspace and simulator output before replacement...");
+        }
+        spinner.textContent = "Building...";
+        res = await submitBuild();
+      } else {
+        appendBuildLog(`[BUILD FAILED] ${conflict?.message || conflict || "Build error"}`);
+        buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
+        buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+        spinner.textContent = "Failed";
+        spinner.style.borderColor = "#ff8e96";
+        wizardState.building = false;
+        return;
+      }
+    }
+    if (!res.ok) {
+      const err = await res.json();
+      const detail = typeof err.detail === "string" ? err.detail : err.detail?.message || JSON.stringify(err.detail);
+      appendBuildLog(`[BUILD FAILED] ${detail || "Build error"}`);
+      buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
+      buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+      spinner.textContent = "Failed";
+      spinner.style.borderColor = "#ff8e96";
+      wizardState.building = false;
+      return;
+    }
+    let data;
+    if (res.status === 202) {
+      const accepted = await res.json();
+      if (!accepted.job_id) throw new Error("The build service did not return a job ID.");
+      const job = await monitorBackgroundBuild(accepted.job_id, spinner);
+      if (job.status === "failed" || job.status === "cancelled") {
+        buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
+        buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+        spinner.textContent = job.status === "cancelled" ? (job.error ? "Cancelled — review cleanup warnings" : "Cancelled") : "Failed";
+        spinner.style.borderColor = "#ff8e96";
+        wizardState.building = false;
+        return;
+      }
+      data = job.result;
+    } else {
+      data = await res.json();
+    }
+    activeDraft = "";
+    rememberWorkspace(data.song_id);
+    acceptedStudioControls=null;
+    fullStudioValues=null;lockedStudioValues=null;
+    projectMetadataKey = JSON.stringify([
+      payload.append_version && payload.version_tag ? `${payload.title} ${payload.version_tag}`.trim() : payload.title,
+      payload.artist, payload.append_version ? payload.version_tag : "",
+    ]);
+    // A replacement can move staged sources to an archive. Reload source paths on return.
+    if (payload.existing_action === "replace") projectMetadataKey = "";
+    saveWizardSession();
+    appendBuildLog(`[BUILD SUCCESS] Chart ${data.song_id} created!`);
+    appendBuildLog("Opening Customization Console...");
+    spinner.textContent = "Complete!";
+    spinner.style.borderColor = "var(--accent)";
+    setTimeout(() => {
+      window.location.href = `/console?song=${encodeURIComponent(data.song_id)}`;
+    }, 900);
+  } catch (err) {
+    appendBuildLog(`[BUILD MONITOR ERROR] ${err.message}`);
+    buildBtn.disabled = false;
+    document.getElementById("arrangementBuildMode").disabled=false;
+    buildBtn.innerHTML = "<span>&gt;&gt;&gt; BUILD &amp; EXPORT CHART &lt;&lt;&lt;</span>";
+    spinner.textContent = "Error";
+    wizardState.building = false;
+  }
+}
+
+function setBuildLog(value){appendBuildLog(value);}
+function restoreBuildLog(){window.TaikoDiagnostics?.render();}
+function appendBuildLog(message){
+  const d=window.TaikoDiagnostics;
+  d?.log(d.classify(message,"pipeline"),message,activeWorkspace);
+}
+
+async function monitorBackgroundBuild(jobId, spinner) {
+  const started = Date.now();
+  const cancel = document.getElementById("btnCancelRunningBuild");
+  let offset = 0, active = true, pending = false, status = "running";
+  const paint = () => {
+    cancel.classList.toggle("hidden", !active || status === "finalizing");
+    cancel.disabled = pending || status !== "running";
+    cancel.textContent = status === "cancelling" ? "CANCELLING…" : "CANCEL BUILD";
+  };
+  const requestCancel = async () => {
+    if (!active || pending || status !== "running") return;
+    pending = true; paint();
+    try {
+      if (!(await labConfirm("Cancel current build?", "This stops the pipeline and removes the unfinished workspace and simulator output. If replacing an existing chart, its archived version will be restored. Original source files are not deleted.", "Cancel build"))) return;
+      if (!active || status !== "running") return;
+      const response = await fetch(`/api/wizard/build-cancel/${encodeURIComponent(jobId)}`, {method:"POST"});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not cancel build");
+      status = data.status;
+    } catch (err) {appendBuildLog(`[BUILD CANCEL] ${err.message}`);}
+    finally {pending=false; paint();}
+  };
+  cancel.addEventListener("click",requestCancel); paint();
+  try {
+    while (true) {
+      const response = await fetch(`/api/wizard/build-status/${encodeURIComponent(jobId)}?offset=${offset}`);
+      if (!response.ok) throw new Error(`Could not read build progress (HTTP ${response.status}).`);
+      const job = await response.json();
+      for (const line of job.logs || []) appendBuildLog(line);
+      offset = job.next_offset; status = job.status; paint();
+      spinner.textContent = status === "running" ? `Building... (${Math.floor((Date.now()-started)/1000)}s, ${offset} log lines)` : status;
+      if (["complete","failed","cancelled"].includes(status)) return job;
+      await new Promise(resolve => setTimeout(resolve,350));
+    }
+  } finally {active=false;paint();cancel.removeEventListener("click",requestCancel);}
+}
+
+initWizard();
+bindRhythmSourceChecks();

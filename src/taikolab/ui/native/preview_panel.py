@@ -1,15 +1,18 @@
 """Native arrangement preview and selected-course tuning panel."""
-from PySide6.QtCore import Qt,QThread,Signal,Slot,QRectF
+from PySide6.QtCore import Qt,QThread,Signal,Slot,QEvent
 from PySide6.QtGui import QPainter,QColor,QPen
 from PySide6.QtWidgets import (
     QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGroupBox,QLabel,QComboBox,
-    QCheckBox,QPushButton,QSlider,QSpinBox,QMessageBox,QSplitter,QSizePolicy,
+    QCheckBox,QPushButton,QSlider,QSpinBox,QMessageBox,QSplitter,QSizePolicy,QTabWidget,QApplication,QLineEdit,QAbstractSpinBox,QTextEdit,QPlainTextEdit,
 )
 from .preview_model import CourseTuning, PreviewSession, build_preview, PATTERN_FIELDS
 from .audition import Audition
 from .audition_model import audio_offset, bar_at, grid_at_fraction
 from .print_model import section_bars, build_print_preview
 from .print_dialog import PrintDialog
+from .note_edit import snap_grid, snap_position
+from .highway import HighwayPanel
+from .editor_controls import ChoiceStrip,show_shortcuts
 
 
 def _label(text,kind="muted"):
@@ -37,85 +40,6 @@ class SliderOverride(QWidget):
         return self.slider.value() if self.override.isChecked() else None
 
 
-class LaneComparison(QWidget):
-    """Bounded chart comparison with a shared audio playhead."""
-    seekRequested=Signal(float)
-    def __init__(self,parent=None):
-        super().__init__(parent);self.before=None;self.after=None;self.first=0;self.count=8;self.playhead=None;self.offset=0.;self.selection=None
-        self.setMinimumHeight(280);self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
-        self.setToolTip("Notes at their actual measure positions. Red = Don, blue = Ka, larger circles = big notes. Yellow markers = rolls/balloons. Click either lane to seek the audio.")
-    def set_courses(self,before,after=None):
-        self.before=before;self.after=after;self.update()
-    def _lane_left(self):return max(93,self.fontMetrics().horizontalAdvance("CANDIDATE")+16)
-
-    def mousePressEvent(self,event):
-        if event.button()==Qt.MouseButton.LeftButton and self.before and self.before.measures:
-            measures=self.before.measures[self.first:self.first+self.count]
-            left=self._lane_left()
-            if measures and left <= event.position().x() <= self.width()-14:
-                fraction=(event.position().x()-left)/max(1,self.width()-14-left)
-                self.seekRequested.emit(grid_at_fraction(measures[0].start_sec,measures[-1].end_sec,fraction))
-        super().mousePressEvent(event)
-
-    def paintEvent(self,event):
-        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(),QColor("#0b0d10"))
-        if self.before is None or not self.before.measures:
-            p.setPen(QColor("#8e99a6"));p.drawText(self.rect(),Qt.AlignmentFlag.AlignCenter,"Open an aligned workspace to compare charts.")
-            return
-        measures=self.before.measures[self.first:self.first+self.count]
-        if not measures:return
-        start=measures[0].start_sec;duration=max(.001,measures[-1].end_sec-start)
-        left=self._lane_left();right=max(left+1,self.width()-14);width=right-left
-        def x(time):return left+(time-start)/duration*width
-        lane_y=[int(self.height()*.34),int(self.height()*.70)]
-        half=max(27,min(56,self.height()*.12))
-        for y in lane_y:
-            p.fillRect(QRectF(left,y-half,width,2*half),QColor("#1b2026"))
-            p.setPen(QPen(QColor("#3c4651"),1));p.drawRect(QRectF(left,y-half,width,2*half))
-            p.setPen(QColor("#495160"));p.drawLine(left,y,right,y)
-        if self.selection:
-            a,b=self.selection
-            lo,hi=max(left,x(a)),min(right,x(b))
-            if hi>lo:p.fillRect(QRectF(lo,26,hi-lo,self.height()-48),QColor(49,115,167,55))
-        for m in measures:
-            px=x(m.start_sec);end=x(m.end_sec)
-            p.setPen(QPen(QColor("#535e6b"),1.5))
-            p.drawLine(int(px),26,int(px),self.height()-22)
-            if end-px>44:
-                p.setPen(QColor("#d1d9e2"));p.drawText(QRectF(px+4,5,end-px-4,20),
-                    Qt.AlignmentFlag.AlignLeft,f"{m.measure_idx+1} · {m.numerator}/{m.denominator}")
-            if (end-px)/m.numerator>=8:
-                for beat in range(1,m.numerator):
-                    bx=int(px+(end-px)*beat/m.numerator)
-                    p.setPen(QColor("#333d47"))
-                    for y in lane_y:p.drawLine(bx,int(y-half),bx,int(y+half))
-        for course,y,name in ((self.before,lane_y[0],"CURRENT"),(self.after,lane_y[1],"CANDIDATE")):
-            p.setPen(QColor("#dce6ef"));p.drawText(6,y+4,name)
-            if course is None:
-                p.setPen(QColor("#9ba6b4"));p.drawText(QRectF(left,y-half,width,2*half),Qt.AlignmentFlag.AlignCenter,"Build or print a preview to compare")
-                continue
-            visible=[]
-            for m in course.measures[self.first:self.first+self.count]:
-                for j,code in enumerate(m.notes):
-                    if code:visible.append((x(m.start_sec+(m.end_sec-m.start_sec)*j/len(m.notes)),code))
-            for i,(px,code) in enumerate(visible):
-                near=min(px-visible[i-1][0] if i else 100.,visible[i+1][0]-px if i+1<len(visible) else 100.)
-                radius=max(4.,min(14.,near*.43))
-                if code in (1,2,3,4):
-                    r=radius*(1.35 if code in (3,4) else 1)
-                    p.setPen(QPen(QColor("#f6e9df" if code in (1,3) else "#e1f1ff"),1.3))
-                    p.setBrush(QColor("#e84737" if code in (1,3) else "#258fe0"))
-                    p.drawEllipse(QRectF(px-r,y-r,2*r,2*r))
-                else:
-                    p.fillRect(QRectF(px-3,y-14,6,28),QColor("#f4bd4b"))
-        if self.playhead is not None and start<=self.playhead<=measures[-1].end_sec:
-            px=int(x(self.playhead));p.setPen(QPen(QColor("#ffd267"),2));p.drawLine(px,24,px,self.height()-22)
-        p.setPen(QColor("#9ba6b4"));p.drawText(QRectF(left,self.height()-22,width,18),
-            Qt.AlignmentFlag.AlignLeft,f"{start+self.offset:.2f}s")
-        p.drawText(QRectF(left,self.height()-22,width,18),Qt.AlignmentFlag.AlignRight,f"{measures[-1].end_sec+self.offset:.2f}s")
-
-
 class PreviewThread(QThread):
     completed=Signal(object)
     failed=Signal(str)
@@ -141,11 +65,12 @@ class PreviewPanel(QWidget):
     busyChanged=Signal(bool)
     accepted=Signal(object)
     status=Signal(str)
+    saveRequested=Signal()
     def __init__(self,source_settings,parent=None,source_data=None):
         super().__init__(parent);self.source_settings=source_settings;self.source_data=source_data;self.session=None;self.worker=None;self._syncing=False;self._context_error="";self._starts=[];self._ends=[];self._audio_offset=0.;self._audio_ms=0
         root=QVBoxLayout(self);root.setContentsMargins(0,8,0,0);root.setSpacing(8)
         toolbar=QHBoxLayout();toolbar.addWidget(_label("Course"))
-        self.course=QComboBox();self.course.setToolTip("Choose an existing difficulty to regenerate. Other courses stay unchanged.");toolbar.addWidget(self.course)
+        self.course=ChoiceStrip();self.course.setToolTip("Choose an existing difficulty to regenerate. Other courses stay unchanged.");toolbar.addWidget(self.course)
         self.keep=QCheckBox("Keep manual edits");self.keep.setChecked(True)
         self.keep.setToolTip("Preserve saved fractional manual edits. Off explicitly replaces edits for the selected course in the preview.")
         toolbar.addWidget(self.keep);toolbar.addStretch()
@@ -154,25 +79,47 @@ class PreviewPanel(QWidget):
         self.accept_button=QPushButton("Accept in session");self.accept_button.setToolTip("Adopt the candidate into the native session only. Does not save, publish or export.")
         self.discard_button=QPushButton("Discard session chart");self.discard_button.setToolTip("Restore the published baseline in the native session; the source draft is retained.")
         for b in (self.generate,self.accept_button,self.discard_button):toolbar.addWidget(b)
+        self.inspector_button=QPushButton("Arrangement");self.inspector_button.setCheckable(True);self.inspector_button.setChecked(True);self.inspector_button.setToolTip("Show or hide the course arrangement inspector.");toolbar.addWidget(self.inspector_button)
+        self.shortcuts=QPushButton("Shortcuts");self.shortcuts.setToolTip("Search the keyboard shortcuts currently available in the editor.");self.shortcuts.clicked.connect(lambda:show_shortcuts(self));toolbar.addWidget(self.shortcuts)
         root.addLayout(toolbar)
+        self.audition=Audition(self);root.addWidget(self.audition)
         self.state=_label("Open a verified aligned workspace to begin.");root.addWidget(self.state)
         split=QSplitter(Qt.Orientation.Horizontal);root.addWidget(split,1)
         left=QWidget();ll=QVBoxLayout(left);ll.setContentsMargins(0,0,5,0)
-        comparison=QGroupBox("Locked chart comparison");cl=QVBoxLayout(comparison)
+        comparison=QGroupBox("Chart highway");cl=QVBoxLayout(comparison)
         nav=QHBoxLayout();nav.addWidget(_label("From bar"))
         self.first=QSpinBox();self.first.setRange(1,1);self.first.setToolTip("Scroll the chart preview to this one-based measure.");nav.addWidget(self.first)
-        nav.addWidget(_label("Window"));self.window=QComboBox();self.window.addItems(["2","4","8","16"]);self.window.setCurrentText("4")
+        nav.addWidget(_label("Window"));self.window=QComboBox();self.window.addItems(["1","2","4","8","16"]);self.window.setCurrentText("4")
         self.window.setToolTip("Number of measures visible. Use 2 or 4 bars for detailed note editing.");nav.addWidget(self.window)
         for text,step in (("◀",-1),("▶",1)):
             b=QPushButton(text);b.setToolTip("Previous or next visible measure window.");b.clicked.connect(lambda checked=False,n=step:self.first.setValue(self.first.value()+n*int(self.window.currentText())));nav.addWidget(b)
-        nav.addStretch();cl.addLayout(nav)
-        section_row=QHBoxLayout();section_row.addWidget(_label("Section"))
+        nav.addWidget(_label("Section"))
+        section_row=nav
         self.section=QComboBox();self.section.setToolTip("Jump to saved section bars (whole-bar midpoint ownership). Does not change section rules.")
         self.section.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);self.section.setMinimumContentsLength(18)
         section_row.addWidget(self.section,1);cl.addLayout(section_row)
         self.section.currentIndexChanged.connect(self._section_selected)
-        self.lane=LaneComparison();cl.addWidget(self.lane,1)
-        self.audition=Audition(self);cl.addWidget(self.audition);ll.addWidget(comparison,2)
+        editrow=QHBoxLayout();editrow.addWidget(_label("Tool"))
+        self.edit_tool=ChoiceStrip()
+        for name,code,color,key in (("Seek",None,"#d0d0d0","A"),("Don",1,"#ed5945","D"),("Ka",2,"#53aaff","K"),("Big Don",3,"#ed5945","⇧D"),("Big Ka",4,"#53aaff","⇧K"),("Erase",0,"#f0a6aa","E")):
+            self.edit_tool.addItem(f"{name} [{key}]",code,color,f"{name} tool ({key}). Click the current chart while paused.")
+        editrow.addWidget(self.edit_tool)
+        self.edit_grid=QComboBox()
+        for name,cells in (("Existing grid",None),("8th",2),("8th triplet",3),("16th",4),("16th triplet",6),("32nd",8),("32nd triplet",12),("64th",16)):self.edit_grid.addItem(name,cells)
+        self.edit_grid.setToolTip("Snap note edits to the chosen subdivision; other existing hit positions stay exact.");editrow.addWidget(self.edit_grid)
+        self.undo_button=QPushButton("Undo");self.undo_button.setToolTip("Undo the last accepted chart edit or rebuild; independent source draft is retained.")
+        self.redo_button=QPushButton("Redo");self.redo_button.setToolTip("Redo the last undone session chart change.")
+        self.reject_button=QPushButton("Reject preview");self.reject_button.setToolTip("Cancel only the pending candidate. Keep accepted session edits.")
+        for b in (self.undo_button,self.redo_button,self.reject_button):editrow.addWidget(b)
+        editrow.addStretch();root.insertLayout(root.indexOf(split),editrow)
+        self.highway=HighwayPanel(self.audition,self);self.lane=self.highway.canvas;cl.addWidget(self.highway,1)
+        self.lane.noteRequested.connect(self._edit_note)
+        self.edit_tool.currentIndexChanged.connect(self._edit_mode);self.edit_grid.currentIndexChanged.connect(self._edit_mode)
+        self.undo_button.clicked.connect(lambda:self._history(False));self.redo_button.clicked.connect(lambda:self._history(True))
+        self.reject_button.clicked.connect(self.invalidate)
+        ll.addWidget(comparison,1)
+        self.audition.playbackChanged.connect(self._refresh_buttons)
+        self.audition.loop.toggled.connect(self._loop_changed)
         self.audition.positionChanged.connect(self._audio_position)
         self.audition.fromBar.connect(self._play_from_bar)
         self.audition.followChanged.connect(self._follow_changed)
@@ -205,21 +152,24 @@ class PreviewPanel(QWidget):
         self.print_button.clicked.connect(self._print);pl.addWidget(self.print_button)
         pl.addWidget(_label("Direct attacks only. Compare before accepting; timing stays locked."))
         rl.addWidget(print_box);rl.addWidget(stats);rl.addStretch()
-        split.addWidget(left);split.addWidget(right);split.setStretchFactor(0,4);split.setStretchFactor(1,1);split.setSizes([1050,340])
+        split.addWidget(left);split.addWidget(right);self.inspector_button.toggled.connect(right.setVisible);split.setStretchFactor(0,4);split.setStretchFactor(1,1);split.setSizes([1050,340])
         self.course.currentIndexChanged.connect(self._selection_changed)
         self.keep.toggled.connect(self._changed);self.fidelity.currentIndexChanged.connect(self._changed)
         self.first.valueChanged.connect(self._navigate);self.window.currentTextChanged.connect(self._navigate)
         self.generate.clicked.connect(self._generate);self.accept_button.clicked.connect(self._accept);self.discard_button.clicked.connect(self._discard)
         self._refresh_buttons()
+        QApplication.instance().installEventFilter(self)
 
     @property
     def pending(self):return bool(self.session and self.session.pending)
+    @property
+    def unsaved(self):return bool(self.session and self.session.unsaved)
     def set_context(self,context):
         self._context_error=""
         self.session=PreviewSession(context) if context else None
         self._syncing=True;self.course.clear()
         if self.session:
-            for c in self.session.chart.courses:self.course.addItem(c.difficulty.upper(),c.difficulty)
+            for c in self.session.chart.courses:self.course.addItem(c.difficulty.upper(),c.difficulty,{"easy":"#e0af69","normal":"#85c67a","hard":"#75b8f5","oni":"#d5a3eb","ura":"#ee8181"}.get(c.difficulty,"#bbb"),f"Edit {c.difficulty.upper()} course.")
             i=self.course.findData("oni")
             if i>=0:self.course.setCurrentIndex(i)
         self._syncing=False;self._selection_changed()
@@ -260,12 +210,14 @@ class PreviewPanel(QWidget):
             for label,first,last in section_bars(current,self.session.overrides.sections):
                 self.section.addItem(f"{label}  ·  bars {first}–{last}",(first,last))
         self.section.blockSignals(False)
+        self.audition.loop.setChecked(False)
         self._syncing=False
         self.first.setValue(1);self.invalidate()
 
     def _section_selected(self,*_):
         bounds=self.section.currentData()
         if bounds:self.first.setValue(bounds[0])
+        elif self.audition.loop.isChecked():self.audition.loop.setChecked(False)
 
     def _print(self):
         if not self.session or self.worker or not self.source_data:return
@@ -299,14 +251,23 @@ class PreviewPanel(QWidget):
             self.lane.set_courses(current)
             self.metrics.setText(f"{current.difficulty.upper()} · {len(current.measures)} bars. Build preview to compare.")
             self.details.setText("")
-            self.state.setText("Accepted chart draft in memory; original workspace unchanged." if self.pending else "Published chart loaded. Preview changes are not saved.")
+            self.state.setText(("Unsaved session chart; published chart unchanged." if self.unsaved else "Saved session chart; published chart unchanged.") if self.pending else ("Published chart loaded; session differs from saved draft." if self.unsaved else "Published chart loaded."))
         else:
             self.lane.set_courses(None);self.metrics.setText("Build a preview to compare actual note counts and pacing.")
             self.details.setText("");self.state.setText(self._context_error or "Open a verified aligned workspace to begin.")
+        self._update_highway(current)
         self._navigate()
 
+    def _update_highway(self,current,candidate=None):
+        session=self.session
+        if not current or not session:self.highway.set_courses(None,None,0.,101.343,True);return
+        defaults=session.context.cfg.settings
+        ov=session.overrides
+        target=ov.target_highway_speed_by_course.get(current.difficulty,ov.target_highway_speed or defaults.target_highway_speed)
+        self.highway.set_courses(current,candidate,self._audio_offset,target,defaults.normalize_scroll_on_bpm_change)
+
     def _navigate(self,*_):
-        self.lane.first=self.first.value()-1;self.lane.count=int(self.window.currentText());self.lane.update()
+        self.lane.first=self.first.value()-1;self.lane.count=int(self.window.currentText());self.lane.hover=None;self.lane.update()
 
     @Slot(int)
     def _audio_position(self,ms):
@@ -317,7 +278,15 @@ class PreviewPanel(QWidget):
             index=bar_at(self._starts,self._ends,grid)
             if index is not None and not self.lane.first<=index<self.lane.first+self.lane.count:
                 self.first.setValue((index//self.lane.count)*self.lane.count+1)
-        self.lane.update()
+        if not self.audition.is_playing():self.lane.update()
+        if self.audition.is_playing() and self.audition.loop.isChecked():
+            bounds=self.section.currentData()
+            if bounds and self._ends and ms/1000>=self._ends[bounds[1]-1]+self._audio_offset:
+                self.audition.seek_ms(round((self._starts[bounds[0]-1]+self._audio_offset)*1000),play=True)
+
+    def _loop_changed(self,enabled):
+        if enabled and not self.section.currentData():
+            self.audition.loop.setChecked(False);self.status.emit("Select a saved section before enabling loop.")
 
     def _follow_changed(self,enabled):
         if enabled:self._audio_position(self._audio_ms)
@@ -329,12 +298,84 @@ class PreviewPanel(QWidget):
         if self._starts:
             self.audition.seek_ms(round((self._starts[self.first.value()-1]+self._audio_offset)*1000),play=True)
 
-    def _refresh_buttons(self):
+    def _edit_mode(self,*_):
+        active=bool(self.session and self._current() and self.worker is None and self.session.result is None and not self.audition.is_playing())
+        self.lane.edit_code=self.edit_tool.currentData() if active else None
+        self.lane.edit_grid=self.edit_grid.currentData();self.lane.hover=None;self.lane.update()
+        self.edit_grid.setEnabled(active and self.edit_tool.currentData() is not None)
+
+    def _edit_note(self,time):
+        current=self._current();code=self.edit_tool.currentData()
+        if not current or code is None or self.worker or self.session.result is not None or self.audition.is_playing():return
+        self.audition.pause()
+        try:
+            target=snap_position(current,time,self.edit_grid.currentData())
+            if target is None:return
+            index,fraction=target
+            if not self.session.edit(current.difficulty,index,fraction,code):return
+        except ValueError as exc:
+            self.state.setText(str(exc));self.status.emit(str(exc));return
+        self._show_current();self._refresh_buttons()
+        self.status.emit(f"Edited {current.difficulty.upper()} bar {index+1} · {fraction} · session only.")
+
+    def _history(self,redo):
+        if not self.session or self.worker:return
+        self.audition.pause()
+        try:changed=self.session.redo() if redo else self.session.undo()
+        except ValueError as exc:self.status.emit(str(exc));return
+        if changed:
+            self._show_current();self._refresh_buttons()
+            self.status.emit("Session chart redone." if redo else "Session chart undone.")
+
+    def _refresh_buttons(self,*_):
         ready=bool(self.session and self._current() and self.worker is None)
         self.generate.setEnabled(ready);self.print_button.setEnabled(ready and self.source_data is not None);self.section.setEnabled(ready);self.accept_button.setEnabled(bool(ready and self.session.result))
         self.discard_button.setEnabled(bool(ready and self.pending))
-        self.course.setEnabled(ready);self.keep.setEnabled(ready);self.fidelity.setEnabled(ready)
+        editing=bool(ready and self.session.result is None and not self.audition.is_playing())
+        self.edit_tool.setEnabled(editing)
+        self.undo_button.setEnabled(bool(editing and self.session.can_undo))
+        self.redo_button.setEnabled(bool(editing and self.session.can_redo))
+        self.reject_button.setEnabled(bool(ready and self.session.result is not None))
+        self._edit_mode()
+        self.course.setEnabled(ready and not self.audition.is_playing());self.keep.setEnabled(ready);self.fidelity.setEnabled(ready)
         for w in self.sliders.values():w.setEnabled(ready)
+
+    def eventFilter(self,obj,event):
+        if event.type()!=QEvent.Type.KeyPress or not self.isVisible() or not self.isEnabled() or self.worker:
+            return False
+        app=QApplication.instance();focus=app.focusWidget()
+        if app.activeModalWidget() or not focus or not (focus is self or self.isAncestorOf(focus)):return False
+        if isinstance(focus,(QLineEdit,QAbstractSpinBox,QTextEdit,QPlainTextEdit,QComboBox)):return False
+        key=event.key();mods=event.modifiers()
+        ctrl=bool(mods&Qt.KeyboardModifier.ControlModifier);shift=bool(mods&Qt.KeyboardModifier.ShiftModifier)
+        if mods&(Qt.KeyboardModifier.AltModifier|Qt.KeyboardModifier.MetaModifier):return False
+        K=Qt.Key
+        if ctrl:
+            if key==K.Key_S:self.saveRequested.emit();return True
+            if key==K.Key_Z and (self.redo_button if shift else self.undo_button).isEnabled():self._history(shift);return True
+            if key==K.Key_Y and self.redo_button.isEnabled():self._history(True);return True
+            return False
+        if key==K.Key_Space:
+            if self.audition.play.isEnabled():self.audition._play_pause()
+            return True
+        if key in (K.Key_Left,K.Key_Right,K.Key_Home,K.Key_End) and self.audition.loaded and not isinstance(focus,QSlider):
+            player=self.audition.player;pos=player.position()
+            value=0 if key==K.Key_Home else player.duration() if key==K.Key_End else pos+(1000 if shift else 100)*(1 if key==K.Key_Right else -1)
+            self.audition.seek_ms(value);return True
+        if key in (K.Key_F8,K.Key_F9):
+            if key==K.Key_F8:self.highway.toggle_debug()
+            else:self.highway.smooth_btn.toggle()
+            return True
+        if key in (K.Key_Plus,K.Key_Equal,K.Key_Minus):
+            combo=self.highway.zoom if self.audition.is_playing() else self.window
+            delta=(1 if key==K.Key_Minus else -1) if combo is self.window else (-1 if key==K.Key_Minus else 1)
+            combo.setCurrentIndex(max(0,min(combo.count()-1,combo.currentIndex()+delta)));return True
+        if self.edit_tool.isEnabled():
+            code={K.Key_A:None,K.Key_D:3 if shift else 1,K.Key_K:4 if shift else 2,K.Key_E:0}
+            if key in code:self.edit_tool.setCurrentIndex(self.edit_tool.findData(code[key]));return True
+            if key in (K.Key_1,K.Key_2):
+                self.edit_tool.setCurrentIndex((self.edit_tool.currentIndex()+(1 if key==K.Key_2 else -1))%self.edit_tool.count());return True
+        return False
 
     def _generate(self):
         if self.worker or not self.session:return
@@ -356,7 +397,7 @@ class PreviewPanel(QWidget):
         self.session.result=result
         before=next(c for c in result.before.courses if c.difficulty==result.course)
         after=next(c for c in result.candidate.courses if c.difficulty==result.course)
-        self.lane.set_courses(before,after)
+        self.lane.set_courses(before,after);self._update_highway(before,after)
         a,b=result.before_stats,result.after_stats
         self.metrics.setText(f"Notes {a['total_notes']:,} → {b['total_notes']:,}     Average NPS {a['avg_nps']:.2f} → {b['avg_nps']:.2f}     Peak NPS {a['peak_nps']:.2f} → {b['peak_nps']:.2f}")
         direct=result.report.get("rhythm_print")
@@ -402,11 +443,12 @@ class PreviewPanel(QWidget):
         try:self.session.accept(self.session.result)
         except ValueError as exc:QMessageBox.warning(self,"Cannot accept preview",str(exc));self.invalidate();return
         if not direct:self.accepted.emit(self.session.overrides.source_arrangement)
+        self._show_current()
         self.state.setText("Candidate accepted in memory. Published workspace is unchanged.")
         self.status.emit("Accepted session chart. No files written.");self._refresh_buttons()
 
     def _discard(self):
         if not self.pending:return
-        if QMessageBox.question(self,"Discard session chart","Restore the published chart? Your source draft remains available.",
+        if QMessageBox.question(self,"Discard session chart","Restore the published chart? Your source draft and saved session file remain available.",
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
         self.session.discard();self._selection_changed();self.status.emit("Published chart restored in memory.")

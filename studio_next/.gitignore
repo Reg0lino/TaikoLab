@@ -1,0 +1,12 @@
+/workspace/
+/exports/
+/logs/
+/configs/*.json
+/.taikolab-edition
+/.env*
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.tmp
+*.bak

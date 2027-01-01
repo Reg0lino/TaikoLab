@@ -166,20 +166,71 @@ def build_preview(context,active_chart,active_overrides,settings,course,tuning,k
 
 
 class PreviewSession:
-    """In-memory chart transaction; no publish/save/export functionality."""
+    """Bounded in-memory history of accepted chart + override snapshots."""
+    HISTORY_LIMIT=32
+
     def __init__(self,context):
         self.context=context
         self.chart=context.chart
         self.overrides=context.overrides
-        self.pending=False
         self.result=None
+        self._undo=[];self._redo=[]
+        self._saved_chart=self.chart;self._saved_overrides=self.overrides
+
+    @property
+    def pending(self):return self.chart is not self.context.chart or self.overrides is not self.context.overrides
+    @property
+    def unsaved(self):return self.chart is not self._saved_chart or self.overrides is not self._saved_overrides
+    @property
+    def can_undo(self):return bool(self._undo)
+    @property
+    def can_redo(self):return bool(self._redo)
+
     def invalidate(self):self.result=None
+
+    def _commit(self,chart,overrides):
+        self._undo.append((self.chart,self.overrides))
+        self._undo=self._undo[-self.HISTORY_LIMIT:]
+        self._redo.clear()
+        self.chart=chart;self.overrides=overrides;self.result=None
+
     def accept(self,result):
         self.context.check()
         if self.result is not result or result.before is not self.chart:
             raise ValueError("Preview is stale; generate it again.")
-        self.chart=result.candidate;self.overrides=result.overrides
-        self.pending=True;self.result=None
+        self._commit(result.candidate,result.overrides)
+
+    def edit(self,difficulty,index,position,code):
+        from .note_edit import edit_note
+        self.context.check()
+        if self.result is not None:raise ValueError("Accept or reject the pending preview before editing.")
+        chart,overrides=edit_note(self.chart,self.overrides,difficulty,index,position,code)
+        if chart is self.chart:return False
+        self._commit(chart,overrides);return True
+
+    def undo(self):
+        self.context.check()
+        if self.result is not None:raise ValueError("Accept or reject the pending preview first.")
+        if not self._undo:return False
+        self._redo.append((self.chart,self.overrides))
+        self.chart,self.overrides=self._undo.pop();return True
+
+    def redo(self):
+        self.context.check()
+        if self.result is not None:raise ValueError("Accept or reject the pending preview first.")
+        if not self._redo:return False
+        self._undo.append((self.chart,self.overrides))
+        self.chart,self.overrides=self._redo.pop();return True
+
+    def mark_saved(self):
+        self._saved_chart=self.chart;self._saved_overrides=self.overrides
+
+    def restore_saved(self,chart,overrides):
+        self.context.check()
+        self.chart=chart if chart!=self.context.chart else self.context.chart
+        self.overrides=overrides if overrides!=self.context.overrides else self.context.overrides
+        self.result=None;self._undo.clear();self._redo.clear();self.mark_saved()
+
     def discard(self):
         self.chart=self.context.chart;self.overrides=self.context.overrides
-        self.pending=False;self.result=None
+        self.result=None;self._undo.clear();self._redo.clear()

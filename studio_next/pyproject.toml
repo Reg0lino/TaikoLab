@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "taikolab"
+version = "0.2.2"
+description = "Automatic & editable Punk/Hardcore/Metal to OpenTaiko (.tja) chart generator"
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "pydantic>=2.7,<3.0",
+    "pyyaml>=6.0,<7.0",
+    "numpy>=1.26,<3.0",
+]
+
+[project.optional-dependencies]
+audio = [
+    "librosa>=0.10.2",
+    "soundfile>=0.12.1",
+    "scipy>=1.11",
+]
+analysis = [
+    "beat-this",
+    "adtof-pytorch @ git+https://github.com/xavriley/ADTOF-pytorch.git",
+]
+ml = [
+    "demucs==4.1.0",
+]
+ui = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "tkwebview==0.3.0; sys_platform == 'win32'",
+]
+native-ui = [
+    "PySide6-Essentials>=6.8,<7.0",
+    "mido>=1.3,<2.0",
+]
+desktop = [
+    "keyring>=25.0,<26.0",
+    "mutagen>=1.47,<2.0",
+]
+tab = [
+    "ApolloTab",
+    "pretty_midi",
+    "synctoolbox",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "httpx2",
+]
+
+[project.scripts]
+taikolab = "taikolab.cli:main"
+taikolab-wizard = "taikolab.ui.wizard:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]

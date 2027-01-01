@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import math
 import os
 from pathlib import Path
@@ -12,12 +13,13 @@ from PySide6.QtGui import QColor, QPainter, QPalette, QFont
 from PySide6.QtWidgets import (
     QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QSplitter,QLabel,QPushButton,
     QTableView,QHeaderView,QLineEdit,QComboBox,QCheckBox,QSpinBox,QStyledItemDelegate,
-    QGroupBox,QFormLayout,QProgressBar,QMessageBox,QFileDialog,QStatusBar,QSizePolicy,QTabWidget,
+    QGroupBox,QFormLayout,QProgressBar,QMessageBox,QFileDialog,QStatusBar,QSizePolicy,QTabWidget,QCompleter,
 )
 
 from .source_model import SourceDraft, load_source, ROLES, LABELS, BINS
 from .preview_model import load_workspace_context, workspace_stamp
 from .preview_panel import PreviewPanel
+from .session_store import workspace_root,list_workspaces,save_session,read_session,DRAFT_NAME
 from taikolab.source_arrangement import SourceArrangementSettings
 
 D=Qt.ItemDataRole
@@ -27,32 +29,32 @@ COLORS={"drums":"#f26c52","bass":"#55aaf0","guitar":"#efaa61","keys":"#7bc9c6",
         "vocals":"#c396e8","percussion":"#a2bd76","other":"#a7aeb6"}
 
 STYLE="""
-QWidget { background:#101114;color:#e5e7eb;selection-background-color:#23638b;selection-color:white; }
-QMainWindow,QStatusBar { background:#0b0c0e; }
-QGroupBox { border:1px solid #33373e; margin-top:12px; padding:8px; }
+QWidget { background:#080808;color:#e5e7eb;selection-background-color:#23638b;selection-color:white; }
+QMainWindow,QStatusBar { background:#080808; }
+QGroupBox { border:1px solid #313131; margin-top:10px; padding:5px; }
 QGroupBox::title { subcontrol-origin:margin; left:8px; padding:0 5px; color:#c6d0db; }
 QLabel#heading { color:#ffffff; font-weight:bold; }
 QLabel#muted { color:#a9b1bd; }
 QLabel#summary { color:#7dc6f7; font-weight:bold; }
-QPushButton,QComboBox,QLineEdit,QSpinBox { border:1px solid #424851; padding:5px 8px; background:#1b1e23; }
-QPushButton:hover,QComboBox:hover { border-color:#72baf1;background:#222933; }
-QPushButton:disabled,QComboBox:disabled,QSpinBox:disabled { color:#777e89;background:#15171a;border-color:#292c31; }
+QPushButton,QComboBox,QLineEdit,QSpinBox { border:1px solid #383838; padding:3px 7px; background:#171717; }
+QPushButton:hover,QComboBox:hover { border-color:#72baf1;background:#252525; }
+QPushButton:disabled,QComboBox:disabled,QSpinBox:disabled { color:#777e89;background:#101010;border-color:#242424; }
 QPushButton#primary { color:#e8f5ff;background:#174a68;border:1px solid #56a8df;font-weight:bold; }
 QPushButton#primary:hover { background:#205d80; }
 QPushButton#primary:disabled { background:#171b20;color:#747b86;border-color:#303641; }
-QTableView { background:#121418; alternate-background-color:#181b20; gridline-color:#2c3036; border:1px solid #353a43; }
+QTableView { background:#101010; alternate-background-color:#151515; gridline-color:#292929; border:1px solid #303030; }
 QTableView::item { padding:3px; }
-QHeaderView::section { background:#20242a; color:#b9c4d1; border:0; border-right:1px solid #343a43; padding:6px; }
-QTabWidget::pane { border:1px solid #33373e; }
-QTabBar::tab { background:#181b20; padding:9px 18px; border:1px solid #33373e; }
+QHeaderView::section { background:#1c1c1c; color:#b9c4d1; border:0; border-right:1px solid #333333; padding:6px; }
+QTabWidget::pane { border:1px solid #313131; }
+QTabBar::tab { background:#151515; padding:6px 12px; border:1px solid #313131; }
 QTabBar::tab:selected { border-bottom:2px solid #55aaf0; color:#ffffff; }
-QSplitter::handle { background:#24282e;width:5px; }
-QCheckBox::indicator { width:15px;height:15px;border:1px solid #616b77;background:#14171a; }
+QSplitter::handle { background:#272727;width:5px; }
+QCheckBox::indicator { width:15px;height:15px;border:1px solid #616b77;background:#141414; }
 QCheckBox::indicator:checked { background:#4998cd;border:1px solid #80c7f7; }
 QCheckBox::indicator:indeterminate { background:#414f60;border:1px solid #80c7f7; }
-QProgressBar { border:1px solid #3c4653;background:#111317;text-align:center; min-height:24px; }
+QProgressBar { border:1px solid #3c4653;background:#111111;text-align:center; min-height:24px; }
 QProgressBar::chunk { background:#ee674f; }
-QToolTip { color:#f0f2f4;background:#1d232b;border:1px solid #657488;padding:5px; }
+QToolTip { color:#f0f2f4;background:#191919;border:1px solid #657488;padding:5px; }
 """
 
 
@@ -227,12 +229,12 @@ class StudioWindow(QMainWindow):
         self.resize(1440,880);self.setMinimumSize(1050,680)
         self.base_font=QFont(QApplication.font())
         root=QWidget();self.setCentralWidget(root);layout=QVBoxLayout(root);layout.setContentsMargins(14,12,14,10);layout.setSpacing(8)
-        header=QHBoxLayout();heading=label("TAIKOLAB  /  NATIVE STUDIO","heading")
+        header=QHBoxLayout();heading=label("TAIKOLAB  /  NATIVE STUDIO","heading");self.heading=heading
         font=heading.font();font.setBold(True);font.setPointSizeF(font.pointSizeF()+3);heading.setFont(font)
         header.addWidget(heading);header.addStretch()
         header.addWidget(label("UI scale"))
-        self.zoom=QComboBox();self.zoom.addItems(["100%","110%","125%","150%"]);self.zoom.setToolTip("Scale text and native controls. Saved for this workspace.")
-        zoom=str(self.settings.value("zoom","125%"));self.zoom.setCurrentText(zoom if zoom in ("100%","110%","125%","150%") else "125%")
+        self.zoom=QComboBox();self.zoom.addItems(["90%","100%","110%","125%","150%","175%","200%"]);self.zoom.setToolTip("Scale text and native controls. Saved for this workspace.")
+        zoom=str(self.settings.value("zoom","125%"));self.zoom.setCurrentText(zoom if self.zoom.findText(zoom)>=0 else "125%")
         self.zoom.currentTextChanged.connect(self._zoom);header.addWidget(self.zoom);layout.addLayout(header)
         self.open_midi=button("Open MIDI…","Scan a local MIDI file without audio analysis.",self._open_midi)
         self.open_workspace=button("Open workspace…","Inspect staged MIDI and verified alignment in an existing song workspace.",self._open_workspace)
@@ -242,6 +244,22 @@ class StudioWindow(QMainWindow):
         toolbar=QHBoxLayout()
         for b in (self.open_midi,self.open_workspace,self.load_button,self.migrate_button):toolbar.addWidget(b)
         toolbar.addStretch();toolbar.addWidget(self.save_button);layout.addLayout(toolbar)
+        catalog=QHBoxLayout();catalog.addWidget(label("Workspace"))
+        self.workspace_picker=QComboBox();self.workspace_picker.setEditable(True)
+        self.workspace_picker.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.workspace_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.workspace_picker.setMinimumContentsLength(24)
+        self.workspace_picker.lineEdit().setPlaceholderText("Search workspace folders…")
+        self.workspace_picker.setToolTip("Search existing song workspaces by folder name. Select one and press Open.")
+        completer=self.workspace_picker.completer();completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains);completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        catalog.addWidget(self.workspace_picker,1)
+        self.open_selected=button("Open","Open the selected workspace. Does not build or change the song.",self._open_selected)
+        self.refresh_workspaces=button("Refresh","Refresh the configured workspace folder list.",self._refresh_workspaces)
+        self.load_session_button=button("Load session","Restore the saved native chart and source settings for the current workspace.",self._load_session)
+        self.save_session_button=button("Save session","Save accepted edits and source draft separately from the published chart.",self._save_session,True)
+        for b in (self.open_selected,self.refresh_workspaces,self.load_session_button,self.save_session_button):catalog.addWidget(b)
+        layout.addLayout(catalog)
         self.source_label=label("No MIDI opened");self.source_label.setWordWrap(True);layout.addWidget(self.source_label)
         self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.setTextVisible(False);self.progress.hide();layout.addWidget(self.progress)
         self.tabs=QTabWidget();layout.addWidget(self.tabs,1)
@@ -286,9 +304,10 @@ class StudioWindow(QMainWindow):
         self.setStatusBar(QStatusBar());self.statusBar().showMessage("Draft only. No chart or workspace files are changed.")
         self.preview_panel=PreviewPanel(self._source_settings,self,source_data=lambda:self.draft.data if self.draft else None)
         self.tabs.addTab(self.preview_panel,"Chart Preview")
-        self.tabs.currentChanged.connect(lambda index: self.preview_panel.audition.pause() if index!=1 else None)
+        self.tabs.currentChanged.connect(self._tab_changed)
         self.preview_panel.busyChanged.connect(self._preview_busy)
         self.preview_panel.accepted.connect(self._preview_accepted)
+        self.preview_panel.saveRequested.connect(self._save_session)
         self.preview_panel.status.connect(self.statusBar().showMessage)
         self.track_model.edited.connect(self._edited);self.family_model.edited.connect(self._edited)
         for widget,signal in ((self.blend,self.blend.currentIndexChanged),(self.fidelity,self.fidelity.currentIndexChanged),
@@ -297,7 +316,11 @@ class StudioWindow(QMainWindow):
         self._zoom(self.zoom.currentText())
         geometry=self.settings.value("geometry")
         if geometry:self.restoreGeometry(geometry)
-        self._refresh()
+        self._refresh_workspaces();self._refresh()
+
+    def _tab_changed(self,index):
+        if index==1:self.preview_panel.lane.setFocus()
+        else:self.preview_panel.audition.pause()
 
     def _table(self,model,stretch,weight):
         view=QTableView();view.setModel(model);view.setAlternatingRowColors(True);view.setShowGrid(False)
@@ -313,14 +336,70 @@ class StudioWindow(QMainWindow):
         try:factor=int(text.rstrip("%"))/100
         except ValueError:return
         font=QFont(self.base_font);font.setPointSizeF(max(8,self.base_font.pointSizeF()*factor))
-        QApplication.setFont(font);self.settings.setValue("zoom",text)
+        app=QApplication.instance();app.setFont(font);self.setFont(font)
+        scaled=re.sub(r"(\d+(?:\.\d+)?)px",lambda m:f"{max(1,round(float(m.group(1))*factor))}px",STYLE)
+        app.setStyleSheet(scaled+f"\nQWidget {{ font-size:{font.pointSizeF():.2f}pt; }}")
+        self.heading.setStyleSheet(f"font-size:{font.pointSizeF()+3:.2f}pt;font-weight:bold;")
+        if hasattr(self,"preview_panel"):
+            self.preview_panel.audition.volume.setMaximumWidth(round(108*factor))
+            self.preview_panel.highway.volume.setMaximumWidth(round(108*factor))
+        self.settings.setValue("zoom",text)
 
     def _confirm_discard(self,include_chart=True):
-        chart_pending=include_chart and self.preview_panel.pending
+        chart_pending=include_chart and self.preview_panel.unsaved
         if not self.dirty and not chart_pending:return True
         message="Discard unsaved source draft and/or session chart changes?" if chart_pending else "Discard unsaved source draft changes?"
         return QMessageBox.question(self,"Unsaved changes",message,
             QMessageBox.StandardButton.Discard|QMessageBox.StandardButton.Cancel,QMessageBox.StandardButton.Cancel)==QMessageBox.StandardButton.Discard
+
+    def _refresh_workspaces(self):
+        current=self.workspace_picker.currentData()
+        self.workspace_picker.clear()
+        try:
+            root=workspace_root();paths=list_workspaces(root)
+            self.workspace_picker.setToolTip(f"{len(paths)} workspace folders in {root}. Search and select, then Open.")
+        except (ValueError,OSError) as exc:
+            paths=[];self.workspace_picker.setToolTip(f"Workspace list unavailable: {exc}. Use Open workspace to browse manually.")
+        for path in paths:self.workspace_picker.addItem(path.name,str(path))
+        index=self.workspace_picker.findData(current) if current else -1
+        self.workspace_picker.setCurrentIndex(index)
+        if index<0:self.workspace_picker.lineEdit().clear()
+        self.open_selected.setEnabled(bool(paths))
+
+    def _open_selected(self):
+        name=self.workspace_picker.currentText().strip()
+        index=self.workspace_picker.findText(name,Qt.MatchFlag.MatchFixedString)
+        if index<0:
+            self.statusBar().showMessage("Select a workspace folder from the dropdown first.");return
+        path=self.workspace_picker.itemData(index)
+        if path and self._confirm_discard():self._scan(path,True)
+
+    def _save_session(self):
+        session=self.preview_panel.session
+        if not session or not self.draft:return
+        self.preview_panel.audition.pause()
+        path=session.context.folder/DRAFT_NAME
+        if path.exists() and QMessageBox.question(self,"Replace session draft",
+            "Update the saved native session? The published chart will not change.",
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
+        try:path=save_session(session,self.draft)
+        except (ValueError,OSError) as exc:QMessageBox.warning(self,"Session not saved",str(exc));return
+        self.dirty=False;self.preview_panel.invalidate();self._refresh()
+        self.statusBar().showMessage(f"Saved native session: {path.name}")
+
+    def _load_session(self):
+        session=self.preview_panel.session
+        if not session or not self.draft:return
+        if not self._confirm_discard():return
+        self.preview_panel.audition.pause()
+        try:
+            payload,draft=read_session(session.context,self.draft.data)
+            session.restore_saved(payload.chart,payload.overrides)
+        except (ValueError,OSError) as exc:QMessageBox.warning(self,"Session not loaded",str(exc));return
+        self.draft=draft;self.dirty=False
+        self.track_model.reset(draft);self.family_model.reset(draft);self._sync_rules()
+        self.preview_panel._selection_changed();self._refresh()
+        self.statusBar().showMessage("Native session restored. Published chart is unchanged.")
 
     def _open_midi(self):
         if not self._confirm_discard():return
@@ -329,7 +408,7 @@ class StudioWindow(QMainWindow):
 
     def _open_workspace(self):
         if not self._confirm_discard():return
-        path=QFileDialog.getExistingDirectory(self,"Open song workspace")
+        path=QFileDialog.getExistingDirectory(self,"Open song workspace",str(self.workspace_picker.currentData() or ""))
         if path:self._scan(path,True)
 
     def _scan(self,path,workspace):
@@ -351,13 +430,16 @@ class StudioWindow(QMainWindow):
             except ValueError as exc:warning=f"Saved source intent not loaded: {exc}"
         self.track_model.reset(self.draft);self.family_model.reset(self.draft)
         self._sync_rules();self._refresh()
-        self.source_label.setText(f"{data.path.name}   ·   {len(data.tracks)} tracks/channels   ·   {sum(t.note_count for t in data.tracks):,} attacks   ·   {data.domain}")
+        self.source_label.setText(f"{data.path.parent.name} / {data.path.name}   ·   {len(data.tracks)} tracks/channels   ·   {sum(t.note_count for t in data.tracks):,} attacks   ·   {data.domain}")
         self.source_label.setToolTip(str(data.path)+"\n"+"\n".join(data.warnings)+(f"\n{warning}" if warning else ""))
         self.statusBar().showMessage(warning or (data.warnings[0] if data.warnings else "MIDI scan complete. Draft only; no project changes."))
 
     @Slot(object)
     def _workspace_loaded(self,context):
         self.preview_panel.set_context(context)
+        index=self.workspace_picker.findData(str(context.folder.resolve()))
+        if index>=0:self.workspace_picker.setCurrentIndex(index)
+        self._refresh()
 
     @Slot(str)
     def _workspace_failed(self,error):
@@ -415,6 +497,9 @@ class StudioWindow(QMainWindow):
         d=self.draft
         for widget in (self.load_button,self.search,self.all_button,self.none_button,self.track_table,self.family_table,
                        self.blend,self.fidelity):widget.setEnabled(d is not None)
+        session=self.preview_panel.session
+        self.save_session_button.setEnabled(bool(session and d))
+        self.load_session_button.setEnabled(bool(session and (session.context.folder/DRAFT_NAME).is_file()))
         self.migrate_button.setEnabled(bool(d and d.data.overrides and d.data.overrides.midi_routing))
         self.save_button.setEnabled(bool(d and d.selected and d.data.midi_type!=2))
         self.fallback.setEnabled(bool(d and d.primary and d.selected_roles-d.primary))
