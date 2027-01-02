@@ -1655,10 +1655,10 @@ function paintStudioSource(){
   else for(const suffix of ["Development","Phrasing","Sustain"])
     document.getElementById("midiRouting"+suffix).disabled=!midiInventoryResult;
   const label=document.getElementById("studioDevelopmentLabel");
-  label.textContent="MIDI pattern additions";
-  label.parentElement.title="MIDI-informed additions use the same chart-wide phrase style, cadence, pattern-family, complexity, color and playability controls.";
+  label.textContent="MIDI pattern development";
+  label.parentElement.title="Develop uses MIDI-anchored pattern additions and final family constraints when strength is above zero. The per-course pattern preferences, phrase style, color, timing and playability decide the result.";
   const status=document.getElementById("studioSourceEffective");
-  let message="Select MIDI tracks above to guide the shared arrangement controls.",warning=false;
+  let message="Course source rules are active. Enable individual MIDI track routing to choose exact tracks, source fidelity and MIDI-specific development.",warning=false;
   if(unified){
     try{
       const {song}=readStudioSource();
@@ -1677,9 +1677,9 @@ function paintStudioSource(){
   const patternStatus=document.getElementById("studioPatternEffective");
   patternStatus.hidden=!unified;
   patternStatus.textContent=opts.fidelity==="develop"
-    ?"Phrase style, cadence, family, complexity, color and playability controls apply to source-informed patterns."
+    ?(Number(document.getElementById("midiRoutingDevelopment").value)>0?"Develop: eligible ordinary bursts follow the course pattern families and color controls. MIDI anchors, manual edits, timing locks and rolls retain their protections.":"Develop strength is 0%: MIDI pattern additions and final developed-family constraints are inactive. Increase MIDI pattern development below to enable them. Sustain rolls remain independent.")
     :opts.fidelity==="revoice"?"Pattern family sliders guide recoloring of existing rhythms only. No added hits or sustain rolls."
-    :"Preserve: no optional pattern development or recoloring. Density and physical playability still apply.";
+    :"Preserve: no optional pattern development, recoloring or MIDI sustain rolls. Transcribed bursts can remain even when pattern sliders are zero. Density and physical playability still apply.";
   const setInactive=(el,inactive)=>{
     if(!el)return;
     if(inactive){

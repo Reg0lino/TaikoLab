@@ -533,8 +533,20 @@ def _build_course_core(
         } | {i for i, slot in enumerate(slots) if any(slot.start_sec < t < slot.end_sec for t in boundaries)} | locked_tom_bars | refined_bars
     # Sprint 14E3: source roll evidence
     roll_evidence_report = {}
+    ergonomic_plans = plans
+    if source_intent is not None:
+        # The initial ergonomic roll pass must honor the same manual-bar
+        # protection as the later MIDI fill/sustain passes. Keep the real
+        # plans intact for reporting and all other arrangement operations.
+        from .instrument_development import _manual_bars
+        manual_roll_bars = _manual_bars(overrides,difficulty)
+        ergonomic_plans = [
+            replace(plan, fill_roll_density=0.0, max_fill_rolls=0)
+            if i in manual_roll_bars else plan
+            for i,plan in enumerate(plans)
+        ]
     measures, auto_balloons = build_ergonomic_measures_with_balloons(
-        fused, slots, plans, cfg, effective_rule_diff, analysis=effective_analysis,
+        fused, slots, ergonomic_plans, cfg, effective_rule_diff, analysis=effective_analysis,
         roll_evidence_report=roll_evidence_report,
         **({"overrides": overrides} if any(p.rhythm_sources is not None for p in plans) else {}),
         **phrase_guard,

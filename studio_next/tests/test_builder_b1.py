@@ -45,26 +45,53 @@ class BuilderB1Tests(unittest.TestCase):
             "audioPathInput":None, "midiPathInput":None, "alignmentEngineSelect":"sources",
             "chkReuseAlignmentCache":"sources","midiRoleWeights":"sources","followOniSelect":"sources",
             "leadSourceSelect":"sources","advancedPlayability":"courses","chkIncludeUra":"courses",
-            "tripleStyleSelect":"expression","chkSelectivePhrase":"sources",
+            "tripleStyleSelect":"sources","chkSelectivePhrase":"sources",
             "highwaySpeedInput":"courses","midiRoutingDevelopment":"courses",
-            "midiRoutingSustain":"expression","tripleRampInput":"expression",
+            "midiRoutingSustain":"courses","tripleRampInput":"sources",
             "studioNpsRow":"courses","studioGapRow":"courses",
+            "studioAudioFillRolls":"courses","studioVocalPriority":"sources",
+            "hihatModeSelect":"courses","rideModeSelect":"courses","donKatBalanceInput":"courses",
+            "quietBehaviorSelect":"sources","quietThreshInput":"sources","midiRoutingPhrasing":"sources",
+            "SourceBalloonShareInput":"courses","kusudamaInput":"courses","CymbalKaInput":"courses",
+            "patternPocketsSelect":"courses","streamRateSelect":"courses",
         }.items():
             self.assertEqual(current.panes[id_],f"studio-pane-{pane}" if pane else None,id_)
     def test_compact_ui_contract(self):
         page=(STATIC/"wizard.html").read_text(encoding="utf-8")
-        self.assertEqual(page.count('role="tab"'),3)
+        self.assertEqual(page.count('role="tab"'),2)
         self.assertNotIn('studio-pane-alignment',page)
+        self.assertNotIn('studio-pane-expression',page)
         self.assertNotIn('studio-vocab',page)
         self.assertEqual(page.count('class="studio-inline-pattern"'),4)
         self.assertEqual(page.count('data-studio-hori="true"'),2)
-        self.assertIn('Sources &amp; Alignment',page)
+        self.assertIn('Sources &amp; Arrangement',page)
         js=(STATIC/"studio-builder.js").read_text(encoding="utf-8")
         self.assertIn('destination.append(field)',js)
         self.assertIn('moves.length === 10',js)
         self.assertEqual((STATIC/"playability.js").read_bytes(),(ROOT.parent/"src/taikolab/ui/static/playability.js").read_bytes())
         self.assertLess(page.index('src="/static/playability.js'),page.index('src="/static/studio-builder.js'))
         self.assertLess(page.index('src="/static/studio-builder.js'),page.index('src="/static/wizard.js'))
+    def test_unified_builder_explains_control_interactions(self):
+        class Tips(HTMLParser):
+            def __init__(self, markup):
+                super().__init__();self.tips={};self.feed(markup)
+            def handle_starttag(self, tag, attrs):
+                attrs=dict(attrs)
+                if attrs.get("id") and attrs.get("title"):
+                    self.tips[attrs["id"]]=attrs["title"]
+        tips=Tips((STATIC/"wizard.html").read_text(encoding="utf-8")).tips
+        for id_,term in {
+            "studioSourceFidelity":"Develop",
+            "midiRoutingDevelopment":"selected pattern families",
+            "midiRoutingSustain":"Independent",
+            "SourceBalloonShareInput":"Does not create rolls",
+            "studioVocalPriority":"simultaneous",
+            "streamsHardInput":"zero",
+            "varHardInput":"fixed anchors",
+            "studioAudioFillRolls":"CPU evidence",
+        }.items():
+            self.assertGreater(len(tips[id_]),90,id_)
+            self.assertIn(term,tips[id_],id_)
     def test_live_playability_fields(self):
         import shutil
         node=shutil.which("node")

@@ -16,7 +16,7 @@ class Element{
 }
 const mount=new Element("div"),dom={},cells={};
 for(const r of ["studioNpsRow","studioGapRow"]){dom[r]=new Element("tr");for(const c of ["easy","normal","hard","oni","ura"]){const cell=new Element("td");cells['#'+r+' [data-hori-course="'+c+'"]']=cell;dom[r].append(cell)}}
-const tabs=["sources","courses","expression"].map(key=>{const b=new Element("button");b.setAttribute("aria-controls","studio-pane-"+key);dom["studio-pane-"+key]=new Element("section");return b});
+const tabs=["sources","courses"].map(key=>{const b=new Element("button");b.setAttribute("aria-controls","studio-pane-"+key);dom["studio-pane-"+key]=new Element("section");return b});
 const document={createElement:t=>new Element(t),querySelector:s=>s==="[data-hori-controls]"||s==="#advancedPlayability [data-hori-controls]"?mount:cells[s]||null,querySelectorAll:()=>tabs,getElementById:s=>dom[s],dispatchEvent:()=>{}};
 const context=vm.createContext({document,window:{},CustomEvent:class{},fetch:()=>Promise.resolve({ok:true,json:()=>Promise.resolve({max_nps_easy:2.2})})});
 for(const name of ["playability.js","studio-builder.js"])vm.runInContext(fs.readFileSync(path.join(staticDir,name),"utf8"),context);
@@ -28,5 +28,5 @@ input.value="4.2";input.listeners.change();assert.equal(api.read().max_nps_easy,
 api.write({max_nps_easy:5.5});assert.equal(input.value,"5.5");
 reset.click();assert.equal(api.read().max_nps_easy,null);
 tabs[1].click();assert.equal(dom["studio-pane-courses"].hidden,false);assert.equal(dom["studio-pane-sources"].hidden,true);
-tabs[1].listeners.keydown({key:"ArrowRight",preventDefault(){}});assert.equal(dom["studio-pane-expression"].hidden,false);
+tabs[1].listeners.keydown({key:"ArrowRight",preventDefault(){}});assert.equal(dom["studio-pane-sources"].hidden,false);assert.equal(dom["studio-pane-courses"].hidden,true);
 console.log("Live Hori edit/reset and tab navigation verified.");
