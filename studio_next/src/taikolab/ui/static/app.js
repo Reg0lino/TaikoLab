@@ -11264,8 +11264,8 @@ bindRhythmSourceChecks();
   const grip=document.getElementById("editorSideResize");
   const buttons=[...document.querySelectorAll("[data-side-open]")];
   const pages=[...panel.querySelectorAll("[data-side-page]")];
-  const labels={selection:"Selection Inspector",timing:"Timing & Alignment",diagnostics:"Chart Diagnostics"};
-  const defaults={selection:340,timing:365,diagnostics:440};
+  const labels={selection:"Selection Inspector",timing:"Timing Tools",alignment:"Alignment Review",tail:"Chart Tail",diagnostics:"Chart Diagnostics"};
+  const defaults={selection:340,timing:365,alignment:415,tail:365,diagnostics:440};
   const widths={};
   let pinned=false;
   try{
@@ -11361,7 +11361,7 @@ bindRhythmSourceChecks();
   });
   document.addEventListener("pointerdown",event=>{
     if(!active||root.classList.contains("side-panel-docked")||drag)return;
-    if(event.target.closest(".editor-side-panel,.editor-tool-rail,#btnShowTimingPanel,#btnShowMixerPanel,dialog,.modal-backdrop,.lab-overlay,.lane-context-menu"))return;
+    if(event.target.closest(".editor-side-panel,.editor-tool-rail,.editor-page [data-side-open],#btnShowTimingPanel,dialog,.modal-backdrop,.lab-overlay,.lane-context-menu"))return;
     close();
   },true);
   window.addEventListener("resize",sync);

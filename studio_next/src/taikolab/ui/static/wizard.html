@@ -6,7 +6,7 @@
 
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
-  <link rel="stylesheet" href="/static/styles.css?v=editor-workbench-5" />
+  <link rel="stylesheet" href="/static/styles.css?v=editor-workbench-feedback12" />
   <link rel="stylesheet" href="/static/chart-profiles.css?v=1" />
   <link rel="stylesheet" href="/static/tom-controls.css?v=2" />
   <link rel="stylesheet" href="/static/control-mapping.css?v=2" />
@@ -878,7 +878,7 @@
           
         </div>
       </div>
-      <details class="monitor-drawer unified-diagnostics-bottom" id="monitorDrawer" open><summary><strong>Diagnostics</strong> <span data-diagnostics-count class="hint"></span></summary><div class="unified-diagnostics-controls"><label>Filter <select data-diagnostics-filter title="Filter the shared history in both views."><option value="all">All events</option><option value="pipeline">Pipeline</option><option value="groove">Grooves / fallback</option><option value="rebuild">Rebuild</option><option value="editor">Editor</option><option value="history">Undo / history</option><option value="warning">Warnings</option><option value="error">Errors</option></select></label><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Save the filtered diagnostic log in the TaikoLab logs folder.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre id="consoleLog" data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></details>
+      <details class="monitor-drawer unified-diagnostics-bottom" id="monitorDrawer" open><summary><strong>Diagnostics</strong> <span data-diagnostics-count class="hint"></span></summary><div class="unified-diagnostics-controls"><div class="diagnostics-filter-buttons" role="group" aria-label="Filter diagnostic events"><button type="button" data-diagnostics-filter-button="all" aria-pressed="true" title="Show all diagnostic events">All</button><button type="button" data-diagnostics-filter-button="pipeline" aria-pressed="false" title="Show pipeline diagnostic events">Pipeline</button><button type="button" data-diagnostics-filter-button="groove" aria-pressed="false" title="Show grooves diagnostic events">Grooves</button><button type="button" data-diagnostics-filter-button="rebuild" aria-pressed="false" title="Show rebuild diagnostic events">Rebuild</button><button type="button" data-diagnostics-filter-button="editor" aria-pressed="false" title="Show editor diagnostic events">Editor</button><button type="button" data-diagnostics-filter-button="history" aria-pressed="false" title="Show history diagnostic events">History</button><button type="button" data-diagnostics-filter-button="warning" aria-pressed="false" title="Show warnings diagnostic events">Warnings</button><button type="button" data-diagnostics-filter-button="error" aria-pressed="false" title="Show errors diagnostic events">Errors</button></div><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Save the filtered diagnostic log in the TaikoLab logs folder.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre id="consoleLog" data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></details>
     </section>
   </main>
 
@@ -903,7 +903,7 @@
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/diagnostics.js?v=sprint15i-feedback56"></script>
+  <script src="/static/diagnostics.js?v=sprint15i-feedback12"></script>
   <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
   <script src="/static/studio-builder.js?v=2"></script>

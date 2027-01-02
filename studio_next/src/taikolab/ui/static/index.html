@@ -12,7 +12,7 @@
 
   <link rel="icon" type="image/png" href="/static/assets/icon.png" />
   <link rel="shortcut icon" href="/static/assets/icon.ico" />
-  <link rel="stylesheet" href="/static/styles.css?v=editor-workbench-feedback10" />
+  <link rel="stylesheet" href="/static/styles.css?v=editor-workbench-feedback12" />
   <script src="/static/vendor/wavesurfer.min.js"></script>
   <script src="/static/vendor/regions.min.js"></script>
   <script src="/static/vendor/timeline.min.js"></script>
@@ -655,7 +655,9 @@
           <span id="lblActualSpeedHud" class="badge mono" title="Effective highway speed (course speed × section multiplier), displayed at the selected lane zoom">Eff: 101 (1.00x)</span>
           <button id="btnUndo" title="Undo the most recent chart edit (Ctrl+Z).">Undo</button>
           <button id="btnRedo" title="Redo the last undone chart edit (Ctrl+Y).">Redo</button>
-          <button type="button" id="btnShowTimingPanel" title="Open the Timing &amp; Alignment side panel.">Timing Tools</button>
+          <button type="button" id="btnShowTimingPanel" title="Open shared grid, meter and offset timing tools.">Timing Tools</button>
+          <button type="button" id="btnShowAlignmentPanel" data-side-open="alignment" aria-controls="editorSidePanel" aria-expanded="false" title="Review timing evidence, permanent alignment anchors and guided realignment.">Alignment Review</button>
+          <button type="button" id="btnShowTailPanel" data-side-open="tail" aria-controls="editorSidePanel" aria-expanded="false" title="Open the shared chart-ending cutoff, outro and audio fade controls.">Chart Tail</button>
         </div>
       </div>
 
@@ -730,7 +732,7 @@
             <input type="checkbox" id="snapToggle" checked /> Snap
           </label>
           <button type="button" id="btnFreePlacement" class="btn-xs" title="Toggle true off-grid free placement (ignores time-signature subdivisions, ~6-8ms precision) (S)">Off-Grid (Free)</button>
-          <label title="Subdivision used when Snap is on. Auto uses the generated chart grid.">
+          <label class="selection-grid-label" title="Subdivision used when Snap is on. Auto uses the generated chart grid.">
             Grid
             <select id="editGrid">
               <option value="chart" selected>Auto</option>
@@ -838,46 +840,7 @@
           <button type="button" id="btnCreateMarkedSection" class="btn-primary" disabled title="Create a new section from the marked in/out range, using the section snap setting.">Create Section</button>
         </div>
         <div id="sectionList" class="section-list"></div>
-        <details class="tail-trim-card" open>
-          <summary class="tail-trim-header">
-            <strong>Chart Tail</strong>
-            <span class="hint">One shared cutoff for every difficulty</span>
-          </summary>
-          <div class="tail-trim-controls">
-            <label>Trim after shared barline
-              <select id="trimCutoffSelect" title="Choose a barline shared by every difficulty. If you have not chosen one manually, the pinned barline or nearest playhead barline is suggested. Nothing is trimmed until Apply Tail.">
-                <option value="">Choose a barline</option>
-              </select>
-            </label>
-            <button type="button" id="btnTailFromHighway" title="Suggest the pinned grid barline, or the nearest shared barline to the highway playhead. Does not trim anything.">Use Highway Bar</button>
-            <label id="outroWrap">Chart only &middot; keep full audio
-              <select id="outroBars" title="Extra empty measures give the game more time before results. No new hits.">
-                <option value="0">No extra bars</option>
-                <option value="2">2 empty bars</option>
-                <option value="4">4 empty bars</option>
-                <option value="8">8 empty bars</option>
-              </select>
-            </label>
-            <label class="inline-check tail-trim-fade">
-              <input type="checkbox" id="chkTrimFade"  title="Fade after the chart cutoff in generated workspaces; imported TJA retains its existing fade behavior. Leave off to retain the full recording."/>
-              Fade audio at chart ending
-            </label>
-            <label id="trimFadeDurationWrap" class="hidden">Fade length
-              <select id="trimFadeDurationSec" title="Fade duration. Generated charts fade after the selected cutoff; imported TJA fades before it.">
-                <option value="1">1 second</option>
-                <option value="2">2 seconds</option>
-                <option value="3" selected>3 seconds</option>
-                <option value="5">5 seconds</option>
-                <option value="10">10 seconds</option>
-              </select>
-            </label>
-            <button type="button" id="btnApplyTailTrim" class="btn-warn" disabled title="Review and apply the shared ending cutoff to all difficulties; does not alter earlier note positions.">Apply Tail&hellip;</button>
-            <button type="button" id="btnClearTailTrim" class="btn-danger hidden" title="Remove the ending cutoff and restore the full playable chart duration.">Clear Trim</button>
-          </div>
-          <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
-            Fade is audio-only after the playable cutoff. No extra chart bars are added for a fade.
-          </div>
-        </details>
+
       </div>
 
       <div class="card" id="inspectorCard">
@@ -1237,7 +1200,7 @@
       </div>
     </section>
   </main>
-<details class="card unified-diagnostics-bottom" open><summary><strong>Diagnostics</strong> <span data-diagnostics-count class="hint"></span></summary><div class="unified-diagnostics-controls"><label>Filter <select data-diagnostics-filter title="Filter the shared history in both views."><option value="all">All events</option><option value="pipeline">Pipeline</option><option value="groove">Grooves / fallback</option><option value="rebuild">Rebuild</option><option value="editor">Editor</option><option value="history">Undo / history</option><option value="warning">Warnings</option><option value="error">Errors</option></select></label><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Save the filtered diagnostic log in the TaikoLab logs folder.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></details>
+<details class="card unified-diagnostics-bottom" open><summary><strong>Diagnostics</strong> <span data-diagnostics-count class="hint"></span></summary><div class="unified-diagnostics-controls"><div class="diagnostics-filter-buttons" role="group" aria-label="Filter diagnostic events"><button type="button" data-diagnostics-filter-button="all" aria-pressed="true" title="Show all diagnostic events">All</button><button type="button" data-diagnostics-filter-button="pipeline" aria-pressed="false" title="Show pipeline diagnostic events">Pipeline</button><button type="button" data-diagnostics-filter-button="groove" aria-pressed="false" title="Show grooves diagnostic events">Grooves</button><button type="button" data-diagnostics-filter-button="rebuild" aria-pressed="false" title="Show rebuild diagnostic events">Rebuild</button><button type="button" data-diagnostics-filter-button="editor" aria-pressed="false" title="Show editor diagnostic events">Editor</button><button type="button" data-diagnostics-filter-button="history" aria-pressed="false" title="Show history diagnostic events">History</button><button type="button" data-diagnostics-filter-button="warning" aria-pressed="false" title="Show warnings diagnostic events">Warnings</button><button type="button" data-diagnostics-filter-button="error" aria-pressed="false" title="Show errors diagnostic events">Errors</button></div><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Save the filtered diagnostic log in the TaikoLab logs folder.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></details>
   <dialog id="shortcutPanel" aria-labelledby="shortcutTitle" class="shortcut-dialog">
     <div class="shortcut-heading"><strong id="shortcutTitle">Keyboard Shortcuts</strong><button type="button" id="btnCloseShortcuts" title="Close keyboard shortcuts (Escape)">Close</button></div>
     <label class="shortcut-search">Search shortcuts <input type="search" id="shortcutSearch" placeholder="e.g. delete, Don, Ctrl" title="Filter shortcuts by action or key combination." /></label>
@@ -1253,6 +1216,8 @@
   <nav class="editor-tool-rail" aria-label="Editor side panels">
     <button type="button" data-side-open="selection" aria-controls="editorSidePanel" aria-expanded="false" title="Selection Inspector: selected notes, color and rhythm transformations."><span aria-hidden="true">▤</span><small>Select</small></button>
     <button type="button" data-side-open="timing" aria-controls="editorSidePanel" aria-expanded="false" title="Timing &amp; Alignment: barline pins, grid correction, meter and offset."><span aria-hidden="true">◷</span><small>Timing</small></button>
+    <button type="button" data-side-open="alignment" aria-controls="editorSidePanel" aria-expanded="false" title="Alignment review and permanent timing anchors."><span aria-hidden="true">◎</span><small>Align</small></button>
+    <button type="button" data-side-open="tail" aria-controls="editorSidePanel" aria-expanded="false" title="Shared chart ending and fade."><span aria-hidden="true">⊣</span><small>Tail</small></button>
     <button type="button" data-side-open="diagnostics" aria-controls="editorSidePanel" aria-expanded="false" title="Chart Diagnostics: accepted chart statistics, Chart DNA and Build Report."><span aria-hidden="true">▥</span><small>Report</small></button>
     <button id="btnHelp" aria-haspopup="dialog" aria-controls="shortcutPanel" title="Show the editing and playback keyboard shortcuts."><span aria-hidden="true">⌨</span><small>Keys</small></button>
   </nav>
@@ -1384,7 +1349,33 @@
             <button type="button" id="btnStraightenGridRange" class="btn-accent" title="Straighten all bars between the pinned barline and the playhead (or across selected notes) to one steady BPM without regenerating notes.">Straighten Range</button>
             <button type="button" id="btnResetGrid" class="btn-warn" title="Restore original barlines and BPMs without regenerating notes; rejected if the bar count changes.">Reset Grid</button>
           </div>
-          <details id="timingReviewPanel" open style="border:1px solid #806238;padding:8px;margin:6px 0">
+
+          <div class="timing-workbench-row" style="flex-wrap:wrap">
+            <strong title="Combine adjacent 3/4 measures into a single 6/8 measure at half BPM, preserving the audio clock. All difficulties.">Meter / pulse</strong>
+            <select id="meterPairScope" title="Choose whole workspace or selected section. Complete 3/4 bars are paired where safe. Remainders become 3/8 at half BPM."><option value="all">Whole song</option><option value="section">Selected section</option></select>
+            <button type="button" id="btnPreviewMeterPair" class="btn-accent" title="Preview 3/4 as 6/8 pairs and 3/8 remainders. Preserve highway speed and source timing; no regeneration. Undo restores previous bars.">3/4 → 6/8 + 3/8</button>
+            <label title="Optional one-time repair for a workspace converted by Sprint 11A whose paired bars are visibly twice as fast. Halves only previously paired scroll multipliers. Leave unchecked if already rebuilt or manually corrected. Whole song only."><input type="checkbox" id="meterPairLegacyScroll"> Fix doubled legacy scroll</label>
+          </div>
+          <label title="Change the meter of the bar under the playhead on all difficulties. Duration and note slots remain fixed; BPM is recalculated."><select aria-label="Change playhead bar meter" id="barMeterSelect"><option value="">Change bar meter…</option><option value="2/4">2/4</option><option value="3/4">3/4</option><option value="4/4">4/4</option><option value="5/4">5/4</option><option value="6/4">6/4</option><option value="7/4">7/4</option><option value="3/8">3/8</option><option value="5/8">5/8</option><option value="6/8">6/8</option><option value="7/8">7/8</option><option value="9/8">9/8</option><option value="11/8">11/8</option><option value="12/8">12/8</option><option value="13/8">13/8</option><option value="15/8">15/8</option><option value="17/8">17/8</option><option value="19/8">19/8</option></select></label>
+        </div>
+        <div class="timing-workbench-row">
+        <span class="label-sm" title="Shift the playable chart against the audio. The MIDI ghost reference remains on its aligned source timeline.">Global Offset:</span>
+        <button class="nudge-global" data-ms="-25" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">-25ms</button>
+        <button class="nudge-global" data-ms="-5" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">-5ms</button>
+        <input type="number" id="globalOffsetInput" title="Move the entire chart relative to the recording without rebuilding notes or changing the grid. Undo restores the previous offset." step="1" value="0" style="width:68px" />
+        <span class="label-sm">ms</span>
+        <button class="nudge-global" data-ms="5" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">+5ms</button>
+        <button class="nudge-global" data-ms="25" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">+25ms</button>
+        </div>
+        <div class="timing-workbench-row" style="flex-wrap:wrap">
+          <strong title="Insert silent audio before playback in the simulator. The editor audio and MIDI grid remain unchanged. This is NOT the Global Offset control.">Audio startup preroll</strong>
+          <output id="startupPrerollStatus" class="mono badge" aria-live="polite">No workspace</output>
+          <button type="button" id="btnApplyStartupPreroll" class="btn-accent" title="Save the current workspace and export its current chart with 2 seconds of silent audio, compensating TJA OFFSET and DEMOSTART. No arrangement rebuild. Existing background video remains unchanged.">Apply +2s &amp; Save</button>
+          <button type="button" id="btnRemoveStartupPreroll" title="Save the current workspace and re-export from original working audio without startup padding. No notes or barlines are moved.">Remove &amp; Save</button>
+        </div>
+      </details>
+</section>
+      <section data-side-page="alignment" hidden>          <details id="timingReviewPanel" open style="border:1px solid #806238;padding:8px;margin:6px 0">
             <summary style="color:#ecb65c;font-weight:bold" title="Read-only review of the current numbered grid using kick/snare onset proxies.">Timing issue review</summary>
             <div class="timing-workbench-row" style="flex-wrap:wrap">
               <button id="btnScanTimingReview" type="button" class="btn-accent" title="Analyze current audio and grid only on request; no arrangement or file writes.">Scan Timing</button>
@@ -1427,32 +1418,47 @@
             </div>
             <div id="guidedAlignmentResult" role="status" class="hint" style="color:#76d5f1;white-space:pre-wrap"></div>
             <div id="alignmentAnchorStatus" role="status" class="hint"></div>
-          </details>
-          <div class="timing-workbench-row" style="flex-wrap:wrap">
-            <strong title="Combine adjacent 3/4 measures into a single 6/8 measure at half BPM, preserving the audio clock. All difficulties.">Meter / pulse</strong>
-            <select id="meterPairScope" title="Choose whole workspace or selected section. Complete 3/4 bars are paired where safe. Remainders become 3/8 at half BPM."><option value="all">Whole song</option><option value="section">Selected section</option></select>
-            <button type="button" id="btnPreviewMeterPair" class="btn-accent" title="Preview 3/4 as 6/8 pairs and 3/8 remainders. Preserve highway speed and source timing; no regeneration. Undo restores previous bars.">3/4 → 6/8 + 3/8</button>
-            <label title="Optional one-time repair for a workspace converted by Sprint 11A whose paired bars are visibly twice as fast. Halves only previously paired scroll multipliers. Leave unchecked if already rebuilt or manually corrected. Whole song only."><input type="checkbox" id="meterPairLegacyScroll"> Fix doubled legacy scroll</label>
+          </details></section>
+      <section data-side-page="tail" hidden>        <details class="tail-trim-card" open>
+          <summary class="tail-trim-header">
+            <strong>Chart Tail</strong>
+            <span class="hint">One shared cutoff for every difficulty</span>
+          </summary>
+          <div class="tail-trim-controls">
+            <label>Trim after shared barline
+              <select id="trimCutoffSelect" title="Choose a barline shared by every difficulty. If you have not chosen one manually, the pinned barline or nearest playhead barline is suggested. Nothing is trimmed until Apply Tail.">
+                <option value="">Choose a barline</option>
+              </select>
+            </label>
+            <button type="button" id="btnTailFromHighway" title="Suggest the pinned grid barline, or the nearest shared barline to the highway playhead. Does not trim anything.">Use Highway Bar</button>
+            <label id="outroWrap">Chart only &middot; keep full audio
+              <select id="outroBars" title="Extra empty measures give the game more time before results. No new hits.">
+                <option value="0">No extra bars</option>
+                <option value="2">2 empty bars</option>
+                <option value="4">4 empty bars</option>
+                <option value="8">8 empty bars</option>
+              </select>
+            </label>
+            <label class="inline-check tail-trim-fade">
+              <input type="checkbox" id="chkTrimFade"  title="Fade after the chart cutoff in generated workspaces; imported TJA retains its existing fade behavior. Leave off to retain the full recording."/>
+              Fade audio at chart ending
+            </label>
+            <label id="trimFadeDurationWrap" class="hidden">Fade length
+              <select id="trimFadeDurationSec" title="Fade duration. Generated charts fade after the selected cutoff; imported TJA fades before it.">
+                <option value="1">1 second</option>
+                <option value="2">2 seconds</option>
+                <option value="3" selected>3 seconds</option>
+                <option value="5">5 seconds</option>
+                <option value="10">10 seconds</option>
+              </select>
+            </label>
+            <button type="button" id="btnApplyTailTrim" class="btn-warn" disabled title="Review and apply the shared ending cutoff to all difficulties; does not alter earlier note positions.">Apply Tail&hellip;</button>
+            <button type="button" id="btnClearTailTrim" class="btn-danger hidden" title="Remove the ending cutoff and restore the full playable chart duration.">Clear Trim</button>
           </div>
-          <label title="Change the meter of the bar under the playhead on all difficulties. Duration and note slots remain fixed; BPM is recalculated."><select aria-label="Change playhead bar meter" id="barMeterSelect"><option value="">Change bar meter…</option><option value="2/4">2/4</option><option value="3/4">3/4</option><option value="4/4">4/4</option><option value="5/4">5/4</option><option value="6/4">6/4</option><option value="7/4">7/4</option><option value="3/8">3/8</option><option value="5/8">5/8</option><option value="6/8">6/8</option><option value="7/8">7/8</option><option value="9/8">9/8</option><option value="11/8">11/8</option><option value="12/8">12/8</option><option value="13/8">13/8</option><option value="15/8">15/8</option><option value="17/8">17/8</option><option value="19/8">19/8</option></select></label>
-        </div>
-        <div class="timing-workbench-row">
-        <span class="label-sm" title="Shift the playable chart against the audio. The MIDI ghost reference remains on its aligned source timeline.">Global Offset:</span>
-        <button class="nudge-global" data-ms="-25" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">-25ms</button>
-        <button class="nudge-global" data-ms="-5" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">-5ms</button>
-        <input type="number" id="globalOffsetInput" title="Move the entire chart relative to the recording without rebuilding notes or changing the grid. Undo restores the previous offset." step="1" value="0" style="width:68px" />
-        <span class="label-sm">ms</span>
-        <button class="nudge-global" data-ms="5" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">+5ms</button>
-        <button class="nudge-global" data-ms="25" title="Adjust the entire chart offset by the indicated milliseconds; negative earlier, positive later.">+25ms</button>
-        </div>
-        <div class="timing-workbench-row" style="flex-wrap:wrap">
-          <strong title="Insert silent audio before playback in the simulator. The editor audio and MIDI grid remain unchanged. This is NOT the Global Offset control.">Audio startup preroll</strong>
-          <output id="startupPrerollStatus" class="mono badge" aria-live="polite">No workspace</output>
-          <button type="button" id="btnApplyStartupPreroll" class="btn-accent" title="Save the current workspace and export its current chart with 2 seconds of silent audio, compensating TJA OFFSET and DEMOSTART. No arrangement rebuild. Existing background video remains unchanged.">Apply +2s &amp; Save</button>
-          <button type="button" id="btnRemoveStartupPreroll" title="Save the current workspace and re-export from original working audio without startup padding. No notes or barlines are moved.">Remove &amp; Save</button>
-        </div>
-      </details>
-</section>
+          <div id="tailTrimSummary" class="hint" role="status" aria-live="polite">
+            Fade is audio-only after the playable cutoff. No extra chart bars are added for a fade.
+          </div>
+        </details></section>
       <section data-side-page="diagnostics" hidden><div id="sideDiagnosticSummary" class="side-selection-stats"></div><div class="side-report-buttons">      <button type="button" id="btnBuildReport" title="Inspect the last accepted arrangement; never rebuilds.">Build Report</button>
       <button type="button" id="btnChartDna" class="dna-report-button" aria-controls="chartDnaPanel" aria-expanded="false" title="Inspect the current accepted course without rebuilding or saving it." disabled>Chart DNA</button>
       </div><div id="chartDnaPanel" class="dna-report" hidden role="region" aria-label="Chart DNA report"></div><div class="side-diagnostics-live"><strong>Live diagnostics</strong><div class="unified-diagnostics-controls"><label>Filter <select data-diagnostics-filter title="Filter the shared history in both views."><option value="all">All events</option><option value="pipeline">Pipeline</option><option value="groove">Grooves / fallback</option><option value="rebuild">Rebuild</option><option value="editor">Editor</option><option value="history">Undo / history</option><option value="warning">Warnings</option><option value="error">Errors</option></select></label><label class="inline-check"><input type="checkbox" data-diagnostics-follow checked title="Follow the most recent events."> Follow</label><button type="button" data-diagnostics-copy title="Copy the filtered diagnostic log.">Copy</button><button type="button" data-diagnostics-export title="Save the filtered diagnostic log in the TaikoLab logs folder.">Export Log</button><button type="button" data-diagnostics-clear title="Clear diagnostic history in both UI views.">Clear</button></div><pre data-diagnostics-log class="unified-diagnostics-log" tabindex="0" aria-label="Shared diagnostics history"></pre></div>
@@ -1665,7 +1671,7 @@
   <script src="/static/selection-tools.js?v=2"></script>
   <script src="/static/editor-navigation.js?v=editorselection14"></script>
   <script src="/static/editor-comparison.js?v=editorselection14"></script>
-  <script src="/static/diagnostics.js?v=sprint15i-feedback9"></script>
+  <script src="/static/diagnostics.js?v=sprint15i-feedback12"></script>
   <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
 <dialog id="rhythmPrinterDialog" aria-labelledby="rhythmPrintHeading" style="width:min(700px,94vw);max-height:88vh;overflow:auto;background:#131313;color:#ddd;border:1px solid #555;border-radius:0;padding:16px;box-sizing:border-box;margin:auto">
@@ -1688,7 +1694,7 @@
   <script src="/static/section-midi-routing.js?v=sprint15h"></script>
   <script>for (const type of ["keydown","keyup"]) window.addEventListener(type,e=>{if(document.getElementById("studioCopyDialog")?.open)e.stopImmediatePropagation();},true);</script>
   <script src="/static/studio-source.js?v=5"></script>
-  <script src="/static/app.js?v=sprint15i-b3b-feedback11"></script>
+  <script src="/static/app.js?v=sprint15i-b3b-feedback12"></script>
   <script src="/static/rhythm-printer-ui.js?v=sprint14k1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>

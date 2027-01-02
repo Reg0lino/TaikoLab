@@ -1684,3 +1684,17 @@ body.editor-page[data-theme="taiko-dark"], body.editor-page:not([data-theme]) {
 .editor-page .menubar .menu-dropdown{border-radius:0}
 .editor-page .menubar .menu-dropdown.hidden,.editor-page #laneBarActions[hidden]{display:none!important}
 .editor-page #taikoCanvas:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+
+/* Feedback 12: readable diagnostics, direct grid control and global chart tail. */
+.editor-page .selection-grid-controls label.selection-grid-label{display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0;white-space:nowrap}
+.editor-page .selection-grid-label select{width:auto;min-width:118px;max-width:160px}
+.diagnostics-filter-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.diagnostics-filter-buttons button{min-height:26px;padding:4px 9px;border-radius:0}
+.diagnostics-filter-buttons button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--surface-alt);font-weight:700}
+.diagnostics-filter-buttons button[data-diagnostics-filter-button="warning"]:not([aria-pressed="true"]){color:#e5bc71}
+.diagnostics-filter-buttons button[data-diagnostics-filter-button="error"]:not([aria-pressed="true"]){color:#ee888d}
+.editor-page .unified-diagnostics-bottom .unified-diagnostics-log,.wizard-page .unified-diagnostics-log{height:210px}
+.editor-page .side-diagnostics-live .unified-diagnostics-log{height:360px;max-height:62vh}
+.editor-page [data-side-page="tail"] .tail-trim-card{margin-top:0;border-radius:0}
+.editor-page [data-side-page="tail"] .tail-trim-controls{grid-template-columns:1fr}
+.editor-page [data-side-page="alignment"] details>summary{font-size:14px;margin-bottom:6px;cursor:pointer}

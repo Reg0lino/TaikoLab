@@ -14,6 +14,29 @@
   entries=read();
   function persist(){try{localStorage.setItem(key,JSON.stringify(entries));}catch(_){}}
   const categories=["pipeline","groove","rebuild","editor","history","warning","error"];
+  const prefsKey="taikolab-diagnostics-preferences-v1";
+  try{
+    const prefs=JSON.parse(localStorage.getItem(prefsKey)||"{}");
+    if(prefs.filter==="all"||categories.includes(prefs.filter))filter=prefs.filter;
+    if(typeof prefs.follow==="boolean")follow=prefs.follow;
+  }catch(_){}
+  function savePreferences(){try{localStorage.setItem(prefsKey,JSON.stringify({filter,follow}));}catch(_){}}
+  function setFilter(value){
+    if(value!=="all"&&!categories.includes(value))return;
+    filter=value;savePreferences();render();
+  }
+  // Display structured report fields on separate lines, while retaining the
+  // original stored message and exact raw copy/export history.
+  function readableMessage(message){
+    const start=message.indexOf(" {");
+    if(start<0||!message.endsWith("}"))return message;
+    try{
+      const data=JSON.parse(message.slice(start+1));
+      if(!data||Array.isArray(data)||typeof data!=="object")return message;
+      const fields=Object.entries(data);
+      return fields.length>1?message.slice(0,start)+fields.map(([key,value])=>"\n  "+key+": "+JSON.stringify(value)).join(""):message;
+    }catch(_){return message;}
+  }
   function classify(message,fallback){
     if (/\b(?:SyntaxWarning|RuntimeWarning|DeprecationWarning|FutureWarning|UserWarning|ResourceWarning)\s*:|^\s*\[WARN(?:ING)?\]/i.test(message)) return "warning";
     if(/\b(?:error|failed|failure|exception|traceback|could not|cannot|invalid|unavailable|rejected)\b/i.test(message)&&!/^\[TaikoLab Groove\]/i.test(message))return "error";
@@ -36,14 +59,14 @@
     schedule();
   }
   function schedule(){if(timer!==null)return;timer=setTimeout(()=>{timer=null;persist();render();},100);}
-  function lines(){
+  function lines(readable=false){
     return entries.filter(e=>filter==="all"||e.category===filter).map(e=>{
       const stamp=new Date(e.time).toLocaleTimeString([], {hour12:false});
-      return stamp+" ["+e.page+" / "+e.category.toUpperCase()+"]"+(e.context?" ["+e.context+"]":"")+" "+e.message;
+      return stamp+" ["+e.page+" / "+e.category.toUpperCase()+"]"+(e.context?" ["+e.context+"]":"")+" "+(readable?readableMessage(e.message):e.message);
     }).join("\n");
   }
   function render(){
-    const text=lines();
+    const text=lines(true);
     document.querySelectorAll("[data-diagnostics-log]").forEach(el=>{
       const top=el.scrollTop;
       el.textContent=text||"No diagnostic events yet.";
@@ -51,6 +74,7 @@
     });
     document.querySelectorAll("[data-diagnostics-count]").forEach(el=>el.textContent=entries.length+" events");
     document.querySelectorAll("[data-diagnostics-filter]").forEach(el=>el.value=filter);
+    document.querySelectorAll("[data-diagnostics-filter-button]").forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.diagnosticsFilterButton===filter)));
     document.querySelectorAll("[data-diagnostics-follow]").forEach(el=>el.checked=follow);
   }
   async function copy(){
@@ -86,11 +110,25 @@
     entries=[];persist();render();
   }
   function mount(){
-    for(const el of document.querySelectorAll("[data-diagnostics-filter]"))el.addEventListener("change",()=>{filter=el.value;render();});
-    for(const el of document.querySelectorAll("[data-diagnostics-follow]"))el.addEventListener("change",()=>{follow=el.checked;render();});
+    for(const el of document.querySelectorAll("[data-diagnostics-filter]"))el.addEventListener("change",()=>setFilter(el.value));
+    for(const el of document.querySelectorAll("[data-diagnostics-filter-button]"))el.addEventListener("click",()=>setFilter(el.dataset.diagnosticsFilterButton));
+    for(const el of document.querySelectorAll("[data-diagnostics-follow]"))el.addEventListener("change",()=>{follow=el.checked;savePreferences();render();});
     for(const el of document.querySelectorAll("[data-diagnostics-copy]"))el.addEventListener("click",copy);
     for(const el of document.querySelectorAll("[data-diagnostics-export]"))el.addEventListener("click",download);
     for(const el of document.querySelectorAll("[data-diagnostics-clear]"))el.addEventListener("click",clear);
+    // The native CSS resize handle changes the inline height. Save each
+    // panel independently, never persisting a zero-height collapsed drawer.
+    for(const el of document.querySelectorAll("[data-diagnostics-log]")){
+      const sizeKey="taikolab-diagnostics-height-"+page+"-"+(el.closest(".side-diagnostics-live")?"side":"bottom");
+      try{
+        const saved=Number(localStorage.getItem(sizeKey));
+        if(saved>=42&&saved<=2000)el.style.height=saved+"px";
+      }catch(_){}
+      if(typeof MutationObserver!=="undefined")new MutationObserver(()=>{
+        const height=parseFloat(el.style.height);
+        if(Number.isFinite(height)&&height>=42&&height<=2000)try{localStorage.setItem(sizeKey,String(height));}catch(_){}
+      }).observe(el,{attributes:true,attributeFilter:["style"]});
+    }
     render();
   }
   // Preserve full structured reports on the course/server. Bound only the
