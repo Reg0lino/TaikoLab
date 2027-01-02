@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 from taikolab.source_arrangement import SourceArrangementSettings
+from taikolab.source_intent_resolver import SourceIntentAdjustment
 
 DrumClass = Literal["kick", "snare", "hihat", "tom", "crash", "ride", "unknown"]
 DifficultyLevel = Literal["easy", "normal", "hard", "oni", "ura"]
@@ -217,6 +218,11 @@ class MidiRoutingAdjustment(BaseModel):
 
 
 class SectionDifficultyRule(BaseModel):
+    source_adjustment: SourceIntentAdjustment | None = None
+    groove_stream_density: float | None = Field(default=None, ge=0, le=1)
+    source_balloon_share: float | None = Field(default=None, ge=0, le=1)
+    pattern_pockets_per_bar: int | None = Field(default=None, ge=1, le=3)
+    stream_rate_limit: int | None = Field(default=None, ge=5, le=20)
     midi_routing_mode: Literal["inherit","legacy","tracks","adjust"] = "inherit"
     midi_routing: MidiTrackRouting | None = None
     midi_routing_adjustment: MidiRoutingAdjustment | None = None
@@ -266,6 +272,11 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    source_adjustment: SourceIntentAdjustment | None = None
+    groove_stream_density: float | None = Field(default=None, ge=0, le=1)
+    source_balloon_share: float | None = Field(default=None, ge=0, le=1)
+    pattern_pockets_per_bar: int | None = Field(default=None, ge=1, le=3)
+    stream_rate_limit: int | None = Field(default=None, ge=5, le=20)
     midi_routing_mode: Literal["inherit","legacy","tracks","adjust"] = "inherit"
     midi_routing: MidiTrackRouting | None = None
     midi_routing_adjustment: MidiRoutingAdjustment | None = None
@@ -373,6 +384,7 @@ class HoriOverrides(BaseModel):
 
 
 class ChartControlSettings(BaseModel):
+    source_balloon_share: float = Field(default=0.0, ge=0, le=1)
     midi_routing: MidiTrackRouting | None = None
     recovery_cadence_by_course: dict[DifficultyLevel, Literal["adaptive","4","8","16","sections"]] = Field(default_factory=dict)
     breathing_room_by_course: dict[DifficultyLevel, float] = Field(default_factory=dict)
@@ -419,6 +431,11 @@ class ChartControlSettings(BaseModel):
     snare_upbeat_triple_chance: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_syncopation_variety: float | None = Field(default=None, ge=0.0, le=1.0)
     groove_don_kat_balance: float | None = Field(default=None, ge=0.0, le=1.0)
+    pattern_pockets_per_bar: int | None = Field(default=None, ge=1, le=3)
+    stream_rate_limit: int | None = Field(default=None, ge=5, le=20)
+    isolated_cymbal_ka_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    unknown_drum_ka_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    audio_found_ka_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
     kusudama_density: float | None = Field(default=None, ge=0.0, le=1.0)
     scene_preset: str | None = None
     difficulty_overrides: dict[DifficultyLevel, DifficultyRuleOverride] = Field(

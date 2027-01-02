@@ -402,12 +402,13 @@ def _build_course_core(
     plans = build_measure_plans(slots, effective_analysis, effective_rule_diff, cfg, overrides)
     if midi_route is not None:
         plans = [replace(p, low_energy_guitar=False, quiet_guitar_behavior="empty") for p in plans]
+    source_roll_plans=plans
     if source_intent is not None:
         fidelity_by_bar=([midi_route.intent_by_bar[i].intent.fidelity for i in range(len(plans))]
                          if intent_zones is not None else [source_intent.fidelity]*len(plans))
         plans = [replace(p, follow_mode="all_balanced" if p.follow_mode=="chaos_roll" else p.follow_mode,
                          groove_triple_style=SOURCE_PATTERN_STYLE if fidelity=="revoice" else "pockets",
-                         max_fill_rolls=0, fill_roll_density=0.0, kusudama_density=0.0)
+                         max_fill_rolls=0, fill_roll_density=0.0, kusudama_density=0.0, fold_blasts_to_rolls=False)
                  for p,fidelity in zip(plans,fidelity_by_bar)]
     # Apply after the planner as well so late section overrides cannot re-enable
     # synthetic double pockets. The actual source hit mapper is untouched.
@@ -852,6 +853,13 @@ def _build_course_core(
         active_recovery = {"status":"disabled_by_source_intent"}
     # Sprint 14D: final generated roll spacing. Before manual edits.
     from .roll_spacing import enforce as enforce_roll_spacing, assess as audit_roll_spacing, required_gap
+    if source_intent is not None:
+        from .source_drum_rolls import apply_source_drum_rolls, source_gap
+        extended_rolls=apply_source_drum_rolls(measures,slots,source_roll_plans,effective_analysis,midi_route,overrides,
+            fidelity_by_bar,effective_rule_diff,difficulty,
+            (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
+            cfg.hori.min_roll_duration_sec)
+        generated_balloon_counts.update(extended_rolls.pop("_balloon_targets",{}))
     if midi_route is not None and midi_route.sustain_rolls:
         from .instrument_development import sustain_rolls as develop_sustains
         snapshot=[list(m.notes) for m in measures]
@@ -859,11 +867,13 @@ def _build_course_core(
             sustain_stats=develop_sustains(measures,slots,midi_route,
                 (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
                 overrides,effective_rule_diff,difficulty,min_roll=cfg.hori.min_roll_duration_sec,
-                gap_for=required_gap,
-                protected=(protected_fills | {i for i,s in enumerate(source_slots) if s.midi_triplet_evidence}) if source_intent is not None else ())
+                gap_for=(lambda m,c:source_gap(m,difficulty,overrides)) if source_intent is not None else required_gap,
+                unified=source_intent is not None,plans=source_roll_plans,
+                protected=protected_fills if source_intent is not None else ())
         except Exception as exc:
             for m,notes in zip(measures,snapshot):m.notes=notes
             sustain_stats={"status":"error_rolled_back","error":str(exc)}
+        generated_balloon_counts.update(sustain_stats.pop("_balloon_targets",{}))
         print(f"[TaikoLab MIDI Sustain Rolls] {difficulty}: " + str({k:v for k,v in sustain_stats.items() if k!="_positions"}),flush=True)
     roll_spacing = enforce_roll_spacing(measures, difficulty, overrides,
                                         min_roll=cfg.hori.min_roll_duration_sec)

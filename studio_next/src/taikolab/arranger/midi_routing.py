@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
+from .color_quota import ColorQuota
 import math
 
 ROLE_NAMES=("drums","bass","guitar","keys","vocals","percussion","other")
@@ -160,6 +161,7 @@ def select_intent_events(
              "after_track_weight":0,"family_unique":0,"weighted":0,
              "authorization":"not_authorized" if not authorized else
                              "zero_weight" if weight<=0 else "authorized"}
+        if "detected_role" in row:rec["detected_role"]=row["detected_role"]
         report[tid]=rec
         if weight<=0:
             continue
@@ -228,11 +230,11 @@ def phrase_focus_leads(by_slot,window_for_bar=lambda bar:bar//4,preferred_for_wi
     return leads
 
 @lru_cache(maxsize=3)
-def _cached(folder,stamp):
+def _cached(folder,stamp,assignments=(),expected_sha256=None):
     from taikolab.ingest.instrument_reference import load_references
-    return load_references(folder)
+    return load_references(folder,role_overrides=dict(assignments),expected_sha256=expected_sha256)
 
-def references(folder):
+def references(folder, *, role_overrides=None, expected_sha256=None):
     folder=Path(folder)
     files=[folder/"analysis.json",folder/"alignment.json"]
     midi=next((folder/n for n in ("input.mid","input.midi") if (folder/n).is_file()),None)
@@ -240,8 +242,16 @@ def references(folder):
     files.append(midi)
     try:stamp=tuple((str(p),p.stat().st_mtime_ns,p.stat().st_size) for p in files)
     except OSError as exc:raise ValueError("MIDI routing needs verified captured alignment. Full rebuild required.") from exc
-    try:return _cached(str(folder),stamp)
+    try:return _cached(str(folder),stamp,tuple(sorted((role_overrides or {}).items())),expected_sha256)
     except (OSError,KeyError,TypeError,EOFError,ImportError) as exc:raise ValueError(f"MIDI routing unavailable: {exc}") from exc
+
+def arrangement_references(folder,settings):
+    """Use corrected, pre-collapse MIDI evidence for saved arrangements."""
+    if settings is not None and settings.track_role_overrides:
+        return references(folder,role_overrides=settings.track_role_overrides,
+                          expected_sha256=settings.song.authorization.midi.sha256)
+    return references(folder)
+
 
 def routing_overrides(ov):
     """Legacy source selectors must not silently veto explicit routing.
@@ -265,7 +275,8 @@ def routing_overrides(ov):
 class RouteContext:
     def __init__(self,analysis,slots,cfg,overrides,difficulty=None,output_slots=None,*,routing_mask=None,course=None,source_intent=None,development_strength=0,intent_zones=None):
         from taikolab.schemas import DrumHit, OnsetEvent
-        self.data=references(cfg.song_dir(analysis.song_id))
+        self.data=arrangement_references(cfg.song_dir(analysis.song_id),
+            getattr(overrides,"source_arrangement",None) if source_intent is not None else None)
         if source_intent is None:
             spec=overrides.midi_routing
             self.requested={
@@ -313,8 +324,27 @@ class RouteContext:
             if self.routing_mask is not None and output[i].measure_idx not in self.routing_mask:
                 end=slots[i].start_sec
             scope_ends[i]=end
+        zone_intent={i:z.intent for z in (intent_zones or ()) for i in range(z.start,z.stop)}
+        self.isolated_cymbal_ka_ratio=overrides.isolated_cymbal_ka_ratio if overrides.isolated_cymbal_ka_ratio is not None else 1.0
+        self.unknown_drum_ka_ratio=overrides.unknown_drum_ka_ratio if overrides.unknown_drum_ka_ratio is not None else .5
+        self.color_complexity=(getattr(overrides,"groove_triple_complexity_by_course",{}) or {}).get(course or difficulty,.25)
+        self.source_ka_balance=float(getattr(overrides,"groove_don_kat_balance",None) if getattr(overrides,"groove_don_kat_balance",None) is not None else .35)
         def locate(t):
             i=bisect_right(starts,t)-1
+            if source_intent is not None:
+                # Same rounding rule as quantizer, using the binary-searched bar.
+                target=i
+                if i<0 and slots[0].start_sec-.08<=t<slots[0].start_sec:
+                    target=0
+                elif 0<=i<len(slots)-1:
+                    native=slots[i]
+                    if round((t-native.start_sec)/(native.end_sec-native.start_sec)*native.grid_size)>=native.grid_size:
+                        target=i+1
+                if i<0 and target==0:
+                    i=0;t=slots[0].start_sec
+                elif target!=i and 0<=i<len(slots) and zone_intent.get(i)==zone_intent.get(target):
+                    if self.routing_mask is None or (output[i].measure_idx in self.routing_mask and output[target].measure_idx in self.routing_mask):
+                        i=target;t=slots[target].start_sec
             if i<0 or i>=len(slots):return None
             s=slots[i]
             if self.routing_mask is not None and output[i].measure_idx not in self.routing_mask:return None
@@ -409,6 +439,7 @@ class RouteContext:
         from taikolab.arranger.mapper_drums import PlacedCandidate
         by_slot=defaultdict(list)
         by_drum=defaultdict(list)
+        bass_colors=defaultdict(lambda:ColorQuota(self.source_ka_balance,self.color_complexity))
         for row,role,weight,event in self.events:
             t=warp(event["time_sec"]);loc=locate(t,slots)
             if loc is None:continue
@@ -435,11 +466,16 @@ class RouteContext:
             # Source-driven color only; density, inversion and manual edits
             # remain owned by the normal course engine.
             note=1 if role=="bass" or loc[1] % max(1,slots[loc[0]].grid_size//slots[loc[0]].numerator)==0 else 2
+            if role=="bass" and getattr(self,"source_intent",None) is not None:
+                # Initial color mapping, not extra notes. Keep bar accents
+                # Don; distribute Ka deterministically at the requested balance.
+                if loc[1]!=0 and bass_colors[row["id"]].next_ka():note=2
             cand=PlacedCandidate(measure_idx=loc[0],slot_idx=loc[1],time_sec=t,
                                  note_type=note,priority=priority,
                                  source="vocal" if role=="vocals" else "guitar",pitch=event["pitch"])
             by_slot[loc].append((priority,row["id"],role,cand))
-        for loc,cand in drum_cands.items():
+        color_quotas={}
+        for loc,cand in sorted(drum_cands.items()):
             mask=getattr(self,"routing_mask",None)
             if mask is not None and slots[loc[0]].measure_idx not in mask:continue
             attributable=by_drum.get(loc,[])
@@ -453,7 +489,20 @@ class RouteContext:
             match=[x for x in attributable if x[3]["pitch"]==pitch] or attributable
             row,_,weight,_=max(match,key=lambda x:(x[2],x[3]["velocity"],x[0]["id"]))
             p=cand.priority*weight
+            if getattr(self,"source_intent",None) is not None:
+                cymbals={"hihat","ride","crash"}
+                voices={DRUM_CLASSES.get(x[3]["pitch"],"unknown") for x in attributable}
+                kind=("cymbal" if voices and voices<=cymbals else
+                      "unknown" if "unknown" in voices and not voices.intersection({"kick","snare","tom"}) else None)
+                if kind and cand.note_type in (1,2,3,4):
+                    ratio=self.isolated_cymbal_ka_ratio if kind=="cymbal" else self.unknown_drum_ka_ratio
+                    if kind not in color_quotas:color_quotas[kind]=ColorQuota(ratio,self.color_complexity)
+                    ka=color_quotas[kind].next_ka()
+                    cand=replace(cand,note_type=(4 if ka else 3) if cand.note_type in (3,4) else (2 if ka else 1))
             by_slot[loc].append((p,row["id"],"drums",replace(cand,priority=p)))
+        if getattr(self,"source_intent",None) is not None:
+            self.feedback_drum_slots={loc:tuple(sorted({x[3]["pitch"] for x in rows})) for loc,rows in by_drum.items() if rows}
+            self.feedback_mapped_drum_slots={loc for loc,options in by_slot.items() if any(o[2]=="drums" for o in options)}
         fused={}
         window_for_bar=getattr(self,"window_for_bar",lambda bar:bar//4)
         intent=getattr(self,"source_intent",None)
@@ -553,8 +602,34 @@ class RouteContext:
                 dest[metric]+=row.get(metric,0)
             dest["primary_candidates"]+=candidate[key]
             dest["retained_source_anchors"]+=retained[key]
+        feedback={}
+        if hasattr(self,"feedback_drum_slots"):
+            downbeat=Counter();cymbal=Counter();unknown=Counter();missing=[];don_cymbals=[]
+            for (i,j),pitches in self.feedback_drum_slots.items():
+                if not 0<=i<len(measures):continue
+                m=measures[i];k=Fraction(j,slots[i].grid_size)*len(m.notes)
+                note=m.notes[int(k)] if k.denominator==1 and int(k)<len(m.notes) else 0
+                mapped=(i,j) in self.feedback_mapped_drum_slots
+                if j==0:
+                    downbeat["selected"]+=1
+                    if mapped:downbeat["mapped"]+=1
+                    if note in (1,2,3,4):downbeat["retained"]+=1
+                    elif len(missing)<16:
+                        missing.append({"bar":i+1,"stage":"after_mapping" if mapped else "mapper","pitches":pitches})
+                classes={DRUM_CLASSES.get(p,"unknown") for p in pitches}
+                if classes<={"hihat","ride","crash"}:
+                    cymbal["selected"]+=1
+                    if note in (1,3):
+                        cymbal["don"]+=1
+                        if len(don_cymbals)<8:don_cymbals.append({"bar":i+1,"pitches":pitches})
+                    elif note in (2,4):cymbal["ka"]+=1
+                if "unknown" in classes:
+                    cymbal["unknown_voice_slots"]+=1
+                    unknown.update(p for p in pitches if p not in DRUM_CLASSES)
+            feedback={"downbeats":dict(downbeat),"missing_examples":missing,"cymbal_only":dict(cymbal),
+                      "don_examples":don_cymbals,"unknown_pitch_counts":dict(unknown.most_common(12))}
         mask=getattr(self,"routing_mask",None)
-        return {"mode":"weighted_midi_tracks","weighting":"family_union","blend_mode":getattr(self,"blend_mode","simultaneous"),
+        return {"mode":"weighted_midi_tracks","feedback_check":feedback,"weighting":"family_union","blend_mode":getattr(self,"blend_mode","simultaneous"),
             "requested":getattr(self,"requested",{}),
             "scope":{"kind":"section_zone" if mask is not None else "whole_course",
                      "bar_count":len(mask) if mask is not None else len(measures),

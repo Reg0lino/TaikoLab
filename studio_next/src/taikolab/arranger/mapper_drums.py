@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from bisect import bisect_left
+from collections import defaultdict
+from .color_quota import ColorQuota
 from dataclasses import dataclass
 
 from taikolab.arranger.quantizer import MeasureSlot, time_to_measure_slot
@@ -532,4 +534,31 @@ def map_drum_hits(
     _shape_drum_fills(placed, slots)
     _balance_don_heavy_tom_grooves(placed)
     _demote_stream_big_notes(placed)
+    # Only existing audio-derived candidates are recolored; never add evidence.
+    # Protect every grid cell with a genuine MIDI attack, including merged flams.
+    audio_ratio=getattr(overrides,"audio_found_ka_ratio",None)
+    cymbal_ratio=getattr(overrides,"isolated_cymbal_ka_ratio",None)
+    unknown_ratio=getattr(overrides,"unknown_drum_ka_ratio",None)
+    if any(r is not None for r in (audio_ratio,cymbal_ratio,unknown_ratio)):
+        origins=defaultdict(set)
+        voices=defaultdict(set)
+        for hit in drum_hits:
+            loc=time_to_measure_slot(hit.time_sec,slots)
+            if loc is not None:
+                origins[loc].add(hit.source)
+                voices[loc].add(hit.drum_class)
+        quotas={}
+        for loc,cand in sorted(placed.items()):
+            if not origins[loc] or cand.tom_color_locked or cand.note_type not in (1,2,3,4):continue
+            if audio_ratio is not None and "tab" not in origins[loc]:
+                kind,ratio="audio",audio_ratio
+            elif cymbal_ratio is not None and voices[loc]<={"hihat","ride","crash"}:
+                kind,ratio="cymbal",cymbal_ratio
+            elif unknown_ratio is not None and "tab" in origins[loc] and "unknown" in voices[loc] and not voices[loc].intersection({"kick","snare","tom"}):
+                kind,ratio="unknown",unknown_ratio
+            else:continue
+            if kind not in quotas:
+                quotas[kind]=ColorQuota(ratio,plans[loc[0]].groove_triple_complexity)
+            ka=quotas[kind].next_ka()
+            cand.note_type=(4 if ka else 3) if cand.note_type in (3,4) else (2 if ka else 1)
     return placed

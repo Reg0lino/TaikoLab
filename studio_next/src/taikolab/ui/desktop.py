@@ -79,7 +79,7 @@ def main() -> None:
         resolve({"ok": True})
 
     webview.bindjs("taikolabSetMatrixOpen", set_matrix_open_from_page, is_async_return=True)
-    webview.navigate(base_url + "/console?empty=1")
+    webview.navigate(base_url + "/wizard")
 
     def on_closing() -> None:
         # Destroying WebView directly bypasses its JavaScript beforeunload handler.

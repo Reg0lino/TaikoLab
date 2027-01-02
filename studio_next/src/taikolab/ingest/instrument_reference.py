@@ -10,7 +10,7 @@ import json
 import math
 from pathlib import Path
 
-from taikolab.ingest.midi_tracks import inventory, MAX_MIDI_BYTES
+from taikolab.ingest.midi_tracks import inventory, apply_role_overrides, MAX_MIDI_BYTES
 
 MAX_ATTACKS = 250_000
 
@@ -42,14 +42,14 @@ def source_clock(tempos, ppq):
     return to_sec
 
 
-def build_references(mid, sidecar, digest, duration):
+def build_references(mid, sidecar, digest, duration, *, role_overrides=None, expected_sha256=None):
     if mid.type == 2:
         raise ValueError("Independent MIDI track timelines (format 2) are unsupported.")
     if digest != sidecar.get("midi_sha256"):
         raise ValueError("Staged MIDI does not match captured alignment.")
     if mid.ticks_per_beat != sidecar.get("ticks_per_quarter"):
         raise ValueError("MIDI tick resolution differs from captured alignment.")
-    summary = inventory(mid, digest)
+    summary = apply_role_overrides(inventory(mid, digest), role_overrides, expected_sha256)
     if summary["note_count"] > MAX_ATTACKS:
         raise ValueError("Too many MIDI attacks for the reference viewer.")
     warp = piecewise_warp(sidecar["score_knots_sec"],sidecar["audio_knots_sec"])
@@ -90,7 +90,7 @@ def build_references(mid, sidecar, digest, duration):
     return {"status":"aligned","tracks":list(rows.values()),"sha256":digest}
 
 
-def load_references(folder):
+def load_references(folder, *, role_overrides=None, expected_sha256=None):
     folder = Path(folder)
     alignment = folder/"alignment.json"
     midi = next((folder/n for n in ("input.mid","input.midi") if (folder/n).is_file()),None)
@@ -112,4 +112,4 @@ def load_references(folder):
         raise ValueError("Staged MIDI does not match captured alignment.")
     import mido
     mid = mido.MidiFile(file=io.BytesIO(data))
-    return build_references(mid,sidecar,digest,duration)
+    return build_references(mid,sidecar,digest,duration,role_overrides=role_overrides,expected_sha256=expected_sha256)

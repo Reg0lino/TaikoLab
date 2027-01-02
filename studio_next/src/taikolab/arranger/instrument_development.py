@@ -28,13 +28,13 @@ def _unified_shapes(p,course):
             if 2<=n<=cap
             and float(getattr(p,key,0) or 0)>0]
 
-def _unified_colors(p,role,anchor,n,course,bar,pitch_change,step):
+def _unified_colors(p,role,anchor,n,course,bar,pitch_change,step,variation_key=None):
     from .source_patterns import choose_pattern
     base=_colors(role,anchor,n,course,bar,pitch_change)
     original="".join("D" if x in (1,3) else "K" for x in [anchor,*base])
     chosen=choose_pattern(original,[True]+[False]*(n-1),
         float(getattr(p,"groove_triple_complexity",.25)),
-        float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1))
+        float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1),variation_key=variation_key)
     return [1 if c=="D" else 2 for c in chosen[1:]]
 
 
@@ -142,6 +142,17 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
     strength=int(getattr(route,"instrument_development",0) or 0)
     report={"strength":strength,"eligible_bars":0,"changed":0,"added":0,"bars":[],"examples":[],"rejections":{}}
     if not strength or course not in (COURSE_BURST_MAX if unified else ("hard","oni","ura")):return {**report,"status":"disabled"}
+    # Explicit extra pockets are a high-difficulty opt-in; ordinary profiles
+    # keep the original one-pocket-per-bar / three-per-phrase behavior.
+    pockets_cap=min({"easy":1,"normal":1,"hard":2,"oni":3,"ura":3}.get(course,1),
+                    int(getattr(overrides,"pattern_pockets_per_bar",None) or 1)) if unified else 1
+    stream_rate=getattr(overrides,"stream_rate_limit",None) if unified else None
+    report["stream_rate_limit"]=stream_rate
+    course_cap={"easy":1,"normal":1,"hard":2,"oni":3,"ura":3}.get(course,1)
+    caps=[min(course_cap,getattr(p,"pattern_pockets_per_bar",pockets_cap)) if unified else 1 for p in plans]
+    rates=[getattr(p,"stream_rate_limit",stream_rate) if unified else None for p in plans]
+    report["pockets_per_bar_cap"]=max(caps,default=pockets_cap)
+    report["pockets"]=0
     rejects=Counter()
     protected=set(protected)|_manual_bars(overrides,actual_course)|_roll_bars(measures)
     events=_events(route,warp)
@@ -168,6 +179,7 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                             for name in ("double","triple","quad","stream")}
     for i,m in enumerate(measures):
         p=plans[i]
+        pockets_cap=caps[i];stream_rate=rates[i]
         if scoped_expression is not None:
             if not scoped_expression[i]["development_strength"]:
                 rejects["development_disabled"]+=1;continue
@@ -190,6 +202,7 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
         room=floor(nps*dur+EPS)-sum(n in HITS for n in m.notes)
         if room<1:rejects["density"]+=1;continue
         chain_cap=(min(COURSE_BURST_MAX[course],int(getattr(p,"groove_triple_max_hits",8) or 8)) if unified else min({"hard":5,"oni":7,"ura":9}[course],int(getattr(p,"groove_triple_max_hits",8) or 8)+2))
+        anchor_at={f:e for f,_,_,e in anchors.get(i,[])}
         for f,t,anchor,e in anchors.get(i,[]):
             role=e[2]
             if role not in roles:continue
@@ -203,7 +216,7 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
             nxt=rows[k];interval=nxt[0]-e[0]
             # A local call must actually lead into another attack, not use a
             # long sustain, an empty section, or a different phrase as filler.
-            if interval>beat*1.10+EPS or nxt[0]>=m.end_sec-EPS:continue
+            if interval>beat*(2.0 if pockets_cap>1 and role!="vocals" else 1.10)+EPS or nxt[0]>=m.end_sec-EPS:continue
             if unified and role=="vocals" and e[1]-e[0]>=.3 and e[1]>=nxt[0]-.045:
                 rejects["vocal_sustain"]+=1;continue
             info=None
@@ -227,21 +240,31 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
             future=bisect_right(occupied,t+EPS)
             if future<len(occupied):limit=min(limit,occupied[future])
             for n,preference in shapes:
-                if n-1>room or (n==2 and (m.numerator,m.denominator)!=(4,4)):continue
+                shape_gap=max(gap,1.0/stream_rate) if stream_rate and n>=5 else gap
+                if (n-(2 if unified and (n in (3,4) or (pockets_cap>1 and n>=5)) else 1))>room or (n==2 and (m.numerator,m.denominator)!=(4,4)):continue
                 for grid in grids:
                     step=dur/grid
-                    if step<gap-EPS or (f*grid).denominator!=1:continue
+                    if step<shape_gap-EPS or (f*grid).denominator!=1:
+                        if stream_rate and n>=5 and step<shape_gap-EPS:rejects["stream_rate_limit"]+=1
+                        continue
                     expanded=lcm(len(m.notes),grid)
                     if expanded>240:continue
                     fractions=[f+Fraction(k,grid) for k in range(1,n)]
                     if fractions[-1]>=1:continue
+                    # A real surviving next attack may be the final note in
+                    # a burst. Fill its interior instead of requiring a spare
+                    # extra slot before it. Never replace either anchor.
+                    endpoint=anchor_at.get(fractions[-1])
+                    if unified and (n in (3,4) or (pockets_cap>1 and n>=5)) and endpoint and endpoint[5]==e[5] and abs(endpoint[0]-nxt[0])<=.008:
+                        fractions=fractions[:-1]
+                    if not fractions or len(fractions)>room:continue
                     new=[m.start_sec+float(x)*dur for x in fractions]
-                    if new[-1]+gap>limit+EPS:continue
-                    if not _safe(occupied,new,gap,chain_cap,
+                    if new[-1]+shape_gap>limit+EPS:continue
+                    if not _safe(occupied,new,shape_gap,chain_cap,
                                  max(1,int(nps)),step):continue
                     # Strong attacks and pitch changes make more useful calls.
                     score=preference*.55+e[3]*.35+(.12 if e[4]!=nxt[4] else 0)+(.08 if i%4 in (0,2) else 0)
-                    colors=(_unified_colors(p,role,anchor,n,course,i,e[4]!=nxt[4],step)
+                    colors=(_unified_colors(p,role,anchor,n,course,i,e[4]!=nxt[4],step,variation_key=i*7+int(f*240))
                             if unified else _colors(role,anchor,n,course,i,e[4]!=nxt[4]))
                     kind="legacy"
                     if info:
@@ -254,9 +277,9 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                                 seed="".join("D" if x in (1,3) else "K" for x in [anchor,*colors])
                                 chosen=choose_pattern(seed,[True]+[False]*(n-1),
                                     float(getattr(p,"groove_triple_complexity",.25)),
-                                    float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1))
+                                    float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1),variation_key=i*7+int(f*240))
                                 colors=[1 if c=="D" else 2 for c in chosen[1:]]
-                    options[i].append((score,role,f,grid,expanded,fractions,new,colors,kind))
+                    options[i].append((score,role,f,grid,expanded,fractions,new,colors[:len(fractions)],kind,n))
                     if not awareness:break
         if not options[i]:rejects["no_safe_source_pocket"]+=1
     eligible=[i for i,v in options.items() if v];report["eligible_bars"]=len(eligible)
@@ -273,53 +296,71 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
         if scoped_expression is not None:
             # Phrase windows cannot cross a source-intent zone.
             strength=scoped_expression[bars[0]]["development_strength"]
-        budget=min(len(bars),(COURSE_PHRASE_BUDGET if unified else {"hard":2,"oni":3,"ura":4})[course])*strength/100+debt
-        count=min(len(bars),floor(budget+EPS));debt=budget-count
+        capacity={i:min(caps[i],len({v[2] for v in options[i]})) for i in bars}
+        pockets_cap=max(caps[i] for i in bars)
+        total_capacity=sum(capacity.values())
+        budget=min(total_capacity,(COURSE_PHRASE_BUDGET if unified else {"hard":2,"oni":3,"ura":4})[course]*pockets_cap)*strength/100+debt
+        count=min(total_capacity,floor(budget+EPS));debt=budget-count
         remaining={}
         if unified:
             for name,stats in report["families"].items():
                 eligible_weights=[]
                 for i in bars:
                     shapes=dict(_unified_shapes(plans[i],course))
-                    weights=[shapes[len(v[6])+1] for v in options[i]
-                             if _pattern_family(len(v[6])+1)==name]
-                    if weights:eligible_weights.append(max(weights))
-                stats["eligible_bars"]+=len(eligible_weights)
+                    weights=[shapes[v[9]] for v in options[i]
+                             if _pattern_family(v[9])==name]
+                    if weights:
+                        stats["eligible_bars"]+=1
+                        # Budget distinct source anchors, not alternate grids.
+                        by_anchor={}
+                        for v in options[i]:
+                            if _pattern_family(v[9])==name:
+                                by_anchor[v[2]]=max(by_anchor.get(v[2],0),shapes[v[9]])
+                        eligible_weights.extend(sorted(by_anchor.values(),reverse=True)[:capacity[i]])
                 raw=sum(eligible_weights)*strength/100+family_debt[name]
                 remaining[name]=min(len(eligible_weights),floor(raw+EPS))
                 family_debt[name]=raw-floor(raw+EPS)
         ranked=sorted(bars,key=lambda i:(-max(v[0] for v in options[i]),i))
-        used=set()
+        used=Counter()
+        blocked=set()
         applied=0
         while applied<count:
             if unified:
-                # Prefer rarer permitted families; one accepted burst per bar.
+                # Prefer rarer permitted families within the requested pocket cap.
                 # A zero quota for one family cannot consume another's budget.
-                viable=[(i,v) for i in ranked if i not in used for v in options[i]
-                        if remaining.get(_pattern_family(len(v[6])+1),0)>0]
+                viable=[(i,v) for i in ranked if i not in blocked and used[i]<capacity[i] for v in options[i]
+                        if remaining.get(_pattern_family(v[9]),0)>0]
                 if not viable:break
                 i,_=min(viable,key=lambda pair:(
-                    report["families"][_pattern_family(len(pair[1][6])+1)]["selected"],
+                    report["families"][_pattern_family(pair[1][9])]["selected"],
                     -pair[1][0],pair[0],pair[1][2],pair[1][3]))
             else:
                 i=ranked[applied]
-            used.add(i)
-            m=measures[i];p=plans[i];dur=m.end_sec-m.start_sec
+            m=measures[i];p=plans[i];dur=m.end_sec-m.start_sec;stream_rate=rates[i]
             ordered=sorted(options[i],key=lambda v:(
-                report["families"][_pattern_family(len(v[6])+1)]["selected"] if unified else 0,
+                report["families"][_pattern_family(v[9])]["selected"] if unified else 0,
                 -v[0],v[2],v[3]))
-            for score,role,f,grid,expanded,fractions,new,colors,kind in ordered:
-                name=_pattern_family(len(new)+1)
+            for score,role,f,grid,expanded,fractions,new,colors,kind,shape_length in ordered:
+                name=_pattern_family(shape_length)
                 if unified and remaining.get(name,0)<=0:continue
                 gap=max(float(p.min_gap_ms)/1000,15./float(getattr(p,"burst_speed_ceiling",None) or 220.))
                 chain_cap=(min(COURSE_BURST_MAX[course],int(getattr(p,"groove_triple_max_hits",8) or 8)) if unified else min({"hard":5,"oni":7,"ura":9}[course],int(getattr(p,"groove_triple_max_hits",8) or 8)+2))
+                if stream_rate and name=="stream":gap=max(gap,1.0/stream_rate)
                 if not _safe(occupied,new,gap,chain_cap,max(1,int(p.max_nps)),dur/grid):continue
-                old=list(m.notes);notes=[0]*expanded
+                old=list(m.notes)
+                # A previous pocket may have refined this measure's grid.
+                expanded=lcm(len(old),grid)
+                if expanded>240:continue
+                if len(new)>floor(float(p.max_nps)*dur+EPS)-sum(n in HITS for n in old):continue
+                notes=[0]*expanded
                 for j,n in enumerate(old):notes[j*expanded//len(old)]=n
                 for x,color in zip(fractions,colors):notes[int(x*expanded)]=color
                 m.notes=notes
                 for t in new:insort(occupied,t)
-                report["changed"]+=1;report["added"]+=len(new);report["bars"].append(i+1)
+                if not used[i]:
+                    report["changed"]+=1;report["bars"].append(i+1)
+                used[i]+=1
+                report["pockets"]+=1;report["added"]+=len(new)
                 applied_kinds[kind]+=1
                 positions=[(i,x.numerator,x.denominator) for x in fractions]
                 report.setdefault("_positions",[]).extend(positions)
@@ -334,16 +375,17 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                 break
             else:
                 rejects["neighbor_collision"]+=1
+                blocked.add(i)
                 if not unified:applied+=1
     report["status"]="active";report["rejections"]=dict(rejects)
     report["phrase_evidence"]=dict(phrase_kinds)
     report["phrase_applied"]=dict(applied_kinds)
     return report
 
-def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_roll=.35,gap_for=None,*,protected=()):
+def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_roll=.35,gap_for=None,*,protected=(),unified=False,plans=None):
     strength=int(getattr(route,"sustain_rolls",0) or 0)
     report={"strength":strength,"eligible":0,"created":0,"examples":[],"rejections":{}}
-    if not strength or course not in ("easy","normal","hard"):return {**report,"status":"disabled"}
+    if not strength or (not unified and course not in ("easy","normal","hard")):return {**report,"status":"disabled"}
     rejects=Counter();events=_events(route,warp)
     times=[e[0] for e in events]
     anchors=_source_anchors(measures,slots,route,events)
@@ -354,14 +396,14 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
         blocked.update(i for i,v in scoped_expression.items() if not v["sustain_rolls"])
     blocked|={i for i,m in enumerate(measures) if getattr(m,"free_timing",False)}
     bounds=_boundaries(overrides)
-    gap_for=gap_for or (lambda m,c:{"easy":.30,"normal":.25,"hard":.18}[c])
+    gap_for=gap_for or (lambda m,c:{"easy":.30,"normal":.25,"hard":.18,"oni":.12,"ura":.10}[c])
     candidates=[]
     for i,rows in sorted(anchors.items()):
         if i in blocked:continue
         m=measures[i];beat=(m.end_sec-m.start_sec)/(m.numerator*4/m.denominator)
         for f,t,code,e in rows:
-            if getattr(route,"lead_by_bar",{}).get(i,e[2])!=e[2]:continue
-            if e[2] not in SUSTAIN_ROLES or e[1]-e[0]<max(.65,beat*1.25,min_roll):continue
+            if not unified and getattr(route,"lead_by_bar",{}).get(i,e[2])!=e[2]:continue
+            if e[2] not in (SOURCE_ROLES-{"drums"} if unified else SUSTAIN_ROLES) or e[1]-e[0]<max(.65,beat*1.25,min_roll):continue
             # Stop at the actual note-off, the next selected-source attack,
             # or the first explicit section boundary. Never consume other hits.
             k=bisect_right(times,e[0]+.008)
@@ -374,6 +416,8 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
             candidates.append((i,f,t,code,e,limit))
     report["eligible"]=len(candidates)
     debt=.5
+    balloon_debt=0.5
+    share=float(getattr(overrides,"source_balloon_share",0)) if unified else 0.0
     previous_zone=None
     for i,f,t,code,e,limit in candidates:
         if zones is not None and zones[i].start!=previous_zone:
@@ -407,7 +451,12 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
         if end is None:rejects["clearance_or_short_sustain"]+=1;continue
         j,index,pos=end
         if any(x[0]>t+EPS and x[0]<=pos+EPS for x in printed):rejects["existing_hit"]+=1;continue
-        m.notes[start]=5;measures[j].notes[index]=8
+        balloon_debt+=(plans[i].source_balloon_share if unified and plans is not None else share)
+        marker=7 if balloon_debt>=1-EPS else 5
+        if marker==7:
+            balloon_debt-=1
+            report.setdefault("_balloon_targets",{})[(m.measure_idx,f,7)]=max(2,int((pos-t)*{"easy":3,"normal":4,"hard":5,"oni":6,"ura":7}[course]))
+        m.notes[start]=marker;measures[j].notes[index]=8
         blocked.update(range(i,j+1));report["created"]+=1
         report.setdefault("_positions",[]).append((i,f.numerator,f.denominator))
         if len(report["examples"])<12:report["examples"].append({"bar":i+1,"end_bar":j+1,"role":e[2],"duration_ms":round((pos-t)*1000),"source_ms":round((e[1]-e[0])*1000)})
@@ -422,7 +471,7 @@ def finalize_report(report,measures,rolls=False):
         if not 0<=bar<len(measures):continue
         m=measures[bar];idx=Fraction(num,den)*len(m.notes)
         if idx.denominator==1 and 0<=int(idx)<len(m.notes):
-            if m.notes[int(idx)] in ({5} if rolls else HITS):count+=1
+            if m.notes[int(idx)] in ({5,6,7,9} if rolls else HITS):count+=1
     report["retained"]=count
     for name,positions in report.pop("_family_positions",{}).items():
         report["families"][name]["retained"]=sum(

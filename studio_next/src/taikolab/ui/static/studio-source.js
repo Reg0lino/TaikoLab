@@ -2,17 +2,68 @@
 // timing, source discovery, file access, profile rewrite or editor mutation.
 (function (root) {
   const roles=["drums","bass","guitar","keys","vocals","percussion","other"];
-  const defaults=()=>({engine:"current",fidelity:"develop",lead:"auto",primary:"blend",unsupported:""});
+  const courses=["easy","normal","hard","oni","ura"];
+  const defaults=()=>({engine:"current",fidelity:"develop",lead:"auto",primary:"blend",unsupported:"",roleOverrides:{},roleOverrideSha:null,courseFocus:{}});
   function activeRoles(route,inventory) {
     if(!route||!inventory||route.sha256!==inventory.sha256)return [];
     return roles.filter(role=>inventory.tracks.some(t=>t.role===role&&route.selected_ids.includes(t.id)&&
       (route.role_weights?.[role]??100)>0&&(route.track_weights?.[t.id]??100)>0));
+  }
+  // Accept raw or previously decorated inventory; never mutate scan results.
+  function effectiveInventory(inventory,options,{strict=false}={}){
+    if(!inventory)return inventory;
+    const mapping=options.engine==="unified"?(options.roleOverrides||{}):{};
+    const keys=Object.keys(mapping);
+    const invalid=keys.length&&(options.roleOverrideSha!==inventory.sha256||
+      keys.some(id=>!inventory.tracks.some(t=>t.id===id)||!roles.includes(mapping[id])));
+    if(invalid&&strict)throw Error("Instrument assignments belong to a different MIDI or missing track. Reset assignments before building.");
+    return {...inventory,tracks:inventory.tracks.map(t=>{
+      const detected=t.detected_role??t.role;
+      return {...t,detected_role:detected,role:!invalid&&Object.hasOwn(mapping,t.id)?mapping[t.id]:detected};
+    })};
+  }
+  // Course focus changes priority, never the song's authorized MIDI identities.
+  function compileCourses(focus,active,sha){
+    const result={};
+    for(const [course,choice] of Object.entries(focus||{})){
+      if(!courses.includes(course))throw Error("Unknown difficulty source rule.");
+      if(choice==="inherit")continue;
+      const [role,policy]=choice.split(":");
+      if(choice!=="all"&&(!active.includes(role)||!["prefer","only","fallback"].includes(policy)))
+        throw Error(course.toUpperCase()+": choose an active source family or Song default.");
+      if(policy==="fallback"&&active.length<2)
+        throw Error(course.toUpperCase()+": fallback needs another active family.");
+      result[course]={mode:"adjust",adjustment:{expected_source_sha256:sha,
+        primary_roles:choice==="all"||policy==="prefer"?[]:[role],
+        lead_roles:choice==="all"?[]:[role],
+        fallback:policy==="fallback"?"when_primary_absent":"never"}};
+    }
+    return result;
+  }
+  function restoreCourses(rules,sha){
+    const focus={};
+    for(const [course,rule] of Object.entries(rules||{})){
+      if(!courses.includes(course)||rule.mode!=="adjust"||rule.intent!=null)return null;
+      const a=rule.adjustment;
+      if(!a||a.expected_source_sha256!==sha||Object.keys(a).some(k=>
+        a[k]!=null&&!["expected_source_sha256","primary_roles","lead_roles","fallback"].includes(k)))return null;
+      const p=a.primary_roles,l=a.lead_roles;
+      if(!Array.isArray(p)||!Array.isArray(l)||p.length>1||l.length>1||
+        !["never","when_primary_absent"].includes(a.fallback))return null;
+      if(!p.length&&!l.length&&a.fallback==="never")focus[course]="all";
+      else if(!roles.includes(l[0]))return null;
+      else if(!p.length&&a.fallback==="never")focus[course]=l[0]+":prefer";
+      else if(p[0]===l[0])focus[course]=l[0]+(a.fallback==="never"?":only":":fallback");
+      else return null;
+    }
+    return focus;
   }
   function compile(route,inventory,options) {
     if(options.engine!=="unified")return null;
     if(options.unsupported)throw Error(options.unsupported);
     if(!route||!inventory||route.sha256!==inventory.sha256)throw Error("Scan the current MIDI before building.");
     if(inventory.midi_type===2)throw Error("Format 2 MIDI has independent timelines.");
+    inventory=effectiveInventory(inventory,options,{strict:true});
     const ids=[...route.selected_ids];
     const tracks=inventory.tracks.filter(t=>ids.includes(t.id));
     if(!ids.length||new Set(ids).size!==ids.length||tracks.length!==ids.length)throw Error("Review the MIDI track selection.");
@@ -36,7 +87,8 @@
       if(!Number.isInteger(n)||n<0||n>100)throw Error("Invalid MIDI inclusion or expression percentage.");
       return n;
     };
-    return {song:{authorization:{roles:authorized,midi:{sha256:route.sha256,track_ids:ids}},
+    const courseRules=compileCourses(options.courseFocus,active,route.sha256);
+    return {...(Object.keys(courseRules).length?{course_rules:courseRules}:{}),...(Object.keys(options.roleOverrides||{}).length?{track_role_overrides:{...options.roleOverrides}}:{}),song:{authorization:{roles:authorized,midi:{sha256:route.sha256,track_ids:ids}},
       primary_roles:primary,fallback:options.primary==="fallback"?"when_primary_absent":"never",
       blend,lead_roles:lead,handoff_support:blend==="adaptive_handoff"?percent(route.handoff_support):0,
       role_weights:authorized.map(role=>({role,percent:percent(route.role_weights?.[role]??100)})),
@@ -49,10 +101,12 @@
     if(!settings)return {options:defaults(),route};
     const song=settings.song;
     const fail=()=>({options:{...defaults(),engine:"unified",unsupported:"This saved arrangement has source scopes or settings this Builder cannot represent yet. Use the existing Customizer or explicitly select Current engine for a new build."},route});
-    if(!song?.authorization?.midi||Object.keys(settings.course_rules||{}).length||
+    if(!song?.authorization?.midi||
        (settings.sections||[]).length||settings.supersede_legacy_sections||
        Object.keys(settings.strength_by_course||{}).length||Object.keys(settings.honor_section_sources||{}).length||
        (song.lead_roles||[]).length>1||(song.primary_roles||[]).length>1)return fail();
+    const courseFocus=restoreCourses(settings.course_rules,song.authorization.midi.sha256);
+    if(courseFocus===null)return fail();
     const lead=song.lead_roles?.[0]||song.primary_roles?.[0]||"auto";
     if(song.primary_roles?.length&&song.primary_roles[0]!==lead)return fail();
     if(song.primary_roles?.length&&!song.lead_roles?.length)return fail();
@@ -63,7 +117,7 @@
       instrument_phrasing:song.phrase_awareness??0,sustain_rolls:song.sustain_rolls??0,handoff_support:song.handoff_support??0};
     return {route:reconstructed,options:{engine:"unified",fidelity:song.fidelity,lead,
       primary:song.primary_roles?.length?(song.fallback==="when_primary_absent"?"fallback":"only"):"blend",
-      unsupported:"",savedRoles:[...song.authorization.roles]}};
+      unsupported:"",courseFocus,savedRoles:[...song.authorization.roles],roleOverrides:{...(settings.track_role_overrides||{})},roleOverrideSha:song.authorization.midi.sha256}};
   }
   function inspectTracks(inventory,route,{query="",family="all",visibility="all"}={}){
     const search=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -74,9 +128,20 @@
     }).filter(({track,selected,weight})=>
       (family==="all"||track.role===family)&&
       (visibility==="all"||(visibility==="selected"&&selected)||(visibility==="active"&&weight>0)||(visibility==="excluded"&&!weight))&&
-      search.every(token=>[track.name,track.role,track.id,"channel "+track.channel].join(" ").toLowerCase().includes(token)));
+      search.every(token=>[track.name,track.role,track.detected_role,track.id,"channel "+track.channel].join(" ").toLowerCase().includes(token)));
   }
-  const api={roles,defaults,activeRoles,compile,restore,inspectTracks};
+  function quickContext(overrides,inventory){
+    const {options,route}=restore(overrides?.source_arrangement,overrides?.midi_routing);
+    return {options,route,inventory:effectiveInventory(inventory,options)};
+  }
+  function quickCompile(route,inventory,options,overrides){
+    if(options.engine==="unified"&&(overrides?.sections||[]).some(sec=>
+      (sec.midi_routing_mode||"inherit")!=="inherit"||Object.values(sec.difficulty_rules||{}).some(r=>(r.midi_routing_mode||"inherit")!=="inherit")))
+      throw Error("Existing explicit section MIDI routing needs migration before using source-guided controls.");
+    const clean={...options};delete clean.savedRoles;
+    return compile(route,inventory,clean);
+  }
+  const api={roles,courses,defaults,activeRoles,compile,restore,inspectTracks,effectiveInventory,quickContext,quickCompile};
   root.TaikoStudioSource=api;
   if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

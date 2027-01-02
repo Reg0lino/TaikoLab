@@ -679,3 +679,71 @@ PROFILE_INFO["MIDI Test - Z - Instrument Handoff"]["midi_routing_recipe"]["role_
 # Older user profiles without a recipe retain their historical load behavior.
 for _info in PROFILE_INFO.values():
     _info.setdefault("midi_routing_recipe", None)
+
+# Studio experimental profiles: deliberately matched configurations for listening tests.
+from taikolab.ui.profile_recipes import MidiRoutingRecipe, StudioSourceRecipe
+
+def _studio_trial(label, description, weights, *, fidelity="develop", patterns=(0,0,0,0),
+                  development=0, sustain=0, phrase=0, blend="simultaneous",
+                  support=0, lead="auto", primary="blend", course_focus=None):
+    name="Studio Test - "+label
+    raw=_midi_test_copy(BUILTIN_PROFILES["MIDI Test - B - MIDI Drums"])
+    courses=("easy","normal","hard","oni","ura")
+    # Identical density and other settings, except specifically named trial knobs.
+    for key,value in zip(("double","triple","quad","stream"),patterns):
+        raw["groove_"+key+"_density_by_course"]=dict(zip(courses,(0,value*.25,value*.65,value,value)))
+    raw["groove_triple_complexity_by_course"]=dict(zip(courses,(0,.1,.6,.85,.85)))
+    raw["groove_triple_max_bpm"]=300
+    raw["groove_triple_max_hits"]=10
+    # Give source-guided trials access to both safe rhythmic subdivisions.
+    raw.update(rhythm_speed_mode="mixed",burst_speed_ceiling=250,
+               hihat_mode="full",ride_cymbal_mode="full_kat")
+
+    # Keep density and pattern eligibility consistent across matched trials.
+    for course,scale in zip(courses,(.85,1.,1.15,1.5,1.5)):
+        raw["difficulty_overrides"][course]["density_scale"]=scale
+    route=MidiRoutingRecipe(role_weights=weights,required_roles=list(weights),min_families=len(weights),
+        blend_mode=blend,instrument_development=development,instrument_phrasing=phrase,
+        sustain_rolls=sustain,handoff_support=support)
+    source=StudioSourceRecipe(fidelity=fidelity,lead=lead,primary=primary,courseFocus=course_focus or {})
+    source.validate_route(route)
+    ChartControlSettings.model_validate(raw)
+    BUILTIN_PROFILES[name]=raw
+    PROFILE_INFO[name]={"description":description,"motifs":[],"midi_routing_recipe":route.model_dump(),
+                        "studio_source_recipe":source.model_dump()}
+
+_patterns=(.55,.85,.65,.5)
+_studio_trial("A - Drums Preserve","Drums only. Baseline for B; no additive pattern development.",{"drums":100},fidelity="preserve")
+_studio_trial("B - Drums Develop","Matched A, adding source-anchored doubles, triples, quads and streams.",{"drums":100},patterns=_patterns,development=85)
+_studio_trial("C - Bass Preserve","Bass only. Baseline for D; no added hits.",{"bass":100},fidelity="preserve")
+_studio_trial("D - Bass Develop","Matched C with the same pattern settings as B. Listen for bass-anchored taiko phrasing.",{"bass":100},patterns=_patterns,development=85)
+_studio_trial("E - Guitar Triples","Guitar only. High triple preference, other pattern preferences off.",{"guitar":100},patterns=(0,1,0,0),development=100)
+_studio_trial("F - Guitar Quads & Streams","Matched E; quad and stream preferences instead of triples.",{"guitar":100},patterns=(0,0,1,1),development=100)
+_studio_trial("G - Vocals Preserve","Vocal attacks only. Baseline for H.",{"vocals":100},fidelity="preserve")
+_studio_trial("H - Vocal Sustain","Matched G, with actual vocal-duration rolls on every course and 25% balloons; no additive patterns.",{"vocals":100},sustain=100)
+BUILTIN_PROFILES["Studio Test - H - Vocal Sustain"]["source_balloon_share"]=.25
+_studio_trial("I - Bass + Drums Layered","Matched blend baseline for J. Bass preferred on collisions; drums at 65%.",{"bass":100,"drums":65},lead="bass")
+_studio_trial("J - Bass + Drums Handoff","Matched I with adaptive phrase handoff and 25% supporting accents.",{"bass":100,"drums":65},lead="bass",blend="adaptive_handoff",support=25)
+_studio_trial("K - Course Source Split","Easy drums only, Normal bass only, Hard drums first, Oni bass only, Ura layered. Same authorized tracks.",{"bass":100,"drums":100},patterns=_patterns,development=85,
+              course_focus={"easy":"drums:only","normal":"bass:only","hard":"drums:fallback","oni":"bass:only","ura":"all"})
+
+# Feedback 3: isolated color comparison; identical timing and pattern settings.
+for _tag,_ratio in (("L - Drum Colors Don",0.),("M - Drum Colors Ka",1.)):
+    _studio_trial(_tag,"Matched A. Isolated cymbal and unknown MIDI hits colored "+("Don." if _ratio==0 else "Ka."),{"drums":100},fidelity="preserve")
+    BUILTIN_PROFILES["Studio Test - "+_tag].update(isolated_cymbal_ka_ratio=_ratio,unknown_drum_ka_ratio=_ratio)
+
+# Feedback 4: matched high-development stress tests; no timing changes.
+for _tag,_prefs in (("N - Drums Intensive",(.8,1.,1.,1.)),("O - Drums Streams",(0.,0.,0.,1.))):
+    _studio_trial(_tag,"Intensive development: up to 3 safe source-anchored pockets per Oni/Ura measure; "+("all pattern families." if _tag.startswith("N") else "streams only."),{"drums":100},patterns=_prefs,development=100)
+    BUILTIN_PROFILES["Studio Test - "+_tag]["pattern_pockets_per_bar"]=3
+
+# Preserve definitions for old saved projects; don't crowd the live chooser.
+for _n,_meta in PROFILE_INFO.items():
+    if _n.startswith(("MIDI Test - ","Rhythm Test - ","Studio Test - L - ","Studio Test - M - ")):
+        _meta["archived"]=True
+PROFILE_INFO["Studio Test - O - Drums Streams"]["description"]="Stream-only diagnostic, not a finished playable arrangement. Compare with N to assess subdivision selection."
+_studio_trial("P - Drums Intensive Regular","Matched N, regular subdivisions only. Same source, density, complexity and family settings; no double-speed additions.",{"drums":100},patterns=(.8,1.,1.,1.),development=100)
+BUILTIN_PROFILES["Studio Test - P - Drums Intensive Regular"].update(pattern_pockets_per_bar=3,rhythm_speed_mode="regular")
+
+_studio_trial("Q - Drum Fill Rolls","Matched B with explicit drum fill rolls, 25% balloons and extra clearance. High courses protect fast grooves; lower courses permit dense groove compression.",{"drums":100},patterns=_patterns,development=85)
+BUILTIN_PROFILES["Studio Test - Q - Drum Fill Rolls"].update(fill_roll_density_by_course={c:.8 for c in ("easy","normal","hard","oni","ura")},breathing_room_by_course={c:.35 for c in ("easy","normal","hard","oni","ura")},source_balloon_share=.25)

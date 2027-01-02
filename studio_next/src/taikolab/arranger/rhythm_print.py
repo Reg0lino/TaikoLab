@@ -214,7 +214,12 @@ def preview_midi_rhythm_print(analysis,cfg,overrides,snapshot,request):
         raise ValueError("Rhythm print selection is outside the chart.")
     _check_rolls(course,request)
     base=_source_grid(analysis,overrides,course)
-    data=references(cfg.song_dir(analysis.song_id))
+    settings=getattr(overrides,"source_arrangement",None)
+    if settings is not None and settings.track_role_overrides:
+        from .midi_routing import arrangement_references
+        data=arrangement_references(cfg.song_dir(analysis.song_id),settings)
+    else:
+        data=references(cfg.song_dir(analysis.song_id))
     if data["sha256"]!=request.midi.sha256:
         raise ValueError("Selected tracks belong to a different MIDI fingerprint; rescan first.")
     inventory={r["id"]:r for r in data["tracks"]}

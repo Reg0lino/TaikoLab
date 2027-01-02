@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/static/control-mapping.css?v=2" />
   <link rel="stylesheet" href="/static/pattern-visuals.css?v=2" />
 <style id="sourceRecoveryVisibility">#sourceRecoveryPanel[hidden]{display:none!important}</style>
-  <link rel="stylesheet" href="/static/studio-builder.css?v=4" />
+  <link rel="stylesheet" href="/static/studio-builder.css?v=feedback4-7" />
 </head>
 <body class="wizard-page" data-theme="taiko-dark" data-scale="100">
   <main class="wizard-layout">
@@ -243,7 +243,7 @@
       <div class="wizard-right-panel">
         <section class="card workbench-card">
           <!-- Studio Header & Profile Bar -->
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div class="studio-profile-bar">
             <div style="display:flex; align-items:center; gap:8px;">
               <span class="zone-title studio-title">Chart Controls Studio</span>
               
@@ -296,15 +296,20 @@
               <details><summary title="Expand to inspect and adjust MIDI rhythmic inclusion. No audio or grid changes.">Individual MIDI tracks / channel weights</summary><div class="studio-track-filters"><input id="studioTrackSearch" type="search" placeholder="Find track, family or channel…" title="Filter the displayed tracks only; selection and weights do not change." aria-label="Search MIDI tracks">
 <select id="studioTrackFamily" title="Filter display by detected instrument family." aria-label="Filter MIDI family"><option value="all">All families</option><option value="drums">Drums</option><option value="bass">Bass</option><option value="guitar">Guitar</option><option value="keys">Keys / synth</option><option value="vocals">Vocals</option><option value="percussion">Percussion</option><option value="other">Other</option></select>
 <select id="studioTrackVisibility" title="Filter tracks by selection and effective inclusion; does not edit any track." aria-label="Filter track selection"><option value="all">All tracks</option><option value="active">Active</option><option value="selected">Selected</option><option value="excluded">Excluded / zero</option></select>
-<button type="button" id="studioTrackClear" title="Clear display filters, without changing routing.">Clear</button></div><div id="studioTrackCount" class="hint" role="status"></div><div id="midiInventoryRows"></div></details></div>
+<button type="button" id="studioTrackClear" title="Clear display filters, without changing routing.">Clear</button></div><div id="studioTrackCount" class="hint" role="status"></div><div class="studio-track-assignment-bar"><span class="hint">Family assignment requires Source-guided. Adjust family weight after correcting a track.</span><button type="button" id="studioTrackResetRoles" title="Restore every track to its detected instrument family. Does not change selection or weights." disabled>Reset assignments</button></div><div id="midiInventoryRows"></div></details></div>
 
 </section><div class="studio-stack"><section class="studio-card "><h2 class="workbench-heading orange">Source behavior</h2>
 <div class="studio-fields studio-two studio-source-engine">
-<label title="Current preserves existing routing/profile behavior. Source-guided uses the new shared pattern engine for all selected instrument families. Initially available for full MIDI builds only.">Arrangement engine<select id="studioSourceEngine" title="Choose the current or new source-guided arrangement engine."><option value="current">Current engine</option><option value="unified">Source-guided (preview)</option></select></label>
+<label title="Current preserves existing routing/profile behavior. Source-guided uses the new shared pattern engine for all selected instrument families. Full builds and locked rebuilds with verified staged MIDI.">Arrangement engine<select id="studioSourceEngine" title="Choose the current or new source-guided arrangement engine."><option value="current">Current engine</option><option value="unified">Source-guided (preview)</option></select></label>
 <label title="Preserve keeps source rhythm; Revoice changes eligible note colors; Develop allows source-anchored additions and sustain rolls within playability limits.">Rhythm fidelity<select id="studioSourceFidelity" title="Creative permission, independent of source authorization." disabled><option value="develop">Develop patterns</option><option value="preserve">Preserve rhythm</option><option value="revoice">Revoice colors</option></select></label>
 <label title="Prefer this family at collisions, or within phrase and handoff selection. Auto uses measured MIDI evidence.">Lead family<select id="studioSourceLead" title="Prefer one active MIDI family." disabled><option value="auto">Auto</option></select></label>
 <label title="Blend uses all authorized sources; Priority only excludes other families; Fallback uses authorized alternatives only when the priority family has no eligible attacks in a bar.">Other sources<select id="studioSourcePrimary" title="Select how other authorized families may contribute." disabled><option value="blend">Blend selected families</option><option value="only">Priority only</option><option value="fallback">When priority is absent</option></select></label>
 </div><div id="studioSourceEffective" class="studio-source-effective" role="status"></div>
+<div id="studioSourceCourses" hidden>
+  <h3 class="workbench-heading" title="Each difficulty inherits the song source selection unless you change its focus. Timing and track permissions never change.">Course source focus</h3>
+  <div class="studio-course-focus" id="studioSourceCourseRows"></div>
+  <p class="hint">Song default inherits the settings above. Only excludes other families; First uses other selected families during gaps; Prefer favors one family without excluding others.</p>
+</div>
 <label>Source blend <select id="midiRoutingBlend" title="Simultaneous combines eligible attacks; Phrase Focus favors a lead; Adaptive Handoff chooses a lead and sparse optional support by phrase. No timing changes."><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><div class="studio-fields studio-two"><label title="Changes the instrument burst shape and placement preferences using local selected MIDI evidence. Requires Instrument bursts above zero. 0 = previous engine." class="studio-route-field">Phrase awareness <span id="midiRoutingPhrasingValue">0%</span> <input type="range" id="midiRoutingPhrasing" min="0" max="100" step="5" value="0" disabled></label><label title="Adaptive handoff only. Allow sparse supporting accents from other selected instruments (maximum two per bar). 0 = lead candidates only, with fallback when the lead is silent." class="studio-route-field">Handoff accents <span id="midiRoutingSupportValue">0%</span> <input type="range" id="midiRoutingSupport" min="0" max="100" step="5" value="0" disabled></label></div></section><section class="studio-card "><h2 class="workbench-heading orange">Attack sensitivity</h2><div class="studio-fields studio-two"><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
@@ -473,7 +478,7 @@
             </div><div class="slider-field mapping-checkbox"><label class="inline-check">
                 <input type="checkbox" id="chkSelectivePhrase" title="Restrict source alternation to eligible verses and breaks; keep choruses layered. Strict source policy still applies."> Selective section blending
               </label><div class="mapping-hint">Alternate eligible verses/breaks; keep choruses layered.</div></div></div></div></section>
-<section id="studio-pane-courses" class="studio-pane" role="tabpanel" aria-labelledby="studio-tab-courses" hidden><h2 class="workbench-heading orange">Rhythm &amp; course settings</h2><div id="studioPatternEffective" class="studio-source-effective" role="status" hidden></div><div class="studio-development-quick"><label title="Hard, Oni and Ura only. Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass." class="studio-route-field"><span id="studioDevelopmentLabel">Instrument bursts</span> <span id="midiRoutingDevelopmentValue">0%</span> <input type="range" id="midiRoutingDevelopment" min="0" max="100" step="5" value="0" disabled></label></div><div class="slider-field studio-master-speed">
+<section id="studio-pane-courses" class="studio-pane" role="tabpanel" aria-labelledby="studio-tab-courses" hidden><h2 class="workbench-heading orange">Rhythm &amp; course settings</h2><div id="studioPatternEffective" class="studio-source-effective" role="status" hidden></div><div class="studio-development-quick"><label class="studio-route-field" title="Maximum source-anchored pattern pockets per measure at high development strength. 1 keeps standard development. 2–3 allow longer and multiple safe pockets on Hard/Oni/Ura; Easy/Normal stay at 1. Existing notes and timing never change.">Pattern pockets / bar <select id="patternPocketsSelect" title="Maximum source-anchored pattern pockets per measure at high development strength. 1 keeps standard development. 2–3 allow longer and multiple safe pockets on Hard/Oni/Ura; Easy/Normal stay at 1. Existing notes and timing never change."><option value="1">1 · Standard</option><option value="2">2 · Expanded</option><option value="3">3 · Intensive</option></select></label><label class="studio-route-field" title="Optional maximum instantaneous rate for newly developed streams of 5+ hits. Auto preserves existing behavior. Applies independently of the global density and burst ceiling, never deletes source hits or changes the grid.">Stream rate limit <select id="streamRateSelect" title="Optional maximum instantaneous rate for newly developed streams of 5+ hits. Auto preserves existing behavior. Applies independently of the global density and burst ceiling, never deletes source hits or changes the grid."><option value="auto">Auto</option><option value="5">5 hits/s</option><option value="6">6 hits/s</option><option value="7">7 hits/s</option><option value="8">8 hits/s</option><option value="9">9 hits/s</option><option value="10">10 hits/s</option><option value="11">11 hits/s</option><option value="12">12 hits/s</option><option value="13">13 hits/s</option><option value="14">14 hits/s</option><option value="15">15 hits/s</option><option value="16">16 hits/s</option><option value="17">17 hits/s</option><option value="18">18 hits/s</option><option value="19">19 hits/s</option><option value="20">20 hits/s</option></select></label><label title="Develop short source-anchored pockets using the existing double, triple, quad and stream preferences. 0 disables this pass." class="studio-route-field"><span id="studioDevelopmentLabel">Instrument bursts</span> <span id="midiRoutingDevelopmentValue">0%</span> <input type="range" id="midiRoutingDevelopment" min="0" max="100" step="5" value="0" disabled></label></div><div class="slider-field studio-master-speed">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
                     <span>Master Speed (set all)</span>
@@ -666,31 +671,31 @@
                   <div class="slider-header-left"><span>Easy Rolls/Balloons</span><span id="lblRollsEasy" class="slider-badge">15%</span></div>
                   <button type="button" class="btn-xs" data-reset="rollsEasy" data-default="15" title="Restore this slider's default. Applies to the next build." aria-label="Reset rollsEasy">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="rollsEasyInput" aria-label="Easy Rolls/Balloons" min="0" max="100" step="5" value="15" title="Preference for fill rolls and balloons in eligible phrases."></div>
+                <div class="slider-row"><input type="range" id="rollsEasyInput" aria-label="Easy Rolls/Balloons" min="0" max="100" step="5" value="15" title="Preference for source-evidenced drum fills and balloons; Easy/Normal may compress fast repetitive grooves; Hard/Oni/Ura protect them."></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Normal Rolls/Balloons</span><span id="lblRollsNormal" class="slider-badge">35%</span></div>
                   <button type="button" class="btn-xs" data-reset="rollsNormal" data-default="35" title="Restore this slider's default. Applies to the next build." aria-label="Reset rollsNormal">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="rollsNormalInput" aria-label="Normal Rolls/Balloons" min="0" max="100" step="5" value="35" title="Preference for fill rolls and balloons in eligible phrases."></div>
+                <div class="slider-row"><input type="range" id="rollsNormalInput" aria-label="Normal Rolls/Balloons" min="0" max="100" step="5" value="35" title="Preference for source-evidenced drum fills and balloons; Easy/Normal may compress fast repetitive grooves; Hard/Oni/Ura protect them."></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Rolls/Balloons</span><span id="lblRollsHard" class="slider-badge">0%</span></div>
                   <button type="button" class="btn-xs" data-reset="rollsHard" data-default="0" title="Restore this slider's default. Applies to the next build." aria-label="Reset rollsHard">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="rollsHardInput" aria-label="Hard Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for fill rolls and balloons in eligible phrases."></div>
+                <div class="slider-row"><input type="range" id="rollsHardInput" aria-label="Hard Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for source-evidenced drum fills and balloons; Easy/Normal may compress fast repetitive grooves; Hard/Oni/Ura protect them."></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Rolls/Balloons</span><span id="lblRollsOni" class="slider-badge">0%</span></div>
                   <button type="button" class="btn-xs" data-reset="rollsOni" data-default="0" title="Restore this slider's default. Applies to the next build." aria-label="Reset rollsOni">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="rollsOniInput" aria-label="Oni Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for fill rolls and balloons in eligible phrases."></div>
+                <div class="slider-row"><input type="range" id="rollsOniInput" aria-label="Oni Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for source-evidenced drum fills and balloons; Easy/Normal may compress fast repetitive grooves; Hard/Oni/Ura protect them."></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Ura Rolls/Balloons</span><span id="lblRollsUra" class="slider-badge">0%</span></div>
                   <button type="button" class="btn-xs" data-reset="rollsUra" data-default="0" title="Restore this slider's default. Applies to the next build." aria-label="Reset rollsUra">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="rollsUraInput" aria-label="Ura Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for fill rolls and balloons in eligible phrases."></div>
+                <div class="slider-row"><input type="range" id="rollsUraInput" aria-label="Ura Rolls/Balloons" min="0" max="100" step="5" value="0" title="Preference for source-evidenced drum fills and balloons; Easy/Normal may compress fast repetitive grooves; Hard/Oni/Ura protect them."></div>
               </div></td></tr><tr><th scope="row" title="Phrase-tail recovery and sustained vocal breath">Breathing room</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Breathing Room</span><span id="lblBreathEasy" class="slider-badge">0%</span></div>
@@ -838,7 +843,7 @@
                   <button type="button" class="btn-xs" data-reset="donKatBalance" data-default="35" title="Restore this slider's default. Applies to the next build." aria-label="Reset donKatBalance">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="donKatBalanceInput" min="0" max="100" step="5" value="35" title="Bias generated pattern colors: lower favors Don, higher favors Ka. This is not a global Don/Ka ratio guarantee."></div>
-              </div></div></section><section class="studio-card "><h2 class="workbench-heading orange">Quiet passages &amp; sustains</h2><div class="studio-fields studio-two"><div class="slider-field">
+              </div><div class="slider-field"><div class="slider-header-row"><div class="slider-header-left"><span>Isolated cymbals · Ka share</span><span id="lblCymbalKa" class="slider-badge">100%</span></div><button type="button" class="btn-xs" data-reset="CymbalKa" data-default="100" title="Restore default color mapping">↺</button></div><div class="slider-row"><input type="range" id="CymbalKaInput" min="0" max="100" step="5" value="100" title="Color only cymbal-only attacks. 0% Don, 100% Ka. Coincident kick/snare/tom hits retain drum mapping."></div></div><div class="slider-field"><div class="slider-header-row"><div class="slider-header-left"><span>Unclassified MIDI drums · Ka share</span><span id="lblUnknownDrumKa" class="slider-badge">50%</span></div><button type="button" class="btn-xs" data-reset="UnknownDrumKa" data-default="50" title="Restore default color mapping">↺</button></div><div class="slider-row"><input type="range" id="UnknownDrumKaInput" min="0" max="100" step="5" value="50" title="Color MIDI drum attacks with no recognized core drum voice and an unknown pitch. Does not guess the instrument."></div></div><div class="slider-field"><div class="slider-header-row"><div class="slider-header-left"><span>Audio-detected drums · Ka share</span><span id="lblAudioFoundKa" class="slider-badge">Auto</span></div><button type="button" class="btn-xs" data-reset="AudioFoundKa" data-default="-5" title="Restore default color mapping">↺</button></div><div class="slider-row"><input type="range" id="AudioFoundKaInput" min="-5" max="100" step="5" value="-5" title="Auto keeps normal mapping. Other values color drum attacks detected from audio without MIDI drum evidence in the same cell. Does not add audio hits to strict MIDI routing."></div></div></div></section><section class="studio-card "><h2 class="workbench-heading orange">Quiet passages &amp; sustains</h2><div class="studio-fields studio-two"><div class="slider-field">
                 <div class="slider-header-row">
                   <div class="slider-header-left">
                     <span>Quiet passage simplification</span>
@@ -855,7 +860,7 @@
                     <option value="empty" title="Leave eligible quiet passages without notes.">Leave empty</option>
                   </select>
                 </label>
-              </div></div><label title="Easy, Normal and Hard only. Use real sustained MIDI notes for clearance-safe rolls; never consume other selected-source hits." class="studio-route-field">Sustain rolls <span id="midiRoutingSustainValue">0%</span> <input type="range" id="midiRoutingSustain" min="0" max="100" step="5" value="0" disabled></label></section></div></section>
+              </div></div><label title="All courses in unified Develop mode. Use actual selected MIDI note durations; never consume other selected-source attacks." class="studio-route-field">Sustain rolls <span id="midiRoutingSustainValue">0%</span> <input type="range" id="midiRoutingSustain" min="0" max="100" step="5" value="0" disabled></label><div class="slider-field"><div class="slider-header-row"><div class="slider-header-left"><span>Rolls → balloons</span><span id="lblSourceBalloonShare" class="slider-badge">0%</span></div><button type="button" class="btn-xs" data-reset="SourceBalloonShare" data-default="0" title="Reset balloon share">↺</button></div><div class="slider-row"><input type="range" id="SourceBalloonShareInput" min="0" max="100" step="5" value="0" title="Share of eligible generated sustain and fill rolls converted to balloons. Existing manual notes are unchanged."></div></div></section></div></section>
         </section>
       </div>
     </div>
@@ -893,19 +898,20 @@
   </div>
 
   <script src="/static/pattern-visuals.js?v=2"></script>
-  <script src="/static/chart-profiles.js?v=sprint15i"></script>
+  <script src="/static/chart-profiles.js?v=sprint15i-feedback56"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
   <script src="/static/editor-dialogs.js?v=sprint-a"></script>
-  <script src="/static/diagnostics.js?v=sprint15i"></script>
+  <script src="/static/diagnostics.js?v=sprint15i-feedback56"></script>
   <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
   <script src="/static/studio-builder.js?v=2"></script>
-  <script src="/static/studio-source.js?v=2"></script>
-  <script src="/static/wizard.js?v=studio-b2c-b2d"></script>
+  <script src="/static/studio-source.js?v=4"></script>
+  <script src="/static/wizard.js?v=studio-b2c-b3a-feedback56"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
   <script src="/static/build-report.js?v=doublepace-1"></script>
   <script src="/static/recovery.js?v=1"></script>
+  <script src="/static/studio-wheel-zoom.js?v=1"></script>
 </body>
 </html>

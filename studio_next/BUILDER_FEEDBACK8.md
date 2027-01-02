@@ -1,0 +1,5 @@
+# Feedback 8 — section inspector
+- Two-column source/phrasing cards occupy the inspector rather than half of its width. Controls compact; narrow layouts stack.
+- Unified sections show source focus, fidelity, pattern development and sustain controls, plus editable authorized family/individual track weights. Sparse, fingerprint-bound section/course adjustments inherit unchanged song/course settings and follow existing section geometry. No previously excluded song tracks can be authorized here; old explicit advanced scopes are preserved and not editable by this UI.
+- Section pattern controls now include stream density, pocket cap, rate ceiling and balloon share. Existing roll density, breathing room, pulse and burst speed remain. Section profile loading copies pattern values; unified source choices are adjusted explicitly.
+- Source blend, phrase awareness and handoff still inherit song/course choices; later expose these locally. Relative pitch mapping remains planned. No alignment/highway renderer edits.

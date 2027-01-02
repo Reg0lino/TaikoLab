@@ -34,8 +34,29 @@ class BuilderSourceTests(unittest.TestCase):
         self.assertIn("source_arrangement: sourceArrangement",js)
         self.assertIn("delete chartControls.studio_source_options",js)
         self.assertIn("delete controls.studio_source_options",js)
-        self.assertIn("Source-guided locked rebuild is not connected",js)
-        # The actual Customizer renderer is kept byte-for-byte from the old app.
-        self.assertEqual((STATIC/"app.js").read_bytes(),(ROOT.parent/"src/taikolab/ui/static/app.js").read_bytes())
+        self.assertIn("changes.source_arrangement=sourceArrangement",js)
+        # Only arrangement handlers may differ; compare all other Customizer code.
+        actual=(STATIC/"app.js").read_text(encoding="utf-8")
+        handoff='    }else if(key==="source_arrangement"){\n      // Source intent is an atomic staged value, not a per-field merge.\n      draft.overrides.source_arrangement=structuredClone(value);\n'
+        self.assertEqual(actual.count(handoff),1)
+        original=(ROOT.parent/"src/taikolab/ui/static/app.js").read_text(encoding="utf-8")
+        def non_arrangement_code(code):
+            import re
+            code=re.sub(r"\n/\* STUDIO_COLOR_CONTROLS_BEGIN \*/.*?/\* STUDIO_COLOR_CONTROLS_END \*/", "", code, flags=re.S)
+            for start,end in [
+                ("function midiDevelopmentControls(", "let sectionMidiDraft="),
+                ("function populateInspector()", "function applySectionHighwaySpeedOnly()"),
+                ("let sectionMidiDraft=", "function newSectionMidiDraft()"),
+                ("function paintSectionMidiRouting()", "bindMidiDevelopment(\"secMidi\""),
+                ("async function refreshSliderProfiles()", 'document.getElementById("btnDeleteSliderProfile").addEventListener('),
+            ]:
+                i=code.index(start);j=code.index(end,i)
+                code=code[:i]+code[j:]
+            code=re.sub(r'for\(const \[id,label\] of \[\["secStreamDensity".*?\n', "", code)
+            return code.replace(handoff,"").replace(
+                "if(draft.routingChanged&&draft.overrides.midi_routing&&!draft.overrides.source_arrangement){",
+                "if(draft.routingChanged&&draft.overrides.midi_routing){").replace(
+                "  if(document.getElementById(id)?.dataset.studioSourceDisabled)return;\n","")
+        self.assertEqual(non_arrangement_code(actual),non_arrangement_code(original))
 
 if __name__=="__main__":unittest.main()

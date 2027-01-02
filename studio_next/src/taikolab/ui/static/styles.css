@@ -1624,3 +1624,38 @@ body.editor-page[data-theme="taiko-dark"], body.editor-page:not([data-theme]) {
 .side-diagnostics-live>strong {color:var(--accent);font-size:12px;}
 .side-diagnostics-live .unified-diagnostics-log {height:240px;max-height:62vh;}
 .wizard-page .unified-diagnostics-log {height:150px;}
+
+/* Isolated Studio: working chart view, beside the existing arrangement card. */
+.editor-page .song-rebuild-row {grid-template-columns:minmax(0,2fr) minmax(230px,1fr) minmax(110px,auto);}
+.editor-page .studio-tja-card {min-width:110px;}
+@media(max-width:800px){.editor-page .song-rebuild-row {grid-template-columns:minmax(0,1fr);}}
+
+/* Studio: section tabs fill the inspector, with equal-width source cards. */
+.editor-page #inspectorBody{display:block;container-type:inline-size}
+.editor-page #inspectorBody .section-inspector-page:not([hidden]){max-width:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start}
+.editor-page #inspectorBody .section-inspector-patterns:not([hidden]){grid-template-columns:minmax(0,3fr) minmax(150px,1fr)}
+.editor-page #inspectorBody .inspector-group>strong{font-size:14px;font-weight:700;color:var(--workbench-blue);border-bottom:1px solid var(--border);padding-bottom:5px;margin-bottom:3px}
+.editor-page #inspectorBody .inspector-group label{font-size:12px}
+.editor-page #inspectorBody .inspector-group{gap:6px;padding:9px}
+.editor-page #inspectorBody .sec-midi-expression{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.editor-page #inspectorBody .sec-midi-expression label{display:grid;gap:3px;min-width:0}
+.editor-page #inspectorBody .sec-midi-expression input[type=range]{width:100%;max-width:230px}
+.editor-page #secMidiRows{display:grid;gap:5px;max-height:310px;overflow:auto;margin-top:6px}
+.editor-page #secMidiRows label{display:flex;flex-direction:row;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere}
+.editor-page #secMidiRows label input{flex:none}
+.editor-page #secMidiRows details>summary{color:var(--workbench-blue);font-size:13px;font-weight:650;cursor:pointer}
+.editor-page #secTraditionalMidi,.editor-page #secUnifiedSource{display:grid;gap:6px;min-width:0}
+.editor-page #inspectorBody [hidden]{display:none!important}
+@container (max-width:680px){
+ .editor-page #inspectorBody .section-inspector-page:not([hidden]){grid-template-columns:minmax(0,1fr)}
+}
+
+.editor-page #secUnifiedTracks{max-height:360px;overflow:auto;display:grid;gap:3px}
+.editor-page .sec-unified-track{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 6px;border-bottom:1px solid var(--border)}
+.editor-page .sec-unified-track>span:first-child{overflow-wrap:anywhere}
+.editor-page .sec-unified-track>span:last-child{font-variant-numeric:tabular-nums;color:var(--workbench-blue)}
+
+.editor-page .sec-unified-weight{display:flex;align-items:center;gap:5px}
+.editor-page .sec-unified-weight input[type=range]{width:clamp(70px,9vw,145px)}
+.editor-page .sec-unified-weight span{min-width:42px;text-align:right;font-size:11px}
+.editor-page #secUnifiedTracks summary{font-size:13px;color:var(--workbench-blue);font-weight:650;cursor:pointer}

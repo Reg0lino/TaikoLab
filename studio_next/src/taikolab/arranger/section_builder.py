@@ -61,6 +61,9 @@ class MeasurePlan:
     groove_double_density: float = 0.0
     groove_quad_density: float = 0.0
     groove_stream_density: float = 0.0
+    pattern_pockets_per_bar: int = 1
+    stream_rate_limit: int | None = None
+    source_balloon_share: float = 0.0
     snare_upbeat_triple_chance: float = 0.15
     groove_syncopation_variety: float = 0.25
     groove_don_kat_balance: float = 0.35
@@ -416,6 +419,10 @@ def build_measure_plans(
                 value=getattr(obj,field,None)
                 if value is not None:return value
             return default
+        sec_stream_density=rhythm_value("groove_stream_density",groove_stream_density)
+        sec_pockets=rhythm_value("pattern_pockets_per_bar",1)
+        sec_stream_rate=rhythm_value("stream_rate_limit",None)
+        sec_balloon_share=rhythm_value("source_balloon_share",0.)
         sec_rhythm_pulse=rhythm_value("rhythm_pulse_multiplier",1.)
         sec_rhythm_speed=rhythm_value("rhythm_speed_mode","auto")
         sec_burst_ceiling=rhythm_value("burst_speed_ceiling",None)
@@ -585,7 +592,8 @@ def build_measure_plans(
                 groove_phrase_cadence=sec_phrase_cadence,
                 groove_double_density=(0.0 if sec_free_timing or (s.numerator, s.denominator) != (4, 4) else sec_double_density),
                 groove_quad_density=(0.0 if sec_free_timing else sec_quad_density),
-                groove_stream_density=(0.0 if sec_free_timing else groove_stream_density),
+                groove_stream_density=(0.0 if sec_free_timing else sec_stream_density),
+                pattern_pockets_per_bar=sec_pockets,stream_rate_limit=sec_stream_rate,source_balloon_share=sec_balloon_share,
                 snare_upbeat_triple_chance=sec_snare_upbeat,
                 groove_syncopation_variety=sec_syncopation,
                 groove_don_kat_balance=sec_don_kat_balance,

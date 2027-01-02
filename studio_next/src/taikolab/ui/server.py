@@ -991,11 +991,46 @@ def create_app() -> FastAPI:
         if not (folder / "analysis.json").is_file():
             raise HTTPException(status_code=404, detail="Workspace not found.")
         try:
-            result = load_references(folder)
+            saved=folder/"overrides.json"
+            arrangement=json.loads(saved.read_text(encoding="utf-8")).get("source_arrangement") if saved.is_file() else None
+            if arrangement and arrangement.get("track_role_overrides"):
+                settings=SourceArrangementSettings.model_validate(arrangement)
+                from taikolab.arranger.midi_routing import arrangement_references
+                result=arrangement_references(folder,settings)
+            else:
+                result = load_references(folder)
         except (OSError, ValueError, KeyError, TypeError, EOFError, ImportError) as exc:
             return {"status":"unavailable","tracks":[],"message":str(exc)}
         print(f"[TaikoLab Instrument Reference] {song_id}: {len(result['tracks'])} verified aligned tracks.", flush=True)
         return result
+
+    @app.get("/api/songs/{song_id}/staged-midi-inventory")
+    def staged_midi_inventory(song_id: str):
+        from taikolab.ingest.midi_tracks import scan_midi
+        try:
+            storage_id(song_id)
+            folder = load_config().song_dir(song_id)
+            midi = next((folder / name for name in ("input.mid", "input.midi") if (folder / name).is_file()), None)
+            if midi is None:
+                raise ValueError("No staged MIDI; a full build is required.")
+            result = scan_midi(midi)
+            alignment = folder / "alignment.json"
+            analysis = folder / "analysis.json"
+            result["alignment_verified"] = False
+            if alignment.is_file() and analysis.is_file():
+                sidecar = json.loads(alignment.read_text(encoding="utf-8"))
+                cached = json.loads(analysis.read_text(encoding="utf-8"))
+                result["alignment_verified"] = bool(cached.get("alignment_id") and
+                    cached["alignment_id"] == sidecar.get("alignment_id") and
+                    result["sha256"] == sidecar.get("midi_sha256") and
+                    result["ticks_per_beat"] == sidecar.get("ticks_per_quarter"))
+            if not result["alignment_verified"]:
+                result["warnings"].append("No verified captured MIDI alignment; source-guided locked rebuild unavailable.")
+            return result
+        except ImportError as exc:
+            raise HTTPException(503, "MIDI scan requires mido.") from exc
+        except (OSError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/wizard/midi-tracks")
     def midi_tracks_api(payload: dict):

@@ -126,7 +126,15 @@
       const g=r.groove||{},m=r.section_motifs||{};
       if(r.active_recovery)log("groove",prefix+" | Breathing Room "+JSON.stringify(r.active_recovery),context);
       if(r.effective_controls)log("rebuild",prefix+" | Effective Controls "+JSON.stringify(r.effective_controls),context);
-      if(r.midi_routing)log("groove",prefix+" | MIDI Routing "+JSON.stringify(compactRoutingReport(r.midi_routing)),context);
+      if(r.midi_routing){
+        const route=r.midi_routing;
+        if(route.feedback_check)log("groove",prefix+" | Drum feedback "+JSON.stringify({...route.feedback_check,boundary_rejections:route.source_intent?.boundary_quantization_rejections}),context);
+        if(route.instrument_development){
+          const {status,strength,eligible_bars,changed,pockets,pockets_per_bar_cap,stream_rate_limit,added,retained,rejections,families}=route.instrument_development;
+          log("groove",prefix+" | Pattern development "+JSON.stringify({status,strength,eligible_bars,changed,pockets,pockets_per_bar_cap,stream_rate_limit,added,retained,rejections,families}),context);
+        }
+        log("groove",prefix+" | MIDI Routing "+JSON.stringify(compactRoutingReport(route)),context);
+      }
       if(r.roll_evidence)log("groove",prefix+" | Roll Evidence "+JSON.stringify(r.roll_evidence),context);
       if(r.extended_rolls)log("groove",prefix+" | Extended Rolls "+JSON.stringify(r.extended_rolls),context);
       if(r.roll_spacing)log("groove",prefix+" | Roll Spacing "+JSON.stringify(r.roll_spacing),context);

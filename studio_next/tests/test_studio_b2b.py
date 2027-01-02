@@ -52,8 +52,12 @@ class B2BTests(unittest.TestCase):
         self.assertEqual(assess(chart.measures,"normal")["violations"],0)
         for i in (0,1,4,5,6,7):self.assertEqual(chart.measures[i].notes,plain.measures[i].notes)
         self.assertEqual([m.start_sec for m in chart.measures],[s.start_sec for s in self.slots])
-        # Oni retains source attacks; the old sustain feature is Easy–Hard only.
-        self.assertEqual(self.build(local).build_report["midi_routing"]["sustain_rolls"]["retained"],0)
+        # Unified sustains are available on every course.
+        self.assertGreater(self.build(local).build_report["midi_routing"]["sustain_rolls"]["retained"],0)
+        self.ov.source_balloon_share=1
+        c=self.build(local)
+        self.assertTrue(c.balloon_counts)
+        self.assertTrue(any(7 in m.notes for m in c.measures))
     def test_awareness_for_every_source_family(self):
         from test_studio_b2a import ROLES
         d=self.dur

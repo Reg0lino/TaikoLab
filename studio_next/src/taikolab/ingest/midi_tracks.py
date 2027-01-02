@@ -77,6 +77,26 @@ def inventory(mid, sha256):
     }
 
 
+def apply_role_overrides(summary, overrides, expected_sha256):
+    """Reclassify verified track/channel identities without altering the MIDI."""
+    if not overrides:
+        return summary
+    from taikolab.source_intent import SourceRole
+    from typing import get_args
+    if summary["sha256"] != expected_sha256:
+        raise ValueError("Instrument assignments belong to another MIDI fingerprint. Reset or rescan assignments.")
+    roles = set(get_args(SourceRole))
+    ids = [row["id"] for row in summary["tracks"]]
+    if len(set(ids)) != len(ids) or not set(overrides) <= set(ids):
+        raise ValueError("Instrument assignments contain unavailable or ambiguous track IDs.")
+    if any(role not in roles for role in overrides.values()):
+        raise ValueError("Unknown instrument assignment.")
+    return {**summary, "tracks": [
+        {**row, "detected_role": row["role"], "role": overrides[row["id"]]}
+        if row["id"] in overrides else row for row in summary["tracks"]
+    ]}
+
+
 def scan_midi(path):
     import mido
     path = Path(path)

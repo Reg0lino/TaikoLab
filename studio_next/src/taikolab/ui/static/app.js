@@ -2057,6 +2057,18 @@ function populateChartControls(overrideValues = null) {
   const dkInp = document.getElementById("ctrlDonKatBalance");
   const dkLbl = document.getElementById("lblCtrlDonKatBalance");
   if (dkInp && dkLbl) { dkInp.value = String(dkPct); dkLbl.textContent = `${dkPct}%`; }
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  if(document.getElementById("ctrlStreamRate"))document.getElementById("ctrlStreamRate").value=String(ov.stream_rate_limit??"auto");
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  if(document.getElementById("ctrlPatternPockets"))document.getElementById("ctrlPatternPockets").value=String(ov.pattern_pockets_per_bar??1);
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  {const v=Math.round((ov.source_balloon_share??0)*100);const input=document.getElementById("ctrlSourceBalloonShare"),label=document.getElementById("lblCtrlSourceBalloonShare");if(input&&label){input.value=String(v);label.textContent=v+"%";}}
+  {const v=Math.round((ov.isolated_cymbal_ka_ratio??1.0)*100);const input=document.getElementById("ctrlCymbalKa"),label=document.getElementById("lblCtrlCymbalKa");if(input&&label){input.value=String(v);label.textContent=v<0?"Auto":v+"%";}}
+  {const v=Math.round((ov.unknown_drum_ka_ratio??0.5)*100);const input=document.getElementById("ctrlUnknownDrumKa"),label=document.getElementById("lblCtrlUnknownDrumKa");if(input&&label){input.value=String(v);label.textContent=v<0?"Auto":v+"%";}}
+  {const v=Math.round((ov.audio_found_ka_ratio??-0.05)*100);const input=document.getElementById("ctrlAudioFoundKa"),label=document.getElementById("lblCtrlAudioFoundKa");if(input&&label){input.value=String(v);label.textContent=v<0?"Auto":v+"%";}}
+/* STUDIO_COLOR_CONTROLS_END */
 
   const kusuPct = Math.round((ov.kusudama_density ?? 0.0) * 100);
   const kusuInp = document.getElementById("ctrlKusudamaDensity");
@@ -2164,6 +2176,18 @@ function applyChartControlsToOverrides(ov) {
   if (syEl) ov.groove_syncopation_variety = parseFloat(syEl.value) / 100.0;
   const dkEl = document.getElementById("ctrlDonKatBalance");
   if (dkEl) ov.groove_don_kat_balance = parseFloat(dkEl.value) / 100.0;
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  if(document.getElementById("ctrlStreamRate")){const v=document.getElementById("ctrlStreamRate").value;ov.stream_rate_limit=v==="auto"?null:Number(v);}
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  if(document.getElementById("ctrlPatternPockets"))ov.pattern_pockets_per_bar=Number(document.getElementById("ctrlPatternPockets").value);
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  if(document.getElementById("ctrlSourceBalloonShare"))ov.source_balloon_share=Number(document.getElementById("ctrlSourceBalloonShare").value)/100;
+  if(document.getElementById("ctrlCymbalKa")){const v=Number(document.getElementById("ctrlCymbalKa").value);ov.isolated_cymbal_ka_ratio=v<0?null:v/100;}
+  if(document.getElementById("ctrlUnknownDrumKa")){const v=Number(document.getElementById("ctrlUnknownDrumKa").value);ov.unknown_drum_ka_ratio=v<0?null:v/100;}
+  if(document.getElementById("ctrlAudioFoundKa")){const v=Number(document.getElementById("ctrlAudioFoundKa").value);ov.audio_found_ka_ratio=v<0?null:v/100;}
+/* STUDIO_COLOR_CONTROLS_END */
 
   const kusuEl = document.getElementById("ctrlKusudamaDensity");
   if (kusuEl) ov.kusudama_density = parseFloat(kusuEl.value) / 100.0;
@@ -3316,6 +3340,10 @@ function populateInspector() {
   setAutoRange("secGuitarMin", "lblSecGuitarMin", activeRule.guitar_min_strength, 0.17, (v) => TaikoControlUI.format("secGuitarMin", v));
   setAutoRange("secCymbalSens", "lblSecCymSens", activeRule.cymbal_sensitivity !== null && activeRule.cymbal_sensitivity !== undefined ? Math.round(activeRule.cymbal_sensitivity * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secQuietThresh", "lblSecQuietThresh", activeRule.quiet_guitar_rms_threshold, 0.05, (v) => Number(v).toFixed(2));
+  setAutoRange("secStreamDensity","lblSecStreams",activeRule.groove_stream_density==null?null:Math.round(activeRule.groove_stream_density*100),-5,v=>v+"%");
+  setAutoRange("secBalloonShare","lblSecBalloonShare",activeRule.source_balloon_share==null?null:Math.round(activeRule.source_balloon_share*100),-5,v=>v+"%");
+  document.getElementById("secPatternPockets").value=activeRule.pattern_pockets_per_bar??"";
+  document.getElementById("secStreamRate").value=activeRule.stream_rate_limit??"";
   setAutoRange("secQuadDensity", "lblSecQuads", activeRule.groove_quad_density !== null && activeRule.groove_quad_density !== undefined ? Math.round(activeRule.groove_quad_density * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secSnareUpbeat", "lblSecSnareUpbeat", activeRule.snare_upbeat_triple_chance !== null && activeRule.snare_upbeat_triple_chance !== undefined ? Math.round(activeRule.snare_upbeat_triple_chance * 100) : null, -5, (v) => `${v}%`);
   setAutoRange("secSyncopation", "lblSecSyncopation", activeRule.groove_syncopation_variety !== null && activeRule.groove_syncopation_variety !== undefined ? Math.round(activeRule.groove_syncopation_variety * 100) : null, -5, (v) => `${v}%`);
@@ -3347,7 +3375,7 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   if (!key || !profile) return showToast("Select a section profile first.");
   const diff = document.getElementById("diffSelect").value;
   let routing;
-  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);}
+  try{routing=state.data?.overrides?.source_arrangement?undefined:TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);}
   catch(error){return showToast(error.message);}
   if(routing!==undefined){
     sectionMidiDraft=structuredClone(routing);sectionMidiAdjustment=null;sectionMidiMode().value=routing?"tracks":"legacy";
@@ -3371,6 +3399,7 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   const inputs = {
     density_scale:["secDensityScale",100], groove_triple_density:["secTripleDensity",100],
     groove_double_density:["secDoubleDensity",100], groove_quad_density:["secQuadDensity",100],
+    groove_stream_density:["secStreamDensity",100],source_balloon_share:["secBalloonShare",100],pattern_pockets_per_bar:["secPatternPockets"],stream_rate_limit:["secStreamRate"],
     groove_triple_complexity:["secTripleComp",100], fill_roll_density:["secFillRollDensity",100], breathing_room:["secBreathingRoom",100], recovery_cadence:["secRecoveryCadence"],
     kusudama_density:["secKusudamaDensity",100], groove_don_kat_balance:["secDonKatBalance",100],
     snare_upbeat_triple_chance:["secSnareUpbeat",100], groove_syncopation_variety:["secSyncopation",100],
@@ -3452,6 +3481,10 @@ function buildSectionRuleFromInspector() {
     groove_triple_density: tDenRaw >= 0 ? tDenRaw / 100.0 : null,
     groove_double_density: dDenRaw >= 0 ? dDenRaw / 100.0 : null,
     groove_quad_density: qDenRaw >= 0 ? qDenRaw / 100.0 : null,
+    groove_stream_density: Number(document.getElementById("secStreamDensity").value)>=0?Number(document.getElementById("secStreamDensity").value)/100:null,
+    source_balloon_share: Number(document.getElementById("secBalloonShare").value)>=0?Number(document.getElementById("secBalloonShare").value)/100:null,
+    pattern_pockets_per_bar: Number(document.getElementById("secPatternPockets").value)||null,
+    stream_rate_limit: Number(document.getElementById("secStreamRate").value)||null,
     snare_upbeat_triple_chance: snUpRaw >= 0 ? snUpRaw / 100.0 : null,
     groove_syncopation_variety: syncRaw >= 0 ? syncRaw / 100.0 : null,
     groove_don_kat_balance: dkBalRaw >= 0 ? dkBalRaw / 100.0 : null,
@@ -3498,13 +3531,14 @@ function readInspectorIntoSelected(targetDifficulties = null) {
     for (const d of targetDifficulties) {
       const tomRule = document.getElementById("secTomControls").dataset.dirty === "1" ? TaikoTomUI.pick(rule) : TaikoTomUI.pick(sec.difficulty_rules[d] || {});
       const priorMidi=TaikoSectionMidi.courseRule(sec,d,state.data.overrides)||{};
+      const sourceAdjustment=secUnifiedDirty?readUnifiedSectionAdjustment():sec.difficulty_rules[d]?.source_adjustment||null;
       const midiRule=sectionMidiDirty?readSectionMidiRouting():{midi_routing_mode:priorMidi.midi_routing_mode||"inherit",midi_routing:priorMidi.midi_routing||null,midi_routing_adjustment:priorMidi.midi_routing_adjustment||null};
-      if (!sectionMidiDirty && midiRule.midi_routing_mode==="inherit" && Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null && rule.rhythm_pulse_multiplier==null && rule.rhythm_speed_mode==null && rule.burst_speed_ceiling==null) {
+      if (!sectionMidiDirty && !sourceAdjustment && rule.groove_stream_density==null && rule.source_balloon_share==null && rule.pattern_pockets_per_bar==null && rule.stream_rate_limit==null && midiRule.midi_routing_mode==="inherit" && Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null && rule.rhythm_pulse_multiplier==null && rule.rhythm_speed_mode==null && rule.burst_speed_ceiling==null) {
         delete sec.difficulty_rules[d];
       } else {
         const priorSource = sec.difficulty_rules[d] || sec;
         sec.difficulty_rules[d] = document.getElementById("secFollow").dataset.sourceDirty === "1"
-          ? {...rule,...tomRule,...midiRule} : {...rule,...tomRule,...midiRule, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
+          ? {...rule,...tomRule,...midiRule,source_adjustment:sourceAdjustment} : {...rule,...tomRule,...midiRule,source_adjustment:sourceAdjustment, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
       }
     }
     return;
@@ -3535,6 +3569,8 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.groove_triple_density = rule.groove_triple_density;
   sec.groove_double_density = rule.groove_double_density;
   sec.groove_quad_density = rule.groove_quad_density;
+  for(const k of ["groove_stream_density","source_balloon_share","pattern_pockets_per_bar","stream_rate_limit"])sec[k]=rule[k];
+  if(secUnifiedDirty)sec.source_adjustment=readUnifiedSectionAdjustment();
   sec.snare_upbeat_triple_chance = rule.snare_upbeat_triple_chance;
   sec.groove_syncopation_variety = rule.groove_syncopation_variety;
   sec.groove_don_kat_balance = rule.groove_don_kat_balance;
@@ -7308,19 +7344,86 @@ function combinedInstrumentTracks(tracks){
 function midiDevelopmentControls(prefix,spec,disabled){TaikoProfiles.midiDevelopmentControls(prefix,spec,disabled);}
 function bindMidiDevelopment(prefix,handler){TaikoProfiles.bindMidiDevelopment(prefix,handler);}
 
+function quickSourceContext(ov=chartBuilderDraft?.overrides||state.data?.overrides){
+  return TaikoStudioSource.quickContext(ov,instrumentReferenceData);
+}
+function paintQuickStudioSource(ov,ctx,disabled){
+  const host=document.getElementById("cbStudioSource");
+  if(!host)return;
+  host.replaceChildren();
+  const {options,route,inventory}=ctx, unified=options.engine==="unified";
+  const locked=disabled||!!options.unsupported;
+  const add=(name,values,value,tip,change,off=locked)=>{
+    const label=document.createElement("label"),select=document.createElement("select");
+    label.textContent=name+" ";select.title=tip;select.setAttribute("aria-label",name);
+    for(const [v,text] of values)select.append(new Option(text,v));
+    if(!Array.from(select.options).some(o=>o.value===value))select.append(new Option(value+" (review)",value));
+    select.value=value;select.disabled=off;
+    select.addEventListener("change",()=>change(select.value));label.append(select);host.append(label);
+  };
+  add("Arrangement engine",[["current","Current"],["unified","Source-guided"]],options.engine,
+    "Source-guided uses selected MIDI sources with the shared rhythm pattern engine.",async engine=>{
+      if(engine==="current"){
+        if(!await labConfirm("Switch arrangement engine?","Remove source-guided settings from this staged rebuild?","Switch engine"))return paintQuickMidiRouting(ov);
+        stageQuickMidiRouting(null,TaikoStudioSource.defaults());return;
+      }
+      const initial=route||quickMidiPreset("drums");
+      if(initial)stageQuickMidiRouting(initial,{...TaikoStudioSource.defaults(),engine:"unified"});
+      else paintQuickMidiRouting(ov);
+    });
+  if(options.unsupported){
+    const msg=document.createElement("div");msg.textContent=options.unsupported;host.append(msg);
+  }
+  if(unified&&!options.unsupported){
+    const active=TaikoStudioSource.activeRoles(route,inventory);
+    const change=(key,value)=>stageQuickMidiRouting(route,{...options,[key]:value});
+    add("Rhythm fidelity",[["preserve","Preserve rhythm"],["revoice","Revoice colors"],["develop","Develop patterns"]],options.fidelity,
+      "Controls whether eligible patterns can recolor or add source-anchored notes.",v=>change("fidelity",v));
+    add("Lead family",[["auto","Auto"],...active.map(r=>[r,midiFamilyLabels[r]||r])],options.lead,
+      "Preferred source family within the song selection.",v=>change("lead",v));
+    add("Other sources",[["blend","Blend selected"],["only","Priority only"],["fallback","Fallback on gaps"]],options.primary,
+      "Priority only excludes other families. Fallback permits them in gaps.",v=>change("primary",v));
+    const course=document.getElementById("diffSelect").value;
+    const choices=[["inherit","Song default"],["all","All selected"]];
+    for(const r of active){
+      const name=midiFamilyLabels[r]||r;
+      choices.push([r+":only",name+" only"],[r+":prefer",name+" preferred"]);
+      if(active.length>1)choices.push([r+":fallback",name+" first"]);
+    }
+    add(course.toUpperCase()+" source focus",choices,options.courseFocus?.[course]||"inherit",
+      "Override this course's focus; all courses rebuild together because shared source settings are staged.",v=>{
+        const focus={...(options.courseFocus||{})};
+        if(v==="inherit")delete focus[course];else focus[course]=v;
+        change("courseFocus",focus);
+      });
+  }
+  const inactive=(id,off)=>{
+    const el=document.getElementById(id);if(!el)return;
+    if(off&&!el.disabled){el.disabled=true;el.dataset.studioSourceDisabled="1";}
+    if(!off&&el.dataset.studioSourceDisabled){el.disabled=false;delete el.dataset.studioSourceDisabled;}
+  };
+  for(const id of ["ctrlCourseFollow","ctrlCoursePolicy","ctrlDefaultBlendStyle","ctrlDefaultPhrasingLead","ctrlHonorSectionSources",
+    "ctrlSelectivePhraseParts","ctrlTripleStyle","ctrlPhraseCadence","ctrlTripleRamp","ctrlSyncopation","ctrlSnareUpbeat","ctrlRecoveryCadence"])inactive(id,unified);
+  for(const id of ["ctrlCourseRolls","ctrlBreathingRoom"])inactive(id,unified&&options.fidelity!=="develop");
+  inactive("ctrlSourceBalloonShare",!unified||options.fidelity!=="develop"||locked);
+  for(const id of ["ctrlCourseDoubles","ctrlCourseTriples","ctrlCourseQuads","ctrlCourseStreams"])inactive(id,unified&&options.fidelity==="preserve");
+  inactive("ctrlPatternPockets",!unified||options.fidelity!=="develop"||locked);
+  inactive("ctrlStreamRate",!unified||options.fidelity!=="develop"||locked);
+}
 function paintQuickMidiRouting(ov){
   const panel=document.getElementById("cbMidiRows"),status=document.getElementById("cbMidiStatus");
   if(!panel||!status)return;
   const tracksOpen=panel.querySelector("details")?.open||false;
   panel.replaceChildren();
   const enabled=document.getElementById("cbMidiEnabled"),preset=document.getElementById("cbMidiPreset"),
-        blend=document.getElementById("cbMidiBlend"),data=instrumentReferenceData;
-  const spec=ov?.midi_routing;
+        blend=document.getElementById("cbMidiBlend"),ctx=quickSourceContext(ov),data=ctx.inventory;
+  const spec=ctx.route,unified=ctx.options.engine==="unified";
   enabled.checked=!!spec;blend.value=spec?.blend_mode||"simultaneous";
   const disabled=!state.data||!!state.importId||!data||!!chartBuilderDraft?.applying;
-  enabled.disabled=disabled;preset.disabled=disabled;blend.disabled=disabled;
+  paintQuickStudioSource(ov,ctx,disabled);
+  enabled.disabled=disabled||unified;preset.disabled=disabled||!!ctx.options.unsupported;blend.disabled=disabled||!!ctx.options.unsupported;
   midiDevelopmentControls("cbMidi",spec,disabled||!!(spec&&spec.sha256!==data?.sha256));
-  if(disabled){status.textContent="Verified MIDI inventory required for song-wide routing.";return;}
+  if(disabled||ctx.options.unsupported){status.textContent=ctx.options.unsupported||"Verified MIDI inventory required for song-wide routing.";return;}
   if(spec&&spec.sha256!==data.sha256){
     status.textContent="Saved routing belongs to another MIDI. Choose a routing preset or turn it off.";
     blend.disabled=true;return;
@@ -7328,7 +7431,8 @@ function paintQuickMidiRouting(ov){
   const draft=structuredClone(spec||{sha256:data.sha256,selected_ids:data.tracks.map(t=>t.id),
     role_weights:Object.fromEntries(Object.keys(midiFamilyLabels).map(r=>[r,r==="drums"?100:0])),
     track_weights:{},blend_mode:"simultaneous"});
-  status.textContent=spec?"Song-wide MIDI routing · explicit section rules take precedence.":"Legacy sources active · adjust a weight to enable MIDI routing.";
+  status.textContent=unified?"Source-guided · "+ctx.options.fidelity+" · source focus and shared pattern controls active.":spec?"Song-wide MIDI routing · explicit section rules take precedence.":"Legacy sources active · adjust a weight to enable MIDI routing.";
+  if(unified&&ctx.options.fidelity!=="develop")for(const suffix of ["Development","Phrasing","Sustain"]){const el=document.getElementById("cbMidi"+suffix);if(el)el.disabled=true;}
   const commit=()=>stageQuickMidiRouting(draft);
   const control=(value,change,title)=>{
     const wrap=document.createElement("span"),input=document.createElement("input"),n=document.createElement("span");
@@ -7354,20 +7458,29 @@ function paintQuickMidiRouting(ov){
   for(const t of data.tracks)detail.append(line(instrumentReferenceLabel(t),[t],draft.track_weights[t.id]??100,v=>draft.track_weights[t.id]=v,"Individual track inclusion before family weighting. 0 excludes this track."));
   panel.append(detail);
 }
-function stageQuickMidiRouting(spec){
+function stageQuickMidiRouting(spec,options=null){
+  const current=chartBuilderDraft?.overrides||state.data?.overrides;
+  const ctx=quickSourceContext(current),opts=options||ctx.options;
+  let arrangement;
+  try{
+    if(ctx.options.unsupported)throw Error(ctx.options.unsupported);
+    if(opts.engine==="unified"&&!spec)throw Error("Choose the Current engine to turn off source-guided routing.");
+    arrangement=TaikoStudioSource.quickCompile(spec,instrumentReferenceData,opts,current);
+  }catch(error){showToast(error.message);paintQuickMidiRouting(current);return;}
   const draft=beginChartBuilderDraft();
   if(!draft||draft.applying)return;
   setChartBuilderLiveEnabled(false);
+  draft.overrides.source_arrangement=arrangement;
   draft.overrides.midi_routing=structuredClone(spec);draft.routingChanged=true;draft.arrangementChanged=true;
   paintQuickMidiRouting(draft.overrides);invalidateChartBuilderPreview();
-  updateChartBuilderStatus("Song-wide MIDI source changes staged — all existing courses will rebuild.");
+  updateChartBuilderStatus("Song-wide source changes staged — all existing courses will rebuild.");
 }
 function quickMidiPreset(value){
-  try{return TaikoProfiles.midiPreset(value,instrumentReferenceData);}
+  try{return TaikoProfiles.midiPreset(value,quickSourceContext().inventory);}
   catch(error){showToast(error.message);return undefined;}
 }
 bindMidiDevelopment("cbMidi",(field,value)=>{
-  const spec=structuredClone((chartBuilderDraft?.overrides||state.data?.overrides)?.midi_routing||quickMidiPreset("drums"));
+  const spec=structuredClone(quickSourceContext().route||quickMidiPreset("drums"));
   if(!spec)return;spec[field]=value;stageQuickMidiRouting(spec);
 });
 document.getElementById("cbMidiEnabled").addEventListener("change",e=>{
@@ -7381,12 +7494,117 @@ document.getElementById("cbMidiPreset").addEventListener("change",e=>{
   if(spec!==undefined)stageQuickMidiRouting(spec);
 });
 document.getElementById("cbMidiBlend").addEventListener("change",e=>{
-  const spec=structuredClone((chartBuilderDraft?.overrides||state.data?.overrides)?.midi_routing||quickMidiPreset("drums"));
+  const spec=structuredClone(quickSourceContext().route||quickMidiPreset("drums"));
   if(!spec)return;spec.blend_mode=e.target.value;stageQuickMidiRouting(spec);
 });
 
 let sectionMidiDraft=null, sectionMidiAdjustment=null, sectionMidiInherited=null;
 let sectionMidiDirty=false, sectionMidiKey="", sectionMidiOwner=null;
+let secUnifiedDirty=false,secUnifiedWeights={role_weights:{},track_weights:{}};
+const unifiedSectionFields=["secUnifiedFocus","secUnifiedFidelity","secUnifiedDevelopment","secUnifiedSustain"];
+function readUnifiedSectionAdjustment(){
+  const arrangement=state.data?.overrides?.source_arrangement;
+  if(!arrangement)return null;
+  const [focus,fidelity,development,sustain]=unifiedSectionFields.map(id=>document.getElementById(id).value);
+  const a={expected_source_sha256:arrangement.song.authorization.midi.sha256};
+  if(focus){
+    const [role,policy]=focus.split(":");
+    a.primary_roles=focus==="all"||policy==="prefer"?[]:[role];
+    a.lead_roles=focus==="all"?[]:[role];
+    a.fallback=policy==="fallback"?"when_primary_absent":"never";
+  }
+  for(const [field,key] of [["role_weights","role"],["track_weights","track_id"]]){
+    const entries=Object.entries(secUnifiedWeights[field]);
+    if(entries.length)a[field]=entries.map(([id,percent])=>({[key]:id,percent}));
+  }
+  if(fidelity)a.fidelity=fidelity;
+  if(development!=="")a.development_strength=Number(development);
+  if(sustain!=="")a.sustain_rolls=Number(sustain);
+  if((Number(development)>0||Number(sustain)>0)&&fidelity!=="develop")
+    a.fidelity="develop";
+  return Object.keys(a).length>1?a:null;
+}
+function paintUnifiedSection(reset=false){
+  const ov=state.data?.overrides,arr=ov?.source_arrangement,sec=ov?.sections?.[state.selectedSectionIdx];
+  const isUnified=!!arr;
+  document.getElementById("secUnifiedSource").hidden=!isUnified;
+  document.getElementById("secTraditionalMidi").hidden=isUnified;
+  document.getElementById("secAggregateSources").hidden=isUnified;
+  document.getElementById("secUnifiedTracks").hidden=!isUnified;
+  if(!isUnified)return false;
+  const diff=document.getElementById("diffSelect").value,song=arr.song;
+  const local=sec?.difficulty_rules?.[diff]?.source_adjustment;
+  const external=(arr.sections||[]).some(x=>x.section_index===state.selectedSectionIdx);
+  const unsupported=!!local&&Object.entries(local).some(([k,v])=>v!=null&&!["expected_source_sha256","primary_roles","lead_roles","fallback","fidelity","development_strength","sustain_rolls","role_weights","track_weights"].includes(k));
+  const active=(song.authorization.roles||[]).filter(r=>(song.role_weights||[]).find(w=>w.role===r)?.percent!==0);
+  if(reset){
+    secUnifiedWeights={role_weights:Object.fromEntries((local?.role_weights||[]).map(w=>[w.role,w.percent])),
+      track_weights:Object.fromEntries((local?.track_weights||[]).map(w=>[w.track_id,w.percent]))};
+    const select=document.getElementById("secUnifiedFocus");
+    select.replaceChildren(new Option("Inherit course",""),new Option("All authorized sources","all"));
+    for(const role of active){
+      const label=midiFamilyLabels[role]||role;
+      for(const [policy,title] of [["only","only"],["prefer","preferred on collisions"],["fallback","first; fallback on silence"]]){
+        if(policy==="fallback"&&active.length<2)continue;
+        select.add(new Option(label+" · "+title,role+":"+policy));
+      }
+    }
+    const p=local?.primary_roles,l=local?.lead_roles;
+    const focus=p==null?"":p.length===0?(l?.length?l[0]+":prefer":"all"):p[0]+(local.fallback==="when_primary_absent"?":fallback":":only");
+    select.value=focus;
+    document.getElementById("secUnifiedFidelity").value=local?.fidelity||"";
+    for(const [id,key] of [["secUnifiedDevelopment","development_strength"],["secUnifiedSustain","sustain_rolls"]]){
+      const el=document.getElementById(id),v=local?.[key];
+      if(v!=null&&!Array.from(el.options).some(o=>o.value===String(v)))el.add(new Option(v+"%",String(v)));
+      el.value=v==null?"":String(v);
+    }
+  }
+  const course=arr.course_rules?.[diff]?.adjustment;
+  const disabled=!sec||!!state.importId||external||unsupported||!song.authorization.midi;
+  const tracks=document.getElementById("secUnifiedTracks");
+  const tracksOpen=tracks.querySelector("details")?.open||false;
+  tracks.replaceChildren();
+  const ids=song.authorization.midi?.track_ids||[];
+  const inventory=instrumentReferenceData;
+  const renderWeight=(parent,field,key,title,inherited)=>{
+    const row=document.createElement("div");row.className="sec-unified-track";
+    const label=document.createElement("label"),slider=document.createElement("input"),value=document.createElement("span"),reset=document.createElement("button");
+    label.textContent=title;slider.type="range";slider.min=0;slider.max=100;slider.step=5;
+    slider.title=title+" inclusion for this section; zero excludes the source.";slider.setAttribute("aria-label",slider.title);
+    slider.value=secUnifiedWeights[field][key]??inherited;slider.disabled=disabled;
+    value.textContent=slider.value+"%"+(Object.hasOwn(secUnifiedWeights[field],key)?" *":"");
+    reset.textContent="↺";reset.type="button";reset.title="Inherit song/course weight";reset.disabled=disabled||!Object.hasOwn(secUnifiedWeights[field],key);
+    slider.addEventListener("input",()=>{value.textContent=slider.value+"%";});
+    slider.addEventListener("change",()=>{secUnifiedWeights[field][key]=Number(slider.value);secUnifiedDirty=true;value.textContent=slider.value+"% *";reset.disabled=false;});
+    reset.addEventListener("click",()=>{delete secUnifiedWeights[field][key];secUnifiedDirty=true;paintUnifiedSection();});
+    const controls=document.createElement("div");controls.className="sec-unified-weight";controls.append(slider,value,reset);row.append(label,controls);parent.append(row);
+  };
+  for(const role of song.authorization.roles||[]){
+    const inherited=(course?.role_weights||[]).find(w=>w.role===role)?.percent??(song.role_weights||[]).find(w=>w.role===role)?.percent??100;
+    renderWeight(tracks,"role_weights",role,midiFamilyLabels[role]||role,inherited);
+  }
+  const details=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Individual authorized MIDI tracks";details.open=tracksOpen;details.append(summary);
+  for(const t of (inventory?.sha256===song.authorization.midi?.sha256?inventory.tracks:[])){
+    if(!ids.includes(t.id))continue;
+    const inherited=(course?.track_weights||[]).find(w=>w.track_id===t.id)?.percent??(song.track_weights||[]).find(w=>w.track_id===t.id)?.percent??100;
+    renderWeight(details,"track_weights",t.id,t.name||t.id,inherited);
+  }
+  if(details.children.length>1)tracks.append(details);
+  if(!tracks.children.length)tracks.textContent="Verified MIDI inventory not available.";
+  for(const id of unifiedSectionFields)document.getElementById(id).disabled=disabled;
+  const effective=course?.primary_roles?.length?course.primary_roles.join(", "):song.primary_roles?.length?song.primary_roles.join(", "):"all authorized families";
+  document.getElementById("secUnifiedSummary").textContent=external||unsupported?"Existing advanced source scope — retained, not editable here.":("Course focus: "+effective+" · Authorized: "+active.join(", ")+(secUnifiedDirty?" · Staged: Rebuild Section to apply.":""));
+  return true;
+}
+for(const id of unifiedSectionFields)document.getElementById(id).addEventListener("change",()=>{
+  const f=document.getElementById("secUnifiedFidelity");
+  if(f.value==="preserve"||f.value==="revoice"){
+    if(id==="secUnifiedFidelity"){document.getElementById("secUnifiedDevelopment").value="";document.getElementById("secUnifiedSustain").value="";}
+    else if(id==="secUnifiedDevelopment"||id==="secUnifiedSustain")f.value="develop";
+  }
+  secUnifiedDirty=true;paintUnifiedSection();
+});
+
 const sectionMidiMode=()=>document.getElementById("secMidiMode");
 function sectionMidiContext(){
   const overrides=state.data?.overrides;
@@ -7398,8 +7616,9 @@ function populateSectionMidiRouting(force=false){
   const mode=sectionMidiMode();if(!mode)return;
   const {sec,diff,local,global}=sectionMidiContext();
   const key=(state.songId||"")+":"+state.selectedSectionIdx+":"+diff;
-  if(sectionMidiDirty&&sectionMidiKey===key&&sectionMidiOwner===sec){paintSectionMidiRouting();return;}
-  sectionMidiKey=key;sectionMidiOwner=sec;sectionMidiDirty=false;
+  if((sectionMidiDirty||secUnifiedDirty)&&sectionMidiKey===key&&sectionMidiOwner===sec){paintSectionMidiRouting();return;}
+  sectionMidiKey=key;sectionMidiOwner=sec;sectionMidiDirty=false;secUnifiedDirty=false;
+  if(paintUnifiedSection(true)){sectionMidiDraft=null;sectionMidiAdjustment=null;sectionMidiInherited=null;mode.value="inherit";return;}
   mode.disabled=!sec||!!state.importId;
   mode.value=local?.midi_routing_mode||"inherit";
   sectionMidiAdjustment=local?.midi_routing_adjustment?structuredClone(local.midi_routing_adjustment):null;
@@ -7442,6 +7661,7 @@ function setSectionMidiValue(field,value,key=null){
   document.getElementById("secMidiStatus").textContent="Routing changes staged · Rebuild Section to apply.";
 }
 function paintSectionMidiRouting(){
+  if(paintUnifiedSection())return;
   const mode=sectionMidiMode(),data=instrumentReferenceData;
   if(!mode)return;
   const panel=document.getElementById("secMidiRows"),status=document.getElementById("secMidiStatus");
@@ -8060,6 +8280,7 @@ document.addEventListener("taiko-hori-change", () => {
 });
 
 function stageChartControl(id) {
+  if(document.getElementById(id)?.dataset.studioSourceDisabled)return;
   const draft = beginChartBuilderDraft();
   if (!draft || draft.applying) {
     if (!draft) populateChartControls();
@@ -8079,6 +8300,18 @@ function stageChartControl(id) {
       ctrlCourseQuads:"groove_quad_density_by_course", ctrlCourseStreams:"groove_stream_density_by_course", ctrlPhraseCadence:"groove_phrase_cadence",
       ctrlSnareUpbeat:"snare_upbeat_triple_chance", ctrlSyncopation:"groove_syncopation_variety",
       ctrlDonKatBalance:"groove_don_kat_balance", ctrlKusudamaDensity:"kusudama_density",
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+      ctrlStreamRate:"stream_rate_limit",
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+      ctrlPatternPockets:"pattern_pockets_per_bar",
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+      ctrlSourceBalloonShare:"source_balloon_share",
+      ctrlCymbalKa:"isolated_cymbal_ka_ratio",
+      ctrlUnknownDrumKa:"unknown_drum_ka_ratio",
+      ctrlAudioFoundKa:"audio_found_ka_ratio",
+/* STUDIO_COLOR_CONTROLS_END */
       ctrlTripleComp:"groove_triple_complexity_by_course", ctrlTripleMaxBpm:"groove_triple_max_bpm",
       ctrlTripleRamp:"groove_triple_ramp", ctrlTripleMaxHits:"groove_triple_max_hits",
       ctrlTripleStyle:"groove_triple_style", ctrlSectionVariety:"section_phrase_variety",
@@ -8161,7 +8394,7 @@ function studioRebuildSummary(draft,difficulties=null){
 }
 
 async function requestChartBuilder(draft, difficulties, keepManualEdits, recovery) {
-  if(draft.routingChanged&&draft.overrides.midi_routing){
+  if(draft.routingChanged&&draft.overrides.midi_routing&&!draft.overrides.source_arrangement){
     const route=draft.overrides.midi_routing,data=instrumentReferenceData;
     if(!data||route.sha256!==data.sha256||!data.tracks.some(t=>route.selected_ids.includes(t.id)&&(route.role_weights[t.role]??100)>0&&(route.track_weights[t.id]??100)>0))
       throw Error("Select at least one verified MIDI track with non-zero weight.");
@@ -8546,6 +8779,18 @@ bindSliderPair("ctrlCourseStreams", "lblCtrlStreams", (v) => `${Math.round(v)}%`
 bindSliderPair("ctrlSnareUpbeat", "lblCtrlSnareUpbeat", (v) => `${Math.round(v)}%`, 15, "btnResetCtrlSnareUpbeat");
 bindSliderPair("ctrlSyncopation", "lblCtrlSyncopation", (v) => `${Math.round(v)}%`, 25, "btnResetCtrlSyncopation");
 bindSliderPair("ctrlDonKatBalance", "lblCtrlDonKatBalance", (v) => `${Math.round(v)}%`, 35, "btnResetCtrlDonKatBalance");
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+document.getElementById("ctrlStreamRate")?.addEventListener("change",()=>stageChartControl("ctrlStreamRate"));
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+document.getElementById("ctrlPatternPockets")?.addEventListener("change",()=>stageChartControl("ctrlPatternPockets"));
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+bindSliderPair("ctrlSourceBalloonShare","lblCtrlSourceBalloonShare",v=>v+"%",0,"btnResetCtrlSourceBalloonShare");
+bindSliderPair("ctrlCymbalKa","lblCtrlCymbalKa",v=>v<0?"Auto":v+"%",100,"btnResetCtrlCymbalKa");
+bindSliderPair("ctrlUnknownDrumKa","lblCtrlUnknownDrumKa",v=>v<0?"Auto":v+"%",50,"btnResetCtrlUnknownDrumKa");
+bindSliderPair("ctrlAudioFoundKa","lblCtrlAudioFoundKa",v=>v<0?"Auto":v+"%",-5,"btnResetCtrlAudioFoundKa");
+/* STUDIO_COLOR_CONTROLS_END */
 bindSliderPair(
   "ctrlKusudamaDensity",
   "lblCtrlKusudama",
@@ -8595,7 +8840,7 @@ async function refreshSliderProfiles() {
   cachedProfileInfo = data.builtin_profile_info || {};
   for (const [id, host] of [["sliderProfileSelect","rebuilderProfileDetails"],["secProfileSelect","secProfileDetails"]]) {
     TaikoProfiles.populate(document.getElementById(id), cachedBuiltinProfiles, cachedSliderProfiles,
-      cachedProfileInfo);
+      cachedProfileInfo,"-- Choose Profile --",id==="sliderProfileSelect");
     renderProfileDetails(id, host);
   }
 }
@@ -8604,6 +8849,7 @@ document.getElementById("secProfileSelect").addEventListener("change", () =>
 document.getElementById("diffSelect").addEventListener("change", () => {
   renderProfileDetails("sliderProfileSelect","rebuilderProfileDetails");
   renderProfileDetails("secProfileSelect","secProfileDetails");
+  paintQuickMidiRouting(chartBuilderDraft?.overrides||state.data?.overrides);
 });
 document.getElementById("sliderProfileSelect").addEventListener("change", (e) => {
   const key = e.target.value;
@@ -8611,9 +8857,19 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
   const name = TaikoProfiles.title(key);
   const profile = selectedProfile(key);
   if (!key || !profile || !state.data) return;
-  let routing;
-  try{routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);}
-  catch(error){showToast(error.message);return;}
+  let routing,arrangement;
+  const current=chartBuilderDraft?.overrides||state.data?.overrides;
+  const ctx=quickSourceContext(current);
+  const studio=TaikoProfiles.studioRecipe(key,cachedProfileInfo,profile);
+  try{
+    if(ctx.options.unsupported)throw Error(ctx.options.unsupported);
+    const opts=studio?{...TaikoStudioSource.defaults(),...studio,engine:"unified",
+      roleOverrides:ctx.options.roleOverrides,roleOverrideSha:ctx.options.roleOverrideSha}:TaikoStudioSource.defaults();
+    const inventory=TaikoStudioSource.effectiveInventory(instrumentReferenceData,opts,{strict:true});
+    routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,inventory,profile,true);
+    if(!studio&&current.source_arrangement&&routing===undefined)routing=null;
+    arrangement=TaikoStudioSource.quickCompile(routing,inventory,opts,current);
+  }catch(error){showToast(error.message);return;}
   const draft = beginChartBuilderDraft();
   if (!draft || draft.applying) return;
   // Choosing a profile is a staging operation, even if Live preview was on.
@@ -8633,11 +8889,29 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     "selective_phrase_parts", "groove_triple_style", "groove_phrase_cadence",
     "groove_quad_density_by_course", "groove_stream_density_by_course", "snare_upbeat_triple_chance", "groove_syncopation_variety",
     "groove_don_kat_balance", "kusudama_density", "difficulty_overrides", "hori_overrides",
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+    "stream_rate_limit",
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+    "pattern_pockets_per_bar",
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+    "isolated_cymbal_ka_ratio","unknown_drum_ka_ratio","audio_found_ka_ratio","source_balloon_share",
+/* STUDIO_COLOR_CONTROLS_END */
   ];
   Object.assign(draft.overrides,TaikoTomUI.defaults);
   draft.overrides.breathing_room_by_course = {};
   draft.overrides.recovery_cadence_by_course = {};
   draft.overrides.hihat_mode = "legacy";
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  draft.overrides.stream_rate_limit=null;
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  draft.overrides.pattern_pockets_per_bar=null;
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+  draft.overrides.source_balloon_share=0;draft.overrides.isolated_cymbal_ka_ratio=null;draft.overrides.unknown_drum_ka_ratio=null;draft.overrides.audio_found_ka_ratio=null;
+/* STUDIO_COLOR_CONTROLS_END */
   draft.overrides.groove_stream_density_by_course = {}; // Older profiles explicitly reset the new preference.
   for(const k of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling"])draft.overrides[k]=null;
   if (starter) {
@@ -8659,7 +8933,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     const factors=TaikoProfiles.isBuiltin(key)?{easy:.70,normal:.82,hard:.93,oni:1,ura:1}:{easy:1,normal:1,hard:1,oni:1,ura:1};
     draft.overrides.target_highway_speed_by_course=Object.fromEntries(Object.entries(factors).map(([d,f])=>[d,Math.round(Math.max(70,Math.min(280,master*f)))]));
   }
-  if(routing!==undefined){draft.overrides.midi_routing=routing;draft.routingChanged=true;}
+  if(routing!==undefined||studio){draft.overrides.source_arrangement=arrangement;draft.overrides.midi_routing=routing;draft.routingChanged=true;}
   if (Object.hasOwn(profile, "hori_overrides")) draft.horiChanged = true;
   draft.arrangementChanged = true;
   populateChartControls(draft.overrides);
@@ -8680,7 +8954,11 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
   delete payload.custom_downbeats;
   delete payload.barline_times;
   try{
-    const {recipe,broadened}=TaikoProfiles.recipeForRoute(payload.midi_routing,instrumentReferenceData);
+    const ctx=quickSourceContext(payload);
+    if(ctx.options.unsupported)throw Error(ctx.options.unsupported);
+    const {recipe,broadened}=TaikoProfiles.recipeForRoute(ctx.route,ctx.inventory);
+    payload.studio_source_recipe=ctx.options.engine==="unified"?{fidelity:ctx.options.fidelity,lead:ctx.options.lead,primary:ctx.options.primary,courseFocus:ctx.options.courseFocus||{}}:null;
+    delete payload.source_arrangement;
     if(broadened&&!await labConfirm("Save portable routing?","Family weights and routing controls will be saved. Individual track selections and track weights remain specific to this song; loading the profile will select all matching tracks.","Save family profile"))return;
     delete payload.midi_routing;
     payload.midi_routing_recipe=recipe;
@@ -9324,6 +9602,7 @@ document.querySelectorAll(".sec-speed-preset").forEach((btn) => {
 document.getElementById("secDensityScale")?.addEventListener("input", (e) => {
   document.getElementById("lblSecDensityScale").textContent = `${Math.round(Number(e.target.value))}%`;
 });
+for(const [id,label] of [["secStreamDensity","lblSecStreams"],["secBalloonShare","lblSecBalloonShare"]])document.getElementById(id)?.addEventListener("input",e=>{document.getElementById(label).textContent=Number(e.target.value)<0?"Auto":e.target.value+"%";});
 document.getElementById("secBreathingRoom")?.addEventListener("input", e=>{
   document.getElementById("lblSecBreath").textContent=Number(e.target.value)<0?"Auto":e.target.value+"%";
 });
@@ -11013,6 +11292,15 @@ function consumeArrangementStudioHandoff(){
   const scalar=new Set([
     "target_highway_speed","big_note_threshold","quiet_guitar_rms_threshold","quiet_guitar_behavior",
     "groove_phrase_cadence","snare_upbeat_triple_chance","groove_syncopation_variety","groove_don_kat_balance",
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+    "stream_rate_limit",
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+    "pattern_pockets_per_bar",
+/* STUDIO_COLOR_CONTROLS_END */
+/* STUDIO_COLOR_CONTROLS_BEGIN */
+    "isolated_cymbal_ka_ratio","unknown_drum_ka_ratio","audio_found_ka_ratio","source_balloon_share",
+/* STUDIO_COLOR_CONTROLS_END */
     "kusudama_density","groove_triple_ramp","groove_triple_style","groove_triple_max_hits","groove_triple_max_bpm",
     "rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling",
     "section_phrase_variety","enable_big_notes","fold_blasts_to_rolls","ride_cymbal_mode","hihat_mode",
@@ -11025,6 +11313,9 @@ function consumeArrangementStudioHandoff(){
   for(const [key,value] of Object.entries(handoff.changes||{})){
     if(key==="midi_routing"){
       draft.overrides.midi_routing=value;
+    }else if(key==="source_arrangement"){
+      // Source intent is an atomic staged value, not a per-field merge.
+      draft.overrides.source_arrangement=structuredClone(value);
     }else if(key==="hori_overrides"){
       draft.overrides.hori_overrides=value;
       draft.horiChanged=true;

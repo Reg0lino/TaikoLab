@@ -60,7 +60,8 @@ class StudioIsolationTests(unittest.TestCase):
         self.assertEqual(Path(cfg.settings.workspace_dir),root/"workspace")
         self.assertEqual(Path(cfg.settings.opentaiko_songs_dir),root/"exports/Songs")
         static=root/"src/taikolab/ui/static"
-        self.assertEqual((static/"app.js").read_bytes(),(root.parent/"src/taikolab/ui/static/app.js").read_bytes())
+        from test_studio_b2c import BuilderSourceTests
+        BuilderSourceTests().test_builder_contract_and_original_renderer()
         html=(static/"index.html").read_text(encoding="utf-8")
         for id in ("laneZoom","waveZoom","taikoCanvas","laneContextMenu","hitVol","studioCopyWorkspace"):
             self.assertIn(f'id="{id}"',html)

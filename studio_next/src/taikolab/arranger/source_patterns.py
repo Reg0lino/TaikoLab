@@ -49,7 +49,7 @@ def _switches(pattern):
     return sum(a != b for a,b in zip(pattern, pattern[1:]))
 
 
-def choose_pattern(original, fixed, complexity, balance, intervals):
+def choose_pattern(original, fixed, complexity, balance, intervals, *, variation_key=None):
     """Score fitting templates, preserving hard anchors and fast-switch limits.
 
     Balance is a soft preference, not a target ratio. No synthetic colors on
@@ -76,7 +76,14 @@ def choose_pattern(original, fixed, complexity, balance, intervals):
             continue
         candidates.append(pattern)
     # Prefer fidelity on exact ties. Same inputs -> same voicing.
-    return min(candidates, key=lambda p: (round(score(p), 10), p != original, p))
+    ranked=sorted(set(candidates),key=lambda p:(round(score(p),10),p!=original,p))
+    if variation_key is not None and complexity>=.35:
+        # The best-fitting patterns stay eligible; deterministic nearby choices
+        # avoid identical fills while all original fast-switch guards hold.
+        margin=.12*complexity
+        tied=[p for p in ranked if score(p)<=score(ranked[0])+margin+1e-9]
+        return tied[int(variation_key)%len(tied)]
+    return ranked[0]
 
 
 def _family(length):

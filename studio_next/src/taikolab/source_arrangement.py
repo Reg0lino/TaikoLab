@@ -1,7 +1,7 @@
 """Persisted opt-in source arrangement, independent of portable chart profiles."""
 from typing import Literal
 from pydantic import Field, model_validator
-from taikolab.source_intent import SourceIntentV1, Percent, _IntentValue
+from taikolab.source_intent import SourceIntentV1, Percent, SourceRole, TrackID, _IntentValue
 from taikolab.source_intent_resolver import SourceScopeRule, resolve_source_scope
 
 CourseName=Literal["easy","normal","hard","oni","ura"]
@@ -25,6 +25,8 @@ class SectionIntentSettings(_IntentValue):
 class SourceArrangementSettings(_IntentValue):
     schema_version: Literal["1.0"]="1.0"
     song: SourceIntentV1
+    # Song-wide track classification, tied to the exact song MIDI fingerprint.
+    track_role_overrides: dict[TrackID, SourceRole] = Field(default_factory=dict, max_length=512)
     course_rules: dict[CourseName,SourceScopeRule] = Field(default_factory=dict)
     sections: tuple[SectionIntentSettings,...] = ()
     development_strength: Percent = 0
@@ -36,6 +38,8 @@ class SourceArrangementSettings(_IntentValue):
 
     @model_validator(mode="after")
     def unique_sections(self):
+        if self.track_role_overrides and self.song.authorization.midi is None:
+            raise ValueError("Instrument assignments require an exact song MIDI fingerprint.")
         if len({s.section_index for s in self.sections})!=len(self.sections):
             raise ValueError("Duplicate section intent bindings.")
         return self
@@ -50,10 +54,21 @@ def saved_build_inputs(overrides,difficulty,rule_difficulty=None):
     from taikolab.arranger.source_scope import CourseSourceScopes, SectionSourceScope
     settings=SourceArrangementSettings.model_validate(overrides.source_arrangement.model_dump())
     alias=rule_difficulty or difficulty
+    bindings={s.section_index:SectionSourceScope(section_index=s.section_index,start_sec=s.start_sec,end_sec=s.end_sec,
+        shared=s.shared,course=_course_value(s.by_course,difficulty,alias)) for s in settings.sections}
+    for i,sec in enumerate(overrides.sections):
+        rule=sec.difficulty_rules.get(difficulty) or sec.difficulty_rules.get(alias)
+        local=getattr(rule,"source_adjustment",None)
+        shared=getattr(sec,"source_adjustment",None)
+        if local is None and shared is None:continue
+        if i in bindings:
+            raise ValueError("Section has an existing advanced source scope; resolve it before applying a new local adjustment.")
+        bindings[i]=SectionSourceScope(section_index=i,start_sec=sec.start_sec,end_sec=sec.end_sec,
+            shared=SourceScopeRule(mode="adjust",adjustment=shared) if shared else None,
+            course=SourceScopeRule(mode="adjust",adjustment=local) if local else None)
     scopes=CourseSourceScopes(
         course=_course_value(settings.course_rules,difficulty,alias),
-        sections=tuple(SectionSourceScope(section_index=s.section_index,start_sec=s.start_sec,end_sec=s.end_sec,
-            shared=s.shared,course=_course_value(s.by_course,difficulty,alias)) for s in settings.sections),
+        sections=tuple(bindings.values()),
         honor_section_sources=_course_value(settings.honor_section_sources,difficulty,alias,True))
     strength=_course_value(settings.strength_by_course,difficulty,alias,settings.development_strength)
     # A global strength does not force a preserve/revoice course to develop.
@@ -75,6 +90,9 @@ def preflight_new_song(settings,scan):
         raise ValueError("New song source arrangement cannot bind old section timing; use the Customizer after alignment.")
     if scan["midi_type"]==2:
         raise ValueError("Source arrangement requires a MIDI with a shared timeline.")
+    from taikolab.ingest.midi_tracks import apply_role_overrides
+    if settings.track_role_overrides:
+        scan=apply_role_overrides(scan,settings.track_role_overrides,settings.song.authorization.midi.sha256)
     inventory=SourceInventory(sha256=scan["sha256"],tracks=tuple(
         InventoryTrack(track_id=r["id"],role=r["role"]) for r in scan["tracks"]))
     for course in COURSES:

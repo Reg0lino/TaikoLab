@@ -5,19 +5,21 @@
   const isBuiltin = name => name.startsWith(prefix);
   const title = name => isBuiltin(name) ? name.slice(prefix.length) : name;
   const resolve = (key, builtins, saved) => isBuiltin(key) ? builtins[title(key)] : saved[key];
-  function populate(select, builtins, saved, info, placeholder = "-- Choose Profile --") {
+  function populate(select, builtins, saved, info, placeholder = "-- Choose Profile --", includeStudio = false) {
     const prev = select.value;
     select.replaceChildren(new Option(placeholder, ""));
     for (const [label, names, builtin] of [
-      ["Production profiles", Object.keys(builtins).filter(n => info[n] && !n.startsWith("Rhythm Test - ") && !n.startsWith("MIDI Test - ")), true],
+      ["Source-guided experiments", includeStudio?Object.keys(builtins).filter(n=>info[n]?.studio_source_recipe):[], true],
+      ["Production profiles", Object.keys(builtins).filter(n => info[n] && !info[n].studio_source_recipe && !n.startsWith("Rhythm Test - ") && !n.startsWith("MIDI Test - ")), true],
       ["MIDI test profiles", Object.keys(builtins).filter(n => n.startsWith("MIDI Test - ")), true],
       ["Rhythm test profiles", Object.keys(builtins).filter(n => n.startsWith("Rhythm Test - ")), true],
-      ["My saved profiles", Object.keys(saved).sort(), false],
+      ["My saved profiles", Object.keys(saved).filter(n=>includeStudio||!saved[n]?.studio_source_recipe).sort(), false],
     ]) {
-      if (!names.length) continue;
+      const visible=names.filter(n=>!builtin||!info[n]?.archived);
+      if (!visible.length) continue;
       const group = document.createElement("optgroup");
       group.label = label;
-      for (const name of names) {
+      for (const name of visible) {
         const option = new Option(name, builtin ? prefix + name : name);
         option.title = info[name]?.description || "";
         group.append(option);
@@ -33,6 +35,12 @@
     const desc = document.createElement("div");
     desc.textContent = meta?.description || "Saved slider settings. Load or stage to inspect the values.";
     host.append(desc);
+    const studio=studioRecipe(key,info,profile);
+    if(studio){
+      const row=document.createElement("div");row.className="profile-stats";
+      row.textContent="Source-guided · "+studio.fidelity+" · "+studio.lead+" / "+studio.primary+Object.entries(studio.courseFocus||{}).map(([c,v])=>" · "+c.toUpperCase()+": "+v).join("");
+      host.append(row);
+    }
     const recipe=profileRecipe(key,info,profile);
     if(recipe!==undefined){
       const route=document.createElement("div");
@@ -45,12 +53,16 @@
     const rule = by("difficulty_overrides") || {};
     const stats = document.createElement("div");
     stats.className = "profile-stats";
-    stats.textContent = diff.toUpperCase() + " · " + (rule.follow_mode || "course").replaceAll("_", " ") +
-      " · " + (rule.source_policy || "legacy") + " · Density " + pct(rule.density_scale) +
+    stats.textContent = diff.toUpperCase() + " · " + (studio?(studio.courseFocus?.[diff]||"song default"):(rule.follow_mode || "course").replaceAll("_", " ")) +
+      " · " + (studio?"source-guided":(rule.source_policy || "legacy")) + " · Density " + pct(rule.density_scale) +
       " · Dbl " + pct(by("groove_double_density_by_course")) + " / Trp " + pct(by("groove_triple_density_by_course")) +
       " / Quad " + pct(by("groove_quad_density_by_course")) +
       " · " + (profile.groove_phrase_cadence || "inherit").replaceAll("_", " ") +
       " · Rolls "+pct(by("fill_roll_density_by_course"))+" · Recovery "+pct(by("breathing_room_by_course"))+" ("+(by("recovery_cadence_by_course")||"adaptive")+")";
+    if(studio)stats.textContent=diff.toUpperCase()+" · "+(studio.courseFocus?.[diff]||"song default")+
+      " · Density "+pct(rule.density_scale)+" · Dbl "+pct(by("groove_double_density_by_course"))+
+      " / Trp "+pct(by("groove_triple_density_by_course"))+" / Quad "+pct(by("groove_quad_density_by_course"))+
+      " / Streams "+pct(by("groove_stream_density_by_course"));
     host.append(stats);
     if (meta?.motifs?.length) {
       const strip = document.createElement("div");
@@ -92,11 +104,12 @@
       groove_triple_density:"groove_triple_density_by_course",
       groove_double_density:"groove_double_density_by_course",
       groove_quad_density:"groove_quad_density_by_course",
+      groove_stream_density:"groove_stream_density_by_course",
       groove_triple_complexity:"groove_triple_complexity_by_course",
       fill_roll_density:"fill_roll_density_by_course",
       breathing_room:"breathing_room_by_course", recovery_cadence:"recovery_cadence_by_course",
     })) copy(local, courseValue(profile[global], diff));
-    for (const k of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling","groove_triple_style","groove_phrase_cadence","groove_triple_max_bpm",
+    for (const k of ["rhythm_pulse_multiplier","rhythm_speed_mode","burst_speed_ceiling","source_balloon_share","pattern_pockets_per_bar","stream_rate_limit","groove_triple_style","groove_phrase_cadence","groove_triple_max_bpm",
       "groove_triple_max_hits","groove_syncopation_variety","snare_upbeat_triple_chance",
       "groove_don_kat_balance","kusudama_density","enable_big_notes","fold_blasts_to_rolls",
       "big_note_threshold","cymbal_sensitivity","ride_cymbal_mode","vocal_min_strength",
@@ -122,6 +135,7 @@
   // Profile recipes deliberately contain no MIDI digest or concrete track IDs.
   const roles=["drums","bass","guitar","keys","vocals","percussion","other"];
   const sliders=[["Development","instrument_development"],["Phrasing","instrument_phrasing"],["Support","handoff_support"],["Sustain","sustain_rolls"]];
+  const studioRecipe=(key,info,profile)=>(isBuiltin(key)?info[title(key)]:profile)?.studio_source_recipe||null;
   const profileRecipe=(key,info,profile)=>{
     const holder=isBuiltin(key)?info[title(key)]:profile;
     return holder&&Object.hasOwn(holder,"midi_routing_recipe")?holder.midi_routing_recipe:undefined;
@@ -150,7 +164,8 @@
       (!spec.selected_ids.includes(t.id)||(spec.track_weights?.[t.id]??100)!==100));
     return {recipe,broadened};
   }
-  function midiRouting(key,info,inventory,profile){
+  function midiRouting(key,info,inventory,profile,allowStudio=false){
+    if(studioRecipe(key,info,profile)&&!allowStudio)throw Error("Source-guided profiles: use Full Auto Builder or its grid-locked mode.");
     const recipe=profileRecipe(key,info,profile);
     if(recipe===undefined)return undefined;
     if(recipe===null)return null;
@@ -204,7 +219,7 @@
       el.addEventListener("change",()=>handler(field,Number(el.value)));
     }
   }
-  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules,profileRecipe,midiRouting,recipeForRoute,midiPreset,activeTracks,midiDevelopmentControls,bindMidiDevelopment};
+  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules,studioRecipe,profileRecipe,midiRouting,recipeForRoute,midiPreset,activeTracks,midiDevelopmentControls,bindMidiDevelopment};
   if (typeof module !== "undefined") module.exports = api;
   root.TaikoProfiles = api;
 })(typeof window !== "undefined" ? window : globalThis);
