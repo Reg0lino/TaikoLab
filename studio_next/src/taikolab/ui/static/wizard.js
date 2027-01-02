@@ -1131,7 +1131,7 @@ function setupEventListeners() {
       delete controls.midi_routing;
       const opts=studioSourceOptions;
       controls.studio_source_recipe=opts.engine==="unified"?{
-        fidelity:opts.fidelity,lead:opts.lead,primary:opts.primary,vocalSustainPriority:!!opts.vocalSustainPriority,courseFocus:{...(opts.courseFocus||{})}
+        fidelity:opts.fidelity,lead:opts.lead,primary:opts.primary,vocalSustainPriority:!!opts.vocalSustainPriority,audioFillRolls:!!opts.audioFillRolls,courseFocus:{...(opts.courseFocus||{})}
       }:null;
       delete controls.studio_source_options; // Exact track assignments and fingerprints stay with the song.
       controls.midi_routing_recipe=recipe;
@@ -1176,7 +1176,7 @@ function setupEventListeners() {
         throw Error("Scan the workspace staged MIDI with verified alignment first.");
       nextOptions=TaikoStudioSource.defaults();
       if(studio){
-        nextOptions={...nextOptions,engine:"unified",fidelity:studio.fidelity,lead:studio.lead,primary:studio.primary,vocalSustainPriority:!!studio.vocalSustainPriority,courseFocus:{...(studio.courseFocus||{})}};
+        nextOptions={...nextOptions,engine:"unified",fidelity:studio.fidelity,lead:studio.lead,primary:studio.primary,vocalSustainPriority:!!studio.vocalSustainPriority,audioFillRolls:!!studio.audioFillRolls,courseFocus:{...(studio.courseFocus||{})}};
         // Retain verified assignments for this song; never load them from a profile.
         if(studioSourceOptions.roleOverrideSha===midiInventoryResult?.sha256){
           nextOptions.roleOverrides={...(studioSourceOptions.roleOverrides||{})};
@@ -1614,6 +1614,7 @@ function paintStudioSource(){
   const vocalPriority=document.getElementById("studioVocalPriority");
   vocalPriority.value=opts.vocalSustainPriority?"on":"off";
   vocalPriority.disabled=!unified;
+  const audioFill=document.getElementById("studioAudioFillRolls");audioFill.value=opts.audioFillRolls?"on":"off";audioFill.disabled=!unified;
   paintStudioCourseFocus(active,unified,locked);
   const busy=!midiInventoryResult||!midiRoutingEnabled;
   const pockets=document.getElementById("patternPocketsSelect");
@@ -1639,6 +1640,7 @@ function paintStudioSource(){
       if(opts.fidelity!=="develop")message+=" • added patterns and sustain rolls off";
       else if(!song.development_strength)message+=" • pattern additions off until development is above 0%";
       if(song.sustain_rolls)message+=" • sustain rolls (all courses)";
+      if(song.audio_fill_rolls)message+=" • audio fill rolls requested (saved CPU evidence required)";
       if(song.vocal_sustain_priority)message+=song.sustain_rolls&&opts.fidelity==="develop"&&opts.primary==="blend"&&song.blend==="simultaneous"&&active.includes("vocals")?" • vocal hold priority enabled":" • vocal hold priority inactive (requires developed simultaneous blend and active vocals + sustains)";
     }catch(e){message=e.message;warning=true;}
   }
@@ -1709,6 +1711,9 @@ function paintStudioCourseFocus(active,unified,locked){
   }
 }
 function setupStudioSource(){
+  document.getElementById("studioAudioFillRolls").addEventListener("change",e=>{
+    studioSourceOptions.audioFillRolls=e.target.value==="on";paintStudioSource();saveWizardSession();
+  });
   document.getElementById("studioVocalPriority").addEventListener("change",e=>{
     studioSourceOptions.vocalSustainPriority=e.target.value==="on";paintStudioSource();saveWizardSession();
   });

@@ -755,3 +755,8 @@ _studio_trial("R - Drums First Guitar Fallback","Drums where present, guitar whe
 _studio_trial("S - Vocal Holds Over Blend","Layer drums, guitar and vocals. During selected vocal holds of at least 1.2 seconds, other attacks yield until note-off. Moderate pattern development and sustain rolls.",{"drums":100,"guitar":70,"vocals":100},patterns=(.35,.55,.35,.25),development=55,sustain=100)
 PROFILE_INFO["Studio Test - S - Vocal Holds Over Blend"]["studio_source_recipe"]["vocalSustainPriority"]=True
 BUILTIN_PROFILES["Studio Test - S - Vocal Holds Over Blend"]["source_balloon_share"]=.25
+
+# Feedback 15: Q explicitly permits independent CPU-detected fill rolls only
+# in completely unoccupied MIDI bars; other profiles remain exact-source.
+PROFILE_INFO["Studio Test - Q - Drum Fill Rolls"]["studio_source_recipe"]["audioFillRolls"]=True
+PROFILE_INFO["Studio Test - Q - Drum Fill Rolls"]["description"]+=" Also permits genuine CPU-detected hand/cymbal roll evidence in otherwise empty MIDI bars."

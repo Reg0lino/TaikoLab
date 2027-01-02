@@ -43,6 +43,8 @@ class BuilderSourceTests(unittest.TestCase):
         def non_arrangement_code(code):
             import re
             code=code.replace('timing:"Timing Tools",alignment:"Alignment Review",tail:"Chart Tail",diagnostics:', 'timing:"Timing & Alignment",diagnostics:').replace("timing:365,alignment:415,tail:365,diagnostics:","timing:365,diagnostics:").replace(".editor-page [data-side-open],#btnShowTimingPanel,dialog","#btnShowTimingPanel,#btnShowMixerPanel,dialog")
+            # Feedback 15: permit the read-only last-build source label only.
+            code=re.sub(r"\n        /\* STUDIO_SOURCE_TRACE_BEGIN \*/.*?/\* STUDIO_SOURCE_TRACE_END \*/","",code,flags=re.S)
             # Feedback 11: only approved marker sizes and overlap hit testing.
             for revised,reference in [
                 ('  ctx.lineWidth = 3;\n  ctx.beginPath();\n  ctx.arc(hitX, chartY, 32.5, 0, Math.PI * 2);\n  ctx.stroke();\n\n', '  ctx.lineWidth = 3;\n  ctx.beginPath();\n  ctx.arc(hitX, chartY, 26, 0, Math.PI * 2);\n  ctx.stroke();\n\n'),

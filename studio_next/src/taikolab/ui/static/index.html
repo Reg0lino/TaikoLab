@@ -793,7 +793,7 @@
         <button type="button" role="menuitem" class="btn-danger" data-lane-action="btnDeleteSelection">Delete selection</button>
         <button type="button" role="menuitem" data-lane-action="btnClearSelection">Clear selection</button>
       </div>
-      <canvas id="taikoCanvas" tabindex="0" aria-label="Chart highway editor; Escape exits keyboard editing" width="1600" height="260" title="Middle drag pans; middle-click an ordinary hit deletes it. Ctrl+right-click also deletes. Tab switches Don/Ka; Shift+Tab switches big hits; Escape releases focus. Drag barlines in the top ruler in any tool."></canvas>
+      <canvas id="taikoCanvas" tabindex="0" aria-label="Chart highway editor; Escape exits keyboard editing" width="1600" height="260" title="Middle drag pans; middle-click an ordinary hit deletes it. Ctrl+right-click also deletes. Tab switches Don/Ka; Shift+Tab switches big hits; Escape releases focus. Drag barlines in the top ruler in any tool. Source tags beside measure numbers show last-build anchors, not live attribution of manual edits."></canvas>
       <div class="lane-scroll-row">
         <span class="label-sm">Chart Scroll</span>
         <input type="range" id="laneScroll" min="0" max="1" step="0.01" value="0" title="Navigate along the chart timeline." />
@@ -876,6 +876,7 @@
       <label title="Pattern development budget. Auto inherits; explicit nonzero requires Develop.">Development <select id="secUnifiedDevelopment"><option value="">Auto</option><option value="0">0%</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60">60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></label>
       <label title="Real selected non-drum MIDI sustain rolls. Auto inherits; explicit nonzero requires Develop.">Sustain rolls <select id="secUnifiedSustain"><option value="">Auto</option><option value="0">0%</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60">60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></label>
       <label>Vocal hold priority<select id="secUnifiedVocalPriority" title="Inherit or choose whether sustained vocals take priority in a developed simultaneous blend. Strict source focus always wins."><option value="">Inherit course</option><option value="off">Off</option><option value="on">Prefer sustained vocals</option></select></label>
+      <label>Audio fill rolls<select id="secUnifiedAudioFillRolls" title="Use saved CPU drum evidence only in empty MIDI bars, when drums are authorized and roll density is nonzero."><option value="">Inherit course</option><option value="off">MIDI only</option><option value="on">Allow audio fills</option></select></label>
       <label>Source blend<select id="secUnifiedBlend" title="Auto inherits; simultaneous layers sources, phrase focus prefers a lead, adaptive handoff alternates eligible sources."><option value="">Inherit course</option><option value="simultaneous">Simultaneous</option><option value="phrase_focus">Phrase focus</option><option value="adaptive_handoff">Adaptive handoff</option></select></label><label title="Development shape follows actual local MIDI phrases.">Phrase awareness<select id="secUnifiedPhrase"><option value="">Auto</option><option value="0">0%</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60">60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></label><label title="Adaptive handoff only; supporting accents from other authorized tracks.">Handoff accents<select id="secUnifiedSupport"><option value="">Auto</option><option value="0">0%</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60">60%</option><option value="70">70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></label>    </div>
     <div class="mapping-hint">Only song-authorized tracks can be used. Section focus, weights and expression apply only to the chosen course(s).</div>
   </div>
@@ -1662,7 +1663,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/pattern-visuals.js?v=3"></script>
-  <script src="/static/chart-profiles.js?v=feedback14"></script>
+  <script src="/static/chart-profiles.js?v=feedback15"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
@@ -1694,12 +1695,12 @@
   <script src="/static/rhythm-printer.js?v=sprint14k"></script>
   <script src="/static/section-midi-routing.js?v=sprint15h"></script>
   <script>for (const type of ["keydown","keyup"]) window.addEventListener(type,e=>{if(document.getElementById("studioCopyDialog")?.open)e.stopImmediatePropagation();},true);</script>
-  <script src="/static/studio-source.js?v=feedback14"></script>
-  <script src="/static/app.js?v=feedback14"></script>
+  <script src="/static/studio-source.js?v=feedback15"></script>
+  <script src="/static/app.js?v=feedback15"></script>
   <script src="/static/rhythm-printer-ui.js?v=sprint14k1"></script>
   <script src="/static/chart-dna-editor.js?v=2"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
-  <script src="/static/build-report.js?v=doublepace-1"></script>
+  <script src="/static/build-report.js?v=feedback15"></script>
   <script src="/static/recovery.js?v=1"></script>
 
 <dialog id="studioCopyDialog" aria-label="Copy existing workspace" style="width:min(700px,90vw);background:#0b0b0b;color:#ddd;border:1px solid #555;padding:16px">

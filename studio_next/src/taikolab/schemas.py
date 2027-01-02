@@ -141,6 +141,8 @@ class SongAnalysis(BaseModel):
     beats: list[BeatEvent] = Field(default_factory=list)
     tempo_regions: list[TempoRegion] = Field(default_factory=list)
     drum_hits: list[DrumHit] = Field(default_factory=list)
+    # Independently detected audio evidence on the accepted audio clock.
+    audio_drum_hits: list[DrumHit] = Field(default_factory=list)
     vocal_events: list[OnsetEvent] = Field(default_factory=list)
     guitar_events: list[OnsetEvent] = Field(default_factory=list)
     energy_curve: list[EnergyPoint] = Field(default_factory=list)
@@ -597,6 +599,8 @@ class ChartMeasure(BaseModel):
 
 
 class ChartDifficulty(BaseModel):
+    # Last generated source anchors; not a live attribution of manual edits.
+    source_bar_trace: dict[int, list[str]] = Field(default_factory=dict)
     build_report: dict | None = None
     difficulty: DifficultyLevel
     level_stars: int = Field(default=5, ge=1, le=12)

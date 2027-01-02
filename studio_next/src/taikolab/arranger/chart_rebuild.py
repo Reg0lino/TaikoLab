@@ -41,6 +41,8 @@ def _replace_section_measures(old, rebuilt, mask):
     _check_scope_rolls(rebuilt.measures, mask)
     old_counts = dict(zip(balloon_positions(old.measures), old.balloon_counts))
     new_counts = dict(zip(balloon_positions(rebuilt.measures), rebuilt.balloon_counts))
+    rebuilt.source_bar_trace={**{i:v for i,v in old.source_bar_trace.items() if i not in mask},
+                              **{i:v for i,v in rebuilt.source_bar_trace.items() if i in mask}}
     rebuilt.measures = [new if new.measure_idx in mask else prior
                         for prior, new in zip(old.measures, rebuilt.measures)]
     rebuilt.balloon_counts = [

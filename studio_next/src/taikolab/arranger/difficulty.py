@@ -864,6 +864,14 @@ def _build_course_core(
             (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
             cfg.hori.min_roll_duration_sec)
         generated_balloon_counts.update(extended_rolls.pop("_balloon_targets",{}))
+    audio_fill_stats={"status":"disabled"}
+    if source_intent is not None:
+        from .audio_fill_rolls import apply_audio_fill_rolls
+        audio_fill_stats=apply_audio_fill_rolls(measures,source_roll_plans,midi_route,analysis,overrides,
+            effective_rule_diff,difficulty,
+            (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
+            cfg.hori.min_roll_duration_sec)
+        generated_balloon_counts.update(audio_fill_stats.pop("_balloon_targets",{}))
     if midi_route is not None and midi_route.sustain_rolls:
         from .instrument_development import sustain_rolls as develop_sustains
         snapshot=[list(m.notes) for m in measures]
@@ -898,9 +906,14 @@ def _build_course_core(
         prune_invalid_rolls(measures)
     generated_big_after=sum(n in big_codes for m in measures for n in m.notes)
     midi_routing_report = None
+    source_bar_trace={}
     if midi_route is not None:
         from .instrument_development import finalize_report
         midi_routing_report = midi_route.diagnostics(measures, slots)
+        if source_intent is not None:
+            from .source_trace import generated_source_trace
+            source_bar_trace=generated_source_trace(measures,slots,midi_route,audio_fill_stats)
+            midi_routing_report["audio_fill_rolls"]=audio_fill_stats
         midi_routing_report["instrument_development"]=finalize_report(instrument_stats,measures)
         midi_routing_report["sustain_rolls"]=finalize_report(sustain_stats,measures,rolls=True)
         if source_intent is not None:
@@ -1197,6 +1210,7 @@ def _build_course_core(
         "phrase_color_variation": variation_intensity,
     }
     return ChartDifficulty(
+        source_bar_trace=source_bar_trace,
         build_report=build_report,
         difficulty=difficulty,
         level_stars=stars,

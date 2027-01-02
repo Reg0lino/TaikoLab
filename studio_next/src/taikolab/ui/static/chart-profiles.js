@@ -185,7 +185,7 @@
       fallback:lead&&policy==="fallback"?"when_primary_absent":"never",blend,fidelity:studio.fidelity,
       development_strength:develop?(recipe.instrument_development||0):0,
       phrase_awareness:develop?(recipe.instrument_phrasing||0):0,
-      sustain_rolls:develop?(recipe.sustain_rolls||0):0,vocal_sustain_priority:!!studio.vocalSustainPriority,
+      sustain_rolls:develop?(recipe.sustain_rolls||0):0,vocal_sustain_priority:!!studio.vocalSustainPriority,audio_fill_rolls:!!studio.audioFillRolls,
       handoff_support:blend==="adaptive_handoff"?(recipe.handoff_support||0):0,
       role_weights:roles.map(role=>({role,percent:desired.includes(role)?recipe.role_weights[role]:0})),
     };

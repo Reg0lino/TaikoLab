@@ -125,6 +125,7 @@ class SourceIntentV1(_IntentValue):
     phrase_awareness: Percent = 0
     sustain_rolls: Percent = 0
     vocal_sustain_priority: bool = False
+    audio_fill_rolls: bool = False
 
     @model_validator(mode="after")
     def validate_intent(self) -> SourceIntentV1:

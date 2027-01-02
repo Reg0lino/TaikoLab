@@ -35,6 +35,9 @@
     if (!report) { line("No saved arrangement report for this course. Explicitly rebuild it to generate one."); return; }
     line("Last arrangement: "+new Date(report.built_at).toLocaleString()+" · "+report.version+". Pattern-stage decisions; later manual editing can change the chart.");
     line(Object.entries(report.engines||{}).map(([k,v])=>k.replaceAll("_"," ")+": "+v).join(" · "));
+    const audio=report.midi_routing?.audio_fill_rolls;
+    if(audio?.status==="no_saved_audio_evidence")line("Audio fill rolls requested: no saved CPU evidence. Run a fresh alignment once; cached charts remain MIDI-only.");
+    else if(audio?.status==="active")line("Audio-detected fill rolls: "+audio.created+" / "+audio.eligible+" eligible; "+audio.evidence_hits+" detected hits.");
     const g=report.groove||{};
     if(g.status) line("Groove recognition: "+g.status+" · recognized "+(g.recognized_bars||0)+" · eligible "+(g.eligible_bars||0)+" · native changed "+(g.changed||0)+" · Classic fallback changed "+(g.fallback_changed||0));
     if(g.doublepace_blocks?.recognized_logical_bars) line("Double-time feel: "+g.doublepace_blocks.recognized_logical_bars+" logical bars · "+g.doublepace_blocks.committed_calls+" calls · "+g.doublepace_blocks.changed_source_bars+" source bars changed · "+Object.entries(g.doublepace_blocks.patterns||{}).map(([k,v])=>k+": "+v).join(" · "));
@@ -56,12 +59,12 @@
       for(const v of values) {const td=document.createElement(head?"th":"td"); td.textContent=v??"—"; td.style.cssText="padding:5px;border-bottom:1px solid #7775;text-align:left";tr.append(td);}
       table.append(tr);
     }
-    row(["Bar","Time (s)","BPM","Style / engine","Family","Native / fallback decision","Added / removed / color","Final hits"],true);
+    row(["Bar","Time (s)","BPM","Style / engine","Family","Native / fallback decision","Added / removed / color","Final hits","Last build anchors"],true);
     for(const b of report.bars||[]) {
       if(filter.value!=="all" && filter.value!==b.engine)continue;
       row([b.bar,b.start_sec,b.bpm,b.style+" / "+b.engine,b.family||b.section,
         [b.protected?"protected":null,b.native_result,b.fallback_result,b.pattern_target?"target "+b.pattern_target:null,b.motif_match?("motif "+b.motif_match+" from bar "+b.motif_reference_bar):b.motif_compatible_reference?("compatible bar "+b.motif_compatible_reference):null,b.rolling_triple?"rolling triple":null,b.fast_compound?"fast "+b.fast_compound:null,b.block_role?"block "+b.block_role:null,b.final_changed?"later edit":null].filter(Boolean).join(" · "),
-        "+"+b.added+" / −"+b.removed+" / "+b.recolored,b.final_hits]);
+        "+"+b.added+" / −"+b.removed+" / "+b.recolored,b.final_hits,(c.source_bar_trace?.[b.bar-1]||[]).join(" + ")]);
     }
     body.append(table);
   }

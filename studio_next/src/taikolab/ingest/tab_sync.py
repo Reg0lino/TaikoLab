@@ -3408,6 +3408,7 @@ def import_midi_aligned(
         beats=beats,
         tempo_regions=regions,
         drum_hits=warped_drums,
+        audio_drum_hits=[h for h in real_drums if h.source!="tab" and 0<=h.time_sec<=duration],
         vocal_events=warped_vocals,
         guitar_events=warped_guitars,
         gp_hints=gp_hints,

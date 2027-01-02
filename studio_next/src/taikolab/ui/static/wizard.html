@@ -304,7 +304,7 @@
 <label title="Preserve keeps source rhythm; Revoice changes eligible note colors; Develop allows source-anchored additions and sustain rolls within playability limits.">Rhythm fidelity<select id="studioSourceFidelity" title="Creative permission, independent of source authorization." disabled><option value="develop">Develop patterns</option><option value="preserve">Preserve rhythm</option><option value="revoice">Revoice colors</option></select></label>
 <label title="Prefer this family at collisions, or within phrase and handoff selection. Auto uses measured MIDI evidence.">Lead family<select id="studioSourceLead" title="Prefer one active MIDI family." disabled><option value="auto">Auto</option></select></label>
 <label title="Blend uses all authorized sources; Priority only excludes other families; Fallback uses authorized alternatives only when the priority family has no eligible attacks in a bar.">Other sources<select id="studioSourcePrimary" title="Select how other authorized families may contribute." disabled><option value="blend">Blend selected families</option><option value="only">Priority only</option><option value="fallback">When priority is absent</option></select></label>
-<label title="With Develop + Simultaneous + Blend selected and sustain rolls enabled, other selected instruments yield during authorized vocal holds of at least 1.2 seconds. Strict course/section focus always wins.">Vocal hold priority<select id="studioVocalPriority"><option value="off">Off</option><option value="on">Prefer sustained vocals</option></select></label></div><div id="studioSourceEffective" class="studio-source-effective" role="status"></div>
+<label title="With Develop + Simultaneous + Blend selected and sustain rolls enabled, other selected instruments yield during authorized vocal holds of at least 1.2 seconds. Strict course/section focus always wins.">Vocal hold priority<select id="studioVocalPriority"><option value="off">Off</option><option value="on">Prefer sustained vocals</option></select></label><label title="Opt-in: create rolls from existing CPU-detected hand/cymbal evidence only in empty MIDI bars when drums are authorized and roll density is nonzero. Requires saved audio evidence from a fresh alignment.">Audio-detected fill rolls<select id="studioAudioFillRolls"><option value="off">Off — MIDI only</option><option value="on">Allow in empty MIDI bars</option></select></label></div><div id="studioSourceEffective" class="studio-source-effective" role="status"></div>
 <div id="studioSourceCourses" hidden>
   <h3 class="workbench-heading" title="Each difficulty inherits the song source selection unless you change its focus. Timing and track permissions never change.">Course source focus</h3>
   <div class="studio-course-focus" id="studioSourceCourseRows"></div>
@@ -898,7 +898,7 @@
   </div>
 
   <script src="/static/pattern-visuals.js?v=2"></script>
-  <script src="/static/chart-profiles.js?v=feedback14"></script>
+  <script src="/static/chart-profiles.js?v=feedback15"></script>
   <script src="/static/control-mapping.js?v=1"></script>
   <script src="/static/tom-controls.js?v=3"></script>
   <script src="/static/scene-presets.js"></script>
@@ -907,10 +907,10 @@
   <script src="/static/diagnostics-drawer.js?v=sprint14k2"></script>
   <script src="/static/playability.js?v=1"></script>
   <script src="/static/studio-builder.js?v=2"></script>
-  <script src="/static/studio-source.js?v=feedback14"></script>
-  <script src="/static/wizard.js?v=studio-b2c-feedback14"></script>
+  <script src="/static/studio-source.js?v=feedback15"></script>
+  <script src="/static/wizard.js?v=studio-b2c-feedback15"></script>
   <script src="/static/native-matrix-state.js?v=1"></script>
-  <script src="/static/build-report.js?v=doublepace-1"></script>
+  <script src="/static/build-report.js?v=feedback15"></script>
   <script src="/static/recovery.js?v=1"></script>
   <script src="/static/studio-wheel-zoom.js?v=1"></script>
 </body>
