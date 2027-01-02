@@ -41,6 +41,7 @@ class MeasurePlan:
     groove_triple_density: float | None = None
     max_groove_triples: int | None = None
     groove_triple_complexity: float = 0.25
+    color_variation: float = 0.0
     groove_triple_ramp: float = 0.50
     groove_triple_max_bpm: float = 235.0
     rhythm_pulse_multiplier: float = 1.0
@@ -572,6 +573,8 @@ def build_measure_plans(
                 groove_triple_density=(0.0 if sec_free_timing else sec_triple_density),
                 max_groove_triples=(None if (sec_triple_density is not None and sec_triple_density <= 0.0) else max_groove_triples),
                 groove_triple_complexity=sec_triple_comp,
+                color_variation=(overrides.difficulty_overrides[difficulty].phrase_variation or 0.0
+                    if overrides and difficulty in overrides.difficulty_overrides else 0.0),
                 groove_triple_ramp=groove_triple_ramp,
                 groove_triple_max_bpm=sec_triple_max_bpm,
                 rhythm_pulse_multiplier=sec_rhythm_pulse,

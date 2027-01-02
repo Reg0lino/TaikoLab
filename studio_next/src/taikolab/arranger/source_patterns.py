@@ -49,7 +49,53 @@ def _switches(pattern):
     return sum(a != b for a,b in zip(pattern, pattern[1:]))
 
 
-def choose_pattern(original, fixed, complexity, balance, intervals, *, variation_key=None):
+def _controlled_pattern(original, fixed, balance, intervals, variation, course, key):
+    """Choose colors only: preserve anchors, never add fast color switches.
+
+    Hard's maximum mixed-burst share is 15%, with one color change at most.
+    Other courses have a wider vocabulary. The explicit color slider is the
+    frequency and variety control, independent of rhythm complexity.
+    """
+    variation=max(0.,min(1.,float(variation)))
+    n=len(original)
+    fast=tuple(i for i,v in enumerate(intervals) if v<.09)
+    fast_baseline=sum(original[i]!=original[i+1] for i in fast)
+    def valid(pattern):
+        return (all(not f or a==b for f,a,b in zip(fixed,original,pattern))
+                and sum(pattern[i]!=pattern[i+1] for i in fast)<=fast_baseline)
+    def score(pattern):
+        return (1.6*abs(pattern.count("K")/n-balance)
+                +.45*sum(a!=b for a,b in zip(original,pattern))/n,
+                _switches(pattern),pattern!=original,pattern)
+    mono=[p for p in ("D"*n,"K"*n) if valid(p)]
+    # At conflicting true anchors there may be no monochrome answer. Prefer
+    # the fewest possible switches while preserving both source identities.
+    anchors=[i for i,f in enumerate(fixed) if f]
+    first=original[anchors[0]] if anchors else original[0]
+    inherited=[]
+    current=first
+    for i in range(n):
+        if fixed[i]:current=original[i]
+        inherited.append(current)
+    anchored="".join(inherited)
+    fallback=min(mono,key=score) if mono else min(
+        [p for p in (anchored,original) if valid(p)],key=lambda p:(_switches(p),score(p)))
+    # Deterministic per-pocket selection, not random per rebuild. No mixed
+    # templates are admitted by the original seed at zero slider.
+    chance=variation*(.15 if course=="hard" else 1.)
+    draw=0. if key is None else ((int(key)*2654435761+1013904223)&0xffffffff)/2**32
+    if chance<=draw:return fallback
+    if course=="hard":
+        pool=tuple(p for k in range(1,n) for p in ("D"*k+"K"*(n-k),"K"*k+"D"*(n-k)))
+    else:
+        pool=pattern_pool(n,max(.45,variation))
+    mixed=[p for p in pool if _switches(p)>0 and valid(p)
+           and (course!="hard" or _switches(p)<=1)]
+    return min(mixed,key=score) if mixed else fallback
+
+
+def choose_pattern(original, fixed, complexity, balance, intervals, *, variation_key=None,
+                   color_variation=None, course=None):
     """Score fitting templates, preserving hard anchors and fast-switch limits.
 
     Balance is a soft preference, not a target ratio. No synthetic colors on
@@ -57,6 +103,9 @@ def choose_pattern(original, fixed, complexity, balance, intervals, *, variation
     """
     if len(original) < 2 or all(fixed):
         return original
+    if color_variation is not None or complexity<=0:
+        return _controlled_pattern(original,fixed,balance,intervals,
+            complexity if color_variation is None else color_variation,course,variation_key)
     n = len(original)
     fast = tuple(i for i, v in enumerate(intervals) if v < 0.09)
     fast_baseline = sum(original[i] != original[i+1] for i in fast)
@@ -131,7 +180,7 @@ def _groups(notes, span):
         yield run
 
 
-def apply_source_patterns(measures, plans, candidates, protected_bars=()):
+def apply_source_patterns(measures, plans, candidates, protected_bars=(), *, unified=False):
     """Apply selected pattern families only to matching, unprotected source bars.
 
     Densities select a fraction of eligible *groups*, not hit counts. Newly
@@ -180,7 +229,10 @@ def apply_source_patterns(measures, plans, candidates, protected_bars=()):
                 )
             intervals = [(b-a)*duration/len(notes) for a,b in zip(indices,indices[1:])]
             pattern = choose_pattern(original, fixed, plan.groove_triple_complexity,
-                                     plan.groove_don_kat_balance, intervals)
+                                     plan.groove_don_kat_balance, intervals,
+                                     color_variation=plan.color_variation if unified else None,
+                                     course=plan.difficulty if unified else None,
+                                     variation_key=i*257+indices[0] if unified else None)
             if pattern == original:
                 continue
             # Prefer fills toward the end of measures; rank deterministically,

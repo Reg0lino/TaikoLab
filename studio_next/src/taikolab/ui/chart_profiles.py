@@ -692,7 +692,8 @@ def _studio_trial(label, description, weights, *, fidelity="develop", patterns=(
     # Identical density and other settings, except specifically named trial knobs.
     for key,value in zip(("double","triple","quad","stream"),patterns):
         raw["groove_"+key+"_density_by_course"]=dict(zip(courses,(0,value*.25,value*.65,value,value)))
-    raw["groove_triple_complexity_by_course"]=dict(zip(courses,(0,.1,.6,.85,.85)))
+    raw["groove_triple_complexity_by_course"]=dict(zip(courses,(0,.1,.2,.85,.85)))
+    raw["groove_stream_density_by_course"]["hard"]=min(.05,raw["groove_stream_density_by_course"]["hard"])
     raw["groove_triple_max_bpm"]=300
     raw["groove_triple_max_hits"]=10
     # Give source-guided trials access to both safe rhythmic subdivisions.
@@ -702,6 +703,8 @@ def _studio_trial(label, description, weights, *, fidelity="develop", patterns=(
     # Keep density and pattern eligibility consistent across matched trials.
     for course,scale in zip(courses,(.85,1.,1.15,1.5,1.5)):
         raw["difficulty_overrides"][course]["density_scale"]=scale
+        if fidelity=="develop":
+            raw["difficulty_overrides"][course]["phrase_variation"]={"easy":0,"normal":0,"hard":.35,"oni":.75,"ura":.85}[course]
     route=MidiRoutingRecipe(role_weights=weights,required_roles=list(weights),min_families=len(weights),
         blend_mode=blend,instrument_development=development,instrument_phrasing=phrase,
         sustain_rolls=sustain,handoff_support=support)

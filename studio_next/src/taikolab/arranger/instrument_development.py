@@ -34,7 +34,8 @@ def _unified_colors(p,role,anchor,n,course,bar,pitch_change,step,variation_key=N
     original="".join("D" if x in (1,3) else "K" for x in [anchor,*base])
     chosen=choose_pattern(original,[True]+[False]*(n-1),
         float(getattr(p,"groove_triple_complexity",.25)),
-        float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1),variation_key=variation_key)
+        float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1),variation_key=variation_key,
+        color_variation=float(getattr(p,"color_variation",0.0)),course=course)
     return [1 if c=="D" else 2 for c in chosen[1:]]
 
 
@@ -277,7 +278,8 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                                 seed="".join("D" if x in (1,3) else "K" for x in [anchor,*colors])
                                 chosen=choose_pattern(seed,[True]+[False]*(n-1),
                                     float(getattr(p,"groove_triple_complexity",.25)),
-                                    float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1),variation_key=i*7+int(f*240))
+                                    float(getattr(p,"groove_don_kat_balance",.35)),[step]*(n-1),variation_key=i*7+int(f*240),
+                                    color_variation=float(getattr(p,"color_variation",0.0)),course=course)
                                 colors=[1 if c=="D" else 2 for c in chosen[1:]]
                     options[i].append((score,role,f,grid,expanded,fractions,new,colors[:len(fractions)],kind,n))
                     if not awareness:break

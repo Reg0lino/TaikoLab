@@ -456,12 +456,15 @@ def _build_course_core(
     variation_intensity = 0.0
     if overrides and effective_rule_diff in overrides.difficulty_overrides:
         variation_intensity = overrides.difficulty_overrides[effective_rule_diff].phrase_variation or 0.0
-    fused = _apply_repeated_phrase_color_variation(
-        fused,
-        drum_cands,
-        len(slots),
-        variation_intensity,
-    )
+    # In source-guided mode the variation slider is consumed by the explicit
+    # pattern pass. Do not recolor accepted source anchors in this legacy pass.
+    if source_intent is None:
+        fused = _apply_repeated_phrase_color_variation(
+            fused,
+            drum_cands,
+            len(slots),
+            variation_intensity,
+        )
     # Secondary phrase accents must honor the same cymbal controls as mapping.
     hats = allowed_hat_indices(drum_hits, slots, time_to_measure_slot,
                                overrides.hihat_mode if overrides else "legacy")
@@ -742,7 +745,7 @@ def _build_course_core(
         source_pattern_bars={i for i,f in enumerate(fidelity_by_bar) if f=="revoice"}
         develop_bars={i for i,f in enumerate(fidelity_by_bar) if f=="develop"}
         if source_pattern_bars:
-            measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills)
+            measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills, unified=True)
             for i,m in enumerate(measures):
                 before=report_baseline[i]
                 if (i not in source_pattern_bars and tuple(m.notes)!=before) or len(m.notes)!=len(before) or any(

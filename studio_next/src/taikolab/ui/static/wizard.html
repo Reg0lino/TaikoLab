@@ -645,24 +645,24 @@
                   <button type="button" class="btn-xs" data-reset="compUra" data-default="90" title="Restore this slider's default. Applies to the next build." aria-label="Reset compUra">↺</button>
                 </div>
                 <div class="slider-row"><input type="range" id="compUraInput" aria-label="Ura Complexity" min="0" max="100" step="5" value="90" title="Expands the available color combinations and longer rhythmic patterns. Does not directly set note density."></div>
-              </div></td></tr><tr><th scope="row" title="Vary colors in repeated phrases">Color variation</th><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><div class="slider-field matrix-range">
+              </div></td></tr><tr><th scope="row" title="Source-guided: frequency of mixed generated bursts; 0% gives single-color additions. Hard favors one-color groups. Current engine: repeated phrase color variation.">Color variation</th><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><span class="matrix-na" title="No separate control for this course">—</span></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Hard Color Variation</span><span id="lblVarHard" class="slider-badge">0%</span></div>
                   <button type="button" class="btn-xs" data-reset="varHard" data-default="0" title="Restore this slider's default. Applies to the next build." aria-label="Reset varHard">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="varHardInput" aria-label="Hard Color Variation" min="0" max="100" step="5" value="0" title="Vary Don/Ka colors in repeated phrases for the selected course."></div>
+                <div class="slider-row"><input type="range" id="varHardInput" aria-label="Hard Color Variation" min="0" max="100" step="5" value="0" title="Source-guided: mixed generated burst preference. 0% keeps additions the anchor color; actual MIDI anchors remain intact. Hard allows simple mixed bursts only. Current engine: repeated phrase variation."></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Oni Color Variation</span><span id="lblVarOni" class="slider-badge">0%</span></div>
                   <button type="button" class="btn-xs" data-reset="varOni" data-default="0" title="Restore this slider's default. Applies to the next build." aria-label="Reset varOni">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="varOniInput" aria-label="Oni Color Variation" min="0" max="100" step="5" value="0" title="Vary Don/Ka colors in repeated phrases for the selected course."></div>
+                <div class="slider-row"><input type="range" id="varOniInput" aria-label="Oni Color Variation" min="0" max="100" step="5" value="0" title="Source-guided: mixed generated burst preference. 0% keeps additions the anchor color; actual MIDI anchors remain intact. Hard allows simple mixed bursts only. Current engine: repeated phrase variation."></div>
               </div></td><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Ura Color Variation</span><span id="lblVarUra" class="slider-badge">10%</span></div>
                   <button type="button" class="btn-xs" data-reset="varUra" data-default="10" title="Restore this slider's default. Applies to the next build." aria-label="Reset varUra">↺</button>
                 </div>
-                <div class="slider-row"><input type="range" id="varUraInput" aria-label="Ura Color Variation" min="0" max="100" step="5" value="10" title="Vary Don/Ka colors in repeated phrases for the selected course."></div>
+                <div class="slider-row"><input type="range" id="varUraInput" aria-label="Ura Color Variation" min="0" max="100" step="5" value="10" title="Source-guided: mixed generated burst preference. 0% keeps additions the anchor color; actual MIDI anchors remain intact. Hard allows simple mixed bursts only. Current engine: repeated phrase variation."></div>
               </div></td></tr><tr class="studio-matrix-group"><th colspan="6" scope="colgroup">Rolls &amp; recovery</th></tr><tr><th scope="row" title="Per-course drum-fill roll density. MIDI sustain rolls use the separate control immediately below this matrix.">Drum fill rolls</th><td><div class="slider-field matrix-range">
                 <div class="slider-header-row">
                   <div class="slider-header-left"><span>Easy Rolls/Balloons</span><span id="lblRollsEasy" class="slider-badge">15%</span></div>
