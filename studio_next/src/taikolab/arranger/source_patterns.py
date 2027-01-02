@@ -181,6 +181,11 @@ def _groups(notes, span):
     """Maximal rapid groups within one bar; do not manufacture groups by slicing streams."""
     run = []
     for i, code in enumerate(notes):
+        if code in SPECIAL_CODES:
+            if len(run) >= 2:
+                yield run
+            run = []
+            continue
         if code not in HIT_CODES:
             continue
         if run and span * Fraction(i-run[-1], len(notes)) > MAX_BURST_GAP:
@@ -192,7 +197,8 @@ def _groups(notes, span):
         yield run
 
 
-def normalize_source_patterns(measures,plans,course,baseline,enabled_bars,protected_bars=()):
+def normalize_source_patterns(measures,plans,course,baseline,enabled_bars,protected_bars=(),
+                              *, boundary_times=(), locked_colors=None):
     """Apply the selected family and color rules to final developed source groups.
 
     Existing attack positions are only retained or removed; this pass never
@@ -211,29 +217,71 @@ def normalize_source_patterns(measures,plans,course,baseline,enabled_bars,protec
             "source_hits_removed":0,"generated_hits_removed":0,
             "source_hits_recolored":0,"generated_hits_recolored":0,
             "removed_groups_by_family":{},"grid_changes":0}
+    report["boundary_anchors_preserved"]=0
+    report["anchor_limit_exceptions"]=0
+    report["roll_bars_processed"]=0
+    report["locked_color_bars_processed"]=0
+    active_roll=False
+    locked_colors=locked_colors or {}
     for bar,(measure,plan) in enumerate(zip(measures,plans)):
+        # Track even skipped bars so a roll crossing a barline remains intact.
+        group_notes=list(measure.notes)
+        roll_bar=active_roll
+        for index,code in enumerate(group_notes):
+            if code in (5,6,7,9):
+                active_roll=True
+                roll_bar=True
+            elif code==8:
+                active_roll=False
+                roll_bar=True
+            elif active_roll:
+                group_notes[index]=5
         if (bar not in enabled or bar in protected or not measure.notes
                 or measure.free_timing or plan.free_timing or plan.is_blast_zone
                 or plan.low_energy_guitar):
             continue
-        groups=list(_groups(measure.notes,Fraction(4*measure.numerator,measure.denominator)))
+        groups=list(_groups(group_notes,Fraction(4*measure.numerator,measure.denominator)))
         if not groups:
             continue
         report["bars"]+=1
         duration=measure.end_sec-measure.start_sec
+        if roll_bar:
+            report["roll_bars_processed"]+=1
+        fixed_colors={j for j in range(len(group_notes))
+                      if Fraction(j,len(group_notes)) in locked_colors.get(bar,())}
+        if fixed_colors:
+            report["locked_color_bars_processed"]+=1
+        boundary_anchors=set()
+        attacks=[j for j,n in enumerate(group_notes) if n in HIT_CODES]
+        if attacks and duration>0:
+            for t in boundary_times:
+                if measure.start_sec<t<measure.end_sec:
+                    boundary_anchors.add(min(attacks,key=lambda j:abs(
+                        measure.start_sec+j*duration/len(group_notes)-t)))
+                    if 0 in attacks:
+                        boundary_anchors.add(0)
         bpm=max(measure.bpm,float(Fraction(4*measure.numerator,measure.denominator))*60/duration) if duration>0 else measure.bpm
         allowed={length for length,_ in eligible_shapes(plan,course,bpm)}
         for indices in groups:
             report["groups_seen"]+=1
             family=_family(len(indices))
             selected=indices
+            required=boundary_anchors.intersection(indices)
+            report["boundary_anchors_preserved"]+=len(required)
             if len(indices) not in allowed:
                 target=max((length for length in allowed if length<len(indices)),default=0)
+                if required:
+                    # Retain exact section anchors even if all burst types are off.
+                    # More mandatory anchors than allowed is an explicit exception.
+                    if len(required)>max(1,target):
+                        report["anchor_limit_exceptions"]+=1
+                    target=max(target,len(required))
                 if target:
                     span=Fraction(4*measure.numerator,measure.denominator)
                     def score(start):
                         window=indices[start:start+target]
                         return (
+                            len(required.intersection(window)),
                             sum(Fraction(j,len(measure.notes)) in source_positions[bar] for j in window),
                             sum(measure.notes[j] in (3,4) for j in window),
                             sum((span*Fraction(j,len(measure.notes))).denominator==1 for j in window),
@@ -242,6 +290,11 @@ def normalize_source_patterns(measures,plans,course,baseline,enabled_bars,protec
                         )
                     start=max(range(len(indices)-target+1),key=score)
                     selected=indices[start:start+target]
+                    if not required.issubset(selected):
+                        # A section anchor may lie outside the best contiguous
+                        # pocket. Keep it without exceeding the requested length.
+                        selected=sorted(required | set(
+                            [j for j in selected if j not in required][:target-len(required)]))
                 else:
                     selected=[]
                 removed=set(indices)-set(selected)
@@ -260,7 +313,7 @@ def normalize_source_patterns(measures,plans,course,baseline,enabled_bars,protec
             complexity=float(getattr(plan,"groove_triple_complexity",0.) or 0.)
             balance=float(getattr(plan,"groove_don_kat_balance",.35))
             intervals=[(b-a)*duration/len(measure.notes) for a,b in zip(selected,selected[1:])]
-            pattern=choose_pattern(original,[True]+[False]*(len(selected)-1),complexity,balance,intervals,
+            pattern=choose_pattern(original,[j==selected[0] or j in fixed_colors for j in selected],complexity,balance,intervals,
                 variation_key=bar*257+selected[0],color_variation=float(getattr(plan,"color_variation",0.) or 0.),
                 course=course)
             for index,color in zip(selected,pattern):

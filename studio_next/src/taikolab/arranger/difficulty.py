@@ -568,8 +568,11 @@ def _build_course_core(
             if fidelity=="develop" and i not in source_development_bars
         )
     active_bars = {key[0] for key in fused}
-    protected_fills.update(i for i, plan in enumerate(plans)
-                           if plan.rhythm_sources is not None and i not in active_bars)
+    inactive_source_bars = {i for i, plan in enumerate(plans)
+                            if plan.rhythm_sources is not None and i not in active_bars}
+    protected_fills.update(inactive_source_bars)
+    boundary_bars = set()
+    call_claims = set()
     if overrides and any(p.rhythm_sources is not None for p in plans):
         boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)}
         boundary_bars={i for i, slot in enumerate(slots)
@@ -1147,11 +1150,25 @@ def _build_course_core(
                                 |_manual_bars(overrides,difficulty)|_roll_bars(measures))
         if source_development_bars:
             from .source_patterns import normalize_source_patterns
+            # Boundary and tom protections prevent synthetic insertion, not
+            # final Develop shape enforcement. Keep independent whole-bar locks.
+            development_protected = ((protected_fills - source_evidence_bars
+                                      - boundary_bars - locked_tom_bars)
+                                     | refined_bars | inactive_source_bars | call_claims
+                                     | _manual_bars(overrides,difficulty))
+            boundary_times = {t for sec in overrides.sections
+                              for t in (sec.start_sec,sec.end_sec)} if overrides else set()
+            tom_positions = {}
+            for (bar,index) in locked_tom_colors:
+                candidate = fused.get((bar,index))
+                if candidate is not None and candidate.source == "drum:tom":
+                    tom_positions.setdefault(bar,set()).add(Fraction(index,slots[bar].grid_size))
             pattern_constraint_stats=normalize_source_patterns(
                 measures,plans,effective_rule_diff,report_baseline,
-                source_development_bars,protected_pattern_bars)
+                source_development_bars,development_protected,
+                boundary_times=boundary_times,locked_colors=tom_positions)
             for bar in source_development_bars:
-                if bar not in protected_pattern_bars:
+                if bar not in development_protected:
                     report_trace.setdefault(bar,{})["engine"]="unified_source_patterns"
         if source_pattern_bars:
             before_revoice=[tuple(m.notes) for m in measures]
