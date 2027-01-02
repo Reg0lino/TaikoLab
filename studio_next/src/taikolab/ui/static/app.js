@@ -262,13 +262,18 @@ function isTextInputElement(el) {
 // Global Customizer transport hotkey. Capture before all editor/sidebar
 // hotkeys. Actual text editing and modal dialogs retain their keyboard behavior.
 let globalTransportSpace = false;
+function editorShortcutBlocked(e){
+  return e.isComposing || Boolean(document.querySelector("dialog[open],.modal-backdrop:not(.hidden),.lab-overlay")) ||
+    Boolean(e.target?.closest?.("select,[role=menu],.menu-dropdown,.lane-action-popup"));
+}
 function transportSpaceEvent(e) {
   if (e.code !== "Space" && e.key !== " ") return false;
   if (document.getElementById("recoveryDialog")?.open || e.target?.closest?.(".lab-overlay") ||
       !document.getElementById("sectionMatrixModal")?.classList.contains("hidden") ||
       !document.getElementById("saveAsModal")?.classList.contains("hidden") ||
       !document.getElementById("exportDraftModal")?.classList.contains("hidden")) return false;
-  const typing = isTextInputElement(e.target) && e.target?.getAttribute?.("type") !== "number";
+  if(editorShortcutBlocked(e))return false;
+  const typing = isTextInputElement(e.target);
   return !typing && !e.isComposing;
 }
 window.addEventListener("keydown", e => {
@@ -517,7 +522,7 @@ function getHighwayDisplayTime(audioTime, rafTimestamp) {
     clock.lastRawAudioTime = null;
   }
 
-  // Original behavior: no interpolation unless F9 is enabled and audio is playing.
+  // Only interpolate while audio is playing.
   if (!clock.enabled || !playing || !Number.isFinite(audioTime)) {
     clock.visualTime = audioTime;
     clock.lastNow = now;
@@ -579,10 +584,10 @@ function getHighwayDisplayTime(audioTime, rafTimestamp) {
   return clock.visualTime;
 }
 
-// F9: toggle experimental highway-only smoothing.
+// F9: reset the always-on highway-only smoothing clock.
 function toggleHighwayVisualSmoothing() {
   const clock = HIGHWAY_VISUAL_CLOCK;
-  clock.enabled = !clock.enabled;
+  clock.enabled = true;
 
   clock.visualTime = null;
   clock.lastNow = null;
@@ -596,12 +601,12 @@ function toggleHighwayVisualSmoothing() {
   showToast(
     "Highway visual smoothing " +
     (clock.enabled ? "ON" : "OFF") +
-    " — F9 or Shift+click HUD to toggle"
+    " — visual clock reset"
   );
 }
 
 window.addEventListener("keydown", (event) => {
-  if (document.getElementById("shortcutPanel")?.open || (event.code !== "F9" && event.key !== "F9") || event.repeat) return;
+  if (editorShortcutBlocked(event) || (event.code !== "F9" && event.key !== "F9") || event.repeat) return;
 
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -1552,14 +1557,14 @@ function syncShiftAllButton() {
   const side = document.getElementById("chkShiftFollowing");
   const button = document.getElementById("btnShiftAll");
   if (!side || !button) return;
-  const enabled = state.activeTool === "grid" && Boolean(state.data);
+  const enabled = Boolean(state.data);
   button.disabled = !enabled;
   button.setAttribute("aria-pressed", String(side.checked));
   button.title = enabled
     ? (side.checked
       ? "SHIFT ALL ON — Dragging a barline moves all following barlines by the same amount. Click to turn OFF."
       : "SHIFT ALL OFF — Dragging a barline changes its adjacent timing only. Click to turn ON.")
-    : "Choose Grid (G) to toggle SHIFT ALL. Current setting: " + (side.checked ? "ON" : "OFF") + ".";
+    :  "Open a chart to toggle SHIFT ALL. Current setting: " + (side.checked ? "ON" : "OFF") + ".";
 }
 
 
@@ -3229,6 +3234,30 @@ function followModeFromSourceCheckboxes() {
   return "auto";
 }
 
+function sectionProfileDisplay(key,modified=false){
+  const select=document.getElementById("secProfileSelect"),badge=document.getElementById("secProfileStatus");
+  select.dataset.loadedProfile=key||"";select.dataset.modified=modified?"1":"0";
+  if(key&&!Array.from(select.options).some(o=>o.value===key))select.add(new Option(TaikoProfiles.title(key)+" (saved)",key));
+  select.value=key||"";
+  badge.hidden=!key;badge.dataset.modified=String(modified);badge.textContent=modified?"Modified":"Loaded";
+  badge.title=key?TaikoProfiles.title(key)+(modified?" — settings adjusted":" — profile settings loaded"):"";
+  renderProfileDetails("secProfileSelect","secProfileDetails");
+}
+function sectionProfileMetadata(){
+  const select=document.getElementById("secProfileSelect");
+  return {profile_key:select.dataset.loadedProfile||null,profile_modified:select.dataset.modified==="1"};
+}
+function markSectionProfileModified(){
+  const select=document.getElementById("secProfileSelect");
+  if(select.dataset.loadedProfile){
+    select.dataset.modified="1";
+    const badge=document.getElementById("secProfileStatus");badge.textContent="Modified";badge.dataset.modified="true";
+    badge.title="Loaded profile with local adjustments";
+  }
+}
+for(const event of ["input","change"])document.getElementById("inspectorBody").addEventListener(event,e=>{
+  if(e.target.matches("input,select")&&e.target.id!=="secLabel")markSectionProfileModified();
+});
 function populateInspector() {
   const secs = state.data?.overrides?.sections || [];
   const sec = secs[state.selectedSectionIdx];
@@ -3240,7 +3269,7 @@ function populateInspector() {
       : "Apply only this section's highway speed. Existing notes and other section settings are left unchanged.";
   }
   populateSectionMidiRouting();
-  if (!sec) return;
+  if (!sec) {sectionProfileDisplay(null);return;}
   const diff = document.getElementById("diffSelect").value;
   const diffRule = sec.difficulty_rules?.[diff] || null;
   const scopeLbl = document.getElementById("lblSecCourseScope");
@@ -3248,6 +3277,7 @@ function populateInspector() {
     scopeLbl.textContent = diffRule ? `${diff.toUpperCase()} CUSTOM` : "ALL / DEFAULT";
   }
   const activeRule = diffRule || sec;
+  sectionProfileDisplay(activeRule.profile_key,activeRule.profile_modified);
   TaikoTomUI.write("secTomControls",activeRule);
   document.getElementById("secTomControls").dataset.dirty="0";
 
@@ -3374,9 +3404,19 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
   const profile = selectedProfile(key);
   if (!key || !profile) return showToast("Select a section profile first.");
   const diff = document.getElementById("diffSelect").value;
-  let routing;
-  try{routing=state.data?.overrides?.source_arrangement?undefined:TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);}
+  let routing,adjustment;
+  const arr=state.data?.overrides?.source_arrangement;
+  const studio=TaikoProfiles.studioRecipe(key,cachedProfileInfo,profile);
+  try{
+    if(studio){
+      if(!arr)throw Error("Use a source-guided chart (Auto Builder or Quick Rebuilder) before loading this section profile.");
+      if(document.getElementById("secUnifiedFocus").disabled)throw Error("This section has an advanced source scope; edit it in Quick Rebuilder.");
+      const inventory=TaikoStudioSource.effectiveInventory(instrumentReferenceData,{engine:"unified",roleOverrides:arr.track_role_overrides||{},roleOverrideSha:arr.song.authorization.midi.sha256},{strict:true});
+      adjustment=TaikoProfiles.sectionStudioAdjustment(TaikoProfiles.profileRecipe(key,cachedProfileInfo,profile),studio,arr.song,diff,inventory);
+    }else routing=arr?undefined:TaikoProfiles.midiRouting(key,cachedProfileInfo,instrumentReferenceData,profile);
+  }
   catch(error){return showToast(error.message);}
+  if(adjustment){secUnifiedDirty=true;paintUnifiedSection(true,adjustment);}
   if(routing!==undefined){
     sectionMidiDraft=structuredClone(routing);sectionMidiAdjustment=null;sectionMidiMode().value=routing?"tracks":"legacy";
     sectionMidiDirty=true;paintSectionMidiRouting();
@@ -3389,7 +3429,7 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
     document.getElementById("secTomControls").dataset.dirty="1";
   }
   // Update source controls as a unit so the change handler cannot reset policy.
-  if (patch.follow_mode || patch.source_policy) {
+  if (!arr && (patch.follow_mode || patch.source_policy)) {
     const follow = document.getElementById("secFollow");
     if (patch.follow_mode) follow.value = patch.follow_mode;
     syncSourceCheckboxesFromFollow(follow.value);
@@ -3421,6 +3461,7 @@ document.getElementById("btnStageSectionProfile").addEventListener("click", () =
     else el.value = String(mult ? Math.round(patch[field]*mult) : patch[field]);
     el.dispatchEvent(new Event(el.type === "range" ? "input" : "change", {bubbles:true}));
   }
+  sectionProfileDisplay(key);
   const honor = state.data.overrides.difficulty_overrides?.[diff]?.honor_section_sources !== false;
   showToast("Section settings loaded — Rebuild Section to apply visible values. " +
     (honor ? "Density is relative to the course." : "Course currently ignores section source overrides."));
@@ -3526,6 +3567,7 @@ function readInspectorIntoSelected(targetDifficulties = null) {
   sec.free_timing = meterVal === "free";
 
   const rule = buildSectionRuleFromInspector();
+  const profileMeta=sectionProfileMetadata();
   if (Array.isArray(targetDifficulties) && targetDifficulties.length > 0) {
     if (!sec.difficulty_rules) sec.difficulty_rules = {};
     for (const d of targetDifficulties) {
@@ -3533,17 +3575,19 @@ function readInspectorIntoSelected(targetDifficulties = null) {
       const priorMidi=TaikoSectionMidi.courseRule(sec,d,state.data.overrides)||{};
       const sourceAdjustment=secUnifiedDirty?readUnifiedSectionAdjustment():sec.difficulty_rules[d]?.source_adjustment||null;
       const midiRule=sectionMidiDirty?readSectionMidiRouting():{midi_routing_mode:priorMidi.midi_routing_mode||"inherit",midi_routing:priorMidi.midi_routing||null,midi_routing_adjustment:priorMidi.midi_routing_adjustment||null};
-      if (!sectionMidiDirty && !sourceAdjustment && rule.groove_stream_density==null && rule.source_balloon_share==null && rule.pattern_pockets_per_bar==null && rule.stream_rate_limit==null && midiRule.midi_routing_mode==="inherit" && Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null && rule.rhythm_pulse_multiplier==null && rule.rhythm_speed_mode==null && rule.burst_speed_ceiling==null) {
+      const metadata={...profileMeta,profile_modified:profileMeta.profile_modified||Boolean(profileMeta.profile_key&&d!==document.getElementById("diffSelect").value)};
+      if (!metadata.profile_key && !sectionMidiDirty && !sourceAdjustment && rule.groove_stream_density==null && rule.source_balloon_share==null && rule.pattern_pockets_per_bar==null && rule.stream_rate_limit==null && midiRule.midi_routing_mode==="inherit" && Object.values(tomRule).every(v=>v==null) && rule.follow_mode === "auto" && rule.drum_sensitivity === 1 && rule.vocal_sensitivity === 1 && !rule.max_nps && rule.enable_big_notes && rule.scroll_multiplier === 1 && rule.density_scale === 1 && !rule.invert_colors && !rule.gogo_time && !rule.barline_off && !rule.free_timing && rule.blend_style === "simultaneous" && rule.phrasing_lead === "auto" && !rule.groove_triple_style && !rule.groove_phrase_cadence && rule.groove_triple_density === null && rule.groove_double_density === null && rule.groove_quad_density === null && rule.snare_upbeat_triple_chance === null && rule.groove_syncopation_variety === null && rule.groove_don_kat_balance === null && rule.fill_roll_density === null && rule.breathing_room == null && rule.recovery_cadence == null && rule.kusudama_density === null && rule.big_note_threshold === null && rule.vocal_min_strength === null && rule.guitar_min_strength === null && rule.cymbal_sensitivity === null && !rule.ride_cymbal_mode && rule.quiet_guitar_rms_threshold === null && !rule.quiet_guitar_behavior && rule.groove_triple_complexity === null && rule.groove_triple_max_hits === null && rule.groove_triple_max_bpm === null && rule.rhythm_pulse_multiplier==null && rule.rhythm_speed_mode==null && rule.burst_speed_ceiling==null) {
         delete sec.difficulty_rules[d];
       } else {
         const priorSource = sec.difficulty_rules[d] || sec;
         sec.difficulty_rules[d] = document.getElementById("secFollow").dataset.sourceDirty === "1"
-          ? {...rule,...tomRule,...midiRule,source_adjustment:sourceAdjustment} : {...rule,...tomRule,...midiRule,source_adjustment:sourceAdjustment, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
+          ? {...rule,...tomRule,...midiRule,...metadata,source_adjustment:sourceAdjustment} : {...rule,...tomRule,...midiRule,...metadata,source_adjustment:sourceAdjustment, follow_mode:priorSource.follow_mode || "auto", source_policy:priorSource.source_policy || null};
       }
     }
     return;
   }
 
+  Object.assign(sec,profileMeta);
   if(sectionMidiDirty)Object.assign(sec,readSectionMidiRouting());
   sec.follow_mode = rule.follow_mode;
   sec.source_policy = rule.source_policy;
@@ -4725,6 +4769,8 @@ function fitEditorLane(kind){
 function panEditorLane(event){
   const drag=state.drag;if(drag?.kind!=="pan"||drag.pointerId!==event.pointerId)return;
   const canvas=event.currentTarget,rect=canvas.getBoundingClientRect();
+  drag.moved=drag.moved||Math.hypot(event.clientX-drag.startClientX,event.clientY-drag.startClientY)>5;
+  if(!drag.moved)return;
   const dx=(event.clientX-drag.startClientX)*canvas.clientWidth/Math.max(1,rect.width);
   const target=TaikoNavigation.timeAtDistance(drag.originDistance-dx*DEFAULT_HIGHWAY_SPEED/drag.zoom,drag.map);
   if(!Number.isFinite(target))return;
@@ -4740,7 +4786,11 @@ function finishEditorPan(event,commit){
   if(event.pointerId!==drag.pointerId)return true;
   if(drag.frame)cancelAnimationFrame(drag.frame);
   state.drag=null;
-  if(commit&&drag.data===state.data&&Number.isFinite(drag.target))seekToSec(drag.target);
+  if(commit&&drag.data===state.data){
+    const moved=drag.moved||Math.hypot(event.clientX-drag.startClientX,event.clientY-drag.startClientY)>5;
+    if(moved&&drag.moved&&Number.isFinite(drag.target))seekToSec(drag.target);
+    else if(!moved&&drag.hit&&drag.course===getActiveCourse()&&selectionOperationReady())eraseSingleHighwayHit(drag.hit);
+  }
   event.currentTarget.style.cursor="default";
   event.preventDefault();
   return true;
@@ -5094,12 +5144,13 @@ const TAIKOLAB_DEV_FPS = (() => {
   }
 
   window.addEventListener("keydown", (event) => {
-    if (document.getElementById("shortcutPanel")?.open || event.code !== "F8" || event.repeat) return;
+    if (editorShortcutBlocked(event) || (event.code !== "F8" && event.key !== "F8") || event.repeat) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     toggle();
   }, true);
 
+  document.getElementById("menuFpsHud").addEventListener("click",()=>{closeAllMenus();toggle();});
   return { update, begin, end };
 })();
 // --- End development FPS HUD ---
@@ -6734,7 +6785,7 @@ function finishCanvasEdit(event) {
     state.gridPreviewTimes = null;
     state.gridStatusText = "";
     if (!drag.moved) {
-      state.gridAnchorIdx = state.gridAnchorIdx === drag.barIdx ? null : drag.barIdx;
+      state.gridAnchorIdx = drag.barIdx;
       if(state.gridAnchorIdx!==null)document.getElementById("alignmentBarNumber").value=String(state.gridAnchorIdx);
       updateGridUI();
       if (state.gridAnchorIdx !== null) {
@@ -6846,16 +6897,20 @@ function handleCanvasPointerDown(event) {
     if(!selectionOperationReady())return;
     const map=editorNavigationMap();
     if(!map)return;
+    const rect=event.currentTarget.getBoundingClientRect();
+    const hit=findNoteAt(event.clientX-rect.left,event.clientY-rect.top);
+    event.currentTarget.focus({preventScroll:true});
     hideLaneContextMenu();cancelLaneWheel();
     if(wavesurfer?.isPlaying())wavesurfer.pause();
     const now=getCurrentTimeSec();
-    state.drag={kind:"pan",pointerId:event.pointerId,data:state.data,map,startClientX:event.clientX,
+    state.drag={kind:"pan",pointerId:event.pointerId,data:state.data,map,startClientX:event.clientX,startClientY:event.clientY,moved:false,hit,course:getActiveCourse(),
       originDistance:laneDistanceAtTime(now,map),zoom:Number(document.getElementById("laneZoom").value)||DEFAULT_LANE_ZOOM,target:now,frame:0};
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.style.cursor="grabbing";
     return;
   }
-  if (!state.data || state.drag?.kind==="pan" || event.button !== 0) return;
+  if (event.button !== 0 || !selectionOperationReady()) return;
+  event.currentTarget.focus({preventScroll:true});
   cancelLaneWheel();
   const canvas = document.getElementById("taikoCanvas");
   const rect = canvas.getBoundingClientRect();
@@ -6871,8 +6926,8 @@ function handleCanvasPointerDown(event) {
     event.preventDefault();
     return;
   }
-  const note = findNoteAt(x, y);
-  if (state.activeTool === "grid" && !note) {
+  const note = findNoteAt(x, y), roll = note ? null : findRollAt(x, y);
+  if (!note && !roll && (state.activeTool === "grid" || (y >= 0 && y <= 36))) {
     const barline = findBarlineAt(x);
     if (!barline) return;
     const course = getActiveCourse();
@@ -6902,7 +6957,6 @@ function handleCanvasPointerDown(event) {
     return;
   }
 
-  const roll = note ? null : findRollAt(x, y);
   if (note?.identityAmbiguous || roll?.identityAmbiguous) {
     showToast("Multiple manual note positions collapse onto this display slot. Rebuild the chart before editing it.");
     return;
@@ -6998,8 +7052,10 @@ function handleCanvasPointerMove(event) {
   if (!state.drag) {
     if (event.ctrlKey || event.metaKey) {
       canvas.style.cursor = "crosshair";
+    } else if (y >= 0 && y <= 36 && findBarlineAt(x)) {
+      canvas.style.cursor = "ew-resize";
     } else if (state.activeTool === "grid") {
-      canvas.style.cursor = findNoteAt(x,y) ? "grab" : findBarlineAt(x) ? "ew-resize" : "default";
+      canvas.style.cursor = findNoteAt(x,y) || findRollAt(x,y) ? "grab" : findBarlineAt(x) ? "ew-resize" : "default";
     } else if (state.activeTool === "select") {
       const roll = findRollAt(x, y);
       if (roll && (Math.abs(x - roll.x1) <= ROLL_EDGE_HIT_PX || Math.abs(x - roll.x2) <= ROLL_EDGE_HIT_PX)) {
@@ -7075,6 +7131,20 @@ function hideLaneContextMenu() {
   document.getElementById("laneContextMenu").hidden=true;
   globalThis.TaikoRhythmPrinterUI?.hideSub();
 }
+function eraseSingleHighwayHit(note){
+  if(note?.identityAmbiguous)return showToast("Ambiguous note position.");
+  if(!note?.key)return;
+  const course=getActiveCourse(),m=course?.measures[note.mIdx];
+  if(!m||![1,2,3,4].includes(m.notes[note.sIdx]))return;
+  const identity=resolveRenderedEditIdentity(note.mIdx,note.sIdx,note.grid,m.notes[note.sIdx]);
+  if(identity.ambiguous||identity.key!==note.key)return showToast("Note position changed.");
+  saveUndoPoint("Delete Note");
+  (state.data.overrides.note_edits ||= {})[note.key]=0;
+  m.notes[note.sIdx]=0;
+  state.selectedKeys.delete(note.key);
+  finishLocalNoteEdit();
+}
+let laneBarContext=null;
 function handleCanvasContextMenu(event) {
   event.preventDefault();
   if(!selectionOperationReady())return;
@@ -7083,16 +7153,14 @@ function handleCanvasContextMenu(event) {
   if(note?.identityAmbiguous||roll?.identityAmbiguous)return showToast("Ambiguous note position.");
   if(event.ctrlKey||event.metaKey){
     hideLaneContextMenu();
-    if(!note?.key)return;
-    const course=getActiveCourse(),m=course?.measures[note.mIdx];
-    if(!m||![1,2,3,4].includes(m.notes[note.sIdx]))return;
-    saveUndoPoint("Delete Note");
-    (state.data.overrides.note_edits ||= {})[note.key]=0;
-    m.notes[note.sIdx]=0;
-    state.selectedKeys.delete(note.key);
-    finishLocalNoteEdit();
+    eraseSingleHighwayHit(note);
     return;
   }
+  const line=!note&&!roll&&(state.activeTool==="grid"||(y>=0&&y<=36))?findBarlineAt(x):null;
+  laneBarContext=line?{data:state.data,course:getActiveCourse(),index:line.barIdx}:null;
+  const barActions=document.getElementById("laneBarActions");
+  barActions.hidden=!laneBarContext;
+  document.getElementById("laneUnpinBar").disabled=!laneBarContext||state.gridAnchorIdx!==line?.barIdx;
   const preserveSelection=state.selectedKeys.size>0||state.selectedRollKeys.size>0||!!getOverwriteRange();
   if(!preserveSelection&&note?.key)setSingleNoteSelection(note.key);
   else if(!preserveSelection&&roll?.startKey)setSingleRollSelection(roll.startKey);
@@ -7112,6 +7180,15 @@ function handleCanvasContextMenu(event) {
 }
 const laneContextMenu = document.getElementById("laneContextMenu");
 laneContextMenu.addEventListener("click",event=>{
+  const barButton=event.target.closest("[data-bar-action]");
+  if(barButton){
+    const bar=laneBarContext;hideLaneContextMenu();
+    if(!bar||bar.data!==state.data||bar.course!==getActiveCourse()||!timingEditAllowed())return;
+    if(barButton.dataset.barAction==="pin")state.gridAnchorIdx=bar.index;
+    else if(barButton.dataset.barAction==="unpin"&&state.gridAnchorIdx===bar.index)state.gridAnchorIdx=null;
+    if(state.gridAnchorIdx!==null)document.getElementById("alignmentBarNumber").value=String(state.gridAnchorIdx);
+    updateGridUI();document.getElementById("taikoCanvas").focus({preventScroll:true});return;
+  }
   const button=event.target.closest("[data-lane-action]");
   if(!button||button.disabled)return;
   hideLaneContextMenu();
@@ -7148,7 +7225,7 @@ const shiftFollowingSide = document.getElementById("chkShiftFollowing");
 const shiftAllButton = document.getElementById("btnShiftAll");
 shiftFollowingSide.addEventListener("change", syncShiftAllButton);
 shiftAllButton.addEventListener("click", () => {
-  if (shiftAllButton.disabled || state.activeTool !== "grid" || !state.data) return;
+  if (shiftAllButton.disabled || !state.data) return;
   shiftFollowingSide.checked = !shiftFollowingSide.checked;
   shiftFollowingSide.dispatchEvent(new Event("change", {bubbles:true}));
   syncShiftAllButton();
@@ -7501,11 +7578,11 @@ document.getElementById("cbMidiBlend").addEventListener("change",e=>{
 let sectionMidiDraft=null, sectionMidiAdjustment=null, sectionMidiInherited=null;
 let sectionMidiDirty=false, sectionMidiKey="", sectionMidiOwner=null;
 let secUnifiedDirty=false,secUnifiedWeights={role_weights:{},track_weights:{}};
-const unifiedSectionFields=["secUnifiedFocus","secUnifiedFidelity","secUnifiedDevelopment","secUnifiedSustain"];
+const unifiedSectionFields=["secUnifiedFocus","secUnifiedFidelity","secUnifiedDevelopment","secUnifiedSustain","secUnifiedBlend","secUnifiedPhrase","secUnifiedSupport"];
 function readUnifiedSectionAdjustment(){
   const arrangement=state.data?.overrides?.source_arrangement;
   if(!arrangement)return null;
-  const [focus,fidelity,development,sustain]=unifiedSectionFields.map(id=>document.getElementById(id).value);
+  const [focus,fidelity,development,sustain,blend,phrase,support]=unifiedSectionFields.map(id=>document.getElementById(id).value);
   const a={expected_source_sha256:arrangement.song.authorization.midi.sha256};
   if(focus){
     const [role,policy]=focus.split(":");
@@ -7520,11 +7597,14 @@ function readUnifiedSectionAdjustment(){
   if(fidelity)a.fidelity=fidelity;
   if(development!=="")a.development_strength=Number(development);
   if(sustain!=="")a.sustain_rolls=Number(sustain);
-  if((Number(development)>0||Number(sustain)>0)&&fidelity!=="develop")
+  if(blend)a.blend=blend;
+  if(phrase!=="")a.phrase_awareness=Number(phrase);
+  if(support!=="")a.handoff_support=Number(support);
+  if((Number(development)>0||Number(sustain)>0||Number(phrase)>0)&&fidelity!=="develop")
     a.fidelity="develop";
   return Object.keys(a).length>1?a:null;
 }
-function paintUnifiedSection(reset=false){
+function paintUnifiedSection(reset=false,staged=null){
   const ov=state.data?.overrides,arr=ov?.source_arrangement,sec=ov?.sections?.[state.selectedSectionIdx];
   const isUnified=!!arr;
   document.getElementById("secUnifiedSource").hidden=!isUnified;
@@ -7533,10 +7613,10 @@ function paintUnifiedSection(reset=false){
   document.getElementById("secUnifiedTracks").hidden=!isUnified;
   if(!isUnified)return false;
   const diff=document.getElementById("diffSelect").value,song=arr.song;
-  const local=sec?.difficulty_rules?.[diff]?.source_adjustment;
+  const local=staged||sec?.difficulty_rules?.[diff]?.source_adjustment||sec?.source_adjustment;
   const external=(arr.sections||[]).some(x=>x.section_index===state.selectedSectionIdx);
-  const unsupported=!!local&&Object.entries(local).some(([k,v])=>v!=null&&!["expected_source_sha256","primary_roles","lead_roles","fallback","fidelity","development_strength","sustain_rolls","role_weights","track_weights"].includes(k));
-  const active=(song.authorization.roles||[]).filter(r=>(song.role_weights||[]).find(w=>w.role===r)?.percent!==0);
+  const unsupported=!!local&&Object.entries(local).some(([k,v])=>v!=null&&!["expected_source_sha256","primary_roles","lead_roles","fallback","fidelity","development_strength","sustain_rolls","role_weights","track_weights","blend","phrase_awareness","handoff_support"].includes(k));
+  const active=song.authorization.roles||[];
   if(reset){
     secUnifiedWeights={role_weights:Object.fromEntries((local?.role_weights||[]).map(w=>[w.role,w.percent])),
       track_weights:Object.fromEntries((local?.track_weights||[]).map(w=>[w.track_id,w.percent]))};
@@ -7553,7 +7633,8 @@ function paintUnifiedSection(reset=false){
     const focus=p==null?"":p.length===0?(l?.length?l[0]+":prefer":"all"):p[0]+(local.fallback==="when_primary_absent"?":fallback":":only");
     select.value=focus;
     document.getElementById("secUnifiedFidelity").value=local?.fidelity||"";
-    for(const [id,key] of [["secUnifiedDevelopment","development_strength"],["secUnifiedSustain","sustain_rolls"]]){
+    document.getElementById("secUnifiedBlend").value=local?.blend||"";
+    for(const [id,key] of [["secUnifiedDevelopment","development_strength"],["secUnifiedSustain","sustain_rolls"],["secUnifiedPhrase","phrase_awareness"],["secUnifiedSupport","handoff_support"]]){
       const el=document.getElementById(id),v=local?.[key];
       if(v!=null&&!Array.from(el.options).some(o=>o.value===String(v)))el.add(new Option(v+"%",String(v)));
       el.value=v==null?"":String(v);
@@ -7576,7 +7657,7 @@ function paintUnifiedSection(reset=false){
     reset.textContent="↺";reset.type="button";reset.title="Inherit song/course weight";reset.disabled=disabled||!Object.hasOwn(secUnifiedWeights[field],key);
     slider.addEventListener("input",()=>{value.textContent=slider.value+"%";});
     slider.addEventListener("change",()=>{secUnifiedWeights[field][key]=Number(slider.value);secUnifiedDirty=true;value.textContent=slider.value+"% *";reset.disabled=false;});
-    reset.addEventListener("click",()=>{delete secUnifiedWeights[field][key];secUnifiedDirty=true;paintUnifiedSection();});
+    reset.addEventListener("click",()=>{delete secUnifiedWeights[field][key];secUnifiedDirty=true;markSectionProfileModified();paintUnifiedSection();});
     const controls=document.createElement("div");controls.className="sec-unified-weight";controls.append(slider,value,reset);row.append(label,controls);parent.append(row);
   };
   for(const role of song.authorization.roles||[]){
@@ -7598,9 +7679,12 @@ function paintUnifiedSection(reset=false){
 }
 for(const id of unifiedSectionFields)document.getElementById(id).addEventListener("change",()=>{
   const f=document.getElementById("secUnifiedFidelity");
+  const blend=document.getElementById("secUnifiedBlend"),support=document.getElementById("secUnifiedSupport");
+  if(id==="secUnifiedSupport"&&Number(support.value)>0)blend.value="adaptive_handoff";
+  if(id==="secUnifiedBlend"&&blend.value!=="adaptive_handoff")support.value="0";
   if(f.value==="preserve"||f.value==="revoice"){
-    if(id==="secUnifiedFidelity"){document.getElementById("secUnifiedDevelopment").value="";document.getElementById("secUnifiedSustain").value="";}
-    else if(id==="secUnifiedDevelopment"||id==="secUnifiedSustain")f.value="develop";
+    if(id==="secUnifiedFidelity"){document.getElementById("secUnifiedDevelopment").value="0";document.getElementById("secUnifiedSustain").value="0";document.getElementById("secUnifiedPhrase").value="0";}
+    else if(id==="secUnifiedDevelopment"||id==="secUnifiedSustain"||id==="secUnifiedPhrase")f.value="develop";
   }
   secUnifiedDirty=true;paintUnifiedSection();
 });
@@ -7968,7 +8052,7 @@ document.getElementById("btnWaveFit").addEventListener("click", () => {
 document.querySelectorAll(".tool-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     setEditorTool(btn.dataset.tool);
-    btn.blur();
+    document.getElementById("taikoCanvas").focus({preventScroll:true});
   });
 });
 
@@ -7978,7 +8062,7 @@ document.querySelectorAll("select").forEach((sel) => {
 
 document.getElementById("btnTimingGridMode").addEventListener("click",()=>setEditorTool("grid"));
 document.getElementById("btnShowTimingPanel").addEventListener("click",()=>window.TaikoSidePanels?.toggle("timing"));
-document.getElementById("btnShowMixerPanel").addEventListener("click",()=>window.TaikoSidePanels?.toggle("mixer"));
+/* STUDIO_TRANSPORT_MIXER_REMOVED */
 document.getElementById("btnMovePinToPlayhead").addEventListener("click",()=>{
   if(!selectionOperationReady()||!timingEditAllowed())return;
   const course=getActiveCourse(),idx=state.gridAnchorIdx;
@@ -8615,7 +8699,7 @@ function chartBuilderActionAllowed(target) {
   if (target.closest('#btnToggleChartControls,#menuToggleSliders,[data-menu="menuView"]')) return true;
   if (target.closest("#chartControlsCard")) return !chartBuilderDraft?.applying;
   if (target.closest("#laneHighwaySpeed")) return false;
-  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveform,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect"));
+  return Boolean(target.closest("#btnPlay,#btnLoopSec,#laneScroll,#laneZoom,#waveform,#waveZoom,#btnWaveFit,#musicVol,#hitVol,#referenceVol,#chkHitsounds,#chkReferenceClicks,#hitClickOffsetMs,#speedSelect,#btnPlaybackSlower,#btnPlaybackFaster,#btnPlaybackPercent,#btnPlaybackReset"));
 }
 for (const type of ["pointerdown","click","change","contextmenu"]) {
   document.addEventListener(type, event => {
@@ -8840,7 +8924,8 @@ async function refreshSliderProfiles() {
   cachedProfileInfo = data.builtin_profile_info || {};
   for (const [id, host] of [["sliderProfileSelect","rebuilderProfileDetails"],["secProfileSelect","secProfileDetails"]]) {
     TaikoProfiles.populate(document.getElementById(id), cachedBuiltinProfiles, cachedSliderProfiles,
-      cachedProfileInfo,"-- Choose Profile --",id==="sliderProfileSelect");
+      cachedProfileInfo,"-- Choose Profile --",true);
+    if(id==="secProfileSelect"&&document.getElementById(id).dataset.loadedProfile){const meta=sectionProfileMetadata();sectionProfileDisplay(meta.profile_key,meta.profile_modified);}
     renderProfileDetails(id, host);
   }
 }
@@ -9074,6 +9159,17 @@ document.getElementById("speedSelect").addEventListener("change", (e) => {
   resetChartMetronome();
   if (wavesurfer) wavesurfer.setPlaybackRate(parseFloat(e.target.value));
 });
+/* STUDIO_TRANSPORT_BEGIN */
+{
+  const speed=document.getElementById("speedSelect"),slower=document.getElementById("btnPlaybackSlower"),faster=document.getElementById("btnPlaybackFaster");
+  const current=document.getElementById("btnPlaybackPercent");
+  const sync=()=>{current.textContent=Math.round(Number(speed.value)*100)+"%";slower.disabled=speed.selectedIndex<=0;faster.disabled=speed.selectedIndex>=speed.options.length-1;};
+  const change=index=>{speed.selectedIndex=Math.max(0,Math.min(speed.options.length-1,index));speed.dispatchEvent(new Event("change",{bubbles:true}));};
+  speed.addEventListener("change",sync);slower.addEventListener("click",()=>change(speed.selectedIndex-1));faster.addEventListener("click",()=>change(speed.selectedIndex+1));
+  for(const id of ["btnPlaybackPercent","btnPlaybackReset"])document.getElementById(id).addEventListener("click",()=>change(Array.from(speed.options).findIndex(o=>o.value==="1")));
+  sync();
+}
+/* STUDIO_TRANSPORT_END */
 
 // Remember the tracking mixer independently of songs and drafts.
 function rememberMixerLevel(id, value) {
@@ -9156,8 +9252,14 @@ window.addEventListener("keydown", (e) => {
 
 
 
+  if(editorShortcutBlocked(e))return;
   const isTyping = isTextInputElement(e.target);
   const commandKey = e.ctrlKey || e.metaKey;
+  if(e.code==="Tab"&&!commandKey&&!e.altKey&&e.target?.id==="taikoCanvas"&&state.data){
+    e.preventDefault();
+    if(!e.repeat&&selectionOperationReady())setEditorTool(e.shiftKey?(state.activeTool==="3"?"4":"3"):(state.activeTool==="1"?"2":"1"),false);
+    return;
+  }
 
   if (commandKey && e.code === "KeyA" && !isTyping && state.data) {
     e.preventDefault();
@@ -9240,6 +9342,8 @@ window.addEventListener("keydown", (e) => {
     state.gridStatusText = "";
     state.gridAnchorIdx = null;
     clearSelection();
+    updateGridUI();
+    if(e.target?.id==="taikoCanvas")e.target.blur();
   } else if (e.code === "KeyS") {
     const snap = document.getElementById("snapToggle");
     snap.checked = !snap.checked;
@@ -11152,8 +11256,8 @@ bindRhythmSourceChecks();
   const grip=document.getElementById("editorSideResize");
   const buttons=[...document.querySelectorAll("[data-side-open]")];
   const pages=[...panel.querySelectorAll("[data-side-page]")];
-  const labels={selection:"Selection Inspector",timing:"Timing & Alignment",mixer:"Audio Mixer",diagnostics:"Chart Diagnostics"};
-  const defaults={selection:340,timing:365,mixer:300,diagnostics:440};
+  const labels={selection:"Selection Inspector",timing:"Timing & Alignment",diagnostics:"Chart Diagnostics"};
+  const defaults={selection:340,timing:365,diagnostics:440};
   const widths={};
   let pinned=false;
   try{

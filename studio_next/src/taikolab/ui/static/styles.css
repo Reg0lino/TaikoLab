@@ -1659,3 +1659,28 @@ body.editor-page[data-theme="taiko-dark"], body.editor-page:not([data-theme]) {
 .editor-page .sec-unified-weight input[type=range]{width:clamp(70px,9vw,145px)}
 .editor-page .sec-unified-weight span{min-width:42px;text-align:right;font-size:11px}
 .editor-page #secUnifiedTracks summary{font-size:13px;color:var(--workbench-blue);font-weight:650;cursor:pointer}
+
+/* Studio 9: compact transport and grouped editing actions. */
+.editor-page .transport-speed,.editor-page .lane-course-actions,.editor-page .selection-grid-controls,.editor-page .wave-footer-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.editor-page .transport-speed button{min-width:26px;padding:4px 7px;font-variant-numeric:tabular-nums}
+.editor-page #btnPlaybackPercent{min-width:62px;color:var(--workbench-blue)}
+.editor-page .transport-calibration{gap:7px;flex-wrap:wrap}
+.editor-page .transport-calibration label{font-size:11px}
+.editor-page .transport-calibration input[type=range]{max-width:85px}
+.editor-page .lane-course-actions{position:relative;gap:14px}
+.editor-page .selection-grid-controls{padding-left:8px;border-left:1px solid var(--border)}
+.editor-page .selection-grid-controls label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.editor-page .wave-footer-actions button{padding:6px 10px;white-space:nowrap}
+.editor-page .wave-footer-actions #btnSplitHere{border-color:#ca783b;color:#eca76c}
+.editor-page #secProfileStatus{color:var(--workbench-blue)}
+.editor-page #secProfileStatus[data-modified="true"]{color:#f4b970}
+
+.editor-page #speedSelect[hidden],.editor-page #secProfileStatus[hidden]{display:none!important}
+
+/* Feedback 10: consistent compact menu buttons and keyboard focus. */
+.editor-page .menubar{min-height:38px;gap:6px;flex-wrap:nowrap}
+.editor-page .menubar > .menu-group{flex:0 0 auto}
+.editor-page .menubar .menu-trigger{min-width:82px;height:29px;padding:4px 12px;border:1px solid var(--border);border-radius:0;text-align:center;font-size:13px}
+.editor-page .menubar .menu-dropdown{border-radius:0}
+.editor-page .menubar .menu-dropdown.hidden,.editor-page #laneBarActions[hidden]{display:none!important}
+.editor-page #taikoCanvas:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}

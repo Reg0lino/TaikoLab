@@ -164,6 +164,32 @@
       (!spec.selected_ids.includes(t.id)||(spec.track_weights?.[t.id]??100)!==100));
     return {recipe,broadened};
   }
+  // Translate a portable experiment to a sparse, fingerprint-bound local rule.
+  function sectionStudioAdjustment(recipe,studio,song,diff,inventory){
+    if(!song?.authorization?.midi||inventory?.sha256!==song.authorization.midi.sha256)
+      throw Error("Scan the current MIDI before loading a source-guided section profile.");
+    const roles=song.authorization.roles,ids=song.authorization.midi.track_ids;
+    const available=roles.filter(r=>inventory.tracks.some(t=>ids.includes(t.id)&&t.role===r));
+    const desired=available.filter(r=>(recipe.role_weights[r]||0)>0);
+    if(!desired.length||(recipe.required_roles||[]).some(r=>!desired.includes(r))||desired.length<(recipe.min_families||1))
+      throw Error("Profile needs additional song-authorized MIDI families. Authorize them in Quick Rebuilder first.");
+    const choice=studio.courseFocus?.[diff]??studio.courseFocus?.[diff==="ura"?"oni":diff];
+    let lead=studio.lead==="auto"?null:studio.lead,policy=studio.primary==="fallback"?"fallback":studio.primary==="only"?"only":"prefer";
+    if(choice==="all"){lead=null;policy="prefer";}
+    else if(choice&&choice!=="inherit"){[lead,policy]=choice.split(":");}
+    if(lead&&!desired.includes(lead))throw Error("The profile lead family is not available in this song's authorized tracks.");
+    if(policy==="fallback"&&lead&&desired.length<2)throw Error("This profile requires another authorized fallback family.");
+    const develop=studio.fidelity==="develop",blend=recipe.blend_mode||"simultaneous";
+    return {expected_source_sha256:song.authorization.midi.sha256,
+      primary_roles:lead&&policy!=="prefer"?[lead]:[],lead_roles:lead?[lead]:[],
+      fallback:lead&&policy==="fallback"?"when_primary_absent":"never",blend,fidelity:studio.fidelity,
+      development_strength:develop?(recipe.instrument_development||0):0,
+      phrase_awareness:develop?(recipe.instrument_phrasing||0):0,
+      sustain_rolls:develop?(recipe.sustain_rolls||0):0,
+      handoff_support:blend==="adaptive_handoff"?(recipe.handoff_support||0):0,
+      role_weights:roles.map(role=>({role,percent:desired.includes(role)?recipe.role_weights[role]:0})),
+    };
+  }
   function midiRouting(key,info,inventory,profile,allowStudio=false){
     if(studioRecipe(key,info,profile)&&!allowStudio)throw Error("Source-guided profiles: use Full Auto Builder or its grid-locked mode.");
     const recipe=profileRecipe(key,info,profile);
@@ -219,7 +245,7 @@
       el.addEventListener("change",()=>handler(field,Number(el.value)));
     }
   }
-  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules,studioRecipe,profileRecipe,midiRouting,recipeForRoute,midiPreset,activeTracks,midiDevelopmentControls,bindMidiDevelopment};
+  const api = {prefix,isBuiltin,title,resolve,populate,detail,courseValue,sectionPatch,mergeCourseRules,studioRecipe,profileRecipe,sectionStudioAdjustment,midiRouting,recipeForRoute,midiPreset,activeTracks,midiDevelopmentControls,bindMidiDevelopment};
   if (typeof module !== "undefined") module.exports = api;
   root.TaikoProfiles = api;
 })(typeof window !== "undefined" ? window : globalThis);

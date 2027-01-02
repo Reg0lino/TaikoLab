@@ -218,6 +218,8 @@ class MidiRoutingAdjustment(BaseModel):
 
 
 class SectionDifficultyRule(BaseModel):
+    profile_key: str | None = Field(default=None, max_length=256)
+    profile_modified: bool = False
     source_adjustment: SourceIntentAdjustment | None = None
     groove_stream_density: float | None = Field(default=None, ge=0, le=1)
     source_balloon_share: float | None = Field(default=None, ge=0, le=1)
@@ -272,6 +274,8 @@ class SectionDifficultyRule(BaseModel):
 
 
 class SectionOverride(BaseModel):
+    profile_key: str | None = Field(default=None, max_length=256)
+    profile_modified: bool = False
     source_adjustment: SourceIntentAdjustment | None = None
     groove_stream_density: float | None = Field(default=None, ge=0, le=1)
     source_balloon_share: float | None = Field(default=None, ge=0, le=1)
