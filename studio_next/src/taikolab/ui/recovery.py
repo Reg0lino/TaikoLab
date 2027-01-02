@@ -33,7 +33,8 @@ def _roots(cfg):
         game=Path(cfg.settings.opentaiko_songs_dir)
         if not game.is_absolute():
             game=cfg.root_dir/game
-        yield "simulator", game.parent/"_TaikoLabBackups"
+        from taikolab.exporters.tja_writer import simulator_storage_parent
+        yield "simulator", simulator_storage_parent(game)/"_TaikoLabBackups"
 
 
 def _entries(cfg):

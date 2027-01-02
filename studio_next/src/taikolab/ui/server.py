@@ -24,6 +24,7 @@ from taikolab.arranger.rhythm_print import RhythmPrintRequest
 
 from taikolab.arranger.engine import arrange_song
 from taikolab.arranger.chart_rebuild import rebuild_locked_chart
+from taikolab.exporters.tja_writer import simulator_storage_parent
 from taikolab.exporters.tja_writer import (export_audio_name, game_tja_paths, export_target_tja,
     capture_background, inherited_background, background_summary)
 from taikolab.ui.editor_files import archive, backup_files, confirm_files, delete_live, display_name, storage_id
@@ -831,6 +832,18 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    def export_settings_state(cfg, prefs):
+        from taikolab.exporters.tja_writer import box_metadata
+        folder = Path(cfg.settings.opentaiko_songs_dir)
+        ready = bool(prefs.get("opentaiko_songs_dir")) and folder.is_dir()
+        try:
+            metadata = box_metadata(folder)
+        except (OSError, ValueError):
+            metadata = {"enabled": False, "title": "", "subtitle": ""}
+        return {"export_destination_saved": ready,
+                "export_settings_open": not ready or prefs.get("export_settings_open", True),
+                "box_metadata": metadata}
+
     @app.get("/api/wizard/state")
     def get_wizard_state():
         cfg = load_config()
@@ -841,6 +854,7 @@ def create_app() -> FastAPI:
         from taikolab.metadata import get_saved_audiometa_api_key
         return {
             "songs_dir": cfg.settings.opentaiko_songs_dir,
+            **export_settings_state(cfg, prefs),
             "source_libraries": __import__("taikolab.ui.source_recovery", fromlist=["library_roots"]).library_roots(cfg.root_dir),
             "audiometa_key_saved": bool(get_saved_audiometa_api_key()),
             "audio_directory": remembered_folder(cfg.root_dir, workspace_root, "audio", prefs),
@@ -872,21 +886,41 @@ def create_app() -> FastAPI:
     @app.post("/api/wizard/settings")
     def save_wizard_settings(payload: dict):
         cfg = load_config()
-        songs_dir = payload.get("songs_dir", "")
-
-        if not isinstance(songs_dir, str):
-            raise HTTPException(status_code=422, detail="Songs folder path must be text.")
-
-        songs_dir = cfg.settings.opentaiko_songs_dir
+        from taikolab.exporters.tja_writer import ensure_export_box
+        prefs = load_wizard_preferences(cfg.root_dir)
         try:
-            save_wizard_preferences(cfg.root_dir, songs_dir)
+            if "songs_dir" in payload:
+                value = payload["songs_dir"]
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError("Choose an export destination folder.")
+                folder = Path(value.strip()).expanduser()
+                if not folder.is_absolute():
+                    raise ValueError("Use an absolute folder path.")
+                if not folder.exists():
+                    if folder == cfg.root_dir / "exports" / "Songs":
+                        folder.mkdir(parents=True)
+                    else:
+                        if not folder.parent.is_dir():
+                            raise ValueError("Choose an existing parent folder before naming a new folder.")
+                        folder.mkdir()
+                if not folder.is_dir():
+                    raise ValueError("Export destination must be a folder.")
+                folder = folder.resolve()
+                if payload.get("save_box") is True:
+                    if str(folder) != str(Path(cfg.settings.opentaiko_songs_dir).resolve()):
+                        raise ValueError("Save the destination before editing its box details.")
+                    ensure_export_box(folder, title=payload.get("box_title"), subtitle=payload.get("box_subtitle"))
+                save_wizard_preferences(cfg.root_dir, str(folder))
+            elif isinstance(payload.get("export_settings_open"), bool):
+                if prefs.get("opentaiko_songs_dir") and Path(cfg.settings.opentaiko_songs_dir).is_dir():
+                    save_wizard_preferences(cfg.root_dir, export_settings_open=payload["export_settings_open"])
+            else:
+                raise ValueError("No export setting supplied.")
+            cfg = load_config()
+            return {"ok": True, "songs_dir": cfg.settings.opentaiko_songs_dir,
+                    **export_settings_state(cfg, load_wizard_preferences(cfg.root_dir))}
         except (OSError, ValueError) as exc:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Could not save Songs folder preference: {exc}",
-            ) from exc
-
-        return {"ok": True, "songs_dir": songs_dir}
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/wizard/browse")
     def browse_dialog(kind: str = Query("audio"), initialdir: str | None = None):
@@ -1263,7 +1297,7 @@ def create_app() -> FastAPI:
             seen = []
             folders=[(workspace_dir,live_pattern),
                      (workspace_dir/"_backups",archive_pattern),
-                     (songs_dir.parent/"_TaikoLabBackups",live_pattern)]
+                     (simulator_storage_parent(songs_dir)/"_TaikoLabBackups",live_pattern)]
             folders.extend((root,live_pattern) for root in simulator_roots)
             for folder,pattern in folders:
                 try:
@@ -1331,7 +1365,7 @@ def create_app() -> FastAPI:
                     continue
                 try:
                     if original.exists():
-                        failed_root = songs_dir.parent / "_TaikoLabFailedBuilds" / song_id
+                        failed_root = simulator_storage_parent(songs_dir) / "_TaikoLabFailedBuilds" / song_id
                         failed_root.mkdir(parents=True, exist_ok=True)
                         shutil.move(
                             str(original),
@@ -1366,7 +1400,7 @@ def create_app() -> FastAPI:
                     shutil.move(str(song_dir), str(workspace_backup))
                     audio_src, midi_src, gp_src = moved_audio, moved_midi, moved_gp
                     musicxml_src = moved_musicxml
-                simulator_backup_root = songs_dir.parent / "_TaikoLabBackups" / song_id / backup_stamp
+                simulator_backup_root = simulator_storage_parent(songs_dir) / "_TaikoLabBackups" / song_id / backup_stamp
                 for index, root in enumerate(simulator_roots):
                     simulator_dir = root / song_id
                     if simulator_dir.is_dir():
@@ -1973,7 +2007,7 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "Only the opened TJA inside the configured Songs folder can be archived here.")
         targets = confirm_files([path], confirmation, "Archive this exact game TJA?",
                                 "Only the TJA moves. Sibling files and video library stay untouched.")
-        backup = archive(targets, root.parent / "_TaikoLabBackups" / "imported-tja")
+        backup = archive(targets, simulator_storage_parent(root) / "_TaikoLabBackups" / "imported-tja")
         imported_tja.pop(import_id, None)
         uploaded_tja_ids.discard(import_id)
         return {"backup": backup, "deleted": str(path)}
@@ -2277,7 +2311,7 @@ def create_app() -> FastAPI:
             for folder in dict.fromkeys([box / key, songs / key]):
                 if folder.is_dir() and any(p.suffix.lower() == ".tja" for p in folder.iterdir()):
                     game_dirs.append(str(folder))
-            roots["YataiDON backups"] = str(songs.parent / "_TaikoLabBackups" / key)
+            roots["YataiDON backups"] = str(simulator_storage_parent(songs) / "_TaikoLabBackups" / key)
         roots["Workspace backups"] = str(ws.parent / "_backups")
         drafts = [item for item in list_projects()["projects"] if item["song_id"] == key]
         problem = None

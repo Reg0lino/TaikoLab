@@ -58,7 +58,9 @@ class StudioIsolationTests(unittest.TestCase):
         cfg=load_config()
         root=cfg.root_dir
         self.assertEqual(Path(cfg.settings.workspace_dir),root/"workspace")
-        self.assertEqual(Path(cfg.settings.opentaiko_songs_dir),root/"exports/Songs")
+        from unittest.mock import patch
+        with patch("taikolab.config.load_wizard_preferences", return_value={}):
+            self.assertEqual(Path(load_config().settings.opentaiko_songs_dir),root/"exports/Songs")
         static=root/"src/taikolab/ui/static"
         from test_studio_b2c import BuilderSourceTests
         BuilderSourceTests().test_builder_contract_and_original_renderer()

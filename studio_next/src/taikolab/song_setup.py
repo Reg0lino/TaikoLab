@@ -78,14 +78,8 @@ def normalize_songs_directory(selected_path: Path) -> Path:
         return songs_dir.resolve()
     if not path.is_dir():
         raise FileNotFoundError(f"Selected location is not an existing folder: {path}")
-    if path.name.casefold() == "songs":
-        return path.resolve()
-    child_songs = path / "Songs"
-    if child_songs.is_dir():
-        return child_songs.resolve()
-    raise FileNotFoundError(
-        f"Could not find a Songs folder in {path}. Choose the Songs folder or the game executable."
-    )
+    # A selected folder is the exact destination, not an installation root.
+    return path.resolve()
 
 
 _GP_EXTENSIONS = {".gp", ".gp5", ".gpx", ".gp4", ".gp3"}

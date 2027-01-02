@@ -147,6 +147,7 @@ def save_wizard_preferences(
     ui_editor_webview_zoom: float | None = None,
     ui_theme: str | None = None,
     title_append_text: str | None = None,
+    export_settings_open: bool | None = None,
 ) -> Path:
     """Persist desktop-only settings without rewriting the commented YAML config."""
     prefs_path = root_dir / "configs" / "wizard_settings.json"
@@ -156,6 +157,8 @@ def save_wizard_preferences(
         preferences.pop(retired, None)
     if opentaiko_songs_dir is not None:
         preferences["opentaiko_songs_dir"] = opentaiko_songs_dir
+    if export_settings_open is not None:
+        preferences["export_settings_open"] = export_settings_open
     if last_audio_directory is not None:
         preferences["last_audio_directory"] = last_audio_directory
     if last_midi_directory is not None:
@@ -209,7 +212,7 @@ def load_config(preset_name: str | None = None, root_dir: Path | None = None) ->
         settings.opentaiko_songs_dir = songs_dir
     # Studio storage is intentionally independent of the reference application.
     settings.workspace_dir = str(root / "workspace")
-    settings.opentaiko_songs_dir = str(root / "exports" / "Songs")
+    settings.opentaiko_songs_dir = (songs_dir or "").strip() or str(root / "exports" / "Songs")
     hori = HoriProfile(**_load_yaml(configs_dir / "hori_default.yaml"))
 
     chosen_preset = preset_name or settings.default_preset

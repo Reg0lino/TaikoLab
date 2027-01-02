@@ -208,7 +208,7 @@
                   <option value="CLOUDS">CLOUDS</option>
                 </select>
               </label>
-<details class="workbench-details" id="exportSettingsDrawer"><summary>Export &amp; application settings</summary><div class="dropzone-box">
+<details class="workbench-details" id="exportSettingsDrawer" open><summary>Export &amp; application settings</summary><div class="dropzone-box">
                 <label>Audiometa API Key
                   <div class="dropzone-row">
                     <input type="password" id="apiKeyInput" placeholder="API Key" />
@@ -216,13 +216,21 @@
                   </div>
                 </label>
               </div><div class="dropzone-box">
-              <label>OpenTaiko / YataiDON Songs Folder
+              <label>OpenTaiko / YataiDON export destination
                 <div class="dropzone-row">
                   <input type="text" id="songsDirInput" placeholder="C:\Games\YataiDON\Songs" />
                   <button type="button" id="btnBrowseSongsDir">Folder...</button>
                   <button type="button" id="btnBrowseGameExe" title="Choose OpenTaiko.exe or YataiDON.exe">.exe...</button>
                 </div>
               </label>
+              <button type="button" id="btnSaveExportDestination">Save destination</button>
+              <div class="hint">Choose Songs or a named folder inside it. To create a folder, enter its full path.</div>
+              <div id="exportBoxDetails" hidden>
+                <label>Box title<input type="text" id="boxTitleInput" /></label>
+                <label>Box subtitle (up to 3 lines)<textarea id="boxSubtitleInput" rows="3" style="width:100%;box-sizing:border-box"></textarea></label>
+                <button type="button" id="btnSaveExportBox">Save box details</button>
+              </div>
+              <div id="exportDestinationStatus" class="hint" role="status"></div>
             </div></details>
 
             

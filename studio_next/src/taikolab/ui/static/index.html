@@ -671,7 +671,7 @@
           <button type="button" class="tool-btn active" data-tool="select" title="Select, box-select, move notes/groups, or drag roll edges (A)">
             <span class="tool-swatch swatch-select"></span>Select <span class="tool-key">A</span>
           </button>
-          <button type="button" class="tool-btn" data-tool="grid" title="Drag an ordinary note to move it, or click/drag the exposed part of a barline to pin or adjust timing. Barlines retain the notes and rolls on their grid. (G).">
+          <button type="button" class="tool-btn" data-tool="grid" title="Drag an ordinary note to move it, or double-click an exposed barline to pin it or drag to adjust timing. Barlines retain the notes and rolls on their grid. (G).">
             <span class="tool-swatch swatch-grid"></span>Grid <span class="tool-key">G</span>
           </button>
           <button type="button" class="tool-btn" data-tool="1" title="Place or replace Don note (D)">
@@ -728,7 +728,7 @@
           <button type="button" id="btnPasteSelection" title="Paste copied notes and rolls at playhead (Ctrl+V)" disabled>Paste</button>
           <button type="button" id="btnDeleteSelection" class="btn-danger" title="Delete all selected notes and rolls (Delete)" disabled>Delete</button>
           <button type="button" id="btnClearSelection" title="Clear selection (Esc)" disabled>Clear Selection</button>
-          <button type="button" id="btnShiftAll" aria-pressed="false" title="SHIFT ALL is off. Choose Grid (G) to enable this tool. When on, dragging a barline moves every following barline by the same amount." disabled>SHIFT ALL</button><span class="selection-grid-controls" role="group" aria-label="Grid editing controls">          <label class="inline-check" title="On: snap edits to the selected musical grid. Off: free off-grid millisecond placement (240 micro-slots/bar) across any time signature.">
+          <button type="button" id="btnShiftAll" aria-pressed="false" title="SHIFT ALL is off. Available with any editing tool. When on, dragging a barline moves every following barline by the same amount." disabled>SHIFT ALL</button><span class="selection-grid-controls" role="group" aria-label="Grid editing controls">          <label class="inline-check" title="On: snap edits to the selected musical grid. Off: free off-grid millisecond placement (240 micro-slots/bar) across any time signature.">
             <input type="checkbox" id="snapToggle" checked /> Snap
           </label>
           <button type="button" id="btnFreePlacement" class="btn-xs" title="Toggle true off-grid free placement (ignores time-signature subdivisions, ~6-8ms precision) (S)">Off-Grid (Free)</button>
@@ -793,7 +793,7 @@
         <button type="button" role="menuitem" class="btn-danger" data-lane-action="btnDeleteSelection">Delete selection</button>
         <button type="button" role="menuitem" data-lane-action="btnClearSelection">Clear selection</button>
       </div>
-      <canvas id="taikoCanvas" tabindex="0" aria-label="Chart highway editor; Escape exits keyboard editing" width="1600" height="260" title="Middle drag pans; middle-click an ordinary hit deletes it. Ctrl+right-click also deletes. Tab switches Don/Ka; Shift+Tab switches big hits; Escape releases focus. Drag barlines in the top ruler in any tool. Source tags beside measure numbers show last-build anchors, not live attribution of manual edits."></canvas>
+      <canvas id="taikoCanvas" tabindex="0" aria-label="Chart highway editor; Escape exits keyboard editing" width="1600" height="260" title="Middle drag pans; middle-click an ordinary hit deletes it. Ctrl+right-click also deletes. Tab switches Don/Ka; Shift+Tab switches big hits; Escape releases focus. Drag exposed barlines in any tool; double-click to pin. Use Grid (G) for full-height barline editing. Source tags beside measure numbers show last-build anchors, not live attribution of manual edits."></canvas>
       <div class="lane-scroll-row">
         <span class="label-sm">Chart Scroll</span>
         <input type="range" id="laneScroll" min="0" max="1" step="0.01" value="0" title="Navigate along the chart timeline." />
@@ -1340,9 +1340,9 @@
       <section data-side-page="timing" hidden>      <details id="timingWorkbench" class="timing-workbench" open>
         <summary title="Shared timing tools. Grid moves preserve note slots; global offset shifts the chart relative to audio.">Timing &amp; alignment</summary>
         <div class="timing-workbench-row">
-          <button type="button" id="btnTimingGridMode" title="Activate the Grid tool, then click a barline to pin or drag it to adjust timing.">Grid tool (G)</button>
+          <button type="button" id="btnTimingGridMode" title="Optional full-height Grid tool. Double-click to pin a barline; drag to adjust timing.">Grid tool (G)</button>
           <div id="gridControls" class="grid-controls">
-            <span id="gridAnchorBadge" class="mono badge">Pin: none (click barline)</span>
+            <span id="gridAnchorBadge" class="mono badge">Pin: none (double-click barline)</span>
             <label class="inline-check" title="When dragging a barline, also shift all later barlines by the same amount instead of absorbing into the next bar (or hold Alt).">
               <input type="checkbox" id="chkShiftFollowing" /> Shift following
             </label>

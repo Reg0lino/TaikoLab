@@ -561,25 +561,42 @@ document.querySelectorAll("[data-webview-zoom]").forEach((button) => {
   });
 });
 
-async function persistSongsDirectory() {
+let savedExportPath = "";
+let exportSettingsLoaded = false;
+function paintExportDestination(data) {
   const input = document.getElementById("songsDirInput");
-  if (!input) return false;
-
+  input.value = data.songs_dir || "";
+  savedExportPath = data.export_destination_saved ? input.value : "";
+  const meta = data.box_metadata || {};
+  document.getElementById("exportBoxDetails").hidden = !savedExportPath || !meta.enabled;
+  document.getElementById("boxTitleInput").value = meta.title || "";
+  document.getElementById("boxSubtitleInput").value = meta.subtitle || "";
+  document.getElementById("exportDestinationStatus").textContent = savedExportPath
+    ? (meta.enabled ? "Saved · exports directly into this folder." : "Saved · Songs root, no box.def changes.")
+    : "Choose and save your export destination.";
+}
+async function persistSongsDirectory(saveBox = false) {
+  const input = document.getElementById("songsDirInput");
+  const status = document.getElementById("exportDestinationStatus");
+  const path = input.value.trim();
   try {
-    const res = await fetch("/api/wizard/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ songs_dir: input.value.trim() }),
-    });
-
-    if (!res.ok) {
-      const error = await res.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${res.status}`);
+    const payload = {songs_dir:path};
+    if (saveBox) {
+      if (path !== savedExportPath) throw new Error("Save the destination first.");
+      Object.assign(payload,{save_box:true,box_title:document.getElementById("boxTitleInput").value,
+        box_subtitle:document.getElementById("boxSubtitleInput").value});
     }
-
+    const res = await fetch("/api/wizard/settings", {
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    if (input.value.trim() !== path) return false;
+    paintExportDestination(data);
     return true;
-  } catch (error) {
-    console.error("Could not save Songs folder:", error);
+  } catch(error) {
+    status.textContent = error.message;
+    document.getElementById("exportSettingsDrawer").open = true;
     return false;
   }
 }
@@ -600,7 +617,9 @@ async function loadWizardSettings() {
     }
     const songsInput = document.getElementById("songsDirInput");
     if (songsInput) {
-      songsInput.value = typeof data.songs_dir === "string" ? data.songs_dir : "";
+      paintExportDestination(data);
+      document.getElementById("exportSettingsDrawer").open = data.export_settings_open !== false;
+      exportSettingsLoaded = true;
     }
     if (data.scene_preset) document.getElementById("scenePresetSelect").value = data.scene_preset;
     document.getElementById("musicLibraryRoot").value=data.source_libraries?.music||"";
@@ -1352,7 +1371,7 @@ function setupEventListeners() {
   const wireBrowse = (btnId, inputId, endpoint) => {
     document.getElementById(btnId)?.addEventListener("click", async () => {
       const browseWorkspace=activeWorkspace;
-      const initialdir = wizardState.directories[endpoint] || "";
+      const initialdir = inputId === "songsDirInput" ? document.getElementById(inputId).value.trim() : wizardState.directories[endpoint] || "";
       const res = await fetch(`/api/wizard/browse?kind=${endpoint}&initialdir=${encodeURIComponent(initialdir)}`);
       if (res.ok) {
         const json = await res.json();
@@ -1449,8 +1468,21 @@ function setupEventListeners() {
   });
   wireBrowse("btnBrowseSongsDir", "songsDirInput", "folder");
   wireBrowse("btnBrowseGameExe", "songsDirInput", "exe");
-  document.getElementById("songsDirInput")?.addEventListener("change", () => {
-    void persistSongsDirectory();
+  document.getElementById("songsDirInput")?.addEventListener("input", () => {
+    document.getElementById("exportBoxDetails").hidden = true;
+    document.getElementById("exportDestinationStatus").textContent = "Unsaved destination — save before exporting.";
+  });
+  document.getElementById("btnSaveExportDestination")?.addEventListener("click", () => persistSongsDirectory());
+  document.getElementById("btnSaveExportBox")?.addEventListener("click", () => persistSongsDirectory(true));
+  document.getElementById("exportSettingsDrawer")?.addEventListener("toggle", event => {
+    if (!exportSettingsLoaded) return;
+    const drawer = event.currentTarget;
+    if (!drawer.open && (!savedExportPath || document.getElementById("songsDirInput").value.trim() !== savedExportPath)) {
+      drawer.open = true;
+      return;
+    }
+    if (savedExportPath) fetch("/api/wizard/settings",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({export_settings_open:drawer.open})}).catch(console.error);
   });
   document.addEventListener("input", handleWizardSessionInput);
   document.addEventListener("change", handleWizardSessionInput);
@@ -2038,6 +2070,9 @@ function chooseExistingChartAction(conflict) {
 async function startBuild() {
   if (wizardState.building||workspaceLoading) return;
   if(!midiRoutingGuard())return;
+  if (document.getElementById("songsDirInput").value.trim() !== savedExportPath || !savedExportPath) {
+    if (!(await persistSongsDirectory())) return;
+  }
   if(document.getElementById("arrangementBuildMode").value==="locked")return stageLockedArrangement();
   const audio = document.getElementById("audioPathInput").value.trim();
   const title = document.getElementById("titleInput").value.trim();

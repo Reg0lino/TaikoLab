@@ -298,10 +298,73 @@ DEFAULT_BOX_DEF = """#TITLE:TaikoLab AutoCharts
 def resolve_opentaiko_box_dir(opentaiko_songs_dir: str) -> Path | None:
     if not opentaiko_songs_dir.strip():
         return None
-    dest_root = Path(opentaiko_songs_dir)
-    if dest_root.name.casefold() == AUTOCONTAINER_FOLDER.casefold():
-        return dest_root
-    return dest_root / AUTOCONTAINER_FOLDER
+    return Path(opentaiko_songs_dir.strip()).expanduser()
+
+
+def simulator_storage_parent(destination: Path) -> Path:
+    """Keep recovery folders outside the simulator's Songs tree."""
+    for parent in (destination, *destination.parents):
+        if parent.name.casefold() == "songs":
+            return parent.parent
+    return destination.parent
+
+
+def box_metadata(folder: Path) -> dict:
+    enabled = folder.name.casefold() != "songs"
+    path = folder / "box.def"
+    title, subtitle = folder.name, []
+    if enabled and path.is_file():
+        content, _ = _decode_tja(path.read_bytes())
+        fields = {k.strip().upper(): v.strip() for line in content.splitlines()
+                  for k, sep, v in [line.partition(":")] if sep}
+        title = fields.get("#TITLE", title)
+        subtitle = [fields.get(f"#BOXEXPLANATION{i}", "") for i in range(1, 4)]
+    return {"enabled": enabled, "title": title, "subtitle": "\n".join(subtitle).rstrip()}
+
+
+def ensure_export_box(folder: Path, *, title=None, subtitle=None) -> None:
+    """Never create or modify a box.def in Songs itself. Preserve existing metadata."""
+    if folder.name.casefold() == "songs":
+        return
+    path = folder / "box.def"
+    if path.is_symlink():
+        raise ValueError("Refusing to overwrite a linked box.def.")
+    if path.exists() and title is None and subtitle is None:
+        return
+    existing = path.exists()
+    if existing:
+        content, encoding = _decode_tja(path.read_bytes())
+    else:
+        content, encoding = "#TITLE:" + folder.name + "\n#GENRE:" + folder.name + "\n", "utf-8"
+    if title is not None and (not isinstance(title, str) or not title.strip() or any(c in title for c in "\r\n\x00")):
+        raise ValueError("Box title must be one nonempty line.")
+    if subtitle is not None and (not isinstance(subtitle, str) or "\x00" in subtitle or len(subtitle.splitlines()) > 3):
+        raise ValueError("Box subtitle may contain up to three lines.")
+    updates = {}
+    if title is not None:
+        updates["#TITLE"] = title.strip()
+        if not existing:
+            updates["#GENRE"] = title.strip()
+    if subtitle is not None:
+        lines = subtitle.splitlines()
+        updates.update({f"#BOXEXPLANATION{i+1}": lines[i].strip() if i < len(lines) else "" for i in range(3)})
+    seen = set()
+    output = []
+    for line in content.splitlines():
+        key = line.partition(":")[0].strip().upper()
+        if key in updates:
+            if key not in seen and updates[key]:
+                output.append(key + ":" + updates[key])
+            seen.add(key)
+        else:
+            output.append(line)
+    output.extend(k + ":" + v for k, v in updates.items() if k not in seen and v)
+    from taikolab.exporters.publish_guard import atomic_write_bytes
+    try:
+        raw = ("\n".join(output) + "\n").encode(encoding)
+    except UnicodeEncodeError as exc:
+        raise ValueError("Box text is incompatible with the existing file encoding.") from exc
+    atomic_write_bytes(path, raw)
 
 
 # Background metadata is owned by the chart's destination (e.g. edited by TJAScener).
@@ -601,9 +664,7 @@ def export_to_opentaiko(
     if audio_path is not None and not audio_path.is_file():
         raise ValueError(f"Simulator export requires the source audio: {audio_path}")
     box_root.mkdir(parents=True, exist_ok=True)
-    box_def = box_root / "box.def"
-    if not box_def.exists():
-        box_def.write_text(DEFAULT_BOX_DEF, encoding="utf-8")
+    ensure_export_box(box_root)
     dest_tja = export_target_tja(opentaiko_songs_dir, folder_name or tja_path.stem, tja_path.name)
     assert dest_tja is not None
     dest_dir = dest_tja.parent

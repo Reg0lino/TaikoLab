@@ -1835,7 +1835,7 @@ function updateGridUI() {
     badge.textContent = `Pin: Bar #${state.gridAnchorIdx} (drag another barline)`;
     badge.style.borderColor = "#3ddc84";
   } else {
-    badge.textContent = "Pin: none (click barline to pin)";
+    badge.textContent = "Pin: none (double-click barline to pin)";
     badge.style.borderColor = "#2a303d";
   }
   resetBtn.disabled = !hasWarps;
@@ -5408,10 +5408,9 @@ function drawLoop(rafTimestamp) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      if (isGridTool) {
-        ctx.fillStyle = isPinned ? "#3ddc84" : "#ffd06b";
-        ctx.fillRect(xBar - 4, 24, 8, 12);
-      }
+      // Ruler handles remain available in every placement tool.
+      ctx.fillStyle = isPinned ? "#3ddc84" : isGridTool ? "#ffd06b" : "#85734a";
+      ctx.fillRect(xBar - 4, 24, 8, 12);
       state.barlineScreenItems.push({ barIdx: idx, x: xBar, time: mStart });
 
       const displayBpm = previewTimes
@@ -5461,14 +5460,14 @@ function drawLoop(rafTimestamp) {
       const xLast = xForTime(endT);
       if (isVisibleX(xLast)) {
         const isPinnedEnd = state.gridAnchorIdx === lastIdx;
-        if (state.activeTool === "grid") {
-          ctx.strokeStyle = isPinnedEnd ? "#3ddc84" : "#ffd06b";
-          ctx.lineWidth = isPinnedEnd ? 3 : 2;
+        {
+          ctx.strokeStyle = isPinnedEnd ? "#3ddc84" : state.activeTool==="grid" ? "#ffd06b" : "#85734a";
+          ctx.lineWidth = isPinnedEnd ? 3 : state.activeTool==="grid" ? 2 : 1;
           ctx.beginPath();
           ctx.moveTo(xLast, 32);
           ctx.lineTo(xLast, H - 12);
           ctx.stroke();
-          ctx.fillStyle = isPinnedEnd ? "#3ddc84" : "#ffd06b";
+          ctx.fillStyle = isPinnedEnd ? "#3ddc84" : state.activeTool==="grid" ? "#ffd06b" : "#85734a";
           ctx.fillRect(xLast - 4, 24, 8, 12);
         }
         state.barlineScreenItems.push({ barIdx: lastIdx, x: xLast, time: endT });
@@ -5866,7 +5865,41 @@ function shiftCoursePosition(course, mIdx, sIdx, grid, stepDelta) {
 }
 
 function findBarlineAt(x) {
-  return state.barlineScreenItems.find((item) => Math.abs(item.x - x) <= BARLINE_HIT_PX);
+  let line=null, best=BARLINE_HIT_PX;
+  for (const item of state.barlineScreenItems) {
+    const distance=Math.abs(item.x-x);
+    if (distance<=best) {line=item;best=distance;}
+  }
+  return line;
+}
+
+// Keep the playable note band available for placement, even on a downbeat.
+function gridBarlineAt(x,y,height,note,roll) {
+  if(note||roll||y<0||y>height)return null;
+  const chartY=Math.round(height*.36);
+  const gridTarget=state.activeTool==="grid" || y<=36 || Math.abs(y-chartY)>36;
+  return gridTarget ? findBarlineAt(x) : null;
+}
+function pinHighwayBar(index) {
+  if(!timingEditAllowed())return;
+  state.gridAnchorIdx=index;
+  document.getElementById("alignmentBarNumber").value=String(index);
+  updateGridUI();
+  const time=getBaseBarlinesForCourse(getActiveCourse())[index];
+  if(getSharedTailTrimCutoffs().some(t=>Math.abs(t-time)<=.025)){
+    chooseHighwayTailCutoff();
+    tailChoiceManual=true;
+  }
+}
+function handleBarlineDoubleClick(event) {
+  if(event.button!==0||event.ctrlKey||event.metaKey||!selectionOperationReady())return;
+  const rect=event.currentTarget.getBoundingClientRect();
+  const x=event.clientX-rect.left,y=event.clientY-rect.top;
+  const note=findNoteAt(x,y),roll=note?null:findRollAt(x,y);
+  const line=gridBarlineAt(x,y,rect.height,note,roll);
+  if(!line)return;
+  event.preventDefault();
+  pinHighwayBar(line.barIdx);
 }
 
 function findNoteAt(x, y) {
@@ -6803,16 +6836,8 @@ function finishCanvasEdit(event) {
     state.gridPreviewTimes = null;
     state.gridStatusText = "";
     if (!drag.moved) {
-      state.gridAnchorIdx = drag.barIdx;
-      if(state.gridAnchorIdx!==null)document.getElementById("alignmentBarNumber").value=String(state.gridAnchorIdx);
+      // A double-click pins; a plain click never changes the anchor.
       updateGridUI();
-      if (state.gridAnchorIdx !== null) {
-        const time = getBaseBarlinesForCourse(getActiveCourse())[state.gridAnchorIdx];
-        if (getSharedTailTrimCutoffs().some(t=>Math.abs(t-time)<=.025)) {
-          chooseHighwayTailCutoff();
-          tailChoiceManual = true;
-        }
-      }
       return;
     }
     if (preview && preview.length === drag.origTimes.length) {
@@ -6945,9 +6970,9 @@ function handleCanvasPointerDown(event) {
     return;
   }
   const note = findNoteAt(x, y), roll = note ? null : findRollAt(x, y);
-  if (!note && !roll && (state.activeTool === "grid" || (y >= 0 && y <= 36))) {
-    const barline = findBarlineAt(x);
-    if (!barline) return;
+  const barline = gridBarlineAt(x,y,rect.height,note,roll);
+  if (!note && !roll && (barline || state.activeTool==="grid" || y<=36)) {
+    if (!barline || !timingEditAllowed()) return;
     const course = getActiveCourse();
     const origTimes = getBaseBarlinesForCourse(course);
     if (!origTimes.length) return;
@@ -7070,7 +7095,7 @@ function handleCanvasPointerMove(event) {
   if (!state.drag) {
     if (event.ctrlKey || event.metaKey) {
       canvas.style.cursor = "crosshair";
-    } else if (y >= 0 && y <= 36 && findBarlineAt(x)) {
+    } else if (gridBarlineAt(x,y,rect.height,findNoteAt(x,y),findRollAt(x,y))) {
       canvas.style.cursor = "ew-resize";
     } else if (state.activeTool === "grid") {
       canvas.style.cursor = findNoteAt(x,y) || findRollAt(x,y) ? "grab" : findBarlineAt(x) ? "ew-resize" : "default";
@@ -7083,6 +7108,8 @@ function handleCanvasPointerMove(event) {
       } else {
         canvas.style.cursor = "default";
       }
+    } else {
+      canvas.style.cursor = state.activeTool==="erase" ? "not-allowed" : "crosshair";
     }
     return;
   }
@@ -7174,7 +7201,7 @@ function handleCanvasContextMenu(event) {
     eraseSingleHighwayHit(note);
     return;
   }
-  const line=!note&&!roll&&(state.activeTool==="grid"||(y>=0&&y<=36))?findBarlineAt(x):null;
+  const line=gridBarlineAt(x,y,rect.height,note,roll);
   laneBarContext=line?{data:state.data,course:getActiveCourse(),index:line.barIdx}:null;
   const barActions=document.getElementById("laneBarActions");
   barActions.hidden=!laneBarContext;
@@ -7202,7 +7229,7 @@ laneContextMenu.addEventListener("click",event=>{
   if(barButton){
     const bar=laneBarContext;hideLaneContextMenu();
     if(!bar||bar.data!==state.data||bar.course!==getActiveCourse()||!timingEditAllowed())return;
-    if(barButton.dataset.barAction==="pin")state.gridAnchorIdx=bar.index;
+    if(barButton.dataset.barAction==="pin")pinHighwayBar(bar.index);
     else if(barButton.dataset.barAction==="unpin"&&state.gridAnchorIdx===bar.index)state.gridAnchorIdx=null;
     if(state.gridAnchorIdx!==null)document.getElementById("alignmentBarNumber").value=String(state.gridAnchorIdx);
     updateGridUI();document.getElementById("taikoCanvas").focus({preventScroll:true});return;
@@ -7254,6 +7281,7 @@ taikoCanvas.addEventListener("pointerdown", handleCanvasPointerDown);
 taikoCanvas.addEventListener("pointermove", handleCanvasPointerMove);
 taikoCanvas.addEventListener("pointerleave", () => { state.hoverX = null; state.hoverY = null; });
 taikoCanvas.addEventListener("pointerup", finishCanvasEdit);
+taikoCanvas.addEventListener("dblclick", handleBarlineDoubleClick);
 taikoCanvas.addEventListener("auxclick",event=>{if(event.button===1)event.preventDefault();});
 taikoCanvas.addEventListener("lostpointercapture",event=>{if(state.drag?.kind==="pan")finishEditorPan(event,false);});
 taikoCanvas.addEventListener("pointercancel", (event) => {
@@ -8170,7 +8198,7 @@ document.getElementById("btnAutoSyncPins")?.addEventListener("click", async () =
   }
 
   if (startBar === null || endBar === null || endBar - startBar < 2) {
-    showToast("Pin a barline in Grid mode and move playhead across >= 2 bars (or select >= 2 bars).");
+    showToast("Double-click an exposed barline to pin it and move playhead across >= 2 bars (or select >= 2 bars).");
     return;
   }
 
@@ -9449,6 +9477,12 @@ document.getElementById("btnFreePlacement")?.addEventListener("click", (e) => {
   snap.dispatchEvent(new Event("change"));
   e.currentTarget.blur();
 });
+const savedGridSubdivision=localStorage.getItem("taikolab-editor-grid-subdivision");
+const editGridPreference=document.getElementById("editGrid");
+if([...editGridPreference.options].some(option=>option.value===savedGridSubdivision)){
+  editGridPreference.value=savedGridSubdivision;
+}
+editGridPreference.addEventListener("change",()=>localStorage.setItem("taikolab-editor-grid-subdivision",editGridPreference.value));
 syncFreePlacementUI();
 setEditorTool("select");
 

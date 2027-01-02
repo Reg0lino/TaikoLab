@@ -64,9 +64,9 @@ assert.deepEqual(course.measures[0].notes,[0,2]);assert.equal(state.data.overrid
 
     def test_pin_and_shortcut_contract(self):
         app=(STATIC/"app.js").read_text(encoding="utf-8")
-        self.assertIn("state.gridAnchorIdx = drag.barIdx;",app)
+        self.assertIn("state.gridAnchorIdx=index;",app)
         self.assertNotIn("state.gridAnchorIdx === drag.barIdx ? null",app)
-        self.assertIn('state.activeTool === "grid" || (y >= 0 && y <= 36)',app)
+        self.assertIn('gridBarlineAt(x,y,rect.height,note,roll)',app)
         self.assertIn('e.code==="Tab"&&!commandKey&&!e.altKey&&e.target?.id==="taikoCanvas"',app)
         self.assertIn("clock.enabled = true;",app)
         self.assertNotIn("clock.enabled = !clock.enabled",app)
