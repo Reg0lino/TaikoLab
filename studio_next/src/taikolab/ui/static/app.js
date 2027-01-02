@@ -5191,7 +5191,7 @@ function drawLoop(rafTimestamp) {
   ctx.strokeStyle = state.tapArmed ? "#e12d39" : (blackHighway ? "#676767" : "#5a657d");
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.arc(hitX, chartY, 26, 0, Math.PI * 2);
+  ctx.arc(hitX, chartY, 32.5, 0, Math.PI * 2);
   ctx.stroke();
 
   const course = getVisibleChartBuilderPreview()?.chart?.courses.find(c => c.difficulty === document.getElementById("diffSelect").value) || getActiveCourse();
@@ -5531,9 +5531,9 @@ function drawLoop(rafTimestamp) {
       const measure = screenMeasures.get(n.mIdx);
       if (!measure) continue;
       const x = measure.x1 + (n.sIdx / n.grid) * (measure.x2 - measure.x1);
-      if (!isVisibleX(x, 35)) continue;
+      if (!isVisibleX(x, 40)) continue;
       const isBig = n.code === 3 || n.code === 4;
-      const rad = Math.max(isBig ? 3 : 2, (isBig ? 20 : 15) * Math.min(1,laneZoom/180));
+      const rad = Math.max(isBig ? 3 : 2, (isBig ? 25 : 18.75) * Math.min(1,laneZoom/180));
       const isSelected = state.selectedKeys.has(n.key);
 
       ctx.fillStyle = NOTE_COLORS[n.code];
@@ -5594,8 +5594,8 @@ function drawLoop(rafTimestamp) {
       const kick = hit.drum_class === "kick";
       const snare = hit.drum_class === "snare";
       ctx.fillStyle = kick ? "#72c8a4" : snare ? "#d29cff" : "#8792a3";
-      ctx.globalAlpha = 0.72;
-      const ghostRadius = Math.max(1,6*Math.min(1,laneZoom/180));
+      ctx.globalAlpha = 0.90;
+      const ghostRadius = Math.max(2,9*Math.min(1,laneZoom/180));
       ctx.beginPath();
       if (kick) {
         ctx.arc(x, ghostY, ghostRadius, 0, Math.PI * 2);
@@ -5858,7 +5858,13 @@ function findBarlineAt(x) {
 }
 
 function findNoteAt(x, y) {
-  const item = state.hitScreenItems.find((candidate) => Math.hypot(candidate.x - x, candidate.y - y) <= candidate.r);
+  // Larger notes can overlap at slow highway speeds. Use the closest
+  // visible center, not array order; ties favor the last-painted note.
+  let item=null,best=Infinity;
+  for(const candidate of state.hitScreenItems){
+    const distance=Math.hypot(candidate.x-x,candidate.y-y);
+    if(distance<=candidate.r&&distance<=best){item=candidate;best=distance;}
+  }
   if (!item) return null;
   const identity = resolveRenderedEditIdentity(item.mIdx, item.sIdx, item.grid, item.code);
   return { ...item, key: identity.key, identityAmbiguous: identity.ambiguous };
@@ -7920,7 +7926,7 @@ function drawInstrumentReference(ctx,xForTime,W,ghostY,laneZoom){
   if(!track||instrumentReferenceId==="off")return;
   const colors={bass:"#e9b65e",guitar:"#e49c66",vocals:"#bf9de8",keys:"#71c9db",drums:"#72c8a4",percussion:"#72c8a4",other:"#a3b7ca"};
   const color=colors[track.role]||colors.other;
-  const radius=Math.max(1,5*Math.min(1,laneZoom/180));
+  const radius=Math.max(2,8*Math.min(1,laneZoom/180));
   ctx.save();ctx.fillStyle=color;ctx.strokeStyle=color;
   // Binary-search the first interval that can reach the left edge, including
   // a sustained note whose onset is outside the current viewport.
@@ -7933,11 +7939,11 @@ function drawInstrumentReference(ctx,xForTime,W,ghostY,laneZoom){
     if(Math.max(x,end)<-10||Math.min(x,end)>W+10)continue;
     // Sustained vocals and other pitched instruments use true MIDI note-off intervals.
     if(hit.duration_sec>0&&Math.abs(end-x)>radius*2){
-      ctx.globalAlpha=0.38;ctx.fillRect(Math.max(0,Math.min(x,end)),ghostY-radius*.45,
+      ctx.globalAlpha=0.55;ctx.fillRect(Math.max(0,Math.min(x,end)),ghostY-radius*.45,
         Math.max(0,Math.min(W,Math.max(x,end))-Math.max(0,Math.min(x,end))),Math.max(2,radius*.9));
     }
     if(x>=-10&&x<=W+10){
-      ctx.globalAlpha=.83;ctx.beginPath();ctx.arc(x,ghostY,radius,0,Math.PI*2);ctx.fill();
+      ctx.globalAlpha=.92;ctx.beginPath();ctx.arc(x,ghostY,radius,0,Math.PI*2);ctx.fill();
     }
   }
   ctx.restore();
@@ -7956,15 +7962,17 @@ function drawDifficultyGhost(ctx,xForTime,W,H,ghostY){
   if(!comparisonCache||comparisonCache.course!==course||comparisonCache.seq!==state.editSeq||comparisonCache.offset!==offset)
     comparisonCache={course,seq:state.editSeq,offset,...TaikoComparison.ghostEvents(course,offset)};
   const y=Math.min(H-19,ghostY+19);
-  ctx.save();ctx.globalAlpha=.8;ctx.lineWidth=1;
+  ctx.save();ctx.globalAlpha=.9;ctx.lineWidth=2;
   for(const r of comparisonCache.rolls){
     const a=xForTime(r.start),b=xForTime(r.end);if(Math.max(a,b)<0||Math.min(a,b)>W)continue;
     ctx.strokeStyle="#d6b454";ctx.beginPath();ctx.moveTo(a,y);ctx.lineTo(b,y);ctx.stroke();
   }
   for(const n of comparisonCache.hits){
-    const x=xForTime(n.time);if(x<-5||x>W+5)continue;
+    const x=xForTime(n.time);if(x<-8||x>W+8)continue;
     ctx.strokeStyle=n.code%2?"#f47761":"#64b5f6";
-    ctx.beginPath();ctx.arc(x,y,n.code>=3?4:2.5,0,Math.PI*2);ctx.stroke();
+    ctx.fillStyle=ctx.strokeStyle;
+    ctx.beginPath();ctx.arc(x,y,n.code>=3?7:5,0,Math.PI*2);
+    ctx.globalAlpha=.34;ctx.fill();ctx.globalAlpha=.95;ctx.stroke();
   }
   ctx.fillStyle="#a5b9d0";ctx.font="10px sans-serif";ctx.fillText((COURSE_LABELS[difficulty]||difficulty).toUpperCase()+" · COURSE GHOST (READ ONLY)",12,Math.min(H-4,y+13));
   ctx.restore();
