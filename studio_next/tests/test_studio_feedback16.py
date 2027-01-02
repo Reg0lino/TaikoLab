@@ -1,4 +1,4 @@
-import tempfile
+﻿import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -49,11 +49,11 @@ class ExportDestinationTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(),original)
             ensure_export_box(box,title="New title",subtitle="Line one\nLine two")
             self.assertEqual(box_metadata(box),{"enabled":True,"title":"New title","subtitle":"Line one\nLine two"})
-            self.assertIn("#BOXCOLOR:#123456",path.read_text())
-            self.assertIn("#GENRE:Rock",path.read_text())
+            self.assertIn("#BOXCOLOR:#123456",path.read_text(encoding="utf-8"))
+            self.assertIn("#GENRE:Rock",path.read_text(encoding="utf-8"))
             with self.assertRaises(ValueError):
                 ensure_export_box(box,title="Invalid\n#GENRE:Injected")
-            self.assertNotIn("Remove me",path.read_text())
+            self.assertNotIn("Remove me",path.read_text(encoding="utf-8"))
 
     def test_destination_preference_and_api(self):
         from fastapi.testclient import TestClient
@@ -88,7 +88,7 @@ class GridInputTests(unittest.TestCase):
     def test_grid_targets_and_closest_line(self):
         node=shutil.which("node")
         if not node:self.skipTest("Node unavailable")
-        app=(ROOT/"src/taikolab/ui/static/app.js").read_text()
+        app=(ROOT/"src/taikolab/ui/static/app.js").read_text(encoding="utf-8")
         begin=app.index("function findBarlineAt(")
         end=app.index("function pinHighwayBar(",begin)
         script=app[begin:end]+r'''
@@ -106,3 +106,4 @@ state.activeTool="grid";
 assert.equal(gridBarlineAt(105,108,300,null,null).barIdx,2);
 '''
         subprocess.run([node,"-e",script],check=True)
+
