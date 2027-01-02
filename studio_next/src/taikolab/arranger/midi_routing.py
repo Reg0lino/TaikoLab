@@ -201,6 +201,31 @@ def select_intent_events(
         report[tid]["after_track_weight"]=len(rows)
         families[role].extend(rows)
     chosen,report=_finish_family_selection(families,role_weights,report,window_for_bar)
+    if (intent.vocal_sustain_priority and intent.fidelity=="develop" and
+        intent.sustain_rolls>0 and intent.blend=="simultaneous" and not intent.primary_roles):
+        # Reserve actual selected vocal holds, never reconstruct them or
+        # override a strict course/section priority. Other attacks resume at
+        # note-off. Selected events are already scoped, weighted and sorted.
+        holds=[]
+        for _,role,_,event in chosen:
+            if role!="vocals" or event.get("duration_sec",0)<1.2:continue
+            start=event["time_sec"];end=start+event["duration_sec"]
+            if holds and start<=holds[-1][1]:
+                holds[-1]=(holds[-1][0],max(end,holds[-1][1]))
+            else:holds.append((start,end))
+        kept=[];i=0;affected=Counter()
+        for item in chosen:
+            row,role,_,event=item;t=event["time_sec"]
+            while i<len(holds) and holds[i][1]<=t:i+=1
+            if role!="vocals" and i<len(holds) and holds[i][0]<=t<holds[i][1]:
+                report[row["id"]]["weighted"]-=1
+                loc=bar_position(t)
+                if loc is not None:affected[loc[0]]+=1
+            else:kept.append(item)
+        chosen=kept
+        for entry in activity:
+            if entry["bar"] in affected:
+                entry["vocal_sustain_suppressed_attacks"]=affected[entry["bar"]]
     return chosen,report,activity
 
 
@@ -563,14 +588,30 @@ class RouteContext:
             self.primary[loc]=tid
         return fused
 
-    def guard_source_silence(self,measures):
-        # No source-independent synthetic downbeats/quiet rolls in bars where
-        # all selected sources are silent. Manual edits are applied later.
+    def guard_source_silence(self,measures,sustain_positions=()):
+        # A MIDI note-off can land in a bar with no new MIDI attacks.
+        # Preserve only the matching end marker of an authorized generated
+        # sustain; never introduce independent hits into a silent bar.
+        from fractions import Fraction
+        starts={(i,Fraction(num,den)) for i,num,den in sustain_positions}
+        opened=False
         for i,m in enumerate(measures):
-            if i not in self.source_bars and any(m.notes):
-                m.notes=[0]*len(m.notes)
-                if getattr(self,"routing_mask",None) is None or m.measure_idx in self.routing_mask:
-                    self.silent_bars_cleared+=1
+            silent=i not in self.source_bars
+            cleared=False
+            for j,n in enumerate(m.notes):
+                if not n:continue
+                if silent:
+                    if n==8 and opened:
+                        opened=False
+                        continue
+                    m.notes[j]=0;cleared=True
+                    continue
+                if n in (5,6,7,9):
+                    opened=(i,Fraction(j,len(m.notes))) in starts
+                elif n==8 or n in (1,2,3,4):
+                    opened=False
+            if cleared and (getattr(self,"routing_mask",None) is None or m.measure_idx in self.routing_mask):
+                self.silent_bars_cleared+=1
 
     def diagnostics(self,measures,slots):
         from fractions import Fraction

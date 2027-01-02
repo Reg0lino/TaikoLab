@@ -3,7 +3,7 @@
 (function (root) {
   const roles=["drums","bass","guitar","keys","vocals","percussion","other"];
   const courses=["easy","normal","hard","oni","ura"];
-  const defaults=()=>({engine:"current",fidelity:"develop",lead:"auto",primary:"blend",unsupported:"",roleOverrides:{},roleOverrideSha:null,courseFocus:{}});
+  const defaults=()=>({engine:"current",fidelity:"develop",lead:"auto",primary:"blend",vocalSustainPriority:false,unsupported:"",roleOverrides:{},roleOverrideSha:null,courseFocus:{}});
   function activeRoles(route,inventory) {
     if(!route||!inventory||route.sha256!==inventory.sha256)return [];
     return roles.filter(role=>inventory.tracks.some(t=>t.role===role&&route.selected_ids.includes(t.id)&&
@@ -95,7 +95,7 @@
       track_weights:ids.map(track_id=>({track_id,percent:percent(route.track_weights?.[track_id]??100)})),
       fidelity,development_strength:develop?percent(route.instrument_development):0,
       phrase_awareness:develop?percent(route.instrument_phrasing):0,
-      sustain_rolls:develop?percent(route.sustain_rolls):0}};
+      sustain_rolls:develop?percent(route.sustain_rolls):0,vocal_sustain_priority:!!options.vocalSustainPriority}};
   }
   function restore(settings,route) {
     if(!settings)return {options:defaults(),route};
@@ -116,7 +116,7 @@
       blend_mode:song.blend,instrument_development:song.development_strength??settings.development_strength??0,
       instrument_phrasing:song.phrase_awareness??0,sustain_rolls:song.sustain_rolls??0,handoff_support:song.handoff_support??0};
     return {route:reconstructed,options:{engine:"unified",fidelity:song.fidelity,lead,
-      primary:song.primary_roles?.length?(song.fallback==="when_primary_absent"?"fallback":"only"):"blend",
+      vocalSustainPriority:!!song.vocal_sustain_priority,primary:song.primary_roles?.length?(song.fallback==="when_primary_absent"?"fallback":"only"):"blend",
       unsupported:"",courseFocus,savedRoles:[...song.authorization.roles],roleOverrides:{...(settings.track_role_overrides||{})},roleOverrideSha:song.authorization.midi.sha256}};
   }
   function inspectTracks(inventory,route,{query="",family="all",visibility="all"}={}){

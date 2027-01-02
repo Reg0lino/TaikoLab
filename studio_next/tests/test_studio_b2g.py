@@ -16,7 +16,7 @@ class StudioProfileTests(unittest.TestCase):
         node=shutil.which("node")
         if not node:self.skipTest("Node unavailable")
         trials={n:PROFILE_INFO[n] for n in BUILTIN_PROFILES if n.startswith("Studio Test - ")}
-        self.assertEqual(len(trials),17)
+        self.assertEqual(len(trials),19)
         self.assertEqual(len(BUILTIN_PROFILES)-len(trials),39)
         inv={"sha256":"a"*64,"midi_type":1,"tracks":[{"id":f"t{i}:ch{i}","role":r}
             for i,r in enumerate(("drums","bass","guitar","keys","vocals","percussion","other"))]}
@@ -47,6 +47,8 @@ process.stdout.write(JSON.stringify(result));
                 self.assertNotIn("midi_routing",saved)
                 self.assertNotIn("track_role_overrides",json.dumps(saved))
                 self.assertIsNone(saved_profile({**saved,"studio_source_recipe":None})["studio_source_recipe"])
+        self.assertTrue(output["Studio Test - S - Vocal Holds Over Blend"]["song"]["vocal_sustain_priority"])
+        self.assertEqual(output["Studio Test - R - Drums First Guitar Fallback"]["song"]["fallback"],"when_primary_absent")
         split=output["Studio Test - K - Course Source Split"]
         self.assertEqual(split["course_rules"]["normal"]["adjustment"]["primary_roles"],["bass"])
         self.assertEqual(split["course_rules"]["oni"]["adjustment"]["primary_roles"],["bass"])

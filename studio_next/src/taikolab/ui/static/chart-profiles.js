@@ -38,7 +38,7 @@
     const studio=studioRecipe(key,info,profile);
     if(studio){
       const row=document.createElement("div");row.className="profile-stats";
-      row.textContent="Source-guided · "+studio.fidelity+" · "+studio.lead+" / "+studio.primary+Object.entries(studio.courseFocus||{}).map(([c,v])=>" · "+c.toUpperCase()+": "+v).join("");
+      row.textContent="Source-guided · "+studio.fidelity+" · "+studio.lead+" / "+studio.primary+(studio.vocalSustainPriority?" · vocal hold priority":"")+Object.entries(studio.courseFocus||{}).map(([c,v])=>" · "+c.toUpperCase()+": "+v).join("");
       host.append(row);
     }
     const recipe=profileRecipe(key,info,profile);
@@ -185,7 +185,7 @@
       fallback:lead&&policy==="fallback"?"when_primary_absent":"never",blend,fidelity:studio.fidelity,
       development_strength:develop?(recipe.instrument_development||0):0,
       phrase_awareness:develop?(recipe.instrument_phrasing||0):0,
-      sustain_rolls:develop?(recipe.sustain_rolls||0):0,
+      sustain_rolls:develop?(recipe.sustain_rolls||0):0,vocal_sustain_priority:!!studio.vocalSustainPriority,
       handoff_support:blend==="adaptive_handoff"?(recipe.handoff_support||0):0,
       role_weights:roles.map(role=>({role,percent:desired.includes(role)?recipe.role_weights[role]:0})),
     };

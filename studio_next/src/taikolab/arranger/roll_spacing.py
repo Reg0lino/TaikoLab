@@ -15,6 +15,13 @@ def required_gap(measure,difficulty):
     pulse=_pulse(measure)
     return max(GAPS.get(difficulty,.18),min(.45,pulse*{"easy":.45,"normal":.38,"hard":.30,"oni":.20,"ura":.16}.get(difficulty,.30)))
 
+def source_balloon_target(duration,measure,difficulty):
+    """Conservative tempo-sensitive target, leaving a short animation margin."""
+    base={"easy":3,"normal":4,"hard":5,"oni":6,"ura":7}[difficulty]
+    pulse=max(.12,_pulse(measure))
+    tempo_scale=max(.75,min(1.25,(.5/pulse)**.5))
+    return max(2,int(max(0.,duration-.12)*base*tempo_scale))
+
 def manual_bars(overrides,difficulty):
     out=set()
     for key in getattr(overrides,"note_edits",{}) or {}:

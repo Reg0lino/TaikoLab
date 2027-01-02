@@ -137,3 +137,21 @@
 .wizard-page .studio-profile-bar>div:first-child{grid-column:1/-1}
 .wizard-page .studio-profile-bar .dropzone-row{display:flex;flex-wrap:wrap;justify-content:flex-start}
 @container (max-width:760px){.wizard-page .studio-profile-bar{grid-template-columns:1fr}}
+
+/* Compact MIDI inspector: never inherit the global column label rule. */
+.wizard-page #midiRoleWeights{grid-template-columns:repeat(auto-fit,minmax(min(100%,214px),1fr));gap:3px 8px}
+.wizard-page #midiRoleWeights>div{padding:2px 0}
+.wizard-page #midiRoleWeights label,.wizard-page #midiInventoryRows label{flex-direction:row;justify-content:flex-start;align-items:center;text-align:left;gap:6px;margin:0}
+.wizard-page #midiRoleWeights input[type=checkbox],.wizard-page #midiInventoryRows input[type=checkbox]{margin:0;width:auto}
+.wizard-page #midiRoleWeights .studio-midi-weight,.wizard-page #midiInventoryRows .studio-midi-weight{min-width:0;display:flex;align-items:center;gap:4px;white-space:nowrap}
+.wizard-page .studio-midi-weight .mono{min-width:34px;text-align:right}
+.wizard-page .studio-midi-weight input[type=range]{width:64px;min-width:40px;margin:0}
+.wizard-page #midiInventoryRows>.studio-track-row{padding:3px 0;gap:6px;grid-template-columns:minmax(0,1fr) minmax(84px,126px) auto 35px}
+.wizard-page .studio-track-name{gap:1px;text-align:left}
+.wizard-page .studio-track-name>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wizard-page .studio-track-detail{white-space:normal;line-height:1.15}
+.wizard-page .studio-global-course h3{font-size:14px;color:var(--workbench-blue);margin:0 0 5px}
+.wizard-page .studio-global-course-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;max-width:760px}
+.wizard-page .studio-global-course-row>.studio-master-speed{max-width:none;margin:0}
+.wizard-page .studio-global-course .studio-source-effective{margin:4px 0 0;padding:3px 6px;font-size:11px}
+@container(max-width:420px){.wizard-page #midiInventoryRows>.studio-track-row{grid-template-columns:minmax(0,1fr) auto 35px}.wizard-page .studio-track-role{grid-row:2;grid-column:1/-1}}

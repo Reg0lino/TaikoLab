@@ -1686,7 +1686,7 @@ body.editor-page[data-theme="taiko-dark"], body.editor-page:not([data-theme]) {
 .editor-page #taikoCanvas:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
 
 /* Feedback 12: readable diagnostics, direct grid control and global chart tail. */
-.editor-page .selection-grid-controls label.selection-grid-label{display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0;white-space:nowrap}
+.editor-page .selection-grid-controls .selection-grid-label{display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0;white-space:nowrap;flex-wrap:nowrap}
 .editor-page .selection-grid-label select{width:auto;min-width:118px;max-width:160px}
 .diagnostics-filter-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .diagnostics-filter-buttons button{min-height:26px;padding:4px 9px;border-radius:0}
@@ -1698,3 +1698,5 @@ body.editor-page[data-theme="taiko-dark"], body.editor-page:not([data-theme]) {
 .editor-page [data-side-page="tail"] .tail-trim-card{margin-top:0;border-radius:0}
 .editor-page [data-side-page="tail"] .tail-trim-controls{grid-template-columns:1fr}
 .editor-page [data-side-page="alignment"] details>summary{font-size:14px;margin-bottom:6px;cursor:pointer}
+
+.editor-page .selection-grid-controls .selection-grid-label>label{display:inline-block;margin:0;white-space:nowrap}

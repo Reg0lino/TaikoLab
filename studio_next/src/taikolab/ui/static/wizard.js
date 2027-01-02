@@ -1131,7 +1131,7 @@ function setupEventListeners() {
       delete controls.midi_routing;
       const opts=studioSourceOptions;
       controls.studio_source_recipe=opts.engine==="unified"?{
-        fidelity:opts.fidelity,lead:opts.lead,primary:opts.primary,courseFocus:{...(opts.courseFocus||{})}
+        fidelity:opts.fidelity,lead:opts.lead,primary:opts.primary,vocalSustainPriority:!!opts.vocalSustainPriority,courseFocus:{...(opts.courseFocus||{})}
       }:null;
       delete controls.studio_source_options; // Exact track assignments and fingerprints stay with the song.
       controls.midi_routing_recipe=recipe;
@@ -1176,7 +1176,7 @@ function setupEventListeners() {
         throw Error("Scan the workspace staged MIDI with verified alignment first.");
       nextOptions=TaikoStudioSource.defaults();
       if(studio){
-        nextOptions={...nextOptions,engine:"unified",fidelity:studio.fidelity,lead:studio.lead,primary:studio.primary,courseFocus:{...(studio.courseFocus||{})}};
+        nextOptions={...nextOptions,engine:"unified",fidelity:studio.fidelity,lead:studio.lead,primary:studio.primary,vocalSustainPriority:!!studio.vocalSustainPriority,courseFocus:{...(studio.courseFocus||{})}};
         // Retain verified assignments for this song; never load them from a profile.
         if(studioSourceOptions.roleOverrideSha===midiInventoryResult?.sha256){
           nextOptions.roleOverrides={...(studioSourceOptions.roleOverrides||{})};
@@ -1611,6 +1611,9 @@ function paintStudioSource(){
   }
   lead.value=opts.lead;
   fidelity.disabled=lead.disabled=primary.disabled=!unified;
+  const vocalPriority=document.getElementById("studioVocalPriority");
+  vocalPriority.value=opts.vocalSustainPriority?"on":"off";
+  vocalPriority.disabled=!unified;
   paintStudioCourseFocus(active,unified,locked);
   const busy=!midiInventoryResult||!midiRoutingEnabled;
   const pockets=document.getElementById("patternPocketsSelect");
@@ -1636,6 +1639,7 @@ function paintStudioSource(){
       if(opts.fidelity!=="develop")message+=" • added patterns and sustain rolls off";
       else if(!song.development_strength)message+=" • pattern additions off until development is above 0%";
       if(song.sustain_rolls)message+=" • sustain rolls (all courses)";
+      if(song.vocal_sustain_priority)message+=song.sustain_rolls&&opts.fidelity==="develop"&&opts.primary==="blend"&&song.blend==="simultaneous"&&active.includes("vocals")?" • vocal hold priority enabled":" • vocal hold priority inactive (requires developed simultaneous blend and active vocals + sustains)";
     }catch(e){message=e.message;warning=true;}
   }
   status.textContent=message;status.dataset.warning=String(warning);
@@ -1705,6 +1709,9 @@ function paintStudioCourseFocus(active,unified,locked){
   }
 }
 function setupStudioSource(){
+  document.getElementById("studioVocalPriority").addEventListener("change",e=>{
+    studioSourceOptions.vocalSustainPriority=e.target.value==="on";paintStudioSource();saveWizardSession();
+  });
   for(const [id,key] of [["studioSourceEngine","engine"],["studioSourceFidelity","fidelity"],["studioSourceLead","lead"],["studioSourcePrimary","primary"]]){
     document.getElementById(id).addEventListener("change",e=>{
       studioSourceOptions[key]=e.target.value;
@@ -1802,8 +1809,8 @@ function paintMidiRouting(){
   midiDevelopmentControls("midiRouting",midiRoutingDraft,false);
   const weightControl=(value,title,change)=>{
     const wrap=document.createElement("span");
-    wrap.style.cssText="display:inline-flex;align-items:center;gap:4px;min-width:100px";
-    const input=document.createElement("input");input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(value);input.title=title;input.style.width="68px";
+    wrap.className="studio-midi-weight";
+    const input=document.createElement("input");input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(value);input.title=title;
     const label=document.createElement("span");label.className="mono";label.textContent=value+"%";
     input.addEventListener("input",()=>{label.textContent=input.value+"%";change(Number(input.value));routingChanged();});
     input.addEventListener("change",paintMidiRouting);
@@ -1828,7 +1835,7 @@ function paintMidiRouting(){
   document.getElementById("studioTrackCount").textContent=filtered.length+" of "+total.length+" tracks shown · "+total.filter(t=>t.weight>0).length+" weighted selections"+(midiRoutingEnabled?"":" · routing off")+(assignmentCount?" · "+assignmentCount+" assigned":"");
   for(const {track:t,weight} of filtered){
     const row=document.createElement("div");row.className="studio-track-row";
-    const label=document.createElement("label");label.style.cssText="display:flex;align-items:center;gap:4px;overflow-wrap:anywhere";
+    const label=document.createElement("label");label.className="studio-track-select";
     const cb=document.createElement("input");cb.type="checkbox";cb.title="Include or exclude this exact MIDI track and channel.";cb.checked=midiRoutingDraft.selected_ids.includes(t.id);
     cb.addEventListener("change",()=>{
       const ids=new Set(midiRoutingDraft.selected_ids);if(cb.checked)ids.add(t.id);else ids.delete(t.id);
@@ -1839,7 +1846,7 @@ function paintMidiRouting(){
     detail.textContent=midiRoleNames[midiRoleForTrack(t)]+" · Ch "+t.channel+" · "+t.note_count+" attacks"+(t.role!==t.detected_role?" · detected "+midiRoleNames[t.detected_role]:"");
     detail.classList.toggle("studio-role-corrected",t.role!==t.detected_role);
     const text=document.createElement("span");text.className="studio-track-name";text.append(name,detail);
-    name.title="Track "+(t.track_index+1)+", channel "+t.channel+" · "+t.note_count+" attacks";
+    name.title=t.name+" · Track "+(t.track_index+1)+", channel "+t.channel+" · "+t.note_count+" attacks";
     label.append(cb,text);
     const effective=document.createElement("span");effective.className="studio-track-effective";effective.textContent=weight.toFixed(0)+"%";
     effective.title="Nominal combined track and family inclusion before duplicate merging, thresholds and density.";

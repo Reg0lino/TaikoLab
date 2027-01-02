@@ -418,6 +418,8 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
     debt=.5
     balloon_debt=0.5
     share=float(getattr(overrides,"source_balloon_share",0)) if unified else 0.0
+    from .phrase_recovery import _pulse
+    from .roll_spacing import source_balloon_target
     previous_zone=None
     for i,f,t,code,e,limit in candidates:
         if zones is not None and zones[i].start!=previous_zone:
@@ -440,7 +442,13 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
             if j in blocked or bar.start_sec>=limit-EPS or (mask is not None and bar.measure_idx not in mask):break
             span=bar.end_sec-bar.start_sec
             safe_limit=limit
-            if following:safe_limit=min(safe_limit,following[0]-gap_for(bar,course))
+            if following:
+                gap=gap_for(bar,course)
+                # Long holds spanning bars need a musical recovery interval
+                # before the next playable hit, not just a few milliseconds.
+                if unified and limit>m.end_sec+EPS:
+                    gap=max(gap,2*_pulse(bar))
+                safe_limit=min(safe_limit,following[0]-gap)
             if safe_limit<bar.start_sec:break
             index=min(len(bar.notes)-1,floor((safe_limit-bar.start_sec)/span*len(bar.notes)+EPS))
             if index>=0:
@@ -454,8 +462,12 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
         balloon_debt+=(plans[i].source_balloon_share if unified and plans is not None else share)
         marker=7 if balloon_debt>=1-EPS else 5
         if marker==7:
-            balloon_debt-=1
-            report.setdefault("_balloon_targets",{})[(m.measure_idx,f,7)]=max(2,int((pos-t)*{"easy":3,"normal":4,"hard":5,"oni":6,"ura":7}[course]))
+            if unified and following and following[0]-pos<max(gap_for(measures[j],course),_pulse(measures[j]))-EPS:
+                marker=5
+                rejects["balloon_recovery_to_roll"]+=1
+            else:
+                balloon_debt-=1
+                report.setdefault("_balloon_targets",{})[(m.measure_idx,f,7)]=source_balloon_target(pos-t,m,course)
         m.notes[start]=marker;measures[j].notes[index]=8
         blocked.update(range(i,j+1));report["created"]+=1
         report.setdefault("_positions",[]).append((i,f.numerator,f.denominator))

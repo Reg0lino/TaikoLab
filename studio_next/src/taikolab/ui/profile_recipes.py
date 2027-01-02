@@ -40,6 +40,7 @@ class StudioSourceRecipe(BaseModel):
     fidelity: RhythmicFidelity = "develop"
     lead: SourceRole | Literal["auto"] = "auto"
     primary: Literal["blend", "only", "fallback"] = "blend"
+    vocalSustainPriority: bool = False
     courseFocus: dict[Literal["easy","normal","hard","oni","ura"], str] = Field(default_factory=dict)
 
     def validate_route(self, route: MidiRoutingRecipe):

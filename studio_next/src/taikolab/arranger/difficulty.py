@@ -542,13 +542,17 @@ def _build_course_core(
         audit.measures("ergonomic", measures)
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
     protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence} | locked_tom_bars | refined_bars
+    # Silence blocks synthetic attacks, not the end of an existing MIDI hold.
+    sustain_protected = set(protected_fills)
     active_bars = {key[0] for key in fused}
     protected_fills.update(i for i, plan in enumerate(plans)
                            if plan.rhythm_sources is not None and i not in active_bars)
     if overrides and any(p.rhythm_sources is not None for p in plans):
         boundaries = {t for sec in overrides.sections for t in (sec.start_sec, sec.end_sec)}
-        protected_fills.update(i for i, slot in enumerate(slots)
-                               if any(slot.start_sec < t < slot.end_sec for t in boundaries))
+        boundary_bars={i for i, slot in enumerate(slots)
+                       if any(slot.start_sec < t < slot.end_sec for t in boundaries)}
+        protected_fills.update(boundary_bars)
+        sustain_protected.update(boundary_bars)
     if source_intent is None:
         pace_runs = find_paced_runs(
             analysis, measures, plans, overrides,
@@ -869,7 +873,7 @@ def _build_course_core(
                 overrides,effective_rule_diff,difficulty,min_roll=cfg.hori.min_roll_duration_sec,
                 gap_for=(lambda m,c:source_gap(m,difficulty,overrides)) if source_intent is not None else required_gap,
                 unified=source_intent is not None,plans=source_roll_plans,
-                protected=protected_fills if source_intent is not None else ())
+                protected=sustain_protected if source_intent is not None else ())
         except Exception as exc:
             for m,notes in zip(measures,snapshot):m.notes=notes
             sustain_stats={"status":"error_rolled_back","error":str(exc)}
@@ -890,7 +894,7 @@ def _build_course_core(
                 m.notes[j]=n-2
                 late_generated_big_flattened+=1
     if midi_route is not None:
-        midi_route.guard_source_silence(measures)
+        midi_route.guard_source_silence(measures, sustain_stats.get("_positions",()) if source_intent is not None else ())
         prune_invalid_rolls(measures)
     generated_big_after=sum(n in big_codes for m in measures for n in m.notes)
     midi_routing_report = None

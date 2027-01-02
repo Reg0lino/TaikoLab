@@ -37,6 +37,7 @@ class SourceIntentAdjustment(_IntentValue):
     development_strength: Percent | None = None
     phrase_awareness: Percent | None = None
     sustain_rolls: Percent | None = None
+    vocal_sustain_priority: bool | None = None
 
     def resolve(self, inherited: SourceIntentV1 | None) -> SourceIntentV1:
         if inherited is None:

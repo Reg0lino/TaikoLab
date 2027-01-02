@@ -5,7 +5,8 @@ from bisect import bisect_left
 from math import floor
 from .roll_evidence import RollEvidence, HAND
 from .instrument_development import _manual_bars, _roll_bars, _events, _boundaries
-from .roll_spacing import required_gap
+from .roll_spacing import required_gap, source_balloon_target
+from .phrase_recovery import _pulse
 
 def source_gap(m,course,overrides):
     base=(getattr(overrides,"breathing_room_by_course",{}) or {}).get(course,0)
@@ -80,8 +81,12 @@ def apply_source_drum_rolls(measures,slots,plans,analysis,route,overrides,fideli
         debt-=1;balloon_debt+=getattr(p,"source_balloon_share",share)
         marker=7 if balloon_debt>=1 else 5
         if marker==7:
-            balloon_debt-=1
-            report.setdefault("_balloon_targets",{})[(m.measure_idx,Fraction(a,n),7)]=max(2,int((b-a)*step*{"easy":3,"normal":4,"hard":5,"oni":6,"ura":7}[course]))
+            if next_hit is not None and next_hit-(m.start_sec+b*step)<_pulse(m)-1e-7:
+                marker=5
+                rejects["balloon_recovery_to_roll"]+=1
+            else:
+                balloon_debt-=1
+                report.setdefault("_balloon_targets",{})[(m.measure_idx,Fraction(a,n),7)]=source_balloon_target((b-a)*step,m,course)
         m.notes[a:b+1]=[marker]+[0]*(b-a-1)+[8]
         if fast:m.notes[b+1:]=[0]*(n-b-1)
         report["created"]+=1

@@ -747,3 +747,11 @@ BUILTIN_PROFILES["Studio Test - P - Drums Intensive Regular"].update(pattern_poc
 
 _studio_trial("Q - Drum Fill Rolls","Matched B with explicit drum fill rolls, 25% balloons and extra clearance. High courses protect fast grooves; lower courses permit dense groove compression.",{"drums":100},patterns=_patterns,development=85)
 BUILTIN_PROFILES["Studio Test - Q - Drum Fill Rolls"].update(fill_roll_density_by_course={c:.8 for c in ("easy","normal","hard","oni","ura")},breathing_room_by_course={c:.35 for c in ("easy","normal","hard","oni","ura")},source_balloon_share=.25)
+
+# Feedback 13: explicit, authorized per-bar fallback rather than silent strict drums.
+_studio_trial("R - Drums First Guitar Fallback","Drums where present, guitar when no eligible drums are present. Moderate patterns; no unauthorized sources.",{"drums":100,"guitar":100},patterns=_patterns,development=65,lead="drums",primary="fallback")
+
+# Feedback 14: mixed sources yield only during selected sustained vocals.
+_studio_trial("S - Vocal Holds Over Blend","Layer drums, guitar and vocals. During selected vocal holds of at least 1.2 seconds, other attacks yield until note-off. Moderate pattern development and sustain rolls.",{"drums":100,"guitar":70,"vocals":100},patterns=(.35,.55,.35,.25),development=55,sustain=100)
+PROFILE_INFO["Studio Test - S - Vocal Holds Over Blend"]["studio_source_recipe"]["vocalSustainPriority"]=True
+BUILTIN_PROFILES["Studio Test - S - Vocal Holds Over Blend"]["source_balloon_share"]=.25

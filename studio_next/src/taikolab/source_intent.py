@@ -124,6 +124,7 @@ class SourceIntentV1(_IntentValue):
     development_strength: Percent | None = None
     phrase_awareness: Percent = 0
     sustain_rolls: Percent = 0
+    vocal_sustain_priority: bool = False
 
     @model_validator(mode="after")
     def validate_intent(self) -> SourceIntentV1:

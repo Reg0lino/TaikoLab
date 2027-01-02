@@ -7466,6 +7466,8 @@ function paintQuickStudioSource(ov,ctx,disabled){
       "Preferred source family within the song selection.",v=>change("lead",v));
     add("Other sources",[["blend","Blend selected"],["only","Priority only"],["fallback","Fallback on gaps"]],options.primary,
       "Priority only excludes other families. Fallback permits them in gaps.",v=>change("primary",v));
+    add("Vocal hold priority",[["off","Off"],["on","Prefer sustained vocals"]],options.vocalSustainPriority?"on":"off",
+      "Active only with Develop, Simultaneous blend, sustain rolls, and no strict primary source. Other selected attacks yield during actual selected vocal holds.",v=>change("vocalSustainPriority",v==="on"));
     const course=document.getElementById("diffSelect").value;
     const choices=[["inherit","Song default"],["all","All selected"]];
     for(const r of active){
@@ -7584,11 +7586,11 @@ document.getElementById("cbMidiBlend").addEventListener("change",e=>{
 let sectionMidiDraft=null, sectionMidiAdjustment=null, sectionMidiInherited=null;
 let sectionMidiDirty=false, sectionMidiKey="", sectionMidiOwner=null;
 let secUnifiedDirty=false,secUnifiedWeights={role_weights:{},track_weights:{}};
-const unifiedSectionFields=["secUnifiedFocus","secUnifiedFidelity","secUnifiedDevelopment","secUnifiedSustain","secUnifiedBlend","secUnifiedPhrase","secUnifiedSupport"];
+const unifiedSectionFields=["secUnifiedFocus","secUnifiedFidelity","secUnifiedDevelopment","secUnifiedSustain","secUnifiedBlend","secUnifiedPhrase","secUnifiedSupport","secUnifiedVocalPriority"];
 function readUnifiedSectionAdjustment(){
   const arrangement=state.data?.overrides?.source_arrangement;
   if(!arrangement)return null;
-  const [focus,fidelity,development,sustain,blend,phrase,support]=unifiedSectionFields.map(id=>document.getElementById(id).value);
+  const [focus,fidelity,development,sustain,blend,phrase,support,vocalPriority]=unifiedSectionFields.map(id=>document.getElementById(id).value);
   const a={expected_source_sha256:arrangement.song.authorization.midi.sha256};
   if(focus){
     const [role,policy]=focus.split(":");
@@ -7606,6 +7608,7 @@ function readUnifiedSectionAdjustment(){
   if(blend)a.blend=blend;
   if(phrase!=="")a.phrase_awareness=Number(phrase);
   if(support!=="")a.handoff_support=Number(support);
+  if(vocalPriority)a.vocal_sustain_priority=vocalPriority==="on";
   if((Number(development)>0||Number(sustain)>0||Number(phrase)>0)&&fidelity!=="develop")
     a.fidelity="develop";
   return Object.keys(a).length>1?a:null;
@@ -7621,7 +7624,7 @@ function paintUnifiedSection(reset=false,staged=null){
   const diff=document.getElementById("diffSelect").value,song=arr.song;
   const local=staged||sec?.difficulty_rules?.[diff]?.source_adjustment||sec?.source_adjustment;
   const external=(arr.sections||[]).some(x=>x.section_index===state.selectedSectionIdx);
-  const unsupported=!!local&&Object.entries(local).some(([k,v])=>v!=null&&!["expected_source_sha256","primary_roles","lead_roles","fallback","fidelity","development_strength","sustain_rolls","role_weights","track_weights","blend","phrase_awareness","handoff_support"].includes(k));
+  const unsupported=!!local&&Object.entries(local).some(([k,v])=>v!=null&&!["expected_source_sha256","primary_roles","lead_roles","fallback","fidelity","development_strength","sustain_rolls","role_weights","track_weights","blend","phrase_awareness","handoff_support","vocal_sustain_priority"].includes(k));
   const active=song.authorization.roles||[];
   if(reset){
     secUnifiedWeights={role_weights:Object.fromEntries((local?.role_weights||[]).map(w=>[w.role,w.percent])),
@@ -7640,6 +7643,7 @@ function paintUnifiedSection(reset=false,staged=null){
     select.value=focus;
     document.getElementById("secUnifiedFidelity").value=local?.fidelity||"";
     document.getElementById("secUnifiedBlend").value=local?.blend||"";
+    document.getElementById("secUnifiedVocalPriority").value=local?.vocal_sustain_priority==null?"":local.vocal_sustain_priority?"on":"off";
     for(const [id,key] of [["secUnifiedDevelopment","development_strength"],["secUnifiedSustain","sustain_rolls"],["secUnifiedPhrase","phrase_awareness"],["secUnifiedSupport","handoff_support"]]){
       const el=document.getElementById(id),v=local?.[key];
       if(v!=null&&!Array.from(el.options).some(o=>o.value===String(v)))el.add(new Option(v+"%",String(v)));
@@ -9050,7 +9054,7 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
     const ctx=quickSourceContext(payload);
     if(ctx.options.unsupported)throw Error(ctx.options.unsupported);
     const {recipe,broadened}=TaikoProfiles.recipeForRoute(ctx.route,ctx.inventory);
-    payload.studio_source_recipe=ctx.options.engine==="unified"?{fidelity:ctx.options.fidelity,lead:ctx.options.lead,primary:ctx.options.primary,courseFocus:ctx.options.courseFocus||{}}:null;
+    payload.studio_source_recipe=ctx.options.engine==="unified"?{fidelity:ctx.options.fidelity,lead:ctx.options.lead,primary:ctx.options.primary,vocalSustainPriority:!!ctx.options.vocalSustainPriority,courseFocus:ctx.options.courseFocus||{}}:null;
     delete payload.source_arrangement;
     if(broadened&&!await labConfirm("Save portable routing?","Family weights and routing controls will be saved. Individual track selections and track weights remain specific to this song; loading the profile will select all matching tracks.","Save family profile"))return;
     delete payload.midi_routing;
