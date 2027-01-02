@@ -22,6 +22,7 @@ CELLS = (
 )
 HIT_CODES = frozenset({1, 2, 3, 4})
 SPECIAL_CODES = frozenset({5, 6, 7, 8, 9})
+COURSE_BURST_MAX = {"easy":2,"normal":3,"hard":5,"oni":6,"ura":7}
 
 
 def _mirror(pattern):
@@ -49,12 +50,12 @@ def _switches(pattern):
     return sum(a != b for a,b in zip(pattern, pattern[1:]))
 
 
-def _controlled_pattern(original, fixed, balance, intervals, variation, course, key):
+def _controlled_pattern(original, fixed, balance, intervals, variation, complexity, course, key):
     """Choose colors only: preserve anchors, never add fast color switches.
 
     Hard's maximum mixed-burst share is 15%, with one color change at most.
-    Other courses have a wider vocabulary. The explicit color slider is the
-    frequency and variety control, independent of rhythm complexity.
+    Other courses have a wider vocabulary. Color variation controls frequency;
+    complexity limits which mixed-color motifs are available.
     """
     variation=max(0.,min(1.,float(variation)))
     n=len(original)
@@ -87,8 +88,9 @@ def _controlled_pattern(original, fixed, balance, intervals, variation, course, 
     if chance<=draw:return fallback
     if course=="hard":
         pool=tuple(p for k in range(1,n) for p in ("D"*k+"K"*(n-k),"K"*k+"D"*(n-k)))
+        if complexity<.45:pool=()
     else:
-        pool=pattern_pool(n,max(.45,variation))
+        pool=pattern_pool(n,complexity)
     mixed=[p for p in pool if _switches(p)>0 and valid(p)
            and (course!="hard" or _switches(p)<=1)]
     return min(mixed,key=score) if mixed else fallback
@@ -105,7 +107,7 @@ def choose_pattern(original, fixed, complexity, balance, intervals, *, variation
         return original
     if color_variation is not None or complexity<=0:
         return _controlled_pattern(original,fixed,balance,intervals,
-            complexity if color_variation is None else color_variation,course,variation_key)
+            complexity if color_variation is None else color_variation,complexity,course,variation_key)
     n = len(original)
     fast = tuple(i for i, v in enumerate(intervals) if v < 0.09)
     fast_baseline = sum(original[i] != original[i+1] for i in fast)
@@ -165,6 +167,16 @@ def _density(plan, family, bpm):
     return plan.groove_stream_density
 
 
+def eligible_shapes(plan, course, bpm):
+    cap=min(COURSE_BURST_MAX[course],int(getattr(plan,"groove_triple_max_hits",8) or 8))
+    complexity=max(0.,min(1.,float(getattr(plan,"groove_triple_complexity",0.) or 0.)))
+    stream_cap=min(cap,5+round((cap-5)*complexity)) if cap>=5 else cap
+    controls=((2,"double"),(3,"triple"),(4,"quad"),
+              *((n,"stream") for n in range(stream_cap,4,-1)))
+    return [(length,float(_density(plan,family,bpm) or 0.)) for length,family in controls
+            if 2<=length<=cap and float(_density(plan,family,bpm) or 0.)>0]
+
+
 def _groups(notes, span):
     """Maximal rapid groups within one bar; do not manufacture groups by slicing streams."""
     run = []
@@ -180,13 +192,100 @@ def _groups(notes, span):
         yield run
 
 
+def normalize_source_patterns(measures,plans,course,baseline,enabled_bars,protected_bars=()):
+    """Apply the selected family and color rules to final developed source groups.
+
+    Existing attack positions are only retained or removed; this pass never
+    inserts hits, resamples a grid, or changes measure geometry.
+    """
+    if not (len(measures)==len(plans)==len(baseline)):
+        raise ValueError("Source pattern normalization requires matching measures, plans, and baseline.")
+    enabled=set(enabled_bars)
+    protected=set(protected_bars)
+    grid_before=[(m.start_sec,m.end_sec,m.numerator,m.denominator,len(m.notes)) for m in measures]
+    source_positions=[]
+    for original in baseline:
+        notes=original.notes if hasattr(original,"notes") else original
+        source_positions.append({Fraction(j,len(notes)) for j,n in enumerate(notes) if n in HIT_CODES})
+    report={"status":"active","bars":0,"groups_seen":0,"groups_adjusted":0,
+            "source_hits_removed":0,"generated_hits_removed":0,
+            "source_hits_recolored":0,"generated_hits_recolored":0,
+            "removed_groups_by_family":{},"grid_changes":0}
+    for bar,(measure,plan) in enumerate(zip(measures,plans)):
+        if (bar not in enabled or bar in protected or not measure.notes
+                or measure.free_timing or plan.free_timing or plan.is_blast_zone
+                or plan.low_energy_guitar):
+            continue
+        groups=list(_groups(measure.notes,Fraction(4*measure.numerator,measure.denominator)))
+        if not groups:
+            continue
+        report["bars"]+=1
+        duration=measure.end_sec-measure.start_sec
+        bpm=max(measure.bpm,float(Fraction(4*measure.numerator,measure.denominator))*60/duration) if duration>0 else measure.bpm
+        allowed={length for length,_ in eligible_shapes(plan,course,bpm)}
+        for indices in groups:
+            report["groups_seen"]+=1
+            family=_family(len(indices))
+            selected=indices
+            if len(indices) not in allowed:
+                target=max((length for length in allowed if length<len(indices)),default=0)
+                if target:
+                    span=Fraction(4*measure.numerator,measure.denominator)
+                    def score(start):
+                        window=indices[start:start+target]
+                        return (
+                            sum(Fraction(j,len(measure.notes)) in source_positions[bar] for j in window),
+                            sum(measure.notes[j] in (3,4) for j in window),
+                            sum((span*Fraction(j,len(measure.notes))).denominator==1 for j in window),
+                            int(indices[0] in window),
+                            -window[0],
+                        )
+                    start=max(range(len(indices)-target+1),key=score)
+                    selected=indices[start:start+target]
+                else:
+                    selected=[]
+                removed=set(indices)-set(selected)
+                for index in removed:
+                    if Fraction(index,len(measure.notes)) in source_positions[bar]:
+                        report["source_hits_removed"]+=1
+                    else:
+                        report["generated_hits_removed"]+=1
+                    measure.notes[index]=0
+                report["groups_adjusted"]+=1
+                removed_groups=report["removed_groups_by_family"]
+                removed_groups[family]=removed_groups.get(family,0)+1
+            if not selected:
+                continue
+            original="".join("D" if measure.notes[j] in (1,3) else "K" for j in selected)
+            complexity=float(getattr(plan,"groove_triple_complexity",0.) or 0.)
+            balance=float(getattr(plan,"groove_don_kat_balance",.35))
+            intervals=[(b-a)*duration/len(measure.notes) for a,b in zip(selected,selected[1:])]
+            pattern=choose_pattern(original,[True]+[False]*(len(selected)-1),complexity,balance,intervals,
+                variation_key=bar*257+selected[0],color_variation=float(getattr(plan,"color_variation",0.) or 0.),
+                course=course)
+            for index,color in zip(selected,pattern):
+                old=measure.notes[index]
+                new=(3 if color=="D" else 4) if old in (3,4) else (1 if color=="D" else 2)
+                if old!=new:
+                    if Fraction(index,len(measure.notes)) in source_positions[bar]:
+                        report["source_hits_recolored"]+=1
+                    else:
+                        report["generated_hits_recolored"]+=1
+                    measure.notes[index]=new
+    report["grid_changes"]=sum(
+        before!=(measure.start_sec,measure.end_sec,measure.numerator,
+                 measure.denominator,len(measure.notes))
+        for before,measure in zip(grid_before,measures))
+    return report
+
+
 def apply_source_patterns(measures, plans, candidates, protected_bars=(), *, unified=False):
     """Apply selected pattern families only to matching, unprotected source bars.
 
-    Densities select a fraction of eligible *groups*, not hit counts. Newly
-    added stream density is independent of quad density. Existing dense hits
-    are never removed when the slider is zero. Section stream settings inherit
-    the course-level value in this first implementation.
+    Densities select a fraction of eligible *groups*, not hit counts. This
+    revoice pass only changes colors; source-Develop family enforcement runs
+    separately after automatic arrangement passes. Section stream settings
+    inherit the course-level value in this first implementation.
     """
     protected = set(protected_bars)
     proposals = defaultdict(list)

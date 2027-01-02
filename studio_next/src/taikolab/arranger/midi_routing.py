@@ -12,11 +12,29 @@ from .color_quota import ColorQuota
 import math
 
 ROLE_NAMES=("drums","bass","guitar","keys","vocals","percussion","other")
+DEFAULT_COLOR_COMPLEXITY={"easy":0.,"normal":.15,"hard":.25,"oni":.80,"ura":.85}
+
+def _course_color_complexity(overrides,course):
+    values=getattr(overrides,"groove_triple_complexity_by_course",{}) or {}
+    if course in values:return float(values[course])
+    if course=="ura" and "oni" in values:return float(values["oni"])
+    value=getattr(overrides,"groove_triple_complexity",None)
+    return float(value if value is not None else DEFAULT_COLOR_COMPLEXITY.get(course,.25))
+
+def _planned_color_complexity(plans,bar,default):
+    if plans is None or not 0<=bar<len(plans):return default
+    value=getattr(plans[bar],"groove_triple_complexity",None)
+    return default if value is None else float(value)
 DRUM_CLASSES={35:"kick",36:"kick",37:"snare",38:"snare",39:"snare",40:"snare",
               41:"tom",43:"tom",45:"tom",47:"tom",48:"tom",50:"tom",
               42:"hihat",44:"hihat",46:"hihat",49:"crash",52:"crash",55:"crash",57:"crash",
               51:"ride",53:"ride",59:"ride"}
 AUX=("shaker","tambourine","claps","clap","cowbell","triangle","cabasa","maraca","turntable","scratch","sfx")
+
+def _ka_only_source(row):
+    if row.get("role")=="percussion":return True
+    name=str(row.get("name","")).casefold()
+    return any(term in name for term in AUX)
 
 def source_role(row):
     return row["role"]  # Same canonical role as the inventory and ghost viewer.
@@ -352,7 +370,7 @@ class RouteContext:
         zone_intent={i:z.intent for z in (intent_zones or ()) for i in range(z.start,z.stop)}
         self.isolated_cymbal_ka_ratio=overrides.isolated_cymbal_ka_ratio if overrides.isolated_cymbal_ka_ratio is not None else 1.0
         self.unknown_drum_ka_ratio=overrides.unknown_drum_ka_ratio if overrides.unknown_drum_ka_ratio is not None else .5
-        self.color_complexity=(getattr(overrides,"groove_triple_complexity_by_course",{}) or {}).get(course or difficulty,.25)
+        self.color_complexity=_course_color_complexity(overrides,course or difficulty)
         self.source_ka_balance=float(getattr(overrides,"groove_don_kat_balance",None) if getattr(overrides,"groove_don_kat_balance",None) is not None else .35)
         def locate(t):
             i=bisect_right(starts,t)-1
@@ -460,11 +478,11 @@ class RouteContext:
         self.source_bars=set()
         self.silent_bars_cleared=0
 
-    def candidates(self,drum_cands,slots,warp,locate):
+    def candidates(self,drum_cands,slots,warp,locate,plans=None):
         from taikolab.arranger.mapper_drums import PlacedCandidate
         by_slot=defaultdict(list)
         by_drum=defaultdict(list)
-        bass_colors=defaultdict(lambda:ColorQuota(self.source_ka_balance,self.color_complexity))
+        bass_colors={}
         for row,role,weight,event in self.events:
             t=warp(event["time_sec"]);loc=locate(t,slots)
             if loc is None:continue
@@ -490,11 +508,16 @@ class RouteContext:
                 continue
             # Source-driven color only; density, inversion and manual edits
             # remain owned by the normal course engine.
-            note=1 if role=="bass" or loc[1] % max(1,slots[loc[0]].grid_size//slots[loc[0]].numerator)==0 else 2
+            note=(2 if role=="percussion" else
+                  1 if role=="bass" or loc[1] % max(1,slots[loc[0]].grid_size//slots[loc[0]].numerator)==0 else 2)
             if role=="bass" and getattr(self,"source_intent",None) is not None:
                 # Initial color mapping, not extra notes. Keep bar accents
                 # Don; distribute Ka deterministically at the requested balance.
-                if loc[1]!=0 and bass_colors[row["id"]].next_ka():note=2
+                complexity=_planned_color_complexity(plans,loc[0],self.color_complexity)
+                key=(row["id"],complexity)
+                if key not in bass_colors:
+                    bass_colors[key]=ColorQuota(self.source_ka_balance,complexity)
+                if loc[1]!=0 and bass_colors[key].next_ka():note=2
             cand=PlacedCandidate(measure_idx=loc[0],slot_idx=loc[1],time_sec=t,
                                  note_type=note,priority=priority,
                                  source="vocal" if role=="vocals" else "guitar",pitch=event["pitch"])
@@ -514,15 +537,19 @@ class RouteContext:
             match=[x for x in attributable if x[3]["pitch"]==pitch] or attributable
             row,_,weight,_=max(match,key=lambda x:(x[2],x[3]["velocity"],x[0]["id"]))
             p=cand.priority*weight
-            if getattr(self,"source_intent",None) is not None:
+            if _ka_only_source(row):
+                cand=replace(cand,note_type=4 if cand.note_type in (3,4) else 2)
+            elif getattr(self,"source_intent",None) is not None:
                 cymbals={"hihat","ride","crash"}
                 voices={DRUM_CLASSES.get(x[3]["pitch"],"unknown") for x in attributable}
                 kind=("cymbal" if voices and voices<=cymbals else
                       "unknown" if "unknown" in voices and not voices.intersection({"kick","snare","tom"}) else None)
                 if kind and cand.note_type in (1,2,3,4):
                     ratio=self.isolated_cymbal_ka_ratio if kind=="cymbal" else self.unknown_drum_ka_ratio
-                    if kind not in color_quotas:color_quotas[kind]=ColorQuota(ratio,self.color_complexity)
-                    ka=color_quotas[kind].next_ka()
+                    complexity=_planned_color_complexity(plans,loc[0],self.color_complexity)
+                    key=(kind,complexity)
+                    if key not in color_quotas:color_quotas[key]=ColorQuota(ratio,complexity)
+                    ka=color_quotas[key].next_ka()
                     cand=replace(cand,note_type=(4 if ka else 3) if cand.note_type in (3,4) else (2 if ka else 1))
             by_slot[loc].append((p,row["id"],"drums",replace(cand,priority=p)))
         if getattr(self,"source_intent",None) is not None:

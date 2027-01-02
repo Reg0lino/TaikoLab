@@ -6,6 +6,7 @@ from bisect import bisect_left, bisect_right, insort
 from collections import Counter, defaultdict
 from fractions import Fraction
 from math import floor, lcm, isfinite
+from .source_patterns import COURSE_BURST_MAX, _density, _family, _groups, eligible_shapes
 
 HITS={1,2,3,4}
 STARTS={5,6,7,9}
@@ -13,20 +14,102 @@ INSTRUMENTS={"guitar","bass","keys"}
 SUSTAIN_ROLES=INSTRUMENTS|{"vocals"}
 EPS=1e-7
 SOURCE_ROLES=INSTRUMENTS|{"drums","vocals","percussion","other"}
-# Course ceilings for optional additions, not for authored MIDI attacks.
-COURSE_BURST_MAX={"easy":2,"normal":3,"hard":5,"oni":6,"ura":7}
 COURSE_PHRASE_BUDGET={"easy":1,"normal":2,"hard":2,"oni":3,"ura":4}
 
-def _pattern_family(n):
-    return {2:"double",3:"triple",4:"quad"}.get(n,"stream")
+def _unified_shapes(p,course,bpm):
+    return eligible_shapes(p,course,bpm)
 
-def _unified_shapes(p,course):
-    cap=min(COURSE_BURST_MAX[course],int(getattr(p,"groove_triple_max_hits",8) or 8))
-    controls=((2,"groove_double_density"),(3,"groove_triple_density"),
-              (4,"groove_quad_density"),*((n,"groove_stream_density") for n in range(cap,4,-1)))
-    return [(n,float(getattr(p,key,0) or 0)) for n,key in controls
-            if 2<=n<=cap
-            and float(getattr(p,key,0) or 0)>0]
+
+def _matches_final_family(measure,fractions,grid,family):
+    expanded=lcm(len(measure.notes),grid)
+    notes=[0]*expanded
+    for j,code in enumerate(measure.notes):
+        if code in HITS:
+            notes[j*expanded//len(measure.notes)]=code
+    added=set()
+    for fraction in fractions:
+        index=fraction*expanded
+        if index.denominator!=1 or notes[int(index)] in HITS:
+            return False
+        notes[int(index)]=1
+        added.add(int(index))
+    groups=[g for g in _groups(notes,Fraction(4*measure.numerator,measure.denominator))
+            if added.intersection(g)]
+    return bool(groups) and all(_family(len(group))==family for group in groups)
+
+
+def retain_source_safe_additions(measures,baseline,plans,course,enabled_bars=None,known_positions=()):
+    """Keep the shared arranger's additions without rewriting source anchors."""
+    if not (len(measures)==len(baseline)==len(plans)):
+        raise ValueError("Source reconciliation requires matching measure, baseline, and plan counts.")
+    rejected=Counter()
+    accepted_positions=defaultdict(list)
+    selected_by_family=Counter()
+    for i,(measure,original,plan) in enumerate(zip(measures,baseline,plans)):
+        if enabled_bars is not None and i not in enabled_bars:continue
+        if not original or not measure.notes:
+            raise ValueError(f"Source reconciliation requires nonempty note grids in bar {i+1}.")
+        proposed=list(measure.notes)
+        expanded=lcm(len(original),len(proposed))
+        if expanded>4096:
+            raise ValueError(f"Arrangement grid expansion exceeded the safety limit in bar {i+1}.")
+        source=[0]*expanded
+        for j,code in enumerate(original):
+            source[j*expanded//len(original)]=int(code)
+        additions={}
+        for j,code in enumerate(proposed):
+            if code not in HITS:continue
+            pos=Fraction(j,len(proposed))*expanded
+            if pos.denominator!=1:
+                raise ValueError(f"Generated position is off the fixed measure grid in bar {i+1}.")
+            index=int(pos)
+            if not source[index]:additions[index]=int(code)
+        if not additions:
+            measure.notes=list(original)
+            continue
+        merged=list(source)
+        for index,code in additions.items():merged[index]=code
+        allowed={length for length,_ in _unified_shapes(plan,course,measure.bpm)}
+        discarded=set()
+        span=Fraction(4*measure.numerator,measure.denominator)
+        for group in _groups(merged,span):
+            touched=set(group).intersection(additions)
+            if not touched:continue
+            if len(group) not in allowed:
+                discarded.update(touched)
+                rejected["final_family_not_requested"]+=len(touched)
+                continue
+            if float(getattr(plan,"color_variation",0.) or 0.)<=0:
+                source_colors={1 if source[j] in (1,3) else 2 for j in group if source[j] in HITS}
+                if len(source_colors)>1:
+                    discarded.update(touched)
+                    rejected["mixed_source_anchors_at_zero_variation"]+=len(touched)
+                    continue
+                color=next(iter(source_colors),1 if merged[group[0]] in (1,3) else 2)
+                for j in touched:merged[j]=color
+            family=_family(len(group))
+            if touched-discarded:
+                selected_by_family[family]+=1
+                accepted_positions[family].extend(
+                    (i,Fraction(j,expanded).numerator,Fraction(j,expanded).denominator)
+                    for j in touched-discarded)
+        for index in discarded:merged[index]=0
+        kept=set(additions)-discarded
+        if kept:
+            measure.notes=merged
+        else:
+            measure.notes=list(original)
+    known={(bar,Fraction(num,den)) for bar,num,den in known_positions}
+    new_positions={
+        family:[(bar,num,den) for bar,num,den in positions if (bar,Fraction(num,den)) not in known]
+        for family,positions in accepted_positions.items()
+    }
+    return {"status":"active","added":sum(map(len,new_positions.values())),
+            "added_by_family":{family:len(positions) for family,positions in new_positions.items()},
+            "selected_by_family":{family:selected_by_family[family] for family,positions in new_positions.items() if positions},
+            "rejected":dict(rejected),"_positions":[pos for positions in new_positions.values() for pos in positions],
+            "_family_positions":new_positions}
+
 
 def _unified_colors(p,role,anchor,n,course,bar,pitch_change,step,variation_key=None):
     from .source_patterns import choose_pattern
@@ -158,6 +241,9 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
     protected=set(protected)|_manual_bars(overrides,actual_course)|_roll_bars(measures)
     events=_events(route,warp)
     anchors=_source_anchors(measures,slots,route,events)
+    if unified:
+        report["_source_positions"]=[(i,f.numerator,f.denominator)
+                                     for i,rows in anchors.items() for f,_,_,_ in rows]
     awareness=int(getattr(route,"instrument_phrasing",0) or 0)/100
     max_awareness=awareness
     scoped_expression=getattr(route,"expression_by_bar",None) if unified else None
@@ -194,7 +280,7 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
             rejects["section_boundary"]+=1;continue
         if unified and m.bpm>float(getattr(p,"groove_triple_max_bpm",235) or 235):
             rejects["pattern_bpm_limit"]+=1;continue
-        shapes=(_unified_shapes(p,course) if unified else _shapes(p,course));grids=_metric_grids(m,p)
+        shapes=(_unified_shapes(p,course,m.bpm) if unified else _shapes(p,course));grids=_metric_grids(m,p)
         if not shapes or not grids:rejects["pattern_controls"]+=1;continue
         dur=m.end_sec-m.start_sec;beat=dur/(m.numerator*4/m.denominator)
         cap=float(getattr(p,"burst_speed_ceiling",None) or 220.)
@@ -259,6 +345,9 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                     if unified and (n in (3,4) or (pockets_cap>1 and n>=5)) and endpoint and endpoint[5]==e[5] and abs(endpoint[0]-nxt[0])<=.008:
                         fractions=fractions[:-1]
                     if not fractions or len(fractions)>room:continue
+                    if unified and not _matches_final_family(m,fractions,grid,_family(n)):
+                        rejects["source_hits_extend_pattern_family"]+=1
+                        continue
                     new=[m.start_sec+float(x)*dur for x in fractions]
                     if new[-1]+shape_gap>limit+EPS:continue
                     if not _safe(occupied,new,shape_gap,chain_cap,
@@ -308,15 +397,15 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
             for name,stats in report["families"].items():
                 eligible_weights=[]
                 for i in bars:
-                    shapes=dict(_unified_shapes(plans[i],course))
+                    shapes=dict(_unified_shapes(plans[i],course,measures[i].bpm))
                     weights=[shapes[v[9]] for v in options[i]
-                             if _pattern_family(v[9])==name]
+                         if _family(v[9])==name]
                     if weights:
                         stats["eligible_bars"]+=1
                         # Budget distinct source anchors, not alternate grids.
                         by_anchor={}
                         for v in options[i]:
-                            if _pattern_family(v[9])==name:
+                            if _family(v[9])==name:
                                 by_anchor[v[2]]=max(by_anchor.get(v[2],0),shapes[v[9]])
                         eligible_weights.extend(sorted(by_anchor.values(),reverse=True)[:capacity[i]])
                 raw=sum(eligible_weights)*strength/100+family_debt[name]
@@ -331,20 +420,23 @@ def develop(measures,slots,plans,route,warp,overrides,course,actual_course,prote
                 # Prefer rarer permitted families within the requested pocket cap.
                 # A zero quota for one family cannot consume another's budget.
                 viable=[(i,v) for i in ranked if i not in blocked and used[i]<capacity[i] for v in options[i]
-                        if remaining.get(_pattern_family(v[9]),0)>0]
+                        if remaining.get(_family(v[9]),0)>0]
                 if not viable:break
                 i,_=min(viable,key=lambda pair:(
-                    report["families"][_pattern_family(pair[1][9])]["selected"],
+                    report["families"][_family(pair[1][9])]["selected"],
                     -pair[1][0],pair[0],pair[1][2],pair[1][3]))
             else:
                 i=ranked[applied]
             m=measures[i];p=plans[i];dur=m.end_sec-m.start_sec;stream_rate=rates[i]
             ordered=sorted(options[i],key=lambda v:(
-                report["families"][_pattern_family(v[9])]["selected"] if unified else 0,
+                report["families"][_family(v[9])]["selected"] if unified else 0,
                 -v[0],v[2],v[3]))
             for score,role,f,grid,expanded,fractions,new,colors,kind,shape_length in ordered:
-                name=_pattern_family(shape_length)
+                name=_family(shape_length)
                 if unified and remaining.get(name,0)<=0:continue
+                if unified and not _matches_final_family(m,fractions,grid,name):
+                    rejects["source_hits_extend_pattern_family"]+=1
+                    continue
                 gap=max(float(p.min_gap_ms)/1000,15./float(getattr(p,"burst_speed_ceiling",None) or 220.))
                 chain_cap=(min(COURSE_BURST_MAX[course],int(getattr(p,"groove_triple_max_hits",8) or 8)) if unified else min({"hard":5,"oni":7,"ura":9}[course],int(getattr(p,"groove_triple_max_hits",8) or 8)+2))
                 if stream_rate and name=="stream":gap=max(gap,1.0/stream_rate)
@@ -478,8 +570,15 @@ def sustain_rolls(measures,slots,route,warp,overrides,course,actual_course,min_r
     return report
 
 
-def finalize_report(report,measures,rolls=False):
+def finalize_report(report,measures,rolls=False,source_baseline=None):
     """Count generated positions still present after all automatic safety passes."""
+    shared=report.get("shared_arranger")
+    if shared is not None:
+        shared_positions=shared.pop("_positions",[])
+        shared["retained"]=sum(
+            1 for bar,num,den in shared_positions if 0<=bar<len(measures)
+            and (idx:=Fraction(num,den)*len(measures[bar].notes)).denominator==1
+            and 0<=int(idx)<len(measures[bar].notes) and measures[bar].notes[int(idx)] in HITS)
     count=0
     for bar,num,den in report.pop("_positions",[]):
         if not 0<=bar<len(measures):continue
@@ -487,9 +586,102 @@ def finalize_report(report,measures,rolls=False):
         if idx.denominator==1 and 0<=int(idx)<len(m.notes):
             if m.notes[int(idx)] in ({5,6,7,9} if rolls else HITS):count+=1
     report["retained"]=count
-    for name,positions in report.pop("_family_positions",{}).items():
+    family_positions=report.pop("_family_positions",{})
+    for name,positions in family_positions.items():
         report["families"][name]["retained"]=sum(
             1 for bar,num,den in positions if 0<=bar<len(measures)
             and (idx:=Fraction(num,den)*len(measures[bar].notes)).denominator==1
             and 0<=int(idx)<len(measures[bar].notes) and measures[bar].notes[int(idx)] in HITS)
+    if "families" in report:
+        expected_by_bar=defaultdict(dict)
+        generated_by_bar=defaultdict(set)
+        source_by_bar=defaultdict(set)
+        for bar,num,den in report.pop("_source_positions",()):
+            if not 0<=bar<len(measures):continue
+            idx=Fraction(num,den)*len(measures[bar].notes)
+            if idx.denominator==1 and 0<=int(idx)<len(measures[bar].notes) and measures[bar].notes[int(idx)] in HITS:
+                source_by_bar[bar].add(int(idx))
+        for name,positions in family_positions.items():
+            for bar,num,den in positions:
+                if not 0<=bar<len(measures):continue
+                idx=Fraction(num,den)*len(measures[bar].notes)
+                if idx.denominator==1 and 0<=int(idx)<len(measures[bar].notes) and measures[bar].notes[int(idx)] in HITS:
+                    expected_by_bar[bar][int(idx)]=name
+                    generated_by_bar[bar].add(int(idx))
+        observed=Counter()
+        mismatches=set()
+        generated_colors=Counter()
+        source_colors=Counter()
+        source_hits=generated_hits=0
+        for bar,expected in expected_by_bar.items():
+            measure=measures[bar]
+            span=Fraction(4*measure.numerator,measure.denominator)
+            for group in _groups(measure.notes,span):
+                touched=[index for index in group if index in expected]
+                if not touched:continue
+                actual=_family(len(group))
+                observed[actual]+=1
+                if any(expected[index]!=actual for index in touched):
+                    mismatches.add((bar,tuple(group)))
+                added_colors={1 if measure.notes[index] in (1,3) else 2 for index in touched}
+                source_indices=[index for index in group if index in source_by_bar[bar]]
+                generated_colors["mixed" if len(added_colors)>1 else "monochromatic"]+=1
+                if source_indices:
+                    source_set={1 if measure.notes[index] in (1,3) else 2 for index in source_indices}
+                    source_colors["mixed" if len(source_set)>1 else "monochromatic"]+=1
+                generated_hits+=len(touched)
+                source_hits+=len(source_indices)
+        authored_positions=[]
+        if source_baseline is not None:
+            for original in source_baseline:
+                notes=original.notes if hasattr(original,"notes") else original
+                authored_positions.append(
+                    {Fraction(j,len(notes)) for j,n in enumerate(notes) if n in HITS})
+        else:
+            authored_positions=[set() for _ in measures]
+            for bar,indices in source_by_bar.items():
+                if 0<=bar<len(measures):
+                    authored_positions[bar].update(
+                        Fraction(index,len(measures[bar].notes)) for index in indices)
+        final_families=Counter()
+        final_colors=Counter()
+        source_only_colors=Counter()
+        source_involved_colors=Counter()
+        provenance=Counter()
+        source_authored_hits=generated_final_hits=0
+        for bar,measure in enumerate(measures):
+            span=Fraction(4*measure.numerator,measure.denominator)
+            for group in _groups(measure.notes,span):
+                final_families[_family(len(group))]+=1
+                final_colors["mixed" if len({measure.notes[j] in (1,3) for j in group})>1
+                             else "monochromatic"]+=1
+                authored=[j for j in group
+                          if bar<len(authored_positions)
+                          and Fraction(j,len(measure.notes)) in authored_positions[bar]]
+                generated=len(group)-len(authored)
+                source_authored_hits+=len(authored)
+                generated_final_hits+=generated
+                kind=("source_only" if authored and not generated else
+                      "mixed_source_generated" if authored and generated else "generated_only")
+                provenance[kind]+=1
+                if authored:
+                    colors={measure.notes[j] in (1,3) for j in authored}
+                    source_involved_colors["mixed" if len(colors)>1 else "monochromatic"]+=1
+                    if not generated:
+                        source_only_colors["mixed" if len(colors)>1 else "monochromatic"]+=1
+        report["final_chart_families"]={name:final_families[name] for name in ("double","triple","quad","stream")}
+        report["final_chart_runs_by_provenance"]={name:provenance[name] for name in
+            ("source_only","mixed_source_generated","generated_only")}
+        report["family_mismatch_runs"]=len(mismatches)
+        report["color_profiles"]={
+            "generated_additions":{name:generated_colors[name] for name in ("monochromatic","mixed")},
+            "source_authored_hits_in_generated_runs":{name:source_colors[name] for name in ("monochromatic","mixed")},
+            "final_runs":{name:final_colors[name] for name in ("monochromatic","mixed")},
+            "source_authored_runs":{name:source_involved_colors[name] for name in ("monochromatic","mixed")},
+            "source_only_runs":{name:source_only_colors[name] for name in ("monochromatic","mixed")},
+        }
+        report["generated_hits_in_final_runs"]=generated_hits
+        report["source_authored_hits_in_generated_runs"]=source_hits
+        report["source_authored_hits_in_final_runs"]=source_authored_hits
+        report["generated_hits_in_chart_runs"]=generated_final_hits
     return report

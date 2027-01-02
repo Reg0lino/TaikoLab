@@ -28,7 +28,8 @@ class BuilderSourceTests(unittest.TestCase):
     def test_builder_contract_and_original_renderer(self):
         html=(STATIC/"wizard.html").read_text(encoding="utf-8")
         js=(STATIC/"wizard.js").read_text(encoding="utf-8")
-        for key in ("studioSourceEngine","studioSourceFidelity","studioSourceLead","studioSourcePrimary","studioSourceEffective","studioPatternEffective","midiRoutingDevelopment"):
+        self.assertNotIn('id="studioSourceEngine"',html)
+        for key in ("studioSourceFidelity","studioSourceLead","studioSourcePrimary","studioSourceEffective","studioPatternEffective","midiRoutingDevelopment"):
             self.assertEqual(html.count('id="'+key+'"'),1,key)
         self.assertLess(html.index("studio-source.js?v="),html.index("wizard.js?v=studio-b2c"))
         self.assertIn("source_arrangement: sourceArrangement",js)
@@ -105,6 +106,14 @@ class BuilderSourceTests(unittest.TestCase):
             code=re.sub(r"\n/\* STUDIO_TRANSPORT_BEGIN \*/.*?/\* STUDIO_TRANSPORT_END \*/","",code,flags=re.S)
             code=code.replace("/* STUDIO_TRANSPORT_MIXER_REMOVED */",'document.getElementById("btnShowMixerPanel").addEventListener("click",()=>window.TaikoSidePanels?.toggle("mixer"));')
             code=code.replace(",#btnPlaybackSlower,#btnPlaybackFaster,#btnPlaybackPercent,#btnPlaybackReset","").replace('timing:"Timing & Alignment",diagnostics:', 'timing:"Timing & Alignment",mixer:"Audio Mixer",diagnostics:').replace("timing:365,diagnostics:","timing:365,mixer:300,diagnostics:")
+            code=code.replace(
+                "  if(draft.overrides.midi_routing&&!draft.overrides.source_arrangement){\n"
+                "    const context=quickSourceContext(draft.overrides);\n"
+                "    const options={...context.options,engine:\"unified\"};\n"
+                "    draft.overrides.source_arrangement=TaikoStudioSource.quickCompile(\n"
+                "      draft.overrides.midi_routing,instrumentReferenceData,options,draft.overrides);\n"
+                "    draft.arrangementChanged=true;\n"
+                "  }\n","")
             return code.replace(handoff,"").replace(
                 "if(draft.routingChanged&&draft.overrides.midi_routing&&!draft.overrides.source_arrangement){",
                 "if(draft.routingChanged&&draft.overrides.midi_routing){").replace(

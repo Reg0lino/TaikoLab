@@ -303,7 +303,7 @@
         <div title="Active course: vary Don and Ka colors in repeated patterns." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlCourseVariation">Color variation</label><span id="lblCtrlVariation" class="cb-value">0%</span></div>
 <div class="ctrl-row">
-              <input type="range" id="ctrlCourseVariation" min="0" max="100" step="5" value="0" title="Source-guided: mixed generated burst preference. 0% keeps additions the anchor color; actual MIDI anchors remain intact. Hard allows simple mixed bursts only. Current engine: repeated phrase variation." />
+              <input type="range" id="ctrlCourseVariation" min="0" max="100" step="5" value="0" title="Shared color-variation control for printed and MIDI-informed patterns. 0% keeps generated bursts monochromatic; authored MIDI anchors remain unchanged." />
               <button type="button" class="btn-xs" id="btnResetCtrlVariation" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div>
@@ -396,13 +396,13 @@
               <button type="button" class="btn-xs" id="btnResetCtrlQuads" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
         </div>
-        <div title="Source-guided styles: independent preference for rapid groups of 5+ hits. Does not add hits." class="ctrl-item">
-          <div class="cb-slider-label"><label for="ctrlCourseStreams">Streams (source-guided)</label><span id="lblCtrlStreams" class="cb-value">0%</span></div>
+        <div title="Preference for rapid groups of five or more hits. Eligibility depends on difficulty, BPM, complexity and bar conditions." class="ctrl-item">
+          <div class="cb-slider-label"><label for="ctrlCourseStreams">Streams (5+ hits)</label><span id="lblCtrlStreams" class="cb-value">0%</span></div>
           <div class="cb-pattern-examples">
             <div class="cb-pattern" role="img" aria-label="Paired-color stream: Don Don Ka Ka Don Don Ka Ka"><span data-source-pattern="DDKKDDKK"></span></div>
             <div class="cb-pattern" role="img" aria-label="Mixed-color stream: Don Don Ka Don Don Ka"><span data-source-pattern="DDKDDK"></span></div>
           </div>
-          <div class="ctrl-row"><input type="range" id="ctrlCourseStreams" min="0" max="100" step="5" value="0" title="Source-guided styles: fraction of eligible groups to revoice or prioritize. Hard/Oni/Ura only. No extra hits or invented timings." /><button type="button" class="btn-xs" id="btnResetCtrlStreams" title="Reset stream preference">Reset</button></div>
+          <div class="ctrl-row"><input type="range" id="ctrlCourseStreams" min="0" max="100" step="5" value="0" title="Preference for eligible rapid groups of five or more hits. 0 disallows streams; no new hits are created by this preference." /><button type="button" class="btn-xs" id="btnResetCtrlStreams" title="Reset stream preference">Reset</button></div>
         </div>
         <div title="Active course: increase variety of triple patterns." class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlTripleComp">Phrase complexity</label><span id="lblCtrlTripleComp" class="cb-value">35%</span></div>
@@ -569,7 +569,7 @@
               <input type="range" id="ctrlCourseRolls" min="0" max="100" step="5" value="0" title="Active course: source-evidenced drum fills and balloons. Easy/Normal may compress fast repetitive grooves; Hard/Oni/Ura protect them." />
               <button type="button" class="btn-xs" id="btnResetCtrlRolls" title="Reset this slider to its configured default. Stages the change; Apply commits it.">Reset</button>
             </div>
-        <input type="checkbox" id="ctrlFoldBlasts" title="Legacy blast folding is disabled." hidden disabled style="display:none" /></div><div class="ctrl-item"><label for="cbMidiSustain" title="Source-guided Develop: all courses. Current engine: Easy, Normal and Hard. Convert eligible selected MIDI sustains to rolls.">MIDI sustain rolls (all courses in Develop) <span id="cbMidiSustainValue">0%</span> <input type="range" id="cbMidiSustain" title="Source-guided Develop: all courses. Current engine: Easy, Normal and Hard." min="0" max="100" step="5" value="0" disabled /></label></div><div class="ctrl-item"><div class="cb-slider-label"><label for="ctrlSourceBalloonShare">Balloon share (of rolls)</label><span id="lblCtrlSourceBalloonShare" class="cb-value">0%</span></div><div class="ctrl-row"><input type="range" id="ctrlSourceBalloonShare" min="0" max="100" step="5" value="0" title="Share of eligible unified sustain and drum fill rolls converted to balloons."><button type="button" class="btn-xs" id="btnResetCtrlSourceBalloonShare" title="Reset balloon share">Reset</button></div></div>
+        <input type="checkbox" id="ctrlFoldBlasts" title="Legacy blast folding is disabled." hidden disabled style="display:none" /></div><div class="ctrl-item"><label for="cbMidiSustain" title="Convert eligible selected MIDI sustains to rolls when source fidelity is Develop.">MIDI sustain rolls (all courses in Develop) <span id="cbMidiSustainValue">0%</span> <input type="range" id="cbMidiSustain" title="Convert eligible selected MIDI sustains to rolls when source fidelity is Develop." min="0" max="100" step="5" value="0" disabled /></label></div><div class="ctrl-item"><div class="cb-slider-label"><label for="ctrlSourceBalloonShare">Balloon share (of rolls)</label><span id="lblCtrlSourceBalloonShare" class="cb-value">0%</span></div><div class="ctrl-row"><input type="range" id="ctrlSourceBalloonShare" min="0" max="100" step="5" value="0" title="Share of eligible unified sustain and drum fill rolls converted to balloons."><button type="button" class="btn-xs" id="btnResetCtrlSourceBalloonShare" title="Reset balloon share">Reset</button></div></div>
         <div class="ctrl-item">
           <div class="cb-slider-label"><label for="ctrlBreathingRoom">Breathing room</label><span id="lblCtrlBreath" class="cb-value">0%</span></div>
           <div class="ctrl-row"><input type="range" id="ctrlBreathingRoom" min="0" max="100" step="5" value="0" title="Active course: intentional phrase-end gaps. Roll density governs eligible recovery rolls. Roll spacing safety is always enforced." /><button type="button" class="btn-xs" id="btnResetCtrlBreath" title="Reset breathing room for the active difficulty.">Reset</button></div><select id="ctrlRecoveryCadence" aria-label="Recovery cadence" title="Frequency of phrase-end recovery; breathing-room strength controls its extent. Cadence restarts at section and meter changes."><option value="adaptive">Adaptive</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option><option value="16">Every 16 bars</option><option value="sections">Section endings only</option></select>

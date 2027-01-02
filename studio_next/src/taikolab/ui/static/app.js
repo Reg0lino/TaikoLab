@@ -7474,8 +7474,8 @@ function paintQuickStudioSource(ov,ctx,disabled){
   const host=document.getElementById("cbStudioSource");
   if(!host)return;
   host.replaceChildren();
-  const {options,route,inventory}=ctx, unified=options.engine==="unified";
-  const locked=disabled||!!options.unsupported;
+  const {options,route,inventory}=ctx, unified=!!route;
+  const locked=disabled||!unified||!!options.unsupported;
   const add=(name,values,value,tip,change,off=locked)=>{
     const label=document.createElement("label"),select=document.createElement("select");
     label.textContent=name+" ";select.title=tip;select.setAttribute("aria-label",name);
@@ -7484,18 +7484,13 @@ function paintQuickStudioSource(ov,ctx,disabled){
     select.value=value;select.disabled=off;
     select.addEventListener("change",()=>change(select.value));label.append(select);host.append(label);
   };
-  add("Arrangement engine",[["current","Current"],["unified","Source-guided"]],options.engine,
-    "Source-guided uses selected MIDI sources with the shared rhythm pattern engine.",async engine=>{
-      if(engine==="current"){
-        if(!await labConfirm("Switch arrangement engine?","Remove source-guided settings from this staged rebuild?","Switch engine"))return paintQuickMidiRouting(ov);
-        stageQuickMidiRouting(null,TaikoStudioSource.defaults());return;
-      }
-      const initial=route||quickMidiPreset("drums");
-      if(initial)stageQuickMidiRouting(initial,{...TaikoStudioSource.defaults(),engine:"unified"});
-      else paintQuickMidiRouting(ov);
-    });
   if(options.unsupported){
     const msg=document.createElement("div");msg.textContent=options.unsupported;host.append(msg);
+  }
+  if(!unified){
+    const msg=document.createElement("div");
+    msg.textContent="Choose MIDI tracks below to guide the shared arrangement controls.";
+    host.append(msg);
   }
   if(unified&&!options.unsupported){
     const active=TaikoStudioSource.activeRoles(route,inventory);
@@ -7530,12 +7525,12 @@ function paintQuickStudioSource(ov,ctx,disabled){
     if(!off&&el.dataset.studioSourceDisabled){el.disabled=false;delete el.dataset.studioSourceDisabled;}
   };
   for(const id of ["ctrlCourseFollow","ctrlCoursePolicy","ctrlDefaultBlendStyle","ctrlDefaultPhrasingLead","ctrlHonorSectionSources",
-    "ctrlSelectivePhraseParts","ctrlTripleStyle","ctrlPhraseCadence","ctrlTripleRamp","ctrlSyncopation","ctrlSnareUpbeat","ctrlRecoveryCadence"])inactive(id,unified);
+    "ctrlSelectivePhraseParts","ctrlTripleStyle","ctrlPhraseCadence","ctrlTripleRamp","ctrlSyncopation","ctrlSnareUpbeat","ctrlRecoveryCadence"])inactive(id,false);
   for(const id of ["ctrlCourseRolls","ctrlBreathingRoom"])inactive(id,unified&&options.fidelity!=="develop");
   inactive("ctrlSourceBalloonShare",!unified||options.fidelity!=="develop"||locked);
   for(const id of ["ctrlCourseDoubles","ctrlCourseTriples","ctrlCourseQuads","ctrlCourseStreams"])inactive(id,unified&&options.fidelity==="preserve");
-  inactive("ctrlPatternPockets",!unified||options.fidelity!=="develop"||locked);
-  inactive("ctrlStreamRate",!unified||options.fidelity!=="develop"||locked);
+  inactive("ctrlPatternPockets",false);
+  inactive("ctrlStreamRate",false);
 }
 function paintQuickMidiRouting(ov){
   const panel=document.getElementById("cbMidiRows"),status=document.getElementById("cbMidiStatus");
@@ -7544,11 +7539,11 @@ function paintQuickMidiRouting(ov){
   panel.replaceChildren();
   const enabled=document.getElementById("cbMidiEnabled"),preset=document.getElementById("cbMidiPreset"),
         blend=document.getElementById("cbMidiBlend"),ctx=quickSourceContext(ov),data=ctx.inventory;
-  const spec=ctx.route,unified=ctx.options.engine==="unified";
+  const spec=ctx.route,unified=!!spec;
   enabled.checked=!!spec;blend.value=spec?.blend_mode||"simultaneous";
   const disabled=!state.data||!!state.importId||!data||!!chartBuilderDraft?.applying;
   paintQuickStudioSource(ov,ctx,disabled);
-  enabled.disabled=disabled||unified;preset.disabled=disabled||!!ctx.options.unsupported;blend.disabled=disabled||!!ctx.options.unsupported;
+  enabled.disabled=disabled;preset.disabled=disabled||!!ctx.options.unsupported;blend.disabled=disabled||!!ctx.options.unsupported;
   midiDevelopmentControls("cbMidi",spec,disabled||!!(spec&&spec.sha256!==data?.sha256));
   if(disabled||ctx.options.unsupported){status.textContent=ctx.options.unsupported||"Verified MIDI inventory required for song-wide routing.";return;}
   if(spec&&spec.sha256!==data.sha256){
@@ -7558,7 +7553,7 @@ function paintQuickMidiRouting(ov){
   const draft=structuredClone(spec||{sha256:data.sha256,selected_ids:data.tracks.map(t=>t.id),
     role_weights:Object.fromEntries(Object.keys(midiFamilyLabels).map(r=>[r,r==="drums"?100:0])),
     track_weights:{},blend_mode:"simultaneous"});
-  status.textContent=unified?"Source-guided · "+ctx.options.fidelity+" · source focus and shared pattern controls active.":spec?"Song-wide MIDI routing · explicit section rules take precedence.":"Legacy sources active · adjust a weight to enable MIDI routing.";
+  status.textContent=unified?"MIDI-informed · "+ctx.options.fidelity+" · source mapping and shared arrangement controls active.":"Legacy sources active · adjust a weight to enable MIDI routing.";
   if(unified&&ctx.options.fidelity!=="develop")for(const suffix of ["Development","Phrasing","Sustain"]){const el=document.getElementById("cbMidi"+suffix);if(el)el.disabled=true;}
   const commit=()=>stageQuickMidiRouting(draft);
   const control=(value,change,title)=>{
@@ -7587,11 +7582,11 @@ function paintQuickMidiRouting(ov){
 }
 function stageQuickMidiRouting(spec,options=null){
   const current=chartBuilderDraft?.overrides||state.data?.overrides;
-  const ctx=quickSourceContext(current),opts=options||ctx.options;
+  const ctx=quickSourceContext(current),opts=options||{...ctx.options,engine:spec?"unified":"current"};
   let arrangement;
   try{
     if(ctx.options.unsupported)throw Error(ctx.options.unsupported);
-    if(opts.engine==="unified"&&!spec)throw Error("Choose the Current engine to turn off source-guided routing.");
+    if(spec)opts.engine="unified";
     arrangement=TaikoStudioSource.quickCompile(spec,instrumentReferenceData,opts,current);
   }catch(error){showToast(error.message);paintQuickMidiRouting(current);return;}
   const draft=beginChartBuilderDraft();
@@ -8539,6 +8534,13 @@ async function requestChartBuilder(draft, difficulties, keepManualEdits, recover
     if(!data||route.sha256!==data.sha256||!data.tracks.some(t=>route.selected_ids.includes(t.id)&&(route.role_weights[t.role]??100)>0&&(route.track_weights[t.id]??100)>0))
       throw Error("Select at least one verified MIDI track with non-zero weight.");
   }
+  if(draft.overrides.midi_routing&&!draft.overrides.source_arrangement){
+    const context=quickSourceContext(draft.overrides);
+    const options={...context.options,engine:"unified"};
+    draft.overrides.source_arrangement=TaikoStudioSource.quickCompile(
+      draft.overrides.midi_routing,instrumentReferenceData,options,draft.overrides);
+    draft.arrangementChanged=true;
+  }
   const label=recovery?"Apply grid-locked rebuild":"Temporary grid-locked preview";
   const review=studioRebuildSummary(draft,difficulties);
   editorDiagnostic("rebuild",label+" started · "+(difficulties?.join(", ")||"all existing courses")+
@@ -9009,6 +9011,7 @@ document.getElementById("sliderProfileSelect").addEventListener("change", (e) =>
     const inventory=TaikoStudioSource.effectiveInventory(instrumentReferenceData,opts,{strict:true});
     routing=TaikoProfiles.midiRouting(key,cachedProfileInfo,inventory,profile,true);
     if(!studio&&current.source_arrangement&&routing===undefined)routing=null;
+    if(routing)opts.engine="unified";
     arrangement=TaikoStudioSource.quickCompile(routing,inventory,opts,current);
   }catch(error){showToast(error.message);return;}
   const draft = beginChartBuilderDraft();
@@ -9098,7 +9101,7 @@ document.getElementById("btnSaveSliderProfile").addEventListener("click", async 
     const ctx=quickSourceContext(payload);
     if(ctx.options.unsupported)throw Error(ctx.options.unsupported);
     const {recipe,broadened}=TaikoProfiles.recipeForRoute(ctx.route,ctx.inventory);
-    payload.studio_source_recipe=ctx.options.engine==="unified"?{fidelity:ctx.options.fidelity,lead:ctx.options.lead,primary:ctx.options.primary,vocalSustainPriority:!!ctx.options.vocalSustainPriority,audioFillRolls:!!ctx.options.audioFillRolls,courseFocus:ctx.options.courseFocus||{}}:null;
+    payload.studio_source_recipe=ctx.route?{fidelity:ctx.options.fidelity,lead:ctx.options.lead,primary:ctx.options.primary,vocalSustainPriority:!!ctx.options.vocalSustainPriority,audioFillRolls:!!ctx.options.audioFillRolls,courseFocus:ctx.options.courseFocus||{}}:null;
     delete payload.source_arrangement;
     if(broadened&&!await labConfirm("Save portable routing?","Family weights and routing controls will be saved. Individual track selections and track weights remain specific to this song; loading the profile will select all matching tracks.","Save family profile"))return;
     delete payload.midi_routing;

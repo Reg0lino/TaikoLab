@@ -100,7 +100,7 @@
   function restore(settings,route) {
     if(!settings)return {options:defaults(),route};
     const song=settings.song;
-    const fail=()=>({options:{...defaults(),engine:"unified",unsupported:"This saved arrangement has source scopes or settings this Builder cannot represent yet. Use the existing Customizer or explicitly select Current engine for a new build."},route});
+    const fail=()=>({options:{...defaults(),engine:"unified",unsupported:"This saved MIDI arrangement has source scopes or settings this Builder cannot represent yet. Edit it in the Customizer before rebuilding."},route});
     if(!song?.authorization?.midi||
        (settings.sections||[]).length||settings.supersede_legacy_sections||
        Object.keys(settings.strength_by_course||{}).length||Object.keys(settings.honor_section_sources||{}).length||
@@ -132,12 +132,13 @@
   }
   function quickContext(overrides,inventory){
     const {options,route}=restore(overrides?.source_arrangement,overrides?.midi_routing);
+    if(route&&!options.unsupported)options.engine="unified";
     return {options,route,inventory:effectiveInventory(inventory,options)};
   }
   function quickCompile(route,inventory,options,overrides){
     if(options.engine==="unified"&&(overrides?.sections||[]).some(sec=>
       (sec.midi_routing_mode||"inherit")!=="inherit"||Object.values(sec.difficulty_rules||{}).some(r=>(r.midi_routing_mode||"inherit")!=="inherit")))
-      throw Error("Existing explicit section MIDI routing needs migration before using source-guided controls.");
+      throw Error("Existing explicit section MIDI routing needs migration before using shared track selection.");
     const clean={...options};delete clean.savedRoles;
     return compile(route,inventory,clean);
   }

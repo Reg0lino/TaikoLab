@@ -526,10 +526,6 @@ def build_measure_plans(
                 else "pockets"
             )
 
-        if (difficulty in ("hard","oni","ura") and
-                (sec_rhythm_pulse!=1. or sec_rhythm_speed!="auto") and
-                sec_triple_style in ("pockets","hybrid","universal","full_phrases","musical_hybrid","groove_aware","groove_expanded")):
-            sec_triple_style="dense_meter"
         policy_rule = explicit_rule(overrides, difficulty, ov, base_mode)
         rhythm_sources = None
         if policy_rule is not None:

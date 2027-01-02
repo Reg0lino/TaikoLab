@@ -15,8 +15,9 @@ class StudioProfileTests(unittest.TestCase):
     def test_experiments_compile_and_roundtrip(self):
         node=shutil.which("node")
         if not node:self.skipTest("Node unavailable")
-        trials={n:PROFILE_INFO[n] for n in BUILTIN_PROFILES if n.startswith("Studio Test - ")}
-        self.assertEqual(len(trials),19)
+        trials={n:PROFILE_INFO[n] for n in BUILTIN_PROFILES
+                if n.startswith("Studio Test - ") or n=="Vocal Holds Over Blend"}
+        self.assertEqual(len(trials),20)
         self.assertEqual(len(BUILTIN_PROFILES)-len(trials),39)
         inv={"sha256":"a"*64,"midi_type":1,"tracks":[{"id":f"t{i}:ch{i}","role":r}
             for i,r in enumerate(("drums","bass","guitar","keys","vocals","percussion","other"))]}
@@ -53,6 +54,9 @@ process.stdout.write(JSON.stringify(result));
         self.assertEqual(split["course_rules"]["normal"]["adjustment"]["primary_roles"],["bass"])
         self.assertEqual(split["course_rules"]["oni"]["adjustment"]["primary_roles"],["bass"])
         self.assertEqual(output["Studio Test - H - Vocal Sustain"]["song"]["sustain_rolls"],100)
+        self.assertTrue(output["Vocal Holds Over Blend"]["song"]["vocal_sustain_priority"])
+        self.assertEqual(output["Vocal Holds Over Blend"]["song"]["sustain_rolls"],100)
+        self.assertEqual(BUILTIN_PROFILES["Vocal Holds Over Blend"]["source_balloon_share"],.25)
         self.assertEqual(output["Studio Test - J - Bass + Drums Handoff"]["song"]["handoff_support"],25)
     def test_reject_song_specific_recipe_fields(self):
         meta=PROFILE_INFO["Studio Test - A - Drums Preserve"]

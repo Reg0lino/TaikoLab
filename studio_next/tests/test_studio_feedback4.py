@@ -2,6 +2,8 @@
 import unittest
 from fractions import Fraction
 import test_studio_b2a as f
+from test_studio_b2b import B2BTests
+from taikolab.arranger.source_patterns import _groups
 
 def hits(chart):
     return {(i,Fraction(j,len(m.notes))):n for i,m in enumerate(chart.measures)
@@ -36,3 +38,35 @@ class Feedback4Tests(unittest.TestCase):
         r=c.build(f.intent(("drums",),fidelity="develop"),strength=100).build_report["midi_routing"]["instrument_development"]
         self.assertGreater(r["families"]["stream"]["retained"],0)
         self.assertEqual(r["pockets_per_bar_cap"],3)
+
+    def test_source_development_keeps_selected_phrase_style_and_cadence(self):
+        c=self.fixture()
+        c.ov.groove_triple_style="full_phrases"
+        c.ov.groove_phrase_cadence="call_resp_8bar"
+        chart=c.build(f.intent(("drums",),fidelity="develop"),strength=100)
+        self.assertEqual({bar["style"] for bar in chart.build_report["bars"]},{"full_phrases"})
+        self.assertEqual([(m.start_sec,m.end_sec) for m in chart.measures],
+                         [(slot.start_sec,slot.end_sec) for slot in c.slots])
+
+    def test_triple_only_does_not_create_layered_streams(self):
+        c=B2BTests();c.setUp();d=c.dur
+        offsets=(0,2,3,4,8,12)
+        c.data["tracks"]=[f.row("drums",0,[d*i+d*j/16 for i in range(8) for j in offsets])]
+        for family in ("double","triple","quad","stream"):
+            setattr(c.ov,"groove_"+family+"_density_by_course",{"hard":float(family=="triple")})
+        c.ov.groove_triple_complexity_by_course={"hard":0.}
+        source=f.intent(("drums",),fidelity="preserve")
+        developed=f.intent(("drums",),fidelity="develop")
+        baseline=c.build(source,course="hard")
+        chart=c.build(developed,course="hard",strength=100)
+        before=hits(baseline);after=hits(chart);added=set(after)-set(before)
+        for bar,measure in enumerate(chart.measures):
+            for group in _groups(measure.notes,Fraction(4*measure.numerator,measure.denominator)):
+                if any((bar,Fraction(index,len(measure.notes))) in added for index in group):
+                    self.assertLessEqual(len(group),3)
+        report=chart.build_report["midi_routing"]["instrument_development"]
+        self.assertEqual(report["families"]["stream"]["selected"],0)
+        self.assertEqual(report["final_chart_families"]["stream"],0)
+        self.assertEqual(report["family_mismatch_runs"],0)
+        self.assertLessEqual(report["shared_arranger"]["retained"],report["shared_arranger"]["added"])
+        self.assertEqual({key:after[key] for key in before},before)

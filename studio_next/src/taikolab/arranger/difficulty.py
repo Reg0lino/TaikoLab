@@ -407,8 +407,7 @@ def _build_course_core(
         fidelity_by_bar=([midi_route.intent_by_bar[i].intent.fidelity for i in range(len(plans))]
                          if intent_zones is not None else [source_intent.fidelity]*len(plans))
         plans = [replace(p, follow_mode="all_balanced" if p.follow_mode=="chaos_roll" else p.follow_mode,
-                         groove_triple_style=SOURCE_PATTERN_STYLE if fidelity=="revoice" else "pockets",
-                         max_fill_rolls=0, fill_roll_density=0.0, kusudama_density=0.0, fold_blasts_to_rolls=False)
+                         groove_triple_style=SOURCE_PATTERN_STYLE if fidelity=="revoice" else p.groove_triple_style)
                  for p,fidelity in zip(plans,fidelity_by_bar)]
     # Apply after the planner as well so late section overrides cannot re-enable
     # synthetic double pockets. The actual source hit mapper is untouched.
@@ -516,7 +515,7 @@ def _build_course_core(
     if midi_route is not None:
         fused = midi_route.candidates(drum_cands, slots,
             (lambda t: _warp_time_between_slots(t, source_slots, slots)) if warped else (lambda t: t),
-            time_to_measure_slot)
+            time_to_measure_slot,plans=plans)
     for key, color in locked_tom_colors.items():
         cand = fused.get(key)
         if cand is not None and cand.source == "drum:tom":
@@ -545,8 +544,29 @@ def _build_course_core(
         audit.measures("ergonomic", measures)
     generated_balloon_counts = dict(zip(balloon_positions(measures), auto_balloons))
     protected_fills = {i for i, slot in enumerate(source_slots) if slot.midi_triplet_evidence} | locked_tom_bars | refined_bars
+    source_development_bars=set()
+    pattern_constraint_stats={"status":"disabled","grid_changes":0}
+    if source_intent is not None:
+        default_development_strength=(source_intent.development_strength
+                                      if source_intent.development_strength is not None
+                                      else development_strength)
+        protected_fills.update(i for i,fidelity in enumerate(fidelity_by_bar) if fidelity=="preserve")
+        source_development_bars={
+            i for i,fidelity in enumerate(fidelity_by_bar)
+            if fidelity=="develop" and int(midi_route.expression_by_bar.get(i,{}).get(
+                "development_strength",default_development_strength) or 0)>0
+        }
+        protected_fills.update(
+            i for i,fidelity in enumerate(fidelity_by_bar)
+            if fidelity=="develop" and i not in source_development_bars
+        )
     # Silence blocks synthetic attacks, not the end of an existing MIDI hold.
     sustain_protected = set(protected_fills)
+    if source_intent is not None:
+        sustain_protected.difference_update(
+            i for i,fidelity in enumerate(fidelity_by_bar)
+            if fidelity=="develop" and i not in source_development_bars
+        )
     active_bars = {key[0] for key in fused}
     protected_fills.update(i for i, plan in enumerate(plans)
                            if plan.rhythm_sources is not None and i not in active_bars)
@@ -556,16 +576,19 @@ def _build_course_core(
                        if any(slot.start_sec < t < slot.end_sec for t in boundaries)}
         protected_fills.update(boundary_bars)
         sustain_protected.update(boundary_bars)
-    if source_intent is None:
-        pace_runs = find_paced_runs(
-            analysis, measures, plans, overrides,
-            protected_fills | phrase_guard.get("protected_phrase_bars", set()),
-            warped=warped,
-        )
-        paced_originals = list(measures) if pace_runs else None
-        if pace_runs:
-            paced_originals = [m.model_copy(deep=True) for m in measures]
-            protected_fills.update(j for run in pace_runs for i in run for j in (i, i+1))
+    if source_intent is None or any(fidelity=="develop" for fidelity in fidelity_by_bar):
+        pace_runs = []
+        paced_originals = None
+        if source_intent is None:
+            pace_runs = find_paced_runs(
+                analysis, measures, plans, overrides,
+                protected_fills | phrase_guard.get("protected_phrase_bars", set()),
+                warped=warped,
+            )
+            paced_originals = list(measures) if pace_runs else None
+            if pace_runs:
+                paced_originals = [m.model_copy(deep=True) for m in measures]
+                protected_fills.update(j for run in pace_runs for i in run for j in (i, i+1))
         source_pattern_bars = {i for i, plan in enumerate(plans)
                                if plan.groove_triple_style == SOURCE_PATTERN_STYLE}
         groove_aware_bars = {i for i, plan in enumerate(plans) if plan.groove_triple_style in GROOVE_AWARE_STYLES}
@@ -612,7 +635,7 @@ def _build_course_core(
         else:
             measures = apply_groove_triples(measures, drum_cands, plans, effective_rule_diff)
         if source_pattern_bars:
-            measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills)
+            measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills,unified=True)
         if any(p.groove_triple_style == MUSICAL_STYLE for p in plans):
             measures = apply_musical_hybrid(
                 measures, plans, fused,
@@ -719,12 +742,44 @@ def _build_course_core(
                     (lambda t:_warp_time_between_slots(t,source_slots,slots)) if warped else (lambda t:t),
                     overrides,effective_rule_diff,difficulty,
                     protected_fills | phrase_guard.get("protected_phrase_bars",set()) | paced_bars,
-                    report_baseline,report_trace)
+                    report_baseline,report_trace,unified=source_intent is not None)
             except Exception as exc:
                 for m,notes in zip(measures,snapshot):m.notes=notes
                 report_trace=trace_snapshot
                 instrument_stats={"status":"error_rolled_back","error":str(exc)}
             print(f"[TaikoLab Instrument Development] {difficulty}: " + str({k:v for k,v in instrument_stats.items() if k!="_positions"}),flush=True)
+        if source_intent is not None and source_development_bars:
+            from .instrument_development import retain_source_safe_additions
+            reconciliation=retain_source_safe_additions(
+                measures,report_baseline,plans,difficulty,enabled_bars=source_development_bars,
+                known_positions=instrument_stats.get("_positions",()))
+            shared_positions=reconciliation.pop("_positions")
+            shared_families=reconciliation.pop("_family_positions")
+            instrument_stats["shared_arranger"]={
+                key:value for key,value in reconciliation.items()
+                if key not in ("added_by_family","selected_by_family")
+            }
+            instrument_stats["shared_arranger"]["_positions"]=shared_positions
+            instrument_stats["shared_arranger"]["added_by_family"]=reconciliation["added_by_family"]
+            instrument_stats["shared_arranger"]["selected_by_family"]=reconciliation["selected_by_family"]
+            if shared_positions:
+                instrument_stats["added"]=int(instrument_stats.get("added",0))+len(shared_positions)
+                instrument_stats.setdefault("_positions",[]).extend(shared_positions)
+                family_stats=instrument_stats.setdefault("families",{})
+                family_positions=instrument_stats.setdefault("_family_positions",{})
+                for family,positions in shared_families.items():
+                    counts=reconciliation["added_by_family"].get(family,0)
+                    selected=reconciliation["selected_by_family"].get(family,0)
+                    stats=family_stats.setdefault(family,{"eligible_bars":0,"selected":0,"added":0,"retained":0})
+                    stats["selected"]+=selected
+                    stats["added"]+=counts
+                    family_positions.setdefault(family,[]).extend(positions)
+                instrument_stats["pockets"]=int(instrument_stats.get("pockets",0))+sum(
+                    reconciliation["selected_by_family"].values())
+            groove_stats["source_addition_reconciliation"]={
+                key:value for key,value in reconciliation.items()
+                if not key.startswith("_")
+            }
     else:
         # Only the explicitly permitted generation pass can edit the
         # ergonomic baseline. Legacy synthetic passes remain opt-out.
@@ -744,16 +799,6 @@ def _build_course_core(
         sustain_stats = {"status":"disabled_by_source_intent"}
         source_pattern_bars={i for i,f in enumerate(fidelity_by_bar) if f=="revoice"}
         develop_bars={i for i,f in enumerate(fidelity_by_bar) if f=="develop"}
-        if source_pattern_bars:
-            measures = apply_source_patterns(measures, plans, fused, protected_bars=protected_fills, unified=True)
-            for i,m in enumerate(measures):
-                before=report_baseline[i]
-                if (i not in source_pattern_bars and tuple(m.notes)!=before) or len(m.notes)!=len(before) or any(
-                    a!=b and not (a in (1,2) and b in (1,2)) for a,b in zip(before,m.notes)
-                ):
-                    raise ValueError("Source-intent revoice changed rhythm or protected note type.")
-                if tuple(m.notes)!=before:
-                    report_trace[i]={"engine":"source_patterns"}
         if develop_bars and midi_route.instrument_development:
             before_development=[tuple(m.notes) for m in measures]
             instrument_stats = develop_instruments(
@@ -911,14 +956,11 @@ def _build_course_core(
     midi_routing_report = None
     source_bar_trace={}
     if midi_route is not None:
-        from .instrument_development import finalize_report
         midi_routing_report = midi_route.diagnostics(measures, slots)
         if source_intent is not None:
             from .source_trace import generated_source_trace
             source_bar_trace=generated_source_trace(measures,slots,midi_route,audio_fill_stats)
             midi_routing_report["audio_fill_rolls"]=audio_fill_stats
-        midi_routing_report["instrument_development"]=finalize_report(instrument_stats,measures)
-        midi_routing_report["sustain_rolls"]=finalize_report(sustain_stats,measures,rolls=True)
         if source_intent is not None:
             midi_routing_report["mode"]="scoped_source_intent_v1" if intent_zones is not None else "source_intent_v1"
             activity_by_bar={a["bar"]:a for a in midi_route.intent_activity}
@@ -931,15 +973,14 @@ def _build_course_core(
                 "expression_by_bar":[{"bar":i+1,**v} for i,v in midi_route.expression_by_bar.items()],
                 "development_roles":["drums","bass","guitar","keys","vocals","percussion","other"],
                 "development_courses":["easy","normal","hard","oni","ura"],
-                "legacy_creative_passes":"disabled",
+                "legacy_creative_passes":("shared_arranger" if any(f=="develop" for f in fidelity_by_bar)
+                                          else "disabled_by_fidelity"),
             }
             if intent_zones is not None:
                 midi_routing_report["scope"]["kind"]="scoped_course"
                 midi_routing_report["source_intent"]["zones"]=midi_route.intent_zone_reports
                 midi_routing_report["source_intent"]["fidelity_by_bar"]=fidelity_by_bar
                 midi_routing_report["source_intent"]["effective"]=None
-        import json
-        print(f"[TaikoLab MIDI Routing] {difficulty}: " + json.dumps(midi_routing_report, separators=(",", ":")), flush=True)
     manual_big_requested=sum(code in big_codes for key,code in
         ((overrides.note_edits or {}).items() if overrides else ())
         if key.startswith(f"{difficulty}:"))
@@ -1099,6 +1140,44 @@ def _build_course_core(
     # existing API validator can reject invalid input instead of discarding it.
     if repair_manual_rolls or not applied_manual_roll_marker:
         prune_invalid_rolls(measures)
+    if source_intent is not None:
+        from .instrument_development import _manual_bars, _roll_bars
+        source_evidence_bars={i for i,slot in enumerate(source_slots) if slot.midi_triplet_evidence}
+        protected_pattern_bars=((protected_fills-source_evidence_bars)
+                                |_manual_bars(overrides,difficulty)|_roll_bars(measures))
+        if source_development_bars:
+            from .source_patterns import normalize_source_patterns
+            pattern_constraint_stats=normalize_source_patterns(
+                measures,plans,effective_rule_diff,report_baseline,
+                source_development_bars,protected_pattern_bars)
+            for bar in source_development_bars:
+                if bar not in protected_pattern_bars:
+                    report_trace.setdefault(bar,{})["engine"]="unified_source_patterns"
+        if source_pattern_bars:
+            before_revoice=[tuple(m.notes) for m in measures]
+            measures=apply_source_patterns(
+                measures,plans,fused,protected_bars=protected_pattern_bars,unified=True)
+            for bar,(before,measure) in enumerate(zip(before_revoice,measures)):
+                if (bar not in source_pattern_bars and tuple(measure.notes)!=before) or len(measure.notes)!=len(before) or any(
+                    old!=new and not (old in (1,2) and new in (1,2))
+                    for old,new in zip(before,measure.notes)
+                ):
+                    raise ValueError("Source-intent revoice changed rhythm or protected note type.")
+                if tuple(measure.notes)!=before:
+                    report_trace[bar]={"engine":"source_patterns"}
+            if pattern_constraint_stats["status"]=="disabled":
+                pattern_constraint_stats={"status":"revoice_only","grid_changes":0}
+        if source_development_bars or source_pattern_bars:
+            report_pattern_notes=[tuple(m.notes) for m in measures]
+    if midi_routing_report is not None:
+        from .instrument_development import finalize_report
+        midi_routing_report["instrument_development"]=finalize_report(
+            instrument_stats,measures,source_baseline=report_baseline)
+        midi_routing_report["pattern_constraints"]=pattern_constraint_stats
+        midi_routing_report["sustain_rolls"]=finalize_report(sustain_stats,measures,rolls=True)
+        import json
+        print(f"[TaikoLab MIDI Routing] {difficulty}: "
+              +json.dumps(midi_routing_report,separators=(",",":")),flush=True)
     # Do not alter intentional edits; flag remaining gaps after manual insertion.
     roll_spacing["final_after_manual"] = audit_roll_spacing(measures, difficulty)
     print(f"[TaikoLab Roll Spacing] {difficulty}: {roll_spacing}", flush=True)
@@ -1184,7 +1263,9 @@ def _build_course_core(
     build_report["roll_evidence"] = roll_evidence_report
     from .effective_controls import effective_controls
     try:
-        build_report["effective_controls"] = effective_controls(overrides,plans,difficulty,effective_rule_diff,active_recovery,roll_evidence_report,measures)
+        build_report["effective_controls"] = effective_controls(
+            overrides,plans,difficulty,effective_rule_diff,active_recovery,roll_evidence_report,measures,
+            midi_patterns=midi_routing_report.get("instrument_development") if midi_routing_report else None)
     except Exception as exc:
         build_report["effective_controls"]={"status":"unavailable","error":str(exc)}
     build_report["effective_controls"]["local_groove_calls"]=call_stats

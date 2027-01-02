@@ -96,9 +96,9 @@ async function stageLockedArrangement(){
   try{sourceArrangement=readStudioSource();}catch(e){return labNotice(e.message);}
   if(sourceArrangement&&(lockedTarget.overrides.sections||[]).some(sec=>
     (sec.midi_routing_mode||"inherit")!=="inherit"||Object.values(sec.difficulty_rules||{}).some(r=>(r.midi_routing_mode||"inherit")!=="inherit")))
-    return labNotice("This workspace has explicit section MIDI routing. Section migration is required before switching to source-guided rebuilding.");
+    return labNotice("This workspace has explicit section MIDI routing. Migrate those section settings before rebuilding with shared track selection.");
   if(!sourceArrangement&&lockedTarget.overrides.source_arrangement&&
-     !(await labConfirm("Switch arrangement engine?","This staged rebuild removes the saved source-guided rules. The accepted chart stays unchanged until you apply.","Stage current engine")))return;
+     !(await labConfirm("Build without saved MIDI source settings?","This staged rebuild removes the saved source mapping. The accepted chart stays unchanged until you apply.","Build without source mapping")))return;
   const currentControls=collectChartControls();
   const profileKey=studioProfileByMode.locked||"";
   const profileName=profileKey?TaikoProfiles.title(profileKey):"";
@@ -1149,7 +1149,7 @@ function setupEventListeners() {
       if(wizardState.profiles[name.slice(0,60)]&&!await labConfirm("Replace profile?",name.slice(0,60),"Replace"))return;
       delete controls.midi_routing;
       const opts=studioSourceOptions;
-      controls.studio_source_recipe=opts.engine==="unified"?{
+      controls.studio_source_recipe=midiRoutingEnabled?{
         fidelity:opts.fidelity,lead:opts.lead,primary:opts.primary,vocalSustainPriority:!!opts.vocalSustainPriority,audioFillRolls:!!opts.audioFillRolls,courseFocus:{...(opts.courseFocus||{})}
       }:null;
       delete controls.studio_source_options; // Exact track assignments and fingerprints stay with the song.
@@ -1204,8 +1204,12 @@ function setupEventListeners() {
       }
       const inventory=TaikoStudioSource.effectiveInventory(midiInventoryResult,nextOptions,{strict:true});
       routing=TaikoProfiles.midiRouting(val,wizardState.builtinProfileInfo||{},inventory,profile,true);
-      if(studio)TaikoStudioSource.compile(routing,inventory,nextOptions);
-      else if(routing===undefined&&studioSourceOptions.engine==="unified")routing=null;
+      if(studio&&!routing)throw Error("This MIDI-informed profile requires its authorized source routing.");
+      if(routing){
+        nextOptions.engine="unified";
+        TaikoStudioSource.compile(routing,inventory,nextOptions);
+      }
+      else if(routing===undefined&&midiRoutingEnabled)routing=null;
     }catch(error){setProfileStatus(error.message);return;}
     const starter = TaikoProfiles.isBuiltin(val) && wizardState.builtinProfileInfo?.[displayName];
     profile = {...profile, enable_big_notes: profile.enable_big_notes??false, hori_overrides: profile.hori_overrides ?? TaikoHoriUI.read()};
@@ -1618,17 +1622,14 @@ let midiInventoryPath = null, midiInventoryToken = 0, midiInventoryTimer = null;
 let midiRoutingDraft=null, midiRoutingEnabled=false, midiInventoryResult=null, midiRoutingNeedsReview=false;
 let studioSourceOptions=TaikoStudioSource.defaults();
 function readStudioSource(){
-  if(studioSourceOptions.engine==="unified"&&document.getElementById("arrangementBuildMode").value==="locked"&&!midiInventoryResult?.alignment_verified)
+  if(!midiRoutingEnabled)return null;
+  if(document.getElementById("arrangementBuildMode").value==="locked"&&!midiInventoryResult?.alignment_verified)
     throw Error("Scan the staged MIDI with verified captured alignment first.");
-  return TaikoStudioSource.compile(readMidiRouting(),midiInventoryResult,studioSourceOptions);
+  return TaikoStudioSource.compile(readMidiRouting(),midiInventoryResult,{...studioSourceOptions,engine:"unified"});
 }
 function paintStudioSource(){
-  const engine=document.getElementById("studioSourceEngine");
-  if(!engine)return;
-  const opts=studioSourceOptions, unified=opts.engine==="unified";
+  const opts=studioSourceOptions, unified=midiRoutingEnabled;
   const locked=document.getElementById("arrangementBuildMode")?.value==="locked";
-  engine.value=opts.engine;
-  engine.disabled=false;
   const fidelity=document.getElementById("studioSourceFidelity");
   const lead=document.getElementById("studioSourceLead");
   const primary=document.getElementById("studioSourcePrimary");
@@ -1642,26 +1643,22 @@ function paintStudioSource(){
     lead.append(option);
   }
   lead.value=opts.lead;
-  fidelity.disabled=lead.disabled=primary.disabled=!unified;
+  fidelity.disabled=lead.disabled=primary.disabled=!unified||!!opts.unsupported;
   const vocalPriority=document.getElementById("studioVocalPriority");
   vocalPriority.value=opts.vocalSustainPriority?"on":"off";
-  vocalPriority.disabled=!unified;
-  const audioFill=document.getElementById("studioAudioFillRolls");audioFill.value=opts.audioFillRolls?"on":"off";audioFill.disabled=!unified;
+  vocalPriority.disabled=!unified||!!opts.unsupported;
+  const audioFill=document.getElementById("studioAudioFillRolls");audioFill.value=opts.audioFillRolls?"on":"off";audioFill.disabled=!unified||!!opts.unsupported;
   paintStudioCourseFocus(active,unified,locked);
   const busy=!midiInventoryResult||!midiRoutingEnabled;
-  const pockets=document.getElementById("patternPocketsSelect");
-  if(pockets)pockets.disabled=!unified||busy||opts.fidelity!=="develop";
-  const streamRate=document.getElementById("streamRateSelect");
-  if(streamRate)streamRate.disabled=!unified||busy||opts.fidelity!=="develop";
   if(unified)for(const suffix of ["Development","Phrasing","Sustain"])
     document.getElementById("midiRouting"+suffix).disabled=busy||opts.fidelity!=="develop";
   else for(const suffix of ["Development","Phrasing","Sustain"])
     document.getElementById("midiRouting"+suffix).disabled=!midiInventoryResult;
   const label=document.getElementById("studioDevelopmentLabel");
-  label.textContent=unified?"Pattern development":"Instrument bursts";
-  label.parentElement.title=unified?"Source-anchored doubles, triples, quads and streams on every authorized family. Development budget and per-course pattern sliders work together.":"Hard, Oni and Ura: source-anchored instrument bursts.";
+  label.textContent="MIDI pattern additions";
+  label.parentElement.title="MIDI-informed additions use the same chart-wide phrase style, cadence, pattern-family, complexity, color and playability controls.";
   const status=document.getElementById("studioSourceEffective");
-  let message="Current chart generation and profile behavior are retained.",warning=false;
+  let message="Select MIDI tracks above to guide the shared arrangement controls.",warning=false;
   if(unified){
     try{
       const {song}=readStudioSource();
@@ -1680,7 +1677,7 @@ function paintStudioSource(){
   const patternStatus=document.getElementById("studioPatternEffective");
   patternStatus.hidden=!unified;
   patternStatus.textContent=opts.fidelity==="develop"
-    ?"Pattern family sliders guide source-anchored additions; development controls the total budget. Fill rolls and roll clearance are available. Phrase and recovery cadence are not active in this mode."
+    ?"Phrase style, cadence, family, complexity, color and playability controls apply to source-informed patterns."
     :opts.fidelity==="revoice"?"Pattern family sliders guide recoloring of existing rhythms only. No added hits or sustain rolls."
     :"Preserve: no optional pattern development or recoloring. Density and physical playability still apply.";
   const setInactive=(el,inactive)=>{
@@ -1694,14 +1691,9 @@ function paintStudioSource(){
   };
   for(const cap of ["Easy","Normal","Hard","Oni","Ura"]){
     for(const prefix of ["doubles","triples","quads","streams"])
-      setInactive(document.getElementById(prefix+cap+"Input"),unified&&opts.fidelity==="preserve");
-    for(const id of ["rolls"+cap+"Input","breath"+cap+"Input"])
-      setInactive(document.getElementById(id),unified&&opts.fidelity!=="develop");
-    setInactive(document.getElementById("recovery"+cap+"Select"),unified);
+      setInactive(document.getElementById(prefix+cap+"Input"),false);
   }
   setInactive(document.getElementById("SourceBalloonShareInput"),!unified||opts.fidelity!=="develop");
-  for(const id of ["tripleStyleSelect","phraseCadenceSelect","tripleRampInput","syncopationInput","snareUpbeatInput","kusudamaInput","chkSelectivePhrase"])
-    setInactive(document.getElementById(id),unified);
 }
 function paintStudioCourseFocus(active,unified,locked){
   const panel=document.getElementById("studioSourceCourses");
@@ -1749,16 +1741,9 @@ function setupStudioSource(){
   document.getElementById("studioVocalPriority").addEventListener("change",e=>{
     studioSourceOptions.vocalSustainPriority=e.target.value==="on";paintStudioSource();saveWizardSession();
   });
-  for(const [id,key] of [["studioSourceEngine","engine"],["studioSourceFidelity","fidelity"],["studioSourceLead","lead"],["studioSourcePrimary","primary"]]){
+  for(const [id,key] of [["studioSourceFidelity","fidelity"],["studioSourceLead","lead"],["studioSourcePrimary","primary"]]){
     document.getElementById(id).addEventListener("change",e=>{
       studioSourceOptions[key]=e.target.value;
-      if(key==="engine"){
-        if(e.target.value==="current"){studioSourceOptions=TaikoStudioSource.defaults();}
-        else{
-          midiRoutingEnabled=true;
-        }
-        paintMidiRouting();
-      }
       paintStudioSource();saveWizardSession();
     });
   }
@@ -1773,11 +1758,12 @@ function applyMidiRouting(value){
   midiRoutingNeedsReview=false;
   midiRoutingEnabled=!!value;
   midiRoutingDraft=value?structuredClone(value):null;
+  studioSourceOptions.engine=midiRoutingEnabled?"unified":"current";
   paintMidiRouting();
 }
 function midiRoutingGuard(){
   if(midiRoutingNeedsReview){labNotice("MIDI changed. Review the track list, adjust a track or turn off track routing before building.");return false;}
-  if(studioSourceOptions.engine==="unified"){
+  if(midiRoutingEnabled){
     try{readStudioSource();}catch(e){labNotice(e.message);return false;}
   }
   if(!midiRoutingEnabled)return true;
@@ -1795,6 +1781,7 @@ function routingChanged(){
   midiRoutingNeedsReview=false;
   delete studioSourceOptions.savedRoles;
   midiRoutingEnabled=true;
+  studioSourceOptions.engine="unified";
   document.getElementById("chkMidiTrackRouting").checked=true;
   paintMidiRoutingStatus();saveWizardSession();
 }
@@ -1806,13 +1793,13 @@ function paintMidiRoutingStatus(){
   const courseRules=document.getElementById("studioCourseSourceRules");
   if(courseRules)courseRules.hidden=midiRoutingEnabled;
   if(!midiInventoryResult){
-    el.textContent=midiRoutingEnabled?"Scan required for saved track routing.":"Course source rules active.";return;
+    el.textContent=midiRoutingEnabled?"Scan required to choose MIDI tracks.":"Course source rules active. Individual tracks can be selected instead.";return;
   }
   if(midiRoutingNeedsReview){el.textContent="MIDI changed — review tracks and adjust a selection/weight, or turn routing off.";return;}
-  if(!midiRoutingEnabled){el.textContent="Course source rules active. Enable individual track routing to use MIDI track weights.";return;}
+  if(!midiRoutingEnabled){el.textContent="Course source rules active. Choose individual tracks to use per-track weights.";return;}
   const rows=midiInventoryResult.tracks.filter(t=>midiRoutingDraft?.selected_ids.includes(t.id)&&
     (midiRoutingDraft.role_weights[midiRoleForTrack(t)]??100)>0&&(midiRoutingDraft.track_weights[t.id]??100)>0);
-  el.textContent=rows.length+" active track(s) · individual track routing active; course focus can refine eligible sources. Weights apply to unique family attacks before density limits.";
+  el.textContent=rows.length+" active track(s) inform the shared arrangement. Course focus can refine eligible sources. Weights apply to unique family attacks before density limits.";
 }
 function paintMidiRouting(){
   const panel=document.getElementById("midiInventoryRows");
@@ -1832,8 +1819,7 @@ function paintMidiRouting(){
   midiInventoryResult=TaikoStudioSource.effectiveInventory(midiInventoryResult,studioSourceOptions);
   const result=midiInventoryResult;
   const assignmentCount=Object.keys(studioSourceOptions.roleOverrides||{}).length;
-  document.getElementById("studioTrackResetRoles").disabled=!assignmentCount||
-    studioSourceOptions.engine!=="unified";
+  document.getElementById("studioTrackResetRoles").disabled=!assignmentCount||!midiRoutingEnabled;
   toggle.disabled=false;
   if(!midiRoutingDraft||midiRoutingDraft.sha256!==result.sha256){
     if(midiRoutingEnabled&&midiRoutingDraft){
@@ -1892,12 +1878,12 @@ function paintMidiRouting(){
       effective.textContent=((midiRoutingDraft.selected_ids.includes(t.id)?v*(midiRoutingDraft.role_weights[t.role]??100)/100:0)).toFixed(0)+"%";
     });
     const assign=document.createElement("select");assign.className="studio-track-role";
-    assign.title="Correct this track/channel family for source-guided arrangements only. Auto restores the detected family. Timing and MIDI file stay unchanged.";
+    assign.title="Correct this track/channel family for MIDI-informed arrangements. Auto restores the detected family. Timing and MIDI file stay unchanged.";
     assign.setAttribute("aria-label","Assign instrument family for "+t.name+" channel "+t.channel);
     const auto=document.createElement("option");auto.value="auto";auto.textContent="Auto: "+midiRoleNames[t.detected_role];assign.append(auto);
     for(const role of TaikoStudioSource.roles){const opt=document.createElement("option");opt.value=role;opt.textContent=midiRoleNames[role];assign.append(opt);}
     assign.value=studioSourceOptions.roleOverrides?.[t.id]||"auto";
-    assign.disabled=studioSourceOptions.engine!=="unified"||
+    assign.disabled=!midiRoutingEnabled||
       (!!assignmentCount&&studioSourceOptions.roleOverrideSha!==result.sha256);
     assign.addEventListener("change",()=>{
       const map={...(studioSourceOptions.roleOverrides||{})};
@@ -1946,7 +1932,7 @@ function setupMidiRouting(){
   document.getElementById("chkMidiTrackRouting").addEventListener("change",e=>{
     midiRoutingNeedsReview=false;
     midiRoutingEnabled=e.target.checked;
-    if(!midiRoutingEnabled)studioSourceOptions=TaikoStudioSource.defaults();
+    studioSourceOptions.engine=midiRoutingEnabled?"unified":"current";
     paintMidiRouting();saveWizardSession();
   });
   document.getElementById("btnMidiAll").addEventListener("click",()=>{
@@ -2094,8 +2080,8 @@ async function startBuild() {
   if(activeWorkspace&&!(await labConfirm("Full realignment — new grid","This build calculates new barlines instead of retaining your edited grid. "+(lockedTarget?.overrides?.alignment_anchors?.length?"Saved alignment anchors will NOT be used by this full build. Use Keep Grid to preserve them. ":"")+"Choose a separate version to keep the original. Continue?","Continue to full build")))return;
   const omitted=Object.keys(sourceFields).filter(kind=>kind!=="audio"&&workspaceSources[kind]?.expected&&!sourceInput(kind).value.trim());
   if(omitted.length&&!(await labConfirm("Previously used sources omitted",omitted.join(", ")+" will be omitted from this full build. This may change alignment or source recognition.","Build without them")))return;
-  if(lockedTarget?.overrides?.source_arrangement&&studioSourceOptions.engine==="current"&&
-     !(await labConfirm("Use current engine?","This new build will not use the saved source-guided arrangement or its source scopes. Keep the existing chart as a separate revision to preserve them.","Continue with current engine")))return;
+  if(lockedTarget?.overrides?.source_arrangement&&!midiRoutingEnabled&&
+     !(await labConfirm("Build without saved MIDI source settings?","This new build will not use the saved source mapping. Keep the existing chart as a separate revision to preserve it.","Continue without source mapping")))return;
   if(!midiRoutingGuard())return;
   let sourceArrangement;
   try{sourceArrangement=readStudioSource();}catch(e){return labNotice(e.message);}

@@ -9,7 +9,7 @@
     const prev = select.value;
     select.replaceChildren(new Option(placeholder, ""));
     for (const [label, names, builtin] of [
-      ["Source-guided experiments", includeStudio?Object.keys(builtins).filter(n=>info[n]?.studio_source_recipe):[], true],
+      ["MIDI-informed arrangements", includeStudio?Object.keys(builtins).filter(n=>info[n]?.studio_source_recipe):[], true],
       ["Production profiles", Object.keys(builtins).filter(n => info[n] && !info[n].studio_source_recipe && !n.startsWith("Rhythm Test - ") && !n.startsWith("MIDI Test - ")), true],
       ["MIDI test profiles", Object.keys(builtins).filter(n => n.startsWith("MIDI Test - ")), true],
       ["Rhythm test profiles", Object.keys(builtins).filter(n => n.startsWith("Rhythm Test - ")), true],
@@ -38,7 +38,7 @@
     const studio=studioRecipe(key,info,profile);
     if(studio){
       const row=document.createElement("div");row.className="profile-stats";
-      row.textContent="Source-guided · "+studio.fidelity+" · "+studio.lead+" / "+studio.primary+(studio.vocalSustainPriority?" · vocal hold priority":"")+Object.entries(studio.courseFocus||{}).map(([c,v])=>" · "+c.toUpperCase()+": "+v).join("");
+      row.textContent="MIDI-informed · "+studio.fidelity+" · "+studio.lead+" / "+studio.primary+(studio.vocalSustainPriority?" · vocal hold priority":"")+Object.entries(studio.courseFocus||{}).map(([c,v])=>" · "+c.toUpperCase()+": "+v).join("");
       host.append(row);
     }
     const recipe=profileRecipe(key,info,profile);
